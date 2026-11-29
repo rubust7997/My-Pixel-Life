@@ -1624,6 +1624,99 @@ export const SPRITE_ITEM_TORCH: PixelGrid16 = parseSprite16(
   { o: '#141013', Y: '#f7d66d', R: '#e05545', B: '#693c21', b: '#9c6137' }
 );
 
+// Wraith — ghostly floating specter
+export const SPRITE_WRAITH: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......oooo......',
+    '....ooWWWWoo....',
+    '...oWWwwwwWWo...',
+    '..oWWwooooWWo...',
+    '..oWwoESSSEwWo..',
+    '..oWwoE..E.wWo..',
+    '..oWWwoooowWWo..',
+    '...oWWwwwwWWo...',
+    '....oWWWWWWo....',
+    '....oWgggggWo...',
+    '....oWgggggWo...',
+    '....oWggg..Wo...',
+    '....oWg....Wo...',
+    '....oW......o...',
+    '....oo..........',
+  ],
+  {
+    o: '#141013',
+    W: '#2d5980',
+    w: '#63a6c9',
+    E: '#e8e6e1',
+    S: '#1b334d',
+    g: '#38224a',
+  }
+);
+
+// Dire Bat — large flying beast
+export const SPRITE_DIRE_BAT: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '................',
+    '..oo........oo..',
+    '.oWWo......oWWo.',
+    'oWWWWo....oWWWWo',
+    'oWWwWWoooWWWwWWo',
+    'oWWwWWRRRRWWwWWo',
+    '.oWWWWREEERWWWWo',
+    '..oWWWR..RWWWo..',
+    '...oWWRRRRWWo...',
+    '....oWWWWWWo....',
+    '.....oW..Wo.....',
+    '.....oW..Wo.....',
+    '......oooo......',
+    '................',
+    '................',
+  ],
+  {
+    o: '#141013',
+    W: '#262129',
+    w: '#453e4f',
+    R: '#a62b2b',
+    E: '#f29d38',
+  }
+);
+
+// Plague Rider — mounted knight on undead steed
+export const SPRITE_PLAGUE_RIDER: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '.....oooooo.....',
+    '....oGGGGGGo....',
+    '...oGGgggggGo...',
+    '...oGgooooGgo...',
+    '...oGoSSSSGgo...',
+    '...oGoEoEoGo....',
+    '....oSSSSSso....',
+    '...ooPPPPPPoo...',
+    '..oPPbPPPPbPPo..',
+    '..oPbPPggPPbPo..',
+    '..oPPoPPPPoPPo..',
+    '...ooPPPPPPoo...',
+    '....oBBooBBo....',
+    '...oDDoo..oDDo..',
+    '...ooo....oooo..',
+  ],
+  {
+    o: '#141013',
+    G: '#38224a',
+    g: '#6b3e82',
+    S: '#d9b28c',
+    E: '#63a6c9',
+    P: '#453e4f',
+    b: '#5e1d1d',
+    g: '#767185',
+    B: '#2d282e',
+    D: '#1e1612',
+  }
+);
+
 export const ITEM_SPRITES: Record<string, PixelGrid16> = {
   gold_coin: SPRITE_ITEM_GOLD,
   soul_shard: SPRITE_ITEM_SOUL_SHARD,
@@ -1710,6 +1803,9 @@ export const NAMED_SPRITES: Record<string, PixelGrid16> = {
   blight_hound: SPRITE_BLIGHT_HOUND,
   crypt_knight: SPRITE_CRYPT_KNIGHT,
   necromancer: SPRITE_NECROMANCER,
+  wraith: SPRITE_WRAITH,
+  dire_bat: SPRITE_DIRE_BAT,
+  plague_rider: SPRITE_PLAGUE_RIDER,
   knuckles: SPRITE_KNUCKLES,
   dagger: SPRITE_DAGGER,
   axe: SPRITE_BATTLEAXE,

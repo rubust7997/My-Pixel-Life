@@ -1813,17 +1813,18 @@ export class GameSimulation {
     const phase = this.getPhase();
     const isNight = phase === 'Night' || phase === 'Dusk' || this.worldSave.weather === 'blood_moon';
     const maxEnemies = isNight
-      ? Math.min(26, 6 + this.worldSave.day * 3 + (this.worldSave.weather === 'blood_moon' ? 6 : 0))
-      : 3;
+      ? Math.min(30, 6 + this.worldSave.day * 3 + (this.worldSave.weather === 'blood_moon' ? 8 : 0))
+      : 4;
 
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0 && this.enemies.length < maxEnemies) {
-      this.spawnTimer = isNight ? Math.max(2.2, 6.2 - this.worldSave.day * 0.35) : 14;
+      this.spawnTimer = isNight ? Math.max(2.0, 5.5 - this.worldSave.day * 0.3) : 12;
       this.spawnWaveEnemy(isNight);
     }
 
     const hearthX = HEARTH_TX * TILE_SIZE + 16;
     const hearthY = HEARTH_TY * TILE_SIZE + 16;
+    const phaseNorm = this.worldSave.timeOfDay;
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const en = this.enemies[i];
@@ -1835,31 +1836,91 @@ export class GameSimulation {
         continue;
       }
 
-      // Stealth detection check for player
-      const stealthFactor = this.player.stealthing ? 0.45 : 1;
-      const fogFactor = this.worldSave.weather === 'fog' ? 0.72 : 1;
-      const detectRange = 280 * stealthFactor * fogFactor;
+      // Initialize AI state and patrol point
+      if (!en.aiState) {
+        en.aiState = 'patrol';
+        en.patrolX = en.x;
+        en.patrolY = en.y;
+        en.patrolTimer = 2 + Math.random() * 4;
+        en.detectRange = en.kind === 'fog_stalker' || en.kind === 'dire_bat' ? 340
+          : en.kind === 'wraith' ? 300
+          : en.kind === 'necromancer' ? 320
+          : en.kind === 'plague_rider' ? 360
+          : 240;
+      }
+
+      const stealthFactor = this.player.stealthing ? 0.4 : 1;
+      const fogFactor = this.worldSave.weather === 'fog' ? 0.7 : 1;
+      const detectRange = (en.detectRange ?? 240) * stealthFactor * fogFactor;
       const distPlayer = Math.hypot(this.player.x - en.x, this.player.y - en.y);
 
-      let targetX = hearthX;
-      let targetY = hearthY;
-      let targetKind: 'player' | 'colonist' | 'hearth' = 'hearth';
+      // Wraiths phase through walls — don't collide
+      const isPhasing = en.kind === 'wraith';
+      // Dire bats fly — ignore terrain
+      const isFlying = en.kind === 'dire_bat';
+
+      // Determine target based on AI state
+      let targetX = en.patrolX ?? en.x;
+      let targetY = en.patrolY ?? en.y;
+      let targetKind: 'player' | 'colonist' | 'hearth' | 'patrol' = 'patrol';
       let targetCol: Colonist | null = null;
 
+      const distHearth = Math.hypot(hearthX - en.x, hearthY - en.y);
+      const hearthDetectRange = isNight ? 200 : 120;
+
+      // Priority: player > nearby colonist > hearth (only if close) > patrol
       if (distPlayer < detectRange) {
         targetX = this.player.x;
         targetY = this.player.y;
         targetKind = 'player';
+        en.aiState = 'hunt';
       } else {
+        let foundTarget = false;
         for (const col of this.colonists) {
-          if (Math.hypot(col.x - en.x, col.y - en.y) < 190) {
+          if (Math.hypot(col.x - en.x, col.y - en.y) < 180) {
             targetX = col.x;
             targetY = col.y;
             targetKind = 'colonist';
             targetCol = col;
+            en.aiState = 'hunt';
+            foundTarget = true;
             break;
           }
         }
+        if (!foundTarget) {
+          // Only target hearth if close enough to sense it
+          if (distHearth < hearthDetectRange && isNight) {
+            targetX = hearthX;
+            targetY = hearthY;
+            targetKind = 'hearth';
+            en.aiState = 'hunt';
+          } else {
+            // Patrol behavior — wander around spawn area
+            en.aiState = 'patrol';
+            en.patrolTimer = (en.patrolTimer ?? 0) - dt;
+            if ((en.patrolTimer ?? 0) <= 0) {
+              en.patrolTimer = 3 + Math.random() * 5;
+              const wanderRadius = 80 + Math.random() * 120;
+              const wanderAngle = Math.random() * Math.PI * 2;
+              en.patrolX = en.x + Math.cos(wanderAngle) * wanderRadius;
+              en.patrolY = en.y + Math.sin(wanderAngle) * wanderRadius;
+            }
+            targetX = en.patrolX ?? en.x;
+            targetY = en.patrolY ?? en.y;
+            targetKind = 'patrol';
+          }
+        }
+      }
+
+      // Flee behavior when low HP (non-boss, non-undead-mindless)
+      if (en.hp < en.maxHp * 0.25 && !en.isBoss && en.kind !== 'corpse' && en.kind !== 'crypt_knight') {
+        en.aiState = 'flee';
+        const fleeDx = en.x - this.player.x;
+        const fleeDy = en.y - this.player.y;
+        const fleeDist = Math.max(1, Math.hypot(fleeDx, fleeDy));
+        targetX = en.x + (fleeDx / fleeDist) * 200;
+        targetY = en.y + (fleeDy / fleeDist) * 200;
+        targetKind = 'patrol';
       }
 
       const dx = targetX - en.x;
@@ -1888,8 +1949,7 @@ export class GameSimulation {
               piercedIds: [],
               bouncesLeft: 0,
             });
-            // Necromancer occasionally raises a shambling corpse!
-            if (en.kind === 'necromancer' && this.enemies.length < 28 && Math.random() < 0.45) {
+            if (en.kind === 'necromancer' && this.enemies.length < 30 && Math.random() < 0.45) {
               const summonLv = Math.max(1, en.level - 1);
               const summonScale = 1 + (summonLv - 1) * 0.16;
               this.enemies.push({
@@ -1899,9 +1959,7 @@ export class GameSimulation {
                 level: summonLv,
                 x: en.x + (Math.random() - 0.5) * 40,
                 y: en.y + (Math.random() - 0.5) * 40,
-                vx: 0,
-                vy: 0,
-                facing: 1,
+                vx: 0, vy: 0, facing: 1,
                 hp: Math.round(36 * summonScale),
                 maxHp: Math.round(36 * summonScale),
                 speed: 62,
@@ -1911,9 +1969,42 @@ export class GameSimulation {
                 windupTimer: 0,
                 staggerTimer: 0,
                 hitFlash: 0,
+                aiState: 'hunt',
               });
               this.spawnParticles(en.x, en.y, '#7ce86b', 10, 80);
             }
+          } else if (en.kind === 'wraith') {
+            // Wraith drains warmth + HP on hit
+            if (dist <= en.range + 16) {
+              if (targetKind === 'player') {
+                this.applyDamageToPlayer(en.damage, en);
+                this.player.warmth = Math.max(0, this.player.warmth - 8);
+                this.spawnParticles(this.player.x, this.player.y, '#63a6c9', 8, 60);
+              } else if (targetKind === 'colonist' && targetCol) {
+                targetCol.hp -= en.damage;
+                targetCol.hitFlash = 0.15;
+                if (targetCol.hp <= 0) {
+                  this.colonists = this.colonists.filter((c) => c.id !== targetCol!.id);
+                  this.callbacks.onChronicle('Fallen Ally', `${targetCol.name} has fallen to a wraith!`, 'omen');
+                }
+              }
+            }
+          } else if (en.kind === 'plague_rider') {
+            // Plague Rider: charge attack + leaves toxic particles
+            if (dist <= en.range + 20) {
+              if (targetKind === 'player') {
+                this.applyDamageToPlayer(en.damage * 1.4, en);
+                this.camera.shake = Math.max(this.camera.shake, 0.7);
+              } else if (targetKind === 'colonist' && targetCol) {
+                targetCol.hp -= en.damage * 1.4;
+                targetCol.hitFlash = 0.15;
+                if (targetCol.hp <= 0) {
+                  this.colonists = this.colonists.filter((c) => c.id !== targetCol!.id);
+                  this.callbacks.onChronicle('Fallen Ally', `${targetCol.name} was trampled by a Plague Rider!`, 'omen');
+                }
+              }
+            }
+            this.spawnParticles(en.x, en.y, '#5e8b3a', 8, 50);
           } else if (dist <= en.range + 16) {
             if (targetKind === 'player') {
               this.applyDamageToPlayer(en.damage, en);
@@ -1930,38 +2021,55 @@ export class GameSimulation {
         continue;
       }
 
-      // Move toward target, or bash blocking wall!
+      // Movement toward target
       if (dist > en.range) {
         const enTile = this.getTile(Math.floor(en.x / TILE_SIZE), Math.floor(en.y / TILE_SIZE));
         const tileSlow = enTile === 'trench' || enTile === 'irrigated_trench' ? 0.55 : enTile === 'cobble_path' ? 1.08 : 1;
-        const stepX = (dx / dist) * en.speed * tileSlow * dt;
-        const stepY = (dy / dist) * en.speed * tileSlow * dt;
-        const prevX = en.x;
-        const prevY = en.y;
-        this.tryMoveEntity(en, stepX, stepY, 9);
 
-        // If blocked by player-built wall/gate, attack the wall!
-        if (Math.hypot(en.x - prevX, en.y - prevY) < 0.15 && en.attackCooldown <= 0) {
-          const checkTx = Math.floor((en.x + (dx / dist) * 20) / TILE_SIZE);
-          const checkTy = Math.floor((en.y + (dy / dist) * 20) / TILE_SIZE);
-          const bt = this.getTile(checkTx, checkTy);
-          if (bt === 'wood_wall' || bt === 'stone_wall' || bt === 'gate_closed' || bt === 'watchtower') {
-            en.attackCooldown = 1.25;
-            const hpObj = this.tileHp.get(`${checkTx},${checkTy}`);
-            if (hpObj) {
-              hpObj.hp -= en.damage;
-              this.spawnParticles(checkTx * TILE_SIZE + 16, checkTy * TILE_SIZE + 16, '#9c6137', 5, 60);
-              sfx.chopOrMine(bt === 'stone_wall');
-              if (hpObj.hp <= 0) {
-                this.setTileAndSync(checkTx, checkTy, this.getBaseTile(checkTx, checkTy));
-                this.spawnFloatingText(checkTx * TILE_SIZE + 16, checkTy * TILE_SIZE, 'Breached!', '#e05545');
+        // Patrol speed is slower than hunt speed
+        const speedMult = en.aiState === 'patrol' ? 0.4 : en.aiState === 'flee' ? 1.3 : 1;
+        const stepX = (dx / dist) * en.speed * tileSlow * speedMult * dt;
+        const stepY = (dy / dist) * en.speed * tileSlow * speedMult * dt;
+
+        if (isPhasing || isFlying) {
+          // Wraiths and bats ignore walls
+          en.x += stepX;
+          en.y += stepY;
+        } else {
+          const prevX = en.x;
+          const prevY = en.y;
+          this.tryMoveEntity(en, stepX, stepY, 9);
+
+          // If blocked by wall/gate, attack it — but only when actively hunting
+          if (Math.hypot(en.x - prevX, en.y - prevY) < 0.15 && en.attackCooldown <= 0 && en.aiState === 'hunt') {
+            const checkTx = Math.floor((en.x + (dx / dist) * 20) / TILE_SIZE);
+            const checkTy = Math.floor((en.y + (dy / dist) * 20) / TILE_SIZE);
+            const bt = this.getTile(checkTx, checkTy);
+            if (bt === 'wood_wall' || bt === 'stone_wall' || bt === 'gate_closed' || bt === 'watchtower') {
+              en.aiState = 'bash';
+              en.attackCooldown = en.kind === 'crypt_knight' || en.kind === 'plague_rider' ? 0.9 : 1.25;
+              const hpObj = this.tileHp.get(`${checkTx},${checkTy}`);
+              if (hpObj) {
+                const wallDmg = en.kind === 'crypt_knight' || en.kind === 'plague_rider' ? en.damage * 1.5 : en.damage;
+                hpObj.hp -= wallDmg;
+                this.spawnParticles(checkTx * TILE_SIZE + 16, checkTy * TILE_SIZE + 16, '#9c6137', 5, 60);
+                sfx.chopOrMine(bt === 'stone_wall');
+                if (hpObj.hp <= 0) {
+                  this.setTileAndSync(checkTx, checkTy, this.getBaseTile(checkTx, checkTy));
+                  this.spawnFloatingText(checkTx * TILE_SIZE + 16, checkTy * TILE_SIZE, 'Breached!', '#e05545');
+                }
               }
             }
           }
         }
-      } else if (en.attackCooldown <= 0) {
-        en.windupTimer = en.kind === 'fog_stalker' ? 0.25 : 0.4;
-        en.attackCooldown = en.kind === 'necromancer' ? 2.4 : 1.35;
+      } else if (en.attackCooldown <= 0 && targetKind !== 'patrol') {
+        en.windupTimer = en.kind === 'fog_stalker' || en.kind === 'dire_bat' ? 0.22 : en.kind === 'plague_rider' ? 0.35 : 0.4;
+        en.attackCooldown = en.kind === 'necromancer' ? 2.4 : en.kind === 'plague_rider' ? 1.6 : 1.35;
+      }
+
+      // Despawn enemies that wandered too far from player (>1600px)
+      if (distPlayer > 1600) {
+        this.enemies.splice(i, 1);
       }
     }
   }
@@ -1987,13 +2095,19 @@ export class GameSimulation {
     let kind: EnemyKind = 'corpse';
     if (isNight && (this.worldSave.day >= 2 || enemyLevel >= 4) && r > 0.86) {
       kind = 'necromancer';
-    } else if ((isNight || biome === 'blighted_ruins' || biome === 'shattered_crags') && enemyLevel >= 2 && r > 0.72) {
+    } else if (isNight && this.worldSave.day >= 3 && r > 0.82 && r <= 0.86) {
+      kind = 'plague_rider';
+    } else if (isNight && enemyLevel >= 3 && r > 0.76 && r <= 0.82) {
+      kind = 'wraith';
+    } else if ((isNight || this.worldSave.weather === 'fog') && enemyLevel >= 2 && r > 0.70 && r <= 0.76) {
+      kind = 'dire_bat';
+    } else if ((isNight || biome === 'blighted_ruins' || biome === 'shattered_crags') && enemyLevel >= 2 && r > 0.60 && r <= 0.70) {
       kind = 'crypt_knight';
-    } else if (isNight && r > 0.56) {
+    } else if (isNight && r > 0.44 && r <= 0.60) {
       kind = 'bone_archer';
-    } else if (r > 0.42 && r <= 0.56) {
+    } else if (r > 0.30 && r <= 0.44) {
       kind = 'blight_hound';
-    } else if (r > 0.32 || this.worldSave.weather === 'fog') {
+    } else if (r > 0.20 || this.worldSave.weather === 'fog') {
       kind = 'fog_stalker';
     }
 
@@ -2004,6 +2118,9 @@ export class GameSimulation {
       blight_hound: { name: 'Blight Hound', hp: 40, speed: 112, dmg: 13, range: 34 },
       crypt_knight: { name: 'Crypt Knight', hp: 82, speed: 54, dmg: 20, range: 38 },
       necromancer: { name: 'Necromancer', hp: 98, speed: 52, dmg: 19, range: 230 },
+      wraith: { name: 'Barrow Wraith', hp: 64, speed: 78, dmg: 17, range: 32 },
+      dire_bat: { name: 'Dire Bat', hp: 38, speed: 124, dmg: 12, range: 30 },
+      plague_rider: { name: 'Plague Rider', hp: 140, speed: 104, dmg: 24, range: 42 },
     };
     const st = statsByKind[kind];
     this.enemies.push({

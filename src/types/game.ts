@@ -316,7 +316,12 @@ export type EnemyKind =
   | 'fog_stalker'
   | 'blight_hound'
   | 'crypt_knight'
-  | 'necromancer';
+  | 'necromancer'
+  | 'wraith'
+  | 'dire_bat'
+  | 'plague_rider';
+
+export type EnemyAIState = 'patrol' | 'stalk' | 'hunt' | 'flee' | 'bash';
 
 export interface Enemy {
   id: string;
@@ -338,6 +343,11 @@ export interface Enemy {
   staggerTimer: number;
   hitFlash: number;
   isBoss?: boolean;
+  aiState?: EnemyAIState;
+  patrolX?: number;
+  patrolY?: number;
+  patrolTimer?: number;
+  detectRange?: number;
 }
 
 export interface WorldDrop {
@@ -401,6 +411,15 @@ export interface WorldNPC {
   recruited: boolean;
   faction: 'patron' | 'refugee' | 'merchant' | 'hermit' | 'guild' | 'stablemaster';
   factionId: FactionId;
+  isElder?: boolean;
+  homeTx?: number;
+  homeTy?: number;
+  schedulePhase?: 'wander' | 'eat' | 'rest' | 'work';
+  scheduleTimer?: number;
+  walkPhase?: number;
+  vx?: number;
+  vy?: number;
+  facing?: number;
 }
 
 export interface Quest {
