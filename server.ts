@@ -1,25 +1,14 @@
-import 'dotenv/config';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = 3000;
-
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
 
 interface RoomPlayer {
   id: string;
@@ -84,162 +73,12 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
-  // Health endpoint
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, rooms: rooms.size });
   });
 
-  // Gemini Dungeon Master: NPC & Patron God Dialogue
-  app.post('/api/dm/dialogue', async (req, res) => {
-    try {
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(503).json({
-          error:
-            'GEMINI_API_KEY is not configured. Please add your Gemini API key in Settings > Secrets.',
-        });
-        return;
-      }
-
-      const {
-        npcName,
-        npcRole,
-        npcPersona,
-        faction,
-        factionName,
-        factionStanding,
-        factionRep,
-        canTrade,
-        canRecruit,
-        playerName,
-        playerLevel,
-        playerMessage,
-        worldContext,
-      } = req.body ?? {};
-
-      if (!playerMessage || typeof playerMessage !== 'string') {
-        res.status(400).json({ error: 'playerMessage is required.' });
-        return;
-      }
-
-      const isHostileStanding = typeof factionRep === 'number' && factionRep < 0;
-
-      const systemPrompt = [
-        `You are the Dungeon Master and Storyteller for "My Pixel Life", a dark medieval fantasy 2D survival RPG (tone: Project Zomboid tension + RimWorld survival + dark isekai).`,
-        `The player (${playerName || 'Traveler'}, Level ${playerLevel || 1}) was summoned ("isekai'd") by Aurelion, the dying God of the Hearth, into a fog-shrouded world plagued by necromancers and nightly corpse hordes.`,
-        `You are currently voicing: ${npcName} (${npcRole}, Role: ${faction}, Faction Allegiance: ${factionName || 'The Hearthwardens'}).`,
-        `Player standing with ${factionName || 'this faction'}: ${factionStanding || 'Neutral'} (Reputation: ${factionRep ?? 0}). Reflect this standing realistically in tone—cold/suspicious if Unfriendly, respectful/warm if Friendly/Honored/Exalted.`,
-        `Persona notes: ${npcPersona || 'A weary survivor guarding what remains of the hearth.'}`,
-        `World state: Day ${worldContext?.day ?? 1}, Phase: ${worldContext?.phase ?? 'Day'}, Weather: ${worldContext?.weather ?? 'clear'}, Biome: ${worldContext?.biome ?? 'Ashen Meadow'}, Stronghold structures built: ${worldContext?.structures ?? 0}, Colonists: ${worldContext?.colonists ?? 0}, Total Undead Slain: ${worldContext?.kills ?? 0}.`,
-        `Keep replies atmospheric, terse, evocative (2 to 4 sentences max).`,
-        `If the player asks for work, guidance, or quests, you may include a questOffer using ONLY these valid targetKeys:`,
-        `- kill: "corpse", "bone_archer", "fog_stalker", "blight_hound", "crypt_knight", "necromancer", or "any_undead"`,
-        `- gather: "wood", "stone", "iron_ore", "runestone", "berries", "shadow_herb", "bone_shard"`,
-        `- build: "wood_wall", "stone_wall", "torch_post", "watchtower", "cobble_path", "wood_bridge"`,
-        `- survive_night: "night"`,
-        canTrade && !isHostileStanding
-          ? `If appropriate for a merchant/trader, you may offer a fair tradeOffer using item ids from: "iron_ore", "runestone", "arrow_bundle", "bolt_bundle", "bread", "healing_salve", "mana_vial", "wheat_seed", "sunroot_seed", "nightshade_seed", "shovel".`
-          : `Set tradeOffer to null.`,
-        canRecruit && !isHostileStanding
-          ? `If the player persuades this survivor or shows strength/hospitality, set willingToJoin to true.`
-          : `Set willingToJoin to false.`,
-      ].join('\n');
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: playerMessage.slice(0, 600),
-        config: {
-          systemInstruction: systemPrompt,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: { type: Type.STRING, description: 'In-character spoken dialogue.' },
-              mood: { type: Type.STRING, description: 'One or two word emotional tone.' },
-              willingToJoin: { type: Type.BOOLEAN },
-              questOffer: {
-                type: Type.OBJECT,
-                nullable: true,
-                properties: {
-                  title: { type: Type.STRING },
-                  description: { type: Type.STRING },
-                  objectiveType: {
-                    type: Type.STRING,
-                    enum: ['kill', 'gather', 'build', 'survive_night'],
-                  },
-                  targetKey: { type: Type.STRING },
-                  targetCount: { type: Type.INTEGER },
-                  rewardGold: { type: Type.INTEGER },
-                  rewardXp: { type: Type.INTEGER },
-                },
-                required: [
-                  'title',
-                  'description',
-                  'objectiveType',
-                  'targetKey',
-                  'targetCount',
-                  'rewardGold',
-                  'rewardXp',
-                ],
-              },
-              tradeOffer: {
-                type: Type.OBJECT,
-                nullable: true,
-                properties: {
-                  giveItemId: { type: Type.STRING },
-                  giveCount: { type: Type.INTEGER },
-                  costGold: { type: Type.INTEGER },
-                  label: { type: Type.STRING },
-                },
-                required: ['giveItemId', 'giveCount', 'costGold', 'label'],
-              },
-            },
-            required: ['reply', 'mood', 'willingToJoin'],
-          },
-        },
-      });
-
-      const text = (response.text ?? '{}').trim();
-      const parsed = JSON.parse(text);
-      res.json(parsed);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to reach Gemini Dungeon Master.';
-      const status = message.includes('403') || message.includes('PERMISSION_DENIED') ? 403 : 500;
-      res.status(status).json({ error: message });
-    }
-  });
-
-  // Gemini Dungeon Master: Dynamic World Chronicle / Omen
-  app.post('/api/dm/chronicle', async (req, res) => {
-    try {
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(503).json({
-          error:
-            'GEMINI_API_KEY is not configured. Please add your Gemini API key in Settings > Secrets.',
-        });
-        return;
-      }
-
-      const { eventType, day, weather, biome, colonists, kills, playerHpPct } = req.body ?? {};
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Narrate a brief 1-2 sentence dark fantasy Dungeon Master chronicle for this moment: Event=${eventType}, Day=${day}, Weather=${weather}, Biome=${biome}, Colonists=${colonists}, UndeadSlain=${kills}, PlayerHP=${playerHpPct}%.`,
-        config: {
-          systemInstruction:
-            'You are Aurelion, the dying God of the Hearth & Dungeon Master of My Pixel Life. Speak in evocative, concise dark medieval fantasy prose (under 35 words). No markdown.',
-        },
-      });
-
-      res.json({ text: (response.text ?? '').trim() });
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Chronicle generation failed.';
-      res.status(500).json({ error: message });
-    }
-  });
-
   const server = http.createServer(app);
 
-  // WebSocket Co-op Multiplayer Server on /ws
   const wss = new WebSocketServer({ server, path: '/ws' });
 
   wss.on('connection', (ws) => {
@@ -255,7 +94,6 @@ async function startServer() {
           const room = getOrCreateRoom(msg.roomCode || 'ASHEN-1', msg.seed);
           const pid = String(msg.playerId || `p_${Math.random().toString(36).slice(2, 9)}`);
 
-          // Remove from previous room if any
           if (currentRoom && currentPlayerId) {
             currentRoom.players.delete(currentPlayerId);
             broadcastRoom(currentRoom, { type: 'player:left', playerId: currentPlayerId });
@@ -284,7 +122,6 @@ async function startServer() {
             room.hostId = pid;
           }
 
-          // Initial full state sync to joining client
           const otherPlayers = Array.from(room.players.values())
             .filter((p) => p.id !== pid)
             .map(({ ws: _ws, ...rest }) => rest);
@@ -305,7 +142,6 @@ async function startServer() {
             })
           );
 
-          // Broadcast join to others
           const { ws: _ignore, ...publicPlayer } = playerRecord;
           broadcastRoom(room, { type: 'player:joined', player: publicPlayer }, pid);
           return;

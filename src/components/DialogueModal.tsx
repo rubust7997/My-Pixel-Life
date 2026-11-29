@@ -3,6 +3,7 @@ import { X, Send, Sparkles, UserPlus, Coins, ScrollText, Shield } from 'lucide-r
 import { DMDialogueResponse, FactionId, Quest, WorldNPC } from '../types/game';
 import { FACTION_META, getFactionDiscount, getFactionStanding } from '../engine/catalog';
 import { ITEM_SPRITES, NAMED_SPRITES } from '../engine/pixelArt';
+import { generateDialogue } from '../engine/offlineDM';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
 
 interface DialogueModalProps {
@@ -78,39 +79,29 @@ export function DialogueModal({
     setLoading(true);
 
     try {
-      const res = await fetch('/api/dm/dialogue', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          npcName: npc.name,
-          npcRole: npc.roleTitle,
-          npcPersona: npc.persona,
-          faction: npc.faction,
-          factionName: factionMeta.name,
-          factionStanding: standing,
-          factionRep,
-          canTrade: npc.canTrade && !discount.hostile,
-          canRecruit: npc.canRecruit && !npc.recruited && !discount.hostile,
-          playerName,
-          playerLevel,
-          playerMessage: textToSend,
-          worldContext,
-        }),
+      const dm = generateDialogue({
+        npcName: npc.name,
+        npcRole: npc.roleTitle,
+        npcPersona: npc.persona,
+        faction: npc.faction,
+        factionName: factionMeta.name,
+        factionStanding: standing,
+        factionRep,
+        canTrade: npc.canTrade && !discount.hostile,
+        canRecruit: npc.canRecruit && !npc.recruited && !discount.hostile,
+        playerName,
+        playerLevel,
+        playerMessage: textToSend,
+        worldContext,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'The Dungeon Master could not respond.');
-      } else {
-        const dm = data as DMDialogueResponse;
-        setTurns((prev) => [...prev, { speaker: npc.name, text: dm.reply, mood: dm.mood }]);
-        if (dm.questOffer) setPendingQuest(dm.questOffer);
-        if (dm.tradeOffer && !discount.hostile) setPendingTrade(dm.tradeOffer);
-        if (dm.willingToJoin && npc.canRecruit && !npc.recruited && !discount.hostile) {
-          setCanJoinNow(true);
-        }
+      setTurns((prev) => [...prev, { speaker: npc.name, text: dm.reply, mood: dm.mood }]);
+      if (dm.questOffer) setPendingQuest(dm.questOffer);
+      if (dm.tradeOffer && !discount.hostile) setPendingTrade(dm.tradeOffer);
+      if (dm.willingToJoin && npc.canRecruit && !npc.recruited && !discount.hostile) {
+        setCanJoinNow(true);
       }
     } catch {
-      setErrorMsg('Connection to the Dungeon Master server failed.');
+      setErrorMsg('The Dungeon Master could not respond.');
     } finally {
       setLoading(false);
     }
