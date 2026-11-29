@@ -1711,7 +1711,6 @@ export const SPRITE_PLAGUE_RIDER: PixelGrid16 = parseSprite16(
     E: '#63a6c9',
     P: '#453e4f',
     b: '#5e1d1d',
-    g: '#767185',
     B: '#2d282e',
     D: '#1e1612',
   }
