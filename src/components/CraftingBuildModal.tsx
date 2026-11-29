@@ -1,0 +1,252 @@
+import { useState } from 'react';
+import { X, Hammer, Backpack } from 'lucide-react';
+import { CharacterSave, HotbarSlot } from '../types/game';
+import { CRAFTING_RECIPES, ITEM_CATALOG } from '../engine/catalog';
+import { ITEM_SPRITES } from '../engine/pixelArt';
+import { PixelCanvasIcon } from './PixelCanvasIcon';
+
+interface CraftingBuildModalProps {
+  character: CharacterSave;
+  onCraft: (recipeId: string) => boolean;
+  onAssignHotbar: (slotIdx: number, slot: HotbarSlot) => void;
+  onUseConsumable: (itemId: string) => void;
+  onClose: () => void;
+}
+
+type CraftCategoryFilter = 'all' | 'defense' | 'stations' | 'tools' | 'survival' | 'farming' | 'alchemy';
+
+export function CraftingBuildModal({
+  character,
+  onCraft,
+  onAssignHotbar,
+  onUseConsumable,
+  onClose,
+}: CraftingBuildModalProps) {
+  const [cat, setCat] = useState<CraftCategoryFilter>('all');
+  const [assigning, setAssigning] = useState<HotbarSlot | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const countOf = (id: string) => character.inventory.find((i) => i.id === id)?.count ?? 0;
+
+  const filteredRecipes = CRAFTING_RECIPES.filter((r) => cat === 'all' || r.category === cat);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-[#252b3a] pb-3">
+          <div className="flex items-center gap-2.5">
+            <Hammer className="w-5 h-5 text-amber-400" />
+            <h2 className="font-display text-xl font-bold text-[#f5efe4]">Crafting &amp; Arsenal</h2>
+          </div>
+          <button type="button" onClick={onClose} className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {assigning && (
+          <div className="bg-amber-500/15 border border-amber-500/40 rounded-lg p-3 flex items-center justify-between gap-3">
+            <span className="text-xs text-amber-200 font-medium">
+              Click a Hotbar Slot (1–9) to bind selection:
+            </span>
+            <div className="flex gap-1.5">
+              {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => {
+                    onAssignHotbar(i, assigning);
+                    setAssigning(null);
+                    setMsg(`Bound to Hotbar Slot ${i + 1}`);
+                  }}
+                  className="w-8 h-8 rounded bg-[#181d29] hover:bg-amber-500 hover:text-[#0d0f14] border border-amber-500/50 text-xs font-mono-tabular font-bold cursor-pointer"
+                >
+                  {i + 1}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setAssigning(null)}
+                className="px-2 text-xs text-[#9fa4b5] hover:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {msg && <div className="text-xs text-emerald-300 bg-emerald-950/40 border border-emerald-800/50 px-3 py-2 rounded">{msg}</div>}
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
+          {/* Left: Crafting Recipes */}
+          <div className="md:col-span-7 space-y-3">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-[#0b0d12] rounded-lg border border-[#242938]">
+              {(['all', 'defense', 'stations', 'tools', 'survival', 'farming', 'alchemy'] as const).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setCat(c)}
+                  className={`flex-1 py-1.5 px-2 rounded text-xs font-semibold capitalize cursor-pointer whitespace-nowrap ${
+                    cat === c ? 'bg-[#23293a] text-amber-300' : 'text-[#9fa4b5] hover:text-[#e5e1d8]'
+                  }`}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+              {filteredRecipes.map((rec) => {
+                const out = ITEM_CATALOG[rec.outputId];
+                const canCraft = rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
+                return (
+                  <div
+                    key={rec.id}
+                    className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      {ITEM_SPRITES[rec.outputId] && (
+                        <div className="w-9 h-9 rounded bg-[#141824] border border-[#282f42] flex items-center justify-center shrink-0 mt-0.5">
+                          <PixelCanvasIcon grid={ITEM_SPRITES[rec.outputId]} size={26} />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[#f5efe4]">
+                          {out?.name} <span className="text-amber-300 font-mono-tabular">x{rec.outputCount}</span>
+                          {rec.station && (
+                            <span className="ml-2 text-[11px] font-normal text-[#8d93a6] capitalize">
+                              ({rec.station})
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[#9fa4b5] mt-0.5">{out?.description}</div>
+                        <div className="flex flex-wrap gap-3 mt-1.5 text-[11px] font-mono-tabular">
+                          {rec.ingredients.map((ing) => {
+                            const have = countOf(ing.id);
+                            return (
+                              <span key={ing.id} className={have >= ing.count ? 'text-emerald-300' : 'text-red-400'}>
+                                {ITEM_CATALOG[ing.id]?.name ?? ing.id}: {have}/{ing.count}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canCraft}
+                      onClick={() => {
+                        if (onCraft(rec.id)) setMsg(`Crafted ${out?.name} x${rec.outputCount}`);
+                      }}
+                      className={`px-3.5 py-2 rounded text-xs font-semibold shrink-0 cursor-pointer ${
+                        canCraft
+                          ? 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14]'
+                          : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
+                      }`}
+                    >
+                      Craft
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right: Backpack, Custom Weapons & Spells */}
+          <div className="md:col-span-5 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#b8b3a8]">
+              <Backpack className="w-4 h-4 text-amber-400" />
+              <span>Arsenal &amp; Satchel (Click to Bind to Hotbar)</span>
+            </div>
+
+            <div className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
+              {character.weapons.map((w) => (
+                <div
+                  key={w.id}
+                  className="bg-[#0b0d12] border border-[#252b3b] rounded-lg px-3 py-2 flex items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <PixelCanvasIcon grid={w.sprite} size={24} />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#f5efe4] truncate">{w.name}</div>
+                      <div className="text-[11px] font-mono-tabular text-[#9fa4b5]">
+                        {w.kind} · {w.damage} DMG
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAssigning({ kind: 'weapon', refId: w.id })}
+                    className="px-2.5 py-1 rounded bg-[#1b202e] hover:bg-[#262d40] text-[11px] text-amber-300 cursor-pointer"
+                  >
+                    Bind
+                  </button>
+                </div>
+              ))}
+
+              {character.spells.map((sp) => (
+                <div
+                  key={sp.id}
+                  className="bg-[#0b0d12] border border-[#252b3b] rounded-lg px-3 py-2 flex items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <PixelCanvasIcon grid={sp.sprite} size={24} />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-purple-200 truncate">{sp.name}</div>
+                      <div className="text-[11px] font-mono-tabular text-[#9fa4b5]">
+                        {sp.delivery} · {sp.damage} DMG · {sp.manaCost} MP
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAssigning({ kind: 'spell', refId: sp.id })}
+                    className="px-2.5 py-1 rounded bg-[#1b202e] hover:bg-[#262d40] text-[11px] text-purple-300 cursor-pointer"
+                  >
+                    Bind
+                  </button>
+                </div>
+              ))}
+
+              {character.inventory.map((item) => (
+                <div
+                  key={item.id}
+                  className="bg-[#0b0d12] border border-[#252b3b] rounded-lg px-3 py-2 flex items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {ITEM_SPRITES[item.id] && <PixelCanvasIcon grid={ITEM_SPRITES[item.id]} size={24} />}
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#e5e1d8] truncate">
+                        {item.name} <span className="font-mono-tabular text-amber-300">x{item.count}</span>
+                      </div>
+                      <div className="text-[11px] text-[#8d93a6] truncate">{item.category}</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {item.category === 'consumable' && (
+                      <button
+                        type="button"
+                        onClick={() => onUseConsumable(item.id)}
+                        className="px-2.5 py-1 rounded bg-emerald-900/50 hover:bg-emerald-800/60 text-[11px] text-emerald-200 cursor-pointer"
+                      >
+                        Use
+                      </button>
+                    )}
+                    {item.category !== 'resource' && item.category !== 'ammo' && (
+                      <button
+                        type="button"
+                        onClick={() => setAssigning({ kind: 'item', itemId: item.id })}
+                        className="px-2.5 py-1 rounded bg-[#1b202e] hover:bg-[#262d40] text-[11px] text-amber-300 cursor-pointer"
+                      >
+                        Bind
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

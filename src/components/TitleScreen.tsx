@@ -1,0 +1,442 @@
+import { useState } from 'react';
+import {
+  Users,
+  Plus,
+  Globe,
+  Shield,
+  Sword,
+  Sparkles,
+  Music,
+  VolumeX,
+  Hammer,
+  Trash2,
+  BookOpen,
+} from 'lucide-react';
+import { CharacterSave, RaceId, WorldSave } from '../types/game';
+import { RACES } from '../engine/catalog';
+import { PixelCanvasIcon } from './PixelCanvasIcon';
+
+interface TitleScreenProps {
+  characters: CharacterSave[];
+  selectedCharId: string;
+  onSelectChar: (id: string) => void;
+  onCreateChar: (name: string, race: RaceId) => void;
+  onDeleteChar: (id: string) => void;
+  worlds: WorldSave[];
+  selectedWorldId: string | 'new';
+  onSelectWorld: (id: string | 'new') => void;
+  onStartSolo: (newWorldName: string, newSeed?: number) => void;
+  onStartCoop: (roomCode: string, seed?: number) => void;
+  onOpenPixelStudioOnTitle: () => void;
+  musicEnabled: boolean;
+  onToggleMusic: () => void;
+  onMenuInteract: () => void;
+}
+
+export function TitleScreen({
+  characters,
+  selectedCharId,
+  onSelectChar,
+  onCreateChar,
+  onDeleteChar,
+  worlds,
+  selectedWorldId,
+  onSelectWorld,
+  onStartSolo,
+  onStartCoop,
+  onOpenPixelStudioOnTitle,
+  musicEnabled,
+  onToggleMusic,
+  onMenuInteract,
+}: TitleScreenProps) {
+  const [menuTab, setMenuTab] = useState<'play' | 'heroes' | 'codex'>('play');
+  const [newCharName, setNewCharName] = useState('');
+  const [newCharRace, setNewCharRace] = useState<RaceId>('human');
+  const [showNewChar, setShowNewChar] = useState(false);
+  const [newWorldName, setNewWorldName] = useState('Ashen Bastion');
+  const [seedInput, setSeedInput] = useState('');
+  const [coopMode, setCoopMode] = useState(false);
+  const [roomCode, setRoomCode] = useState('ASHEN-42');
+  const [imgFailed, setImgFailed] = useState(false);
+
+  const activeChar = characters.find((c) => c.id === selectedCharId) || characters[0];
+  const activeRace = activeChar ? RACES[activeChar.race || 'human'] : RACES.human;
+
+  const handleStart = () => {
+    onMenuInteract();
+    const parsedSeed = seedInput.trim() ? Number(seedInput.trim()) || undefined : undefined;
+    if (coopMode) {
+      onStartCoop(roomCode || 'ASHEN-42', parsedSeed);
+    } else {
+      onStartSolo(newWorldName || 'Ashen Bastion', parsedSeed);
+    }
+  };
+
+  return (
+    <div
+      onClick={onMenuInteract}
+      className="relative w-screen h-screen overflow-hidden bg-[#0b0d12] text-[#e5e1d8] flex flex-col justify-between"
+    >
+      {/* Bespoke 16:9 Key Art Backdrop with measured contrast scrim */}
+      <div className="absolute inset-0">
+        {!imgFailed ? (
+          <img
+            src="/src/assets/images/pixel_life_title_backdrop_1795957833842.jpg"
+            alt="My Pixel Life fortified medieval bastion in fog"
+            referrerPolicy="no-referrer"
+            onError={() => setImgFailed(true)}
+            className="w-full h-full object-cover object-center opacity-75"
+          />
+        ) : (
+          <div className="w-full h-full bg-gradient-to-br from-[#141720] via-[#1b161e] to-[#0b0d12]" />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-r from-[#090b10]/96 via-[#090b10]/74 to-[#090b10]/20" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#090b10]/92 via-transparent to-[#090b10]/55" />
+      </div>
+
+      {/* Top Navigation & Music Bar */}
+      <header className="relative z-10 px-8 md:px-14 lg:px-20 pt-5 flex items-center justify-between">
+        <div className="flex items-center gap-2 bg-[#12151e]/88 border border-[#2c3140] rounded-lg p-1">
+          {[
+            { id: 'play', label: 'Campaign & Co-op' },
+            { id: 'heroes', label: 'Heroes & Races' },
+            { id: 'codex', label: 'Controls & Guide' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setMenuTab(t.id as typeof menuTab)}
+              className={`px-3.5 py-1.5 rounded text-xs font-semibold transition-colors cursor-pointer ${
+                menuTab === t.id ? 'bg-[#232838] text-amber-300' : 'text-[#9fa4b5] hover:text-[#e5e1d8]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={onToggleMusic}
+          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#12151e]/88 hover:bg-[#1c2130] border border-[#2c3140] text-xs font-medium text-[#e5e1d8] cursor-pointer"
+        >
+          {musicEnabled ? <Music className="w-3.5 h-3.5 text-amber-400" /> : <VolumeX className="w-3.5 h-3.5 text-[#7c8296]" />}
+          <span>{musicEnabled ? 'Music: On' : 'Music: Muted'}</span>
+        </button>
+      </header>
+
+      {/* Main Left-Aligned Launch Panel */}
+      <div className="relative z-10 flex-1 flex items-center px-8 md:px-14 lg:px-20">
+        <div className="w-full max-w-[490px] space-y-5">
+          {/* Bespoke SVG Title Lockup */}
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-3">
+              <svg width="38" height="38" viewBox="0 0 38 38" className="shrink-0" aria-hidden="true">
+                <rect x="2" y="2" width="34" height="34" rx="4" fill="#171922" stroke="#cfa16b" strokeWidth="1.5" />
+                <path d="M19 7 L24 16 L21 16 L21 29 L17 29 L17 16 L14 16 Z" fill="#f29d38" />
+                <rect x="13" y="27" width="12" height="3" fill="#cfa16b" />
+                <circle cx="19" cy="14" r="2.2" fill="#f7d66d" />
+              </svg>
+              <h1 className="font-display text-4xl md:text-5xl font-bold tracking-wide text-[#f5efe4] leading-none">
+                My Pixel Life
+              </h1>
+            </div>
+            <p className="text-sm text-[#b8b3a8] leading-relaxed max-w-md">
+              Summoned into a dying realm of mist, towns, and encroaching undead. Forge pixel arms,
+              choose your race &amp; mounts, rise through the Adventurers&apos; Guild, and survive the night.
+            </p>
+          </div>
+
+          {menuTab === 'play' && (
+            <>
+              {/* Active Hero Summary Card */}
+              <div className="bg-[#12151e]/92 border border-[#2c3140] rounded-lg p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[#9fa4b5]">Active Hero (Portable Save)</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onOpenPixelStudioOnTitle}
+                      className="text-xs text-amber-400 hover:text-amber-300 font-medium whitespace-nowrap cursor-pointer"
+                    >
+                      Pixel Studio
+                    </button>
+                    <span className="text-[#3a4052]" aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={() => setMenuTab('heroes')}
+                      className="text-xs text-[#e5e1d8] hover:text-amber-300 font-medium whitespace-nowrap cursor-pointer"
+                    >
+                      Switch / New
+                    </button>
+                  </div>
+                </div>
+
+                {activeChar && (
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded bg-[#0b0d12] border border-[#2c3140] flex items-center justify-center shrink-0">
+                      <PixelCanvasIcon grid={activeChar.sprite} size={36} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-bold text-[#f5efe4] truncate">
+                          {activeChar.name} · {activeRace.name}
+                        </span>
+                        <span className="text-xs font-mono-tabular text-amber-300">Lv.{activeChar.stats.level}</span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-[#9fa4b5] font-mono-tabular">
+                        <span className="inline-flex items-center gap-1"><Sword className="w-3 h-3 text-amber-400" /> {activeChar.stats.might} Might</span>
+                        <span className="inline-flex items-center gap-1"><Shield className="w-3 h-3 text-slate-300" /> {activeChar.stats.defense} Def</span>
+                        <span className="inline-flex items-center gap-1"><Sparkles className="w-3 h-3 text-purple-400" /> {activeChar.stats.arcana} Arc</span>
+                        <span className="inline-flex items-center gap-1"><Hammer className="w-3 h-3 text-emerald-300" /> {activeChar.stats.forging} Forge</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Solo Realm vs Co-op Bastion */}
+              <div className="bg-[#12151e]/92 border border-[#2c3140] rounded-lg p-4 space-y-3">
+                <div className="flex items-center gap-1 p-1 bg-[#0b0d12] rounded-md border border-[#252a38]">
+                  <button
+                    type="button"
+                    onClick={() => setCoopMode(false)}
+                    className={`flex-1 inline-flex items-center justify-center gap-2 py-1.5 px-3 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                      !coopMode ? 'bg-[#232838] text-amber-300' : 'text-[#9fa4b5] hover:text-[#e5e1d8]'
+                    }`}
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    Solo World
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCoopMode(true)}
+                    className={`flex-1 inline-flex items-center justify-center gap-2 py-1.5 px-3 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                      coopMode ? 'bg-[#232838] text-amber-300' : 'text-[#9fa4b5] hover:text-[#e5e1d8]'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    Co-op Multiplayer
+                  </button>
+                </div>
+
+                {!coopMode ? (
+                  <div className="space-y-2.5">
+                    <select
+                      value={selectedWorldId}
+                      onChange={(e) => onSelectWorld(e.target.value)}
+                      aria-label="Select World Save"
+                      className="w-full bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-2 text-sm text-[#f5efe4] focus:outline-none focus:border-amber-500"
+                    >
+                      <option value="new">+ Generate New Procedural Realm (with Towns)</option>
+                      {worlds.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name} — Day {w.day} · {w.colonists.length} Colonists · Seed {w.seed}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedWorldId === 'new' && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={newWorldName}
+                          onChange={(e) => setNewWorldName(e.target.value)}
+                          placeholder="Realm Name"
+                          className="bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-1.5 text-xs text-[#f5efe4] focus:outline-none focus:border-amber-500"
+                        />
+                        <input
+                          type="text"
+                          value={seedInput}
+                          onChange={(e) => setSeedInput(e.target.value)}
+                          placeholder="Seed (optional)"
+                          className="bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-1.5 text-xs font-mono-tabular text-[#f5efe4] focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] text-[#9fa4b5] mb-1">Co-op Room Code</label>
+                      <input
+                        type="text"
+                        value={roomCode}
+                        onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+                        placeholder="ASHEN-42"
+                        className="w-full bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-1.5 text-xs font-mono-tabular text-amber-300 focus:outline-none focus:border-amber-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[#9fa4b5] mb-1">World Seed (if Host)</label>
+                      <input
+                        type="text"
+                        value={seedInput}
+                        onChange={(e) => setSeedInput(e.target.value)}
+                        placeholder="Auto"
+                        className="w-full bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-1.5 text-xs font-mono-tabular text-[#f5efe4] focus:outline-none focus:border-amber-500"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleStart}
+                className="w-full py-3.5 px-6 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0d0f14] font-display font-bold text-base tracking-wide transition-colors shadow-lg shadow-amber-950/40 cursor-pointer"
+              >
+                {coopMode ? 'Enter Co-op Realm' : selectedWorldId === 'new' ? 'Enter Dying World' : 'Continue Survival'}
+              </button>
+            </>
+          )}
+
+          {menuTab === 'heroes' && (
+            <div className="bg-[#12151e]/94 border border-[#2c3140] rounded-lg p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-[#f5efe4]">Hero Roster &amp; Race Creation</span>
+                <button
+                  type="button"
+                  onClick={() => setShowNewChar((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs text-amber-300 hover:text-amber-200 font-semibold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {showNewChar ? 'Back to Roster' : 'Create New Hero'}
+                </button>
+              </div>
+
+              {showNewChar ? (
+                <div className="space-y-3">
+                  <input
+                    type="text"
+                    value={newCharName}
+                    onChange={(e) => setNewCharName(e.target.value)}
+                    placeholder="Enter hero name..."
+                    maxLength={20}
+                    className="w-full bg-[#0b0d12] border border-[#323848] rounded px-3 py-2 text-sm text-[#f5efe4] focus:outline-none focus:border-amber-500"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    {(Object.keys(RACES) as RaceId[]).map((rid) => {
+                      const r = RACES[rid];
+                      return (
+                        <button
+                          key={rid}
+                          type="button"
+                          onClick={() => setNewCharRace(rid)}
+                          className={`p-2.5 rounded border text-left space-y-1 cursor-pointer ${
+                            newCharRace === rid
+                              ? 'bg-amber-500/15 border-amber-400 text-[#f5efe4]'
+                              : 'bg-[#0b0d12] border-[#262c3b] text-[#b8b3a8] hover:border-[#424b63]'
+                          }`}
+                        >
+                          <div className="text-xs font-bold text-[#f5efe4]">{r.name}</div>
+                          <div className="text-[11px] font-mono-tabular text-amber-300">{r.bonuses}</div>
+                          <div className="text-[10px] text-[#9fa4b5] leading-snug">{r.lore}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (newCharName.trim()) {
+                        onCreateChar(newCharName.trim(), newCharRace);
+                        setNewCharName('');
+                        setShowNewChar(false);
+                      }
+                    }}
+                    className="w-full py-2 rounded bg-amber-500 hover:bg-amber-400 text-[#0d0f14] font-semibold text-xs cursor-pointer"
+                  >
+                    Create {RACES[newCharRace].name} Hero
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {characters.map((c) => {
+                    const r = RACES[c.race || 'human'];
+                    const selected = c.id === activeChar?.id;
+                    return (
+                      <div
+                        key={c.id}
+                        className={`p-2.5 rounded border flex items-center justify-between gap-2 ${
+                          selected ? 'bg-amber-500/12 border-amber-400' : 'bg-[#0b0d12] border-[#262c3b]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onSelectChar(c.id)}
+                          className="flex items-center gap-2.5 flex-1 text-left cursor-pointer min-w-0"
+                        >
+                          <PixelCanvasIcon grid={c.sprite} size={30} />
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[#f5efe4] truncate">
+                              {c.name} · {r.name}
+                            </div>
+                            <div className="text-[11px] font-mono-tabular text-[#9fa4b5]">
+                              Lv.{c.stats.level} {c.specializedClass || 'Traveler'} · {c.gold}g · {c.weapons.length} weapons
+                            </div>
+                          </div>
+                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectChar(c.id);
+                              onOpenPixelStudioOnTitle();
+                            }}
+                            className="px-2 py-1 rounded bg-[#1b202e] hover:bg-[#262d40] text-[11px] text-amber-300 cursor-pointer"
+                          >
+                            Edit Art
+                          </button>
+                          {characters.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteChar(c.id)}
+                              title="Delete Hero"
+                              className="p-1.5 rounded bg-red-950/50 hover:bg-red-900/60 text-red-300 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {menuTab === 'codex' && (
+            <div className="bg-[#12151e]/94 border border-[#2c3140] rounded-lg p-4 space-y-2.5 text-xs text-[#d4cfc4]">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[#f5efe4]">
+                <BookOpen className="w-4 h-4 text-amber-400" />
+                <span>Survival &amp; Combat Controls</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 font-mono-tabular text-[11px]">
+                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">WASD / Arrows — Move</div>
+                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">Left-Click — Attack / Tool / Build</div>
+                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">Right-Click / F — Block &amp; Parry</div>
+                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">C / Shift — Stealth Ambush</div>
+                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">E — Talk / Smelter / Forge / Anvil / Mill</div>
+                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">V — Mount / Dismount Steed</div>
+                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">I — Equipment, Skills &amp; Class</div>
+                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">B — Adventurers&apos; Guild &amp; Factions</div>
+                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">P — Pixel Sprite &amp; Forge Studio</div>
+                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">R — Cast Equipped Spell</div>
+              </div>
+              <p className="text-[11px] text-[#9fa4b5] leading-relaxed">
+                Visit generated towns like <span className="text-amber-300">Oakhaven Guildhall</span> (northwest of the Hearth) to use Smelters, Forges, Mills, Anvils, and take Guild Contracts. Fighting style is tracked automatically for your Level 10 Specialization!
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Footer */}
+      <footer className="relative z-10 px-8 md:px-14 lg:px-20 py-4 flex items-center justify-between text-xs text-[#9fa4b5]">
+        <span>WASD Move · Left-Click Attack/Tool · Right-Click/F Block · I Equip/Skills · B Guild · V Mount · P Pixel Studio</span>
+        <span className="hidden sm:inline font-mono-tabular">Web · Linux · Windows</span>
+      </footer>
+    </div>
+  );
+}

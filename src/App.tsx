@@ -1,0 +1,1153 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArmorDef,
+  ArmorSlot,
+  CharacterSave,
+  ChronicleEntry,
+  ColonistRole,
+  DetectedClass,
+  FactionId,
+  HotbarSlot,
+  PixelGrid16,
+  PlayerStats,
+  Quest,
+  RaceId,
+  ShieldDef,
+  SpellDef,
+  WeaponDef,
+  WorkstationKind,
+  WorldNPC,
+  WorldSave,
+} from './types/game';
+import { sfx } from './engine/audio';
+import {
+  CRAFTING_RECIPES,
+  createDefaultCharacter,
+  LEVEL10_SPECIALIZATIONS,
+  UNIQUE_ITEMS,
+} from './engine/catalog';
+import { generateOfflineQuests } from './engine/questGen';
+import { MultiplayerClient } from './engine/multiplayer';
+import { GameSimulation, HudSnapshot } from './engine/simulation';
+import {
+  createNewWorldSave,
+  deleteCharacter,
+  loadCharacters,
+  loadWorlds,
+  upsertCharacter,
+  upsertWorld,
+} from './engine/storage';
+import { HEARTH_TX, HEARTH_TY, TILE_SIZE } from './engine/worldGen';
+import { TitleScreen } from './components/TitleScreen';
+import { GameHUD } from './components/GameHUD';
+import { ForgeCost, PixelStudioModal, StudioEditTarget } from './components/PixelStudioModal';
+import { CraftingBuildModal } from './components/CraftingBuildModal';
+import { ColonistModal } from './components/ColonistModal';
+import { DialogueModal } from './components/DialogueModal';
+import { FishingMinigame } from './components/FishingMinigame';
+import { JournalPauseModal } from './components/JournalPauseModal';
+import { CharacterEquipModal } from './components/CharacterEquipModal';
+import { GuildFactionModal } from './components/GuildFactionModal';
+import { WorkstationModal } from './components/WorkstationModal';
+import { MountVendorModal } from './components/MountVendorModal';
+import { BestiaryModal } from './components/BestiaryModal';
+
+type ActiveModal =
+  | 'pixel'
+  | 'craft'
+  | 'garrison'
+  | 'quests'
+  | 'pause'
+  | 'character'
+  | 'guild'
+  | 'bestiary'
+  | null;
+
+export default function App() {
+  const [screen, setScreen] = useState<'TITLE_MENU' | 'PLAYING'>('TITLE_MENU');
+  const [characters, setCharacters] = useState<CharacterSave[]>(() => loadCharacters());
+  const [selectedCharId, setSelectedCharId] = useState<string>(() => loadCharacters()[0].id);
+  const [worlds, setWorlds] = useState<WorldSave[]>(() => loadWorlds());
+  const [selectedWorldId, setSelectedWorldId] = useState<string | 'new'>(() =>
+    loadWorlds().length > 0 ? loadWorlds()[0].id : 'new'
+  );
+
+  const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [studioTarget, setStudioTarget] = useState<StudioEditTarget | undefined>(undefined);
+  const [studioAnvilOnly, setStudioAnvilOnly] = useState(false);
+  const [titlePixelOpen, setTitlePixelOpen] = useState(false);
+  const [activeNpc, setActiveNpc] = useState<WorldNPC | null>(null);
+  const [activeMountVendor, setActiveMountVendor] = useState<WorldNPC | null>(null);
+  const [activeStation, setActiveStation] = useState<WorkstationKind | null>(null);
+  const [fishingOpen, setFishingOpen] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [musicEnabled, setMusicEnabled] = useState(true);
+  const [coopConnected, setCoopConnected] = useState(false);
+  const [coopRoomCode, setCoopRoomCode] = useState<string | null>(null);
+  const [chronicles, setChronicles] = useState<ChronicleEntry[]>([
+    {
+      id: 'init_1',
+      timestamp: 'Dawn',
+      speaker: 'Aurelion',
+      text: 'I pulled your soul from beyond the veil. Visit Oakhaven Guildhall NW or fortify the Hearth before dusk.',
+      tone: 'god',
+    },
+  ]);
+
+  const [hud, setHud] = useState<HudSnapshot>({
+    hp: 120,
+    maxHp: 120,
+    stamina: 100,
+    maxStamina: 100,
+    mana: 80,
+    maxMana: 80,
+    hunger: 95,
+    warmth: 95,
+    level: 1,
+    xp: 0,
+    xpToNext: 100,
+    gold: 65,
+    soulShards: 2,
+    day: 1,
+    timeOfDay: 0.16,
+    phaseLabel: 'Day',
+    weather: 'clear',
+    biomeLabel: 'Ashen Meadow',
+    coords: { tx: HEARTH_TX, ty: HEARTH_TY },
+    stealthing: false,
+    blocking: false,
+    activeHotbarIndex: 0,
+    enemyCount: 0,
+    colonistCount: 0,
+    structuresCount: 0,
+    killsTotal: 0,
+    nearestNpcName: null,
+    nearestStationLabel: null,
+    detectedClass: 'Traveler',
+    skillPoints: 3,
+    activeMount: 'none',
+    townHint: null,
+    isDead: false,
+  });
+
+  const [, setUiRevision] = useState(0);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const simRef = useRef<GameSimulation | null>(null);
+  const mpRef = useRef<MultiplayerClient | null>(null);
+
+  const addChronicle = useCallback(
+    (speaker: string, text: string, tone: ChronicleEntry['tone']) => {
+      setChronicles((prev) => [
+        ...prev.slice(-18),
+        {
+          id: `ch_${Date.now()}_${Math.random()}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          speaker,
+          text,
+          tone,
+        },
+      ]);
+    },
+    []
+  );
+
+  const persistCurrentProgress = useCallback(() => {
+    const sim = simRef.current;
+    if (!sim) return;
+    const updatedChars = upsertCharacter(sim.character);
+    setCharacters(updatedChars);
+    if (!coopRoomCode) {
+      const updatedWorlds = upsertWorld(sim.exportWorldState());
+      setWorlds(updatedWorlds);
+    }
+  }, [coopRoomCode]);
+
+  const launchSimulation = useCallback(
+    (char: CharacterSave, world: WorldSave, roomToJoin?: string) => {
+      mpRef.current?.disconnect();
+      setCoopRoomCode(roomToJoin || null);
+      sfx.startMusic('day');
+
+      const mp = new MultiplayerClient({
+        onStatusChange: (connected, code) => {
+          setCoopConnected(connected);
+          setCoopRoomCode(code);
+        },
+        onRoomInit: (data) => {
+          const sim = simRef.current;
+          if (!sim) return;
+          sim.isMultiplayerHost = data.isHost;
+          sim.worldSave.seed = data.seed;
+          sim.worldSave.day = data.day;
+          sim.worldSave.timeOfDay = data.timeOfDay;
+          sim.worldSave.weather = data.weather;
+          sim.worldSave.tileOverrides = data.tileOverrides;
+          sim.worldSave.crops = data.crops;
+          sim.initFromSaves();
+          sim.remotePlayers.clear();
+          for (const rp of data.players) {
+            sim.remotePlayers.set(rp.id, rp);
+          }
+          addChronicle(
+            'Co-op',
+            `Joined bastion ${data.roomCode} (${data.isHost ? 'Host' : 'Ally'}).`,
+            'coop'
+          );
+        },
+        onBecomeHost: () => {
+          if (simRef.current) simRef.current.isMultiplayerHost = true;
+        },
+        onPlayerJoined: (rp) => {
+          simRef.current?.remotePlayers.set(rp.id, rp);
+          addChronicle('Co-op', `${rp.name} stepped through the Hearth portal.`, 'coop');
+        },
+        onPlayerLeft: (pid) => {
+          simRef.current?.remotePlayers.delete(pid);
+        },
+        onPlayerSync: (rp) => {
+          simRef.current?.remotePlayers.set(rp.id, rp);
+        },
+        onTileSet: (ov) => {
+          const sim = simRef.current;
+          if (!sim) return;
+          sim.applyRemoteTileOverride(ov);
+        },
+        onCropUpdate: (crop, remove) => {
+          const sim = simRef.current;
+          if (!sim) return;
+          if (remove) sim.crops.delete(`${crop.tx},${crop.ty}`);
+          else sim.crops.set(`${crop.tx},${crop.ty}`, crop);
+        },
+        onClockSync: (day, timeOfDay, weather) => {
+          const sim = simRef.current;
+          if (!sim || sim.isMultiplayerHost) return;
+          sim.worldSave.day = day;
+          sim.worldSave.timeOfDay = timeOfDay;
+          sim.worldSave.weather = weather;
+        },
+        onChatMsg: (sender, text) => {
+          addChronicle(sender, text, 'coop');
+        },
+      });
+      mpRef.current = mp;
+
+      const sim = new GameSimulation(
+        JSON.parse(JSON.stringify(char)) as CharacterSave,
+        JSON.parse(JSON.stringify(world)) as WorldSave,
+        {
+          onHudUpdate: (snapshot) => setHud(snapshot),
+          onOpenNpc: (npc) => {
+            if (simRef.current) simRef.current.paused = true;
+            if (npc.faction === 'stablemaster') {
+              setActiveMountVendor(npc);
+            } else {
+              setActiveNpc(npc);
+            }
+          },
+          onOpenWorkstation: (kind) => {
+            if (simRef.current) simRef.current.paused = true;
+            if (kind === 'guild_board') {
+              setActiveModal('guild');
+            } else {
+              setActiveStation(kind);
+            }
+          },
+          onStartFishing: () => {
+            if (simRef.current) simRef.current.paused = true;
+            setFishingOpen(true);
+          },
+          onChronicle: addChronicle,
+          onSyncTile: (ov) => mp.send({ type: 'tile:set', ...ov }),
+          onSyncCrop: (crop, remove) =>
+            mp.send({
+              type: 'crop:update',
+              tx: crop.tx,
+              ty: crop.ty,
+              cropType: crop.type,
+              stage: crop.stage,
+              growthProgress: crop.growthProgress,
+              watered: crop.watered,
+              remove,
+            }),
+          onSyncPlayer: (payload) =>
+            mp.send({
+              type: 'player:sync',
+              ...payload,
+              sprite: simRef.current?.character.sprite ?? [],
+            }),
+          onSyncClock: (day, timeOfDay, weather) =>
+            mp.send({ type: 'world:clock', day, timeOfDay, weather }),
+          onSaveProgress: persistCurrentProgress,
+        }
+      );
+
+      simRef.current = sim;
+      setScreen('PLAYING');
+      setActiveModal(null);
+      setActiveNpc(null);
+      setActiveMountVendor(null);
+      setActiveStation(null);
+      setFishingOpen(false);
+
+      if (roomToJoin) {
+        mp.connect(roomToJoin, {
+          playerId: char.id,
+          name: char.name,
+          seed: world.seed,
+          x: sim.player.x,
+          y: sim.player.y,
+          hp: sim.player.hp,
+          maxHp: char.stats.maxHp,
+          sprite: char.sprite,
+        });
+      }
+    },
+    [addChronicle, persistCurrentProgress]
+  );
+
+  // Sync simulation pause state whenever any modal is open
+  useEffect(() => {
+    if (!simRef.current) return;
+    simRef.current.paused = Boolean(activeModal || activeNpc || activeMountVendor || activeStation || fishingOpen);
+    if (simRef.current.paused) {
+      simRef.current.clearInputs();
+    }
+  }, [activeModal, activeNpc, activeMountVendor, activeStation, fishingOpen]);
+
+  // Isolated 60fps Canvas Loop + Window Input Listeners
+  useEffect(() => {
+    if (screen !== 'PLAYING') return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const resize = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      const k = e.key.toLowerCase();
+      const sim = simRef.current;
+      if (!sim) return;
+
+      if (k === 'escape') {
+        if (activeMountVendor) setActiveMountVendor(null);
+        else if (activeNpc) setActiveNpc(null);
+        else if (activeStation) setActiveStation(null);
+        else if (fishingOpen) setFishingOpen(false);
+        else setActiveModal((m) => (m ? null : 'pause'));
+        return;
+      }
+
+      if (activeModal || activeNpc || activeMountVendor || activeStation || fishingOpen) return;
+
+      if (k >= '1' && k <= '9') {
+        sim.activeHotbarIndex = Number(k) - 1;
+        sim.emitHud();
+        return;
+      }
+      if (k === 'p') {
+        setStudioAnvilOnly(false);
+        setStudioTarget(undefined);
+        setActiveModal('pixel');
+        return;
+      }
+      if (k === 'k') { setActiveModal('craft'); return; }
+      if (k === 'g') { setActiveModal('garrison'); return; }
+      if (k === 'm') { setActiveModal('quests'); return; }
+      if (k === 'i') { setActiveModal('character'); return; }
+      if (k === 'b') { setActiveModal('guild'); return; }
+      if (k === 'u') { setActiveModal('bestiary'); return; }
+      if (k === 'v') {
+        sim.toggleMount();
+        persistCurrentProgress();
+        setUiRevision((v) => v + 1);
+        return;
+      }
+      if (k === 'e') { sim.handleInteract(); return; }
+      if (k === ' ') { e.preventDefault(); sim.handleDash(); return; }
+      if (k === 'r') {
+        const sp = sim.character.spells.find((s) => s.id === sim.character.equippedSpellId) || sim.character.spells[0];
+        if (sp) sim.castSpell(sp, sim.mouse.worldX, sim.mouse.worldY);
+        return;
+      }
+
+      sim.keys.add(k);
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      simRef.current?.keys.delete(e.key.toLowerCase());
+    };
+
+    const onBlur = () => {
+      simRef.current?.clearInputs();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+
+    let raf = 0;
+    let last = performance.now();
+    const loop = (now: number) => {
+      const dt = (now - last) / 1000;
+      last = now;
+      simRef.current?.step(dt, canvasRef.current);
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', resize);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [screen, activeModal, activeNpc, activeMountVendor, activeStation, fishingOpen, persistCurrentProgress]);
+
+  const activeTitleChar = characters.find((c) => c.id === selectedCharId) || characters[0];
+
+  const handleToggleMusic = () => {
+    sfx.startMusic(screen === 'TITLE_MENU' ? 'menu' : 'day');
+    const enabled = sfx.toggleMusic();
+    setMusicEnabled(enabled);
+  };
+
+  if (screen === 'TITLE_MENU') {
+    return (
+      <>
+        <TitleScreen
+          characters={characters}
+          selectedCharId={selectedCharId}
+          onSelectChar={setSelectedCharId}
+          onCreateChar={(name: string, race: RaceId) => {
+            const nc = createDefaultCharacter(name, 'Hearthbound', race);
+            const list = upsertCharacter(nc);
+            setCharacters(list);
+            setSelectedCharId(nc.id);
+          }}
+          onDeleteChar={(id: string) => {
+            const list = deleteCharacter(id);
+            setCharacters(list);
+            setSelectedCharId(list[0].id);
+          }}
+          worlds={worlds}
+          selectedWorldId={selectedWorldId}
+          onSelectWorld={setSelectedWorldId}
+          onStartSolo={(worldName, seed) => {
+            const world =
+              selectedWorldId === 'new'
+                ? createNewWorldSave(worldName, seed)
+                : worlds.find((w) => w.id === selectedWorldId) || createNewWorldSave(worldName, seed);
+            if (selectedWorldId === 'new') {
+              const updated = upsertWorld(world);
+              setWorlds(updated);
+              setSelectedWorldId(world.id);
+            }
+            launchSimulation(activeTitleChar, world);
+          }}
+          onStartCoop={(roomCode, seed) => {
+            const world = createNewWorldSave(`Co-op ${roomCode}`, seed);
+            launchSimulation(activeTitleChar, world, roomCode);
+          }}
+          onOpenPixelStudioOnTitle={() => {
+            setStudioTarget(undefined);
+            setTitlePixelOpen(true);
+          }}
+          musicEnabled={musicEnabled}
+          onToggleMusic={handleToggleMusic}
+          onMenuInteract={() => sfx.startMusic('menu')}
+        />
+
+        {titlePixelOpen && activeTitleChar && (
+          <PixelStudioModal
+            character={activeTitleChar}
+            initialTarget={studioTarget}
+            canSpendMaterials={false}
+            onSaveHeroSprite={(sprite: PixelGrid16) => {
+              const updated = { ...activeTitleChar, sprite: [...sprite] };
+              setCharacters(upsertCharacter(updated));
+            }}
+            onSaveItemSprite={(kind, id, sprite) => {
+              const copy = [...sprite];
+              let updated = { ...activeTitleChar };
+              if (kind === 'weapon') {
+                updated.weapons = updated.weapons.map((w) => (w.id === id && !w.isUnique ? { ...w, sprite: copy } : w));
+              } else if (kind === 'shield') {
+                updated.shields = updated.shields.map((s) => (s.id === id && !s.isUnique ? { ...s, sprite: copy } : s));
+              } else if (kind === 'armor') {
+                updated.armors = updated.armors.map((a) => (a.id === id && !a.isUnique ? { ...a, sprite: copy } : a));
+              } else if (kind === 'spell') {
+                updated.spells = updated.spells.map((sp) => (sp.id === id && !sp.isUnique ? { ...sp, sprite: copy } : sp));
+              }
+              setCharacters(upsertCharacter(updated));
+              return true;
+            }}
+            onForgeWeapon={(w: WeaponDef) => {
+              const updated = {
+                ...activeTitleChar,
+                weapons: [...activeTitleChar.weapons, w],
+                equippedWeaponId: w.id,
+              };
+              setCharacters(upsertCharacter(updated));
+              return true;
+            }}
+            onCraftShield={(sh: ShieldDef) => {
+              const updated = {
+                ...activeTitleChar,
+                shields: [...activeTitleChar.shields, sh],
+                equippedShieldId: sh.id,
+              };
+              setCharacters(upsertCharacter(updated));
+              return true;
+            }}
+            onForgeArmor={(ar: ArmorDef) => {
+              const updated = {
+                ...activeTitleChar,
+                armors: [...activeTitleChar.armors, ar],
+                equippedArmor: { ...activeTitleChar.equippedArmor, [ar.slot]: ar.id },
+              };
+              setCharacters(upsertCharacter(updated));
+              return true;
+            }}
+            onWeaveSpell={(sp: SpellDef) => {
+              const updated = {
+                ...activeTitleChar,
+                spells: [...activeTitleChar.spells, sp],
+                equippedSpellId: sp.id,
+              };
+              setCharacters(upsertCharacter(updated));
+              return true;
+            }}
+            onClose={() => setTitlePixelOpen(false)}
+          />
+        )}
+      </>
+    );
+  }
+
+  const sim = simRef.current;
+
+  const canPayForgeCost = (cost: ForgeCost) => {
+    if (!sim) return false;
+    return (
+      sim.getItemCount('wood') >= cost.wood &&
+      sim.getItemCount('iron_ingot') >= cost.iron_ingot &&
+      sim.getItemCount('runesteel_ingot') >= cost.runesteel_ingot &&
+      sim.getItemCount('runestone') >= cost.runestone
+    );
+  };
+
+  const spendForgeCost = (cost: ForgeCost) => {
+    if (!sim) return;
+    sim.consumeItem('wood', cost.wood);
+    sim.consumeItem('iron_ingot', cost.iron_ingot);
+    sim.consumeItem('runesteel_ingot', cost.runesteel_ingot);
+    sim.consumeItem('runestone', cost.runestone);
+  };
+
+  const craftRecipeById = (recipeId: string): boolean => {
+    if (!sim) return false;
+    const rec = CRAFTING_RECIPES.find((r) => r.id === recipeId);
+    if (!rec) return false;
+    if (!rec.ingredients.every((ing) => sim.getItemCount(ing.id) >= ing.count)) return false;
+    rec.ingredients.forEach((ing) => sim.consumeItem(ing.id, ing.count));
+    sim.addItem(rec.outputId, rec.outputCount);
+    sfx.build();
+    persistCurrentProgress();
+    setUiRevision((v) => v + 1);
+    return true;
+  };
+
+  const useConsumableById = (itemId: string) => {
+    if (!sim) return;
+    const item = sim.character.inventory.find((i) => i.id === itemId);
+    if (!item) return;
+    if (sim.consumeItem(itemId, 1)) {
+      const eff = sim.getEffectiveStats();
+      if (item.healHp) sim.player.hp = Math.min(eff.maxHp, sim.player.hp + item.healHp);
+      if (item.restoreFood) sim.player.hunger = Math.min(100, sim.player.hunger + item.restoreFood);
+      if (item.restoreMana) sim.player.mana = Math.min(sim.character.stats.maxMana, sim.player.mana + item.restoreMana);
+      if (item.restoreWarmth) sim.player.warmth = Math.min(100, sim.player.warmth + item.restoreWarmth);
+      sfx.catchFish();
+      persistCurrentProgress();
+      sim.emitHud();
+      setUiRevision((v) => v + 1);
+    }
+  };
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden bg-[#090b0f]">
+      {/* Isolated Full-Viewport 2D Game Canvas */}
+      <canvas
+        ref={canvasRef}
+        onContextMenu={(e) => e.preventDefault()}
+        onMouseMove={(e) => {
+          if (!simRef.current) return;
+          simRef.current.mouse.screenX = e.clientX;
+          simRef.current.mouse.screenY = e.clientY;
+        }}
+        onMouseDown={(e) => {
+          const s = simRef.current;
+          if (!s || s.paused) return;
+          s.mouse.screenX = e.clientX;
+          s.mouse.screenY = e.clientY;
+          if (e.button === 0) {
+            s.mouse.leftDown = true;
+            s.triggerPrimaryAction(s.mouse.worldX, s.mouse.worldY);
+          } else if (e.button === 2) {
+            s.mouse.rightDown = true;
+          }
+        }}
+        onMouseUp={(e) => {
+          const s = simRef.current;
+          if (!s) return;
+          if (e.button === 0) s.mouse.leftDown = false;
+          else if (e.button === 2) s.mouse.rightDown = false;
+        }}
+        className="block w-full h-full cursor-crosshair"
+      />
+
+      {sim && (
+        <GameHUD
+          hud={hud}
+          character={sim.character}
+          chronicles={chronicles}
+          muted={muted}
+          musicEnabled={musicEnabled}
+          coopConnected={coopConnected}
+          coopRoomCode={coopRoomCode}
+          onToggleMute={() => {
+            sfx.muted = !sfx.muted;
+            setMuted(sfx.muted);
+          }}
+          onToggleMusic={handleToggleMusic}
+          onToggleMount={() => {
+            sim.toggleMount();
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+          }}
+          onSelectHotbar={(idx) => {
+            sim.activeHotbarIndex = idx;
+            sim.emitHud();
+          }}
+          onOpenModal={(m) => {
+            if (m === 'pixel') {
+              setStudioAnvilOnly(false);
+              setStudioTarget(undefined);
+            }
+            setActiveModal(m);
+          }}
+          onSendChat={(text) => {
+            mpRef.current?.send({ type: 'chat:send', text });
+          }}
+          onRespawn={() => sim.reviveAtHearth()}
+        />
+      )}
+
+      {/* Pixel Studio Modal */}
+      {sim && activeModal === 'pixel' && (
+        <PixelStudioModal
+          character={sim.character}
+          initialTarget={studioTarget}
+          anvilOnlyEquipped={studioAnvilOnly}
+          canSpendMaterials={true}
+          onSaveHeroSprite={(sprite) => {
+            sim.character.sprite = [...sprite];
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          onSaveItemSprite={(kind, id, sprite) => {
+            const copy = [...sprite];
+            if (kind === 'weapon') {
+              const target = sim.character.weapons.find((w) => w.id === id);
+              if (!target || target.isUnique) return false;
+              target.sprite = copy;
+            } else if (kind === 'shield') {
+              const target = sim.character.shields.find((s) => s.id === id);
+              if (!target || target.isUnique) return false;
+              target.sprite = copy;
+            } else if (kind === 'armor') {
+              const target = sim.character.armors.find((a) => a.id === id);
+              if (!target || target.isUnique) return false;
+              target.sprite = copy;
+            } else if (kind === 'spell') {
+              const target = sim.character.spells.find((sp) => sp.id === id);
+              if (!target || target.isUnique) return false;
+              target.sprite = copy;
+            }
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+            return true;
+          }}
+          onForgeWeapon={(w, cost) => {
+            if (!canPayForgeCost(cost)) return false;
+            spendForgeCost(cost);
+            sim.character.weapons.push(w);
+            sim.character.equippedWeaponId = w.id;
+            sim.character.hotbar[0] = { kind: 'weapon', refId: w.id };
+            sim.activeHotbarIndex = 0;
+            sfx.build();
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+            return true;
+          }}
+          onCraftShield={(sh, cost) => {
+            if (!canPayForgeCost(cost)) return false;
+            spendForgeCost(cost);
+            sim.character.shields.push(sh);
+            sim.character.equippedShieldId = sh.id;
+            sfx.build();
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+            return true;
+          }}
+          onForgeArmor={(ar, cost) => {
+            if (!canPayForgeCost(cost)) return false;
+            spendForgeCost(cost);
+            sim.character.armors.push(ar);
+            sim.character.equippedArmor[ar.slot] = ar.id;
+            sfx.build();
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+            return true;
+          }}
+          onWeaveSpell={(sp, cost) => {
+            if (
+              sim.getItemCount('runestone') < cost.runestone ||
+              sim.getItemCount('shadow_herb') < cost.shadow_herb ||
+              sim.character.soulShards < cost.soulShards
+            ) {
+              return false;
+            }
+            sim.consumeItem('runestone', cost.runestone);
+            sim.consumeItem('shadow_herb', cost.shadow_herb);
+            sim.character.soulShards -= cost.soulShards;
+            sim.character.spells.push(sp);
+            sim.character.equippedSpellId = sp.id;
+            sim.character.hotbar[3] = { kind: 'spell', refId: sp.id };
+            sfx.spell(sp.element);
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+            return true;
+          }}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* Character, Spatial Grid Inventory, Skill Points & Specialization Modal */}
+      {sim && activeModal === 'character' && (
+        <CharacterEquipModal
+          character={sim.character}
+          effectiveStats={sim.getEffectiveStats()}
+          onAllocateSkill={(stat: keyof Pick<PlayerStats, 'might' | 'agility' | 'arcana' | 'stealth' | 'defense' | 'forging'>) => {
+            if (sim.character.stats.skillPoints <= 0) return;
+            sim.character.stats.skillPoints -= 1;
+            sim.character.stats[stat] += 1;
+            sfx.build();
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          onChooseSpecialization={(specTitle: string, chosenClass: DetectedClass) => {
+            if (sim.character.stats.level < 10 || sim.character.specializedClass) return;
+            const spec = LEVEL10_SPECIALIZATIONS[chosenClass];
+            sim.character.specializedClass = specTitle;
+            if (spec.statBoost.might) sim.character.stats.might += spec.statBoost.might;
+            if (spec.statBoost.agility) sim.character.stats.agility += spec.statBoost.agility;
+            if (spec.statBoost.arcana) sim.character.stats.arcana += spec.statBoost.arcana;
+            if (spec.statBoost.stealth) sim.character.stats.stealth += spec.statBoost.stealth;
+            if (spec.statBoost.defense) sim.character.stats.defense += spec.statBoost.defense;
+            sfx.levelUp();
+            addChronicle('Ascension', `${sim.character.name} specialized as ${specTitle}!`, 'god');
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          onEquipWeapon={(id) => {
+            sim.character.equippedWeaponId = id;
+            sim.character.hotbar[0] = { kind: 'weapon', refId: id };
+            sim.activeHotbarIndex = 0;
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          onEquipShield={(id) => {
+            sim.character.equippedShieldId = id;
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          onEquipArmor={(slot: ArmorSlot, id: string | null) => {
+            sim.character.equippedArmor[slot] = id;
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          onEquipSpell={(id) => {
+            sim.character.equippedSpellId = id;
+            sim.character.hotbar[3] = { kind: 'spell', refId: id };
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          onUpdateBackpackGrid={(grid) => {
+            sim.character.backpackGrid = grid;
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+          }}
+          onUseConsumable={useConsumableById}
+          onAssignHotbar={(slotIdx, slot: HotbarSlot) => {
+            sim.character.hotbar[slotIdx] = slot;
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+          }}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* Adventurers' Guild & Factions Modal */}
+      {sim && activeModal === 'guild' && (
+        <GuildFactionModal
+          character={sim.character}
+          contracts={sim.worldSave.guildContracts}
+          onClaimContract={(qid) => {
+            const q = sim.worldSave.guildContracts.find((x) => x.id === qid);
+            if (!q || !q.completed || q.claimed) return;
+            q.claimed = true;
+            sim.character.gold += q.rewardGold;
+            sim.character.guildPoints += 18;
+            if (q.rewardRep) {
+              sim.character.factions[q.rewardRep.faction] =
+                (sim.character.factions[q.rewardRep.faction] ?? 0) + q.rewardRep.amount;
+            }
+            sim.addXp(q.rewardXp);
+            sfx.levelUp();
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          onRefreshContracts={() => {
+            sim.worldSave.guildContracts = generateOfflineQuests(sim.worldSave.day, sim.character.stats.level, 3);
+            sfx.build();
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+          }}
+          onBuyUniqueWeapon={(weaponId, costGold) => {
+            const uw = UNIQUE_ITEMS.weapons.find((w) => w.id === weaponId);
+            if (!uw || sim.character.gold < costGold || sim.character.guildPoints < 50) return false;
+            if (sim.character.weapons.some((w) => w.id === uw.id)) return false;
+            sim.character.gold -= costGold;
+            sim.character.weapons.push({ ...uw, sprite: [...uw.sprite] });
+            sim.character.equippedWeaponId = uw.id;
+            sim.character.hotbar[0] = { kind: 'weapon', refId: uw.id };
+            sfx.levelUp();
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+            return true;
+          }}
+          onBuyUniqueArmor={(armorId, costGold) => {
+            const ua = UNIQUE_ITEMS.armors.find((a) => a.id === armorId);
+            if (!ua || sim.character.gold < costGold || sim.character.guildPoints < 50) return false;
+            if (sim.character.armors.some((a) => a.id === ua.id)) return false;
+            sim.character.gold -= costGold;
+            sim.character.armors.push({ ...ua, sprite: [...ua.sprite] });
+            sim.character.equippedArmor[ua.slot] = ua.id;
+            sfx.levelUp();
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+            return true;
+          }}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* Functional Workstation Modal (Smelter, Forge, Anvil, Millstone) */}
+      {sim && activeStation && (
+        <WorkstationModal
+          kind={activeStation}
+          character={sim.character}
+          onCraftRecipe={craftRecipeById}
+          onHardenEquipped={(kind, id) => {
+            if (sim.getItemCount('iron_ingot') < 1 || sim.getItemCount('wood') < 1) {
+              return { ok: false, message: 'Requires 1 Iron Ingot and 1 Wood to harden equipped gear.' };
+            }
+            if (kind === 'weapon') {
+              const w = sim.character.weapons.find((x) => x.id === id);
+              if (!w || w.id !== sim.character.equippedWeaponId) return { ok: false, message: 'Weapon must be equipped.' };
+              if (w.isUnique) return { ok: false, message: 'Unique relics cannot be hardened.' };
+              if ((w.temperLevel ?? 0) >= 5) return { ok: false, message: `${w.name} is already at +5 Max Harden.` };
+              sim.consumeItem('iron_ingot', 1);
+              sim.consumeItem('wood', 1);
+              w.temperLevel = (w.temperLevel ?? 0) + 1;
+              w.damage += 3;
+              sim.addXp(15);
+              sfx.build();
+              persistCurrentProgress();
+              sim.emitHud();
+              setUiRevision((v) => v + 1);
+              return { ok: true, message: `Hardened ${w.name} (+${w.temperLevel}) to ${w.damage} DMG!` };
+            }
+            if (kind === 'shield') {
+              const s = sim.character.shields.find((x) => x.id === id);
+              if (!s || s.id !== sim.character.equippedShieldId) return { ok: false, message: 'Shield must be equipped.' };
+              if (s.isUnique) return { ok: false, message: 'Unique relics cannot be hardened.' };
+              if ((s.temperLevel ?? 0) >= 5) return { ok: false, message: `${s.name} is already at +5 Max Harden.` };
+              sim.consumeItem('iron_ingot', 1);
+              sim.consumeItem('wood', 1);
+              s.temperLevel = (s.temperLevel ?? 0) + 1;
+              s.armorBonus += 1;
+              s.blockMitigation = Math.min(0.92, Number((s.blockMitigation + 0.03).toFixed(2)));
+              sim.addXp(15);
+              sfx.build();
+              persistCurrentProgress();
+              sim.emitHud();
+              setUiRevision((v) => v + 1);
+              return { ok: true, message: `Hardened ${s.name} (+${s.temperLevel}) to +${s.armorBonus} Def!` };
+            }
+            const a = sim.character.armors.find((x) => x.id === id);
+            if (
+              !a ||
+              (a.id !== sim.character.equippedArmor.helm &&
+                a.id !== sim.character.equippedArmor.chest &&
+                a.id !== sim.character.equippedArmor.legs)
+            ) {
+              return { ok: false, message: 'Armor piece must be equipped.' };
+            }
+            if (a.isUnique) return { ok: false, message: 'Unique relics cannot be hardened.' };
+            if ((a.temperLevel ?? 0) >= 5) return { ok: false, message: `${a.name} is already at +5 Max Harden.` };
+            sim.consumeItem('iron_ingot', 1);
+            sim.consumeItem('wood', 1);
+            a.temperLevel = (a.temperLevel ?? 0) + 1;
+            a.defense += 1;
+            a.hpBonus += 4;
+            sim.addXp(15);
+            sfx.build();
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+            return { ok: true, message: `Hardened ${a.name} (+${a.temperLevel}) to +${a.defense} Def!` };
+          }}
+          onOpenForgeStudio={() => {
+            setActiveStation(null);
+            setStudioAnvilOnly(false);
+            setStudioTarget({ tab: 'weapon' });
+            setActiveModal('pixel');
+          }}
+          onOpenAnvilCustomize={(target) => {
+            setActiveStation(null);
+            setStudioAnvilOnly(true);
+            setStudioTarget(target);
+            setActiveModal('pixel');
+          }}
+          onClose={() => setActiveStation(null)}
+        />
+      )}
+
+      {/* Crafting & Arsenal Modal */}
+      {sim && activeModal === 'craft' && (
+        <CraftingBuildModal
+          character={sim.character}
+          onCraft={craftRecipeById}
+          onAssignHotbar={(slotIdx, slot: HotbarSlot) => {
+            sim.character.hotbar[slotIdx] = slot;
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+          }}
+          onUseConsumable={useConsumableById}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* Garrison Modal */}
+      {sim && activeModal === 'garrison' && (
+        <ColonistModal
+          colonists={sim.colonists}
+          onChangeRole={(colId, role: ColonistRole) => {
+            const col = sim.colonists.find((c) => c.id === colId);
+            if (col) {
+              col.role = role;
+              col.spriteKey = role;
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
+          }}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* Journal & Pause Modal */}
+      {sim && (activeModal === 'quests' || activeModal === 'pause') && (
+        <JournalPauseModal
+          mode={activeModal}
+          quests={sim.worldSave.quests}
+          worldName={sim.worldSave.name}
+          seed={sim.worldSave.seed}
+          coopRoomCode={coopRoomCode}
+          onClaimQuest={(qid) => {
+            const q = sim.worldSave.quests.find((x) => x.id === qid);
+            if (!q || !q.completed || q.claimed) return;
+            q.claimed = true;
+            sim.character.gold += q.rewardGold;
+            if (q.rewardRep) {
+              sim.character.factions[q.rewardRep.faction] =
+                (sim.character.factions[q.rewardRep.faction] ?? 0) + q.rewardRep.amount;
+              if (q.rewardRep.faction === 'guild') sim.character.guildPoints += 12;
+            }
+            sim.addXp(q.rewardXp);
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          onGenerateOfflineQuest={() => {
+            const [newQuest] = generateOfflineQuests(sim.worldSave.day, sim.character.stats.level, 1);
+            if (newQuest) {
+              sim.worldSave.quests.unshift(newQuest);
+              sfx.build();
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
+          }}
+          onSaveGame={() => {
+            persistCurrentProgress();
+            addChronicle('System', 'Hero & World saved locally.', 'system');
+          }}
+          onReturnTitle={() => {
+            persistCurrentProgress();
+            mpRef.current?.disconnect();
+            sfx.setMusicMood('menu');
+            setActiveModal(null);
+            setScreen('TITLE_MENU');
+          }}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* Mount Stablemaster Vendor Modal */}
+      {sim && activeMountVendor && (
+        <MountVendorModal
+          vendor={activeMountVendor}
+          character={sim.character}
+          worldMounts={sim.mounts}
+          playerX={sim.player.x}
+          playerY={sim.player.y}
+          onBuyMount={(mountId) => {
+            const ok = sim.buyMountFromVendor(mountId, activeMountVendor);
+            if (ok) {
+              persistCurrentProgress();
+              sim.emitHud();
+              setUiRevision((v) => v + 1);
+            }
+            return ok;
+          }}
+          onOpenAiDialogue={() => {
+            setActiveNpc(activeMountVendor);
+            setActiveMountVendor(null);
+          }}
+          onClose={() => setActiveMountVendor(null)}
+        />
+      )}
+
+      {/* Bestiary Modal */}
+      {sim && activeModal === 'bestiary' && (
+        <BestiaryModal character={sim.character} onClose={() => setActiveModal(null)} />
+      )}
+
+      {/* NPC Dialogue Modal */}
+      {sim && activeNpc && (
+        <DialogueModal
+          npc={activeNpc}
+          factionRep={sim.character.factions[activeNpc.factionId] ?? 0}
+          playerName={sim.character.name}
+          playerLevel={sim.character.stats.level}
+          playerGold={sim.character.gold}
+          worldContext={{
+            day: hud.day,
+            phase: hud.phaseLabel,
+            weather: hud.weather,
+            biome: hud.biomeLabel,
+            structures: hud.structuresCount,
+            colonists: hud.colonistCount,
+            kills: hud.killsTotal,
+          }}
+          onAcceptQuest={(quest: Quest) => {
+            sim.worldSave.quests.push(quest);
+            addChronicle(activeNpc.name, `Accepted quest: ${quest.title}`, 'npc');
+            persistCurrentProgress();
+          }}
+          onExecuteTrade={(itemId, count, costGold) => {
+            if (sim.character.gold < costGold) return false;
+            sim.character.gold -= costGold;
+            sim.addItem(itemId, count);
+            sfx.catchFish();
+            sim.emitHud();
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+            return true;
+          }}
+          onDonateFaction={(factionId: FactionId, goldCost: number, repGain: number) => {
+            if (sim.character.gold < goldCost) return false;
+            sim.character.gold -= goldCost;
+            sim.character.factions[factionId] = (sim.character.factions[factionId] ?? 0) + repGain;
+            sfx.levelUp();
+            sim.emitHud();
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+            return true;
+          }}
+          onRecruit={(npcId) => {
+            if (sim.recruitNpc(npcId)) {
+              sim.emitHud();
+              persistCurrentProgress();
+            }
+          }}
+          onClose={() => setActiveNpc(null)}
+        />
+      )}
+
+      {/* Fishing Minigame */}
+      {sim && fishingOpen && (
+        <FishingMinigame
+          weather={sim.worldSave.weather}
+          onComplete={(caught, bonusRunestone) => {
+            setFishingOpen(false);
+            if (caught) {
+              sim.addItem('raw_fish', 1);
+              sim.addXp(14);
+              sfx.catchFish();
+              sim.spawnFloatingText(sim.player.x, sim.player.y - 18, '+1 Mire Trout', '#63a6c9', 1.1);
+              if (bonusRunestone) {
+                sim.addItem('runestone', 1);
+                sim.spawnFloatingText(sim.player.x, sim.player.y - 34, '+1 Sunken Runestone!', '#f7d66d', 1.1);
+              }
+            } else {
+              sim.spawnFloatingText(sim.player.x, sim.player.y - 18, 'Line snapped!', '#9fa4b5');
+            }
+            const ptx = Math.floor(sim.player.x / TILE_SIZE);
+            sim.player.facing = ptx >= 0 ? 1 : -1;
+          }}
+          onCancel={() => setFishingOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

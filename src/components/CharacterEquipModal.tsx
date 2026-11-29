@@ -1,0 +1,1342 @@
+import { useMemo, useState } from 'react';
+import {
+  X,
+  Shield,
+  Sword,
+  Sparkles,
+  Lock,
+  Plus,
+  Award,
+  Backpack,
+  Scale,
+  ArrowUpDown,
+  Wand2,
+  Hammer,
+  Wheat,
+  Flame,
+  Package,
+} from 'lucide-react';
+import {
+  ArmorDef,
+  ArmorSlot,
+  CharacterSave,
+  DetectedClass,
+  HotbarSlot,
+  InventoryItem,
+  PlayerStats,
+  ShieldDef,
+  SpellDef,
+  WeaponDef,
+} from '../types/game';
+import {
+  detectFightingStyle,
+  getArmorGridSize,
+  getArmorWeight,
+  getCarryCapacity,
+  getForgingPixelBudget,
+  getItemGridSize,
+  getItemWeight,
+  getShieldWeight,
+  getWeaponGridSize,
+  getWeaponWeight,
+  LEVEL10_SPECIALIZATIONS,
+  MOUNTS,
+  RACES,
+} from '../engine/catalog';
+import { ITEM_SPRITES, NAMED_SPRITES } from '../engine/pixelArt';
+import { PixelCanvasIcon } from './PixelCanvasIcon';
+
+const GRID_COLS = 8;
+const GRID_ROWS = 6;
+const CELL_PX = 44;
+
+type PackEntry =
+  | {
+      key: string;
+      kind: 'weapon';
+      w: number;
+      h: number;
+      weight: number;
+      name: string;
+      weapon: WeaponDef;
+    }
+  | {
+      key: string;
+      kind: 'shield';
+      w: number;
+      h: number;
+      weight: number;
+      name: string;
+      shield: ShieldDef;
+    }
+  | {
+      key: string;
+      kind: 'armor';
+      w: number;
+      h: number;
+      weight: number;
+      name: string;
+      armor: ArmorDef;
+    }
+  | {
+      key: string;
+      kind: 'item';
+      w: number;
+      h: number;
+      weight: number;
+      name: string;
+      item: InventoryItem;
+    };
+
+type InspectedTarget =
+  | { type: 'weapon'; weapon: WeaponDef; equipped: boolean }
+  | { type: 'shield'; shield: ShieldDef; equipped: boolean }
+  | { type: 'armor'; armor: ArmorDef; equipped: boolean }
+  | { type: 'spell'; spell: SpellDef; equipped: boolean }
+  | { type: 'item'; item: InventoryItem };
+
+interface CharacterEquipModalProps {
+  character: CharacterSave;
+  effectiveStats: {
+    maxHp: number;
+    defense: number;
+    arcana: number;
+    stealth: number;
+    mountSpeed: number;
+  };
+  onAllocateSkill: (
+    stat: keyof Pick<PlayerStats, 'might' | 'agility' | 'arcana' | 'stealth' | 'defense' | 'forging'>
+  ) => void;
+  onChooseSpecialization: (specTitle: string, chosenClass: DetectedClass) => void;
+  onEquipWeapon: (id: string) => void;
+  onEquipShield: (id: string | null) => void;
+  onEquipArmor: (slot: ArmorSlot, id: string | null) => void;
+  onEquipSpell: (id: string) => void;
+  onUpdateBackpackGrid: (grid: Record<string, { x: number; y: number }>) => void;
+  onUseConsumable: (itemId: string) => void;
+  onAssignHotbar: (slotIdx: number, slot: HotbarSlot) => void;
+  onClose: () => void;
+}
+
+function canFit(
+  occ: (string | null)[][],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  ignoreKey?: string
+): boolean {
+  if (x < 0 || y < 0 || x + w > GRID_COLS || y + h > GRID_ROWS) return false;
+  for (let dy = 0; dy < h; dy++) {
+    for (let dx = 0; dx < w; dx++) {
+      const cell = occ[y + dy][x + dx];
+      if (cell !== null && cell !== ignoreKey) return false;
+    }
+  }
+  return true;
+}
+
+function markGrid(occ: (string | null)[][], x: number, y: number, w: number, h: number, key: string) {
+  for (let dy = 0; dy < h; dy++) {
+    for (let dx = 0; dx < w; dx++) {
+      occ[y + dy][x + dx] = key;
+    }
+  }
+}
+
+export function CharacterEquipModal({
+  character,
+  effectiveStats,
+  onAllocateSkill,
+  onChooseSpecialization,
+  onEquipWeapon,
+  onEquipShield,
+  onEquipArmor,
+  onEquipSpell,
+  onUpdateBackpackGrid,
+  onUseConsumable,
+  onAssignHotbar,
+  onClose,
+}: CharacterEquipModalProps) {
+  const [activeTab, setActiveTab] = useState<'inventory' | 'skills'>('inventory');
+  const [heldKey, setHeldKey] = useState<string | null>(null);
+  const [hoverCell, setHoverCell] = useState<{ x: number; y: number } | null>(null);
+  const [inspectedKey, setInspectedKey] = useState<string | null>(
+    character.equippedWeaponId ? `weapon:${character.equippedWeaponId}` : null
+  );
+
+  const race = RACES[character.race] || RACES.human;
+  const detectedClass = detectFightingStyle(character.combatStyle);
+  const canSpecialize = character.stats.level >= 10 && !character.specializedClass;
+  const pixelBudget = getForgingPixelBudget(character.stats.forging);
+
+  const equippedWeapon = character.weapons.find((w) => w.id === character.equippedWeaponId) ?? null;
+  const equippedShield = character.shields.find((s) => s.id === character.equippedShieldId) ?? null;
+  const equippedHelm = character.armors.find((a) => a.id === character.equippedArmor.helm) ?? null;
+  const equippedChest = character.armors.find((a) => a.id === character.equippedArmor.chest) ?? null;
+  const equippedLegs = character.armors.find((a) => a.id === character.equippedArmor.legs) ?? null;
+  const equippedSpell = character.spells.find((sp) => sp.id === character.equippedSpellId) ?? null;
+
+  // Build list of unequipped gear + carried inventory entries for the spatial grid
+  const packEntries = useMemo<PackEntry[]>(() => {
+    const entries: PackEntry[] = [];
+
+    for (const w of character.weapons) {
+      if (w.id === character.equippedWeaponId) continue;
+      const sz = getWeaponGridSize(w.kind);
+      entries.push({
+        key: `weapon:${w.id}`,
+        kind: 'weapon',
+        w: sz.w,
+        h: sz.h,
+        weight: getWeaponWeight(w),
+        name: w.name,
+        weapon: w,
+      });
+    }
+
+    for (const s of character.shields) {
+      if (s.id === character.equippedShieldId) continue;
+      entries.push({
+        key: `shield:${s.id}`,
+        kind: 'shield',
+        w: 2,
+        h: 2,
+        weight: getShieldWeight(s),
+        name: s.name,
+        shield: s,
+      });
+    }
+
+    for (const a of character.armors) {
+      if (
+        a.id === character.equippedArmor.helm ||
+        a.id === character.equippedArmor.chest ||
+        a.id === character.equippedArmor.legs
+      ) {
+        continue;
+      }
+      const sz = getArmorGridSize(a.slot);
+      entries.push({
+        key: `armor:${a.id}`,
+        kind: 'armor',
+        w: sz.w,
+        h: sz.h,
+        weight: getArmorWeight(a),
+        name: a.name,
+        armor: a,
+      });
+    }
+
+    for (const item of character.inventory) {
+      if (item.count <= 0) continue;
+      const sz = getItemGridSize(item);
+      entries.push({
+        key: `item:${item.id}`,
+        kind: 'item',
+        w: sz.w,
+        h: sz.h,
+        weight: getItemWeight(item),
+        name: item.name,
+        item,
+      });
+    }
+
+    return entries;
+  }, [character]);
+
+  // Compute grid placements from saved coordinates + deterministic first-fit fallback
+  const { placed, overflow, occGrid } = useMemo(() => {
+    const saved = character.backpackGrid ?? {};
+    const occ: (string | null)[][] = Array.from({ length: GRID_ROWS }, () =>
+      Array.from({ length: GRID_COLS }, () => null)
+    );
+    const placedList: (PackEntry & { x: number; y: number })[] = [];
+    const unplaced: PackEntry[] = [];
+
+    // Pass 1: honor valid saved placements
+    for (const entry of packEntries) {
+      const pos = saved[entry.key];
+      if (pos && canFit(occ, pos.x, pos.y, entry.w, entry.h)) {
+        markGrid(occ, pos.x, pos.y, entry.w, entry.h, entry.key);
+        placedList.push({ ...entry, x: pos.x, y: pos.y });
+      } else {
+        unplaced.push(entry);
+      }
+    }
+
+    // Pass 2: auto-place remaining entries largest-first
+    const overflowList: PackEntry[] = [];
+    const sortedUnplaced = [...unplaced].sort((a, b) => b.w * b.h - a.w * a.h);
+    for (const entry of sortedUnplaced) {
+      let fitPos: { x: number; y: number } | null = null;
+      for (let y = 0; y < GRID_ROWS && !fitPos; y++) {
+        for (let x = 0; x < GRID_COLS && !fitPos; x++) {
+          if (canFit(occ, x, y, entry.w, entry.h)) {
+            fitPos = { x, y };
+          }
+        }
+      }
+      if (fitPos) {
+        markGrid(occ, fitPos.x, fitPos.y, entry.w, entry.h, entry.key);
+        placedList.push({ ...entry, x: fitPos.x, y: fitPos.y });
+      } else {
+        overflowList.push(entry);
+      }
+    }
+
+    return { placed: placedList, overflow: overflowList, occGrid: occ };
+  }, [packEntries, character.backpackGrid]);
+
+  // Compute total carried + equipped weight (lbs)
+  const { totalWeight, carryCapacity } = useMemo(() => {
+    let w = 0;
+    if (equippedWeapon) w += getWeaponWeight(equippedWeapon);
+    if (equippedShield) w += getShieldWeight(equippedShield);
+    if (equippedHelm) w += getArmorWeight(equippedHelm);
+    if (equippedChest) w += getArmorWeight(equippedChest);
+    if (equippedLegs) w += getArmorWeight(equippedLegs);
+    for (const entry of packEntries) {
+      w += entry.weight;
+    }
+    return {
+      totalWeight: Number(w.toFixed(1)),
+      carryCapacity: getCarryCapacity(character.stats.might),
+    };
+  }, [
+    equippedWeapon,
+    equippedShield,
+    equippedHelm,
+    equippedChest,
+    equippedLegs,
+    packEntries,
+    character.stats.might,
+  ]);
+
+  const overEncumbered = totalWeight > carryCapacity;
+
+  const heldEntry = heldKey ? packEntries.find((e) => e.key === heldKey) ?? null : null;
+
+  const commitGridWithCurrent = (overrides: Record<string, { x: number; y: number }>) => {
+    const next: Record<string, { x: number; y: number }> = {};
+    for (const p of placed) {
+      next[p.key] = { x: p.x, y: p.y };
+    }
+    for (const [k, pos] of Object.entries(overrides)) {
+      next[k] = pos;
+    }
+    onUpdateBackpackGrid(next);
+  };
+
+  const handleAutoPack = () => {
+    const occ: (string | null)[][] = Array.from({ length: GRID_ROWS }, () =>
+      Array.from({ length: GRID_COLS }, () => null)
+    );
+    const next: Record<string, { x: number; y: number }> = {};
+    const sorted = [...packEntries].sort((a, b) => {
+      const areaDiff = b.w * b.h - a.w * a.h;
+      if (areaDiff !== 0) return areaDiff;
+      return a.kind.localeCompare(b.kind);
+    });
+    for (const entry of sorted) {
+      for (let y = 0; y < GRID_ROWS; y++) {
+        let done = false;
+        for (let x = 0; x < GRID_COLS; x++) {
+          if (canFit(occ, x, y, entry.w, entry.h)) {
+            markGrid(occ, x, y, entry.w, entry.h, entry.key);
+            next[entry.key] = { x, y };
+            done = true;
+            break;
+          }
+        }
+        if (done) break;
+      }
+    }
+    setHeldKey(null);
+    onUpdateBackpackGrid(next);
+  };
+
+  const handlePlaceHeldAt = (tx: number, ty: number) => {
+    if (!heldEntry) return;
+    if (!canFit(occGrid, tx, ty, heldEntry.w, heldEntry.h, heldEntry.key)) return;
+    commitGridWithCurrent({ [heldEntry.key]: { x: tx, y: ty } });
+    setHeldKey(null);
+  };
+
+  const handleClickPaperDollSlot = (slotType: 'weapon' | 'shield' | ArmorSlot) => {
+    if (heldEntry) {
+      if (slotType === 'weapon' && heldEntry.kind === 'weapon') {
+        onEquipWeapon(heldEntry.weapon.id);
+        setInspectedKey(heldEntry.key);
+        setHeldKey(null);
+        return;
+      }
+      if (slotType === 'shield' && heldEntry.kind === 'shield') {
+        onEquipShield(heldEntry.shield.id);
+        setInspectedKey(heldEntry.key);
+        setHeldKey(null);
+        return;
+      }
+      if (
+        (slotType === 'helm' || slotType === 'chest' || slotType === 'legs') &&
+        heldEntry.kind === 'armor' &&
+        heldEntry.armor.slot === slotType
+      ) {
+        onEquipArmor(slotType, heldEntry.armor.id);
+        setInspectedKey(heldEntry.key);
+        setHeldKey(null);
+        return;
+      }
+    }
+
+    if (slotType === 'weapon' && equippedWeapon) setInspectedKey(`weapon:${equippedWeapon.id}`);
+    else if (slotType === 'shield' && equippedShield) setInspectedKey(`shield:${equippedShield.id}`);
+    else if (slotType === 'helm' && equippedHelm) setInspectedKey(`armor:${equippedHelm.id}`);
+    else if (slotType === 'chest' && equippedChest) setInspectedKey(`armor:${equippedChest.id}`);
+    else if (slotType === 'legs' && equippedLegs) setInspectedKey(`armor:${equippedLegs.id}`);
+  };
+
+  // Resolve inspected target
+  const inspectedTarget = useMemo<InspectedTarget | null>(() => {
+    if (!inspectedKey) return null;
+    if (inspectedKey.startsWith('weapon:')) {
+      const id = inspectedKey.slice(7);
+      const w = character.weapons.find((x) => x.id === id);
+      if (w) return { type: 'weapon', weapon: w, equipped: character.equippedWeaponId === w.id };
+    }
+    if (inspectedKey.startsWith('shield:')) {
+      const id = inspectedKey.slice(7);
+      const s = character.shields.find((x) => x.id === id);
+      if (s) return { type: 'shield', shield: s, equipped: character.equippedShieldId === s.id };
+    }
+    if (inspectedKey.startsWith('armor:')) {
+      const id = inspectedKey.slice(6);
+      const a = character.armors.find((x) => x.id === id);
+      if (a) {
+        return {
+          type: 'armor',
+          armor: a,
+          equipped: character.equippedArmor[a.slot] === a.id,
+        };
+      }
+    }
+    if (inspectedKey.startsWith('spell:')) {
+      const id = inspectedKey.slice(6);
+      const sp = character.spells.find((x) => x.id === id);
+      if (sp) return { type: 'spell', spell: sp, equipped: character.equippedSpellId === sp.id };
+    }
+    if (inspectedKey.startsWith('item:')) {
+      const id = inspectedKey.slice(5);
+      const it = character.inventory.find((x) => x.id === id && x.count > 0);
+      if (it) return { type: 'item', item: it };
+    }
+    return null;
+  }, [inspectedKey, character]);
+
+  const skillRows: {
+    key: keyof Pick<PlayerStats, 'might' | 'agility' | 'arcana' | 'stealth' | 'defense' | 'forging'>;
+    label: string;
+    desc: string;
+    value: number;
+  }[] = [
+    { key: 'might', label: 'Might', desc: 'Melee & bow damage · +4 lbs Carry Cap', value: character.stats.might },
+    { key: 'agility', label: 'Agility', desc: 'Move speed & attack swiftness', value: character.stats.agility },
+    { key: 'arcana', label: 'Arcana', desc: 'Spell damage & mana regen', value: effectiveStats.arcana },
+    { key: 'stealth', label: 'Stealth', desc: 'Ambush crit & lower detection', value: effectiveStats.stealth },
+    { key: 'defense', label: 'Defense', desc: 'Damage mitigation & poise', value: effectiveStats.defense },
+    {
+      key: 'forging',
+      label: 'Forging',
+      desc: `Pixel budget (${pixelBudget}px) & crafted stats`,
+      value: character.stats.forging,
+    },
+  ];
+
+  const renderItemBadgeIcon = (item: InventoryItem, size = 32) => {
+    const sprite = ITEM_SPRITES[item.id];
+    if (sprite) {
+      return <PixelCanvasIcon grid={sprite} size={size} />;
+    }
+    if (item.category === 'tool') return <Hammer className="w-4 h-4 text-amber-300" />;
+    if (item.category === 'seed' || item.category === 'consumable') return <Wheat className="w-4 h-4 text-emerald-300" />;
+    if (item.category === 'structure') return <Package className="w-4 h-4 text-sky-300" />;
+    if (item.id.includes('runestone') || item.id.includes('arcane')) return <Sparkles className="w-4 h-4 text-purple-300" />;
+    if (item.id.includes('ingot') || item.id.includes('ore')) return <Flame className="w-4 h-4 text-orange-300" />;
+    return <Package className="w-4 h-4 text-[#b8b3a8]" />;
+  };
+
+  const renderPaperSlot = (
+    label: string,
+    slotType: 'weapon' | 'shield' | ArmorSlot,
+    sprite: string[] | null,
+    itemName: string | null,
+    subtext: string,
+    sizeClass = 'w-16 h-16',
+    isCompatibleTarget = false
+  ) => {
+    const isInspected =
+      (slotType === 'weapon' && equippedWeapon && inspectedKey === `weapon:${equippedWeapon.id}`) ||
+      (slotType === 'shield' && equippedShield && inspectedKey === `shield:${equippedShield.id}`) ||
+      (slotType === 'helm' && equippedHelm && inspectedKey === `armor:${equippedHelm.id}`) ||
+      (slotType === 'chest' && equippedChest && inspectedKey === `armor:${equippedChest.id}`) ||
+      (slotType === 'legs' && equippedLegs && inspectedKey === `armor:${equippedLegs.id}`);
+
+    return (
+      <button
+        type="button"
+        onClick={() => handleClickPaperDollSlot(slotType)}
+        title={itemName ? `${itemName} (${subtext})` : `${label} — Empty`}
+        className={`relative rounded-lg border flex flex-col items-center justify-center p-1 transition-colors cursor-pointer ${sizeClass} ${
+          isCompatibleTarget
+            ? 'bg-emerald-500/20 border-emerald-400 animate-pulse'
+            : isInspected
+              ? 'bg-amber-500/15 border-amber-400'
+              : 'bg-[#0b0d12] border-[#2c3345] hover:border-amber-400/70'
+        }`}
+      >
+        <span className="absolute -top-2 left-1.5 px-1 bg-[#12151e] text-[9px] uppercase tracking-wider text-[#9fa4b5]">
+          {label}
+        </span>
+        {sprite ? (
+          <PixelCanvasIcon grid={sprite} size={34} />
+        ) : (
+          <span className="text-[10px] text-[#4b5263]">Empty</span>
+        )}
+      </button>
+    );
+  };
+
+  const renderEntryVisual = (entry: PackEntry, iconSize: number) => {
+    if (entry.kind === 'weapon') return <PixelCanvasIcon grid={entry.weapon.sprite} size={iconSize} />;
+    if (entry.kind === 'shield') return <PixelCanvasIcon grid={entry.shield.sprite} size={iconSize} />;
+    if (entry.kind === 'armor') return <PixelCanvasIcon grid={entry.armor.sprite} size={iconSize} />;
+    return renderItemBadgeIcon(entry.item, Math.min(28, iconSize));
+  };
+
+  const hotbarBindSpec = useMemo<HotbarSlot | null>(() => {
+    if (!inspectedTarget) return null;
+    if (inspectedTarget.type === 'weapon') return { kind: 'weapon', refId: inspectedTarget.weapon.id };
+    if (inspectedTarget.type === 'shield') return { kind: 'shield', refId: inspectedTarget.shield.id };
+    if (inspectedTarget.type === 'spell') return { kind: 'spell', refId: inspectedTarget.spell.id };
+    if (inspectedTarget.type === 'item') return { kind: 'item', itemId: inspectedTarget.item.id };
+    return null;
+  }, [inspectedTarget]);
+
+  const hoverValid =
+    heldEntry && hoverCell
+      ? canFit(occGrid, hoverCell.x, hoverCell.y, heldEntry.w, heldEntry.h, heldEntry.key)
+      : false;
+
+  const weightPct = Math.min(100, Math.round((totalWeight / Math.max(1, carryCapacity)) * 100));
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/78 flex items-center justify-center p-3 md:p-4"
+      onContextMenu={(e) => {
+        if (heldKey) {
+          e.preventDefault();
+          setHeldKey(null);
+        }
+      }}
+    >
+      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-6xl w-full max-h-[93vh] overflow-y-auto p-4 md:p-5 space-y-4">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#252b3a] pb-3">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded bg-[#090b10] border border-[#343c50] flex items-center justify-center">
+              <PixelCanvasIcon grid={character.sprite} size={38} />
+            </div>
+            <div>
+              <h2 className="font-display text-xl font-bold text-[#f5efe4]">
+                {character.name} · {race.name}
+              </h2>
+              <p className="text-xs text-[#9fa4b5] font-mono-tabular">
+                Lv.{character.stats.level} {character.specializedClass || detectedClass} · HP {effectiveStats.maxHp} · Def {effectiveStats.defense} · {character.gold}g
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 p-1 bg-[#0b0d12] rounded-lg border border-[#242938]">
+              <button
+                type="button"
+                onClick={() => setActiveTab('inventory')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold cursor-pointer ${
+                  activeTab === 'inventory'
+                    ? 'bg-[#23293a] text-amber-300'
+                    : 'text-[#9fa4b5] hover:text-[#e5e1d8]'
+                }`}
+              >
+                <Backpack className="w-3.5 h-3.5" />
+                Pack &amp; Equipment
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('skills')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold cursor-pointer ${
+                  activeTab === 'skills'
+                    ? 'bg-[#23293a] text-amber-300'
+                    : 'text-[#9fa4b5] hover:text-[#e5e1d8]'
+                }`}
+              >
+                <Award className="w-3.5 h-3.5" />
+                Skills &amp; Class
+                {character.stats.skillPoints > 0 && (
+                  <span className="font-mono-tabular text-amber-400">({character.stats.skillPoints})</span>
+                )}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {activeTab === 'inventory' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* LEFT: Paper-Doll Knight Equipment & Encumbrance */}
+            <div className="lg:col-span-4 space-y-3">
+              <div className="bg-[#0b0d12] border border-[#262c3b] rounded-lg p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#f5efe4] uppercase tracking-wider">
+                    Equipped Paper Doll
+                  </span>
+                  <span className="text-[11px] text-[#8d93a6]">
+                    {heldEntry ? 'Click matching slot to equip' : 'Click slot to inspect'}
+                  </span>
+                </div>
+
+                {/* Classic RPG Silhouette Grid */}
+                <div className="relative bg-[#090b10] border border-[#222838] rounded-lg p-4 flex flex-col items-center gap-3">
+                  {/* Top: Helm */}
+                  <div className="flex justify-center">
+                    {renderPaperSlot(
+                      'Helm',
+                      'helm',
+                      equippedHelm?.sprite ?? null,
+                      equippedHelm?.name ?? null,
+                      equippedHelm ? `+${equippedHelm.defense} Def` : 'None',
+                      'w-16 h-16',
+                      heldEntry?.kind === 'armor' && heldEntry.armor.slot === 'helm'
+                    )}
+                  </div>
+
+                  {/* Middle Row: Main Hand Weapon | Chestplate + Hero | Off-Hand Shield */}
+                  <div className="flex items-center justify-center gap-3">
+                    {renderPaperSlot(
+                      'Weapon',
+                      'weapon',
+                      equippedWeapon?.sprite ?? null,
+                      equippedWeapon?.name ?? null,
+                      equippedWeapon ? `${equippedWeapon.damage} DMG` : 'None',
+                      'w-16 h-20',
+                      heldEntry?.kind === 'weapon'
+                    )}
+
+                    <div className="flex flex-col items-center gap-2">
+                      {renderPaperSlot(
+                        'Chest',
+                        'chest',
+                        equippedChest?.sprite ?? null,
+                        equippedChest?.name ?? null,
+                        equippedChest ? `+${equippedChest.defense} Def` : 'None',
+                        'w-20 h-20',
+                        heldEntry?.kind === 'armor' && heldEntry.armor.slot === 'chest'
+                      )}
+                    </div>
+
+                    {renderPaperSlot(
+                      'Shield',
+                      'shield',
+                      equippedShield?.sprite ?? null,
+                      equippedShield?.name ?? null,
+                      equippedShield ? `${Math.round(equippedShield.blockMitigation * 100)}% Block` : 'None',
+                      'w-16 h-20',
+                      heldEntry?.kind === 'shield'
+                    )}
+                  </div>
+
+                  {/* Bottom: Greaves */}
+                  <div className="flex justify-center">
+                    {renderPaperSlot(
+                      'Greaves',
+                      'legs',
+                      equippedLegs?.sprite ?? null,
+                      equippedLegs?.name ?? null,
+                      equippedLegs ? `+${equippedLegs.defense} Def` : 'None',
+                      'w-16 h-16',
+                      heldEntry?.kind === 'armor' && heldEntry.armor.slot === 'legs'
+                    )}
+                  </div>
+                </div>
+
+                {/* Encumbrance / Weight Bar */}
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between text-xs font-mono-tabular">
+                    <span className="inline-flex items-center gap-1.5 text-[#b8b3a8]">
+                      <Scale className="w-3.5 h-3.5 text-amber-400" />
+                      Carry Weight
+                    </span>
+                    <span className={overEncumbered ? 'text-red-400 font-semibold' : 'text-[#f5efe4]'}>
+                      {totalWeight} / {carryCapacity} lbs
+                    </span>
+                  </div>
+                  <div className="h-2 bg-[#141824] rounded-full overflow-hidden border border-[#242a3a]">
+                    <div
+                      className={`h-full transition-all ${
+                        overEncumbered ? 'bg-red-500' : weightPct > 80 ? 'bg-amber-500' : 'bg-emerald-500'
+                      }`}
+                      style={{ width: `${weightPct}%` }}
+                    />
+                  </div>
+                  {overEncumbered && (
+                    <p className="text-[11px] text-red-400">
+                      Overencumbered! Increase Might or drop/store heavy ore.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Active Spell Grimoire & Mount Status */}
+              <div className="bg-[#0b0d12] border border-[#262c3b] rounded-lg p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#f5efe4] inline-flex items-center gap-1.5">
+                    <Wand2 className="w-3.5 h-3.5 text-purple-400" />
+                    Attuned Spell (Press R)
+                  </span>
+                  <span className="text-[11px] font-mono-tabular text-purple-300">
+                    {equippedSpell ? `${equippedSpell.damage} DMG` : 'None'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {character.spells.map((sp) => {
+                    const active = sp.id === character.equippedSpellId;
+                    return (
+                      <button
+                        key={sp.id}
+                        type="button"
+                        onClick={() => {
+                          onEquipSpell(sp.id);
+                          setInspectedKey(`spell:${sp.id}`);
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border text-xs cursor-pointer ${
+                          active
+                            ? 'bg-purple-500/20 border-purple-400 text-purple-100'
+                            : 'bg-[#121620] border-[#262d3f] text-[#b8b3a8] hover:border-purple-400/60'
+                        }`}
+                      >
+                        <PixelCanvasIcon grid={sp.sprite} size={18} />
+                        <span className="truncate max-w-[110px]">{sp.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-2 border-t border-[#1e2330] text-xs space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#9fa4b5]">Active Mount</span>
+                    <span className="text-amber-300 font-semibold">
+                      {MOUNTS[character.activeMount]?.name ?? 'On Foot'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#8d93a6]">
+                    {character.activeMount !== 'none'
+                      ? 'Riding in world (+Speed & +Def · Stealth disabled). Press V to dismount & hitch.'
+                      : 'Mounts stay stationed in the world. Buy steeds from Stablemaster Bran or Ostler Mara, then mount nearby (V/E).'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* CENTER: 8x6 Spatial Grid Backpack (Dungeon Siege II style) */}
+            <div className="lg:col-span-5 bg-[#0b0d12] border border-[#262c3b] rounded-lg p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-semibold text-[#f5efe4]">
+                    Satchel Grid ({GRID_COLS}×{GRID_ROWS})
+                  </div>
+                  <div className="text-[11px] text-[#9fa4b5]">
+                    {heldEntry
+                      ? `Moving ${heldEntry.name} (${heldEntry.w}×${heldEntry.h}) — click green cells or right-click to cancel`
+                      : 'Click an item to pick up & arrange, or click its slot to inspect.'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAutoPack}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#1a2030] hover:bg-[#252d42] border border-[#30384e] text-xs font-medium text-[#e5e1d8] shrink-0 cursor-pointer"
+                >
+                  <ArrowUpDown className="w-3.5 h-3.5 text-amber-400" />
+                  Auto-Pack
+                </button>
+              </div>
+
+              {/* 8x6 Spatial Canvas Container */}
+              <div className="overflow-x-auto pb-1">
+                <div
+                  className="relative mx-auto bg-[#07090e] border-2 border-[#2a3142] rounded select-none"
+                  style={{
+                    width: GRID_COLS * CELL_PX,
+                    height: GRID_ROWS * CELL_PX,
+                  }}
+                  onMouseLeave={() => setHoverCell(null)}
+                >
+                  {/* Grid Background Cells */}
+                  {Array.from({ length: GRID_ROWS }).map((_, gy) =>
+                    Array.from({ length: GRID_COLS }).map((__, gx) => {
+                      const inHoverFootprint =
+                        heldEntry &&
+                        hoverCell &&
+                        gx >= hoverCell.x &&
+                        gx < hoverCell.x + heldEntry.w &&
+                        gy >= hoverCell.y &&
+                        gy < hoverCell.y + heldEntry.h;
+
+                      return (
+                        <div
+                          key={`${gx}_${gy}`}
+                          onMouseEnter={() => setHoverCell({ x: gx, y: gy })}
+                          onClick={() => {
+                            if (heldEntry) handlePlaceHeldAt(gx, gy);
+                          }}
+                          style={{
+                            left: gx * CELL_PX,
+                            top: gy * CELL_PX,
+                            width: CELL_PX,
+                            height: CELL_PX,
+                          }}
+                          className={`absolute border border-[#1a2030] transition-colors ${
+                            inHoverFootprint
+                              ? hoverValid
+                                ? 'bg-emerald-500/25 border-emerald-400/70'
+                                : 'bg-red-500/25 border-red-400/70'
+                              : 'hover:bg-white/[0.03]'
+                          }`}
+                        />
+                      );
+                    })
+                  )}
+
+                  {/* Placed Spatial Items */}
+                  {placed.map((entry) => {
+                    const isHeld = heldKey === entry.key;
+                    const isSelected = inspectedKey === entry.key;
+                    const iconSz = Math.min(entry.w, entry.h) * CELL_PX - 12;
+
+                    return (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        onMouseEnter={() => {
+                          if (heldEntry) setHoverCell({ x: entry.x, y: entry.y });
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setInspectedKey(entry.key);
+                          if (heldKey === entry.key) {
+                            setHeldKey(null);
+                          } else if (heldEntry) {
+                            handlePlaceHeldAt(entry.x, entry.y);
+                          } else {
+                            setHeldKey(entry.key);
+                          }
+                        }}
+                        title={`${entry.name} (${entry.w}×${entry.h} · ${entry.weight} lbs)`}
+                        style={{
+                          left: entry.x * CELL_PX + 2,
+                          top: entry.y * CELL_PX + 2,
+                          width: entry.w * CELL_PX - 4,
+                          height: entry.h * CELL_PX - 4,
+                        }}
+                        className={`absolute rounded flex flex-col items-center justify-center p-1 transition-all cursor-pointer ${
+                          isHeld
+                            ? 'bg-amber-500/30 border-2 border-amber-300 z-20 scale-[1.03]'
+                            : isSelected
+                              ? 'bg-[#1f2638] border border-amber-400 z-10'
+                              : 'bg-[#131824]/95 border border-[#2d3549] hover:border-amber-400/70'
+                        }`}
+                      >
+                        {renderEntryVisual(entry, Math.min(54, Math.max(22, iconSz)))}
+                        {entry.kind === 'item' ? (
+                          <span className="text-[9px] leading-tight text-[#d4cfc4] truncate max-w-full px-0.5 mt-0.5">
+                            {entry.item.name.split(' ')[0]}
+                          </span>
+                        ) : (
+                          <span className="text-[9px] leading-tight text-[#b8b3a8] truncate max-w-full px-0.5 mt-0.5">
+                            {entry.name.split(' ')[0]}
+                          </span>
+                        )}
+                        {entry.kind === 'item' && entry.item.count > 1 && (
+                          <span className="absolute bottom-0.5 right-1 text-[10px] font-mono-tabular font-bold text-amber-300 drop-shadow">
+                            {entry.item.count}
+                          </span>
+                        )}
+                        {entry.kind !== 'item' &&
+                          ((entry.kind === 'weapon' && (entry.weapon.temperLevel ?? 0) > 0) ||
+                            (entry.kind === 'shield' && (entry.shield.temperLevel ?? 0) > 0) ||
+                            (entry.kind === 'armor' && (entry.armor.temperLevel ?? 0) > 0)) && (
+                            <span className="absolute top-0.5 right-1 text-[9px] font-mono-tabular font-bold text-amber-300">
+                              +
+                              {entry.kind === 'weapon'
+                                ? entry.weapon.temperLevel
+                                : entry.kind === 'shield'
+                                  ? entry.shield.temperLevel
+                                  : entry.armor.temperLevel}
+                            </span>
+                          )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Overflow Satchel if grid is full */}
+              {overflow.length > 0 && (
+                <div className="border-t border-[#212736] pt-2.5 space-y-1.5">
+                  <div className="text-[11px] font-semibold text-amber-300">
+                    Overflow Pack ({overflow.length} items — click to inspect or equip)
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {overflow.map((entry) => (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        onClick={() => setInspectedKey(entry.key)}
+                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border text-xs cursor-pointer ${
+                          inspectedKey === entry.key
+                            ? 'bg-amber-500/15 border-amber-400 text-[#f5efe4]'
+                            : 'bg-[#121620] border-[#282f42] text-[#d4cfc4]'
+                        }`}
+                      >
+                        {renderEntryVisual(entry, 18)}
+                        <span>{entry.name}</span>
+                        {entry.kind === 'item' && (
+                          <span className="font-mono-tabular text-amber-300">x{entry.item.count}</span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* RIGHT: Detailed RPG Item Inspector */}
+            <div className="lg:col-span-3 bg-[#0b0d12] border border-[#262c3b] rounded-lg p-3.5 space-y-3">
+              <div className="text-xs font-semibold text-[#9fa4b5] uppercase tracking-wider">
+                Item Inspector
+              </div>
+
+              {!inspectedTarget ? (
+                <div className="text-xs text-[#7d8499] py-8 text-center">
+                  Select any equipped gear or backpack item to inspect stats, weight, and actions.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {/* Identity Header */}
+                  <div className="flex items-center gap-3 pb-2.5 border-b border-[#1f2534]">
+                    <div className="w-12 h-12 rounded bg-[#141824] border border-[#2d3548] flex items-center justify-center shrink-0">
+                      {inspectedTarget.type === 'weapon' && (
+                        <PixelCanvasIcon grid={inspectedTarget.weapon.sprite} size={38} />
+                      )}
+                      {inspectedTarget.type === 'shield' && (
+                        <PixelCanvasIcon grid={inspectedTarget.shield.sprite} size={38} />
+                      )}
+                      {inspectedTarget.type === 'armor' && (
+                        <PixelCanvasIcon grid={inspectedTarget.armor.sprite} size={38} />
+                      )}
+                      {inspectedTarget.type === 'spell' && (
+                        <PixelCanvasIcon grid={inspectedTarget.spell.sprite} size={38} />
+                      )}
+                      {inspectedTarget.type === 'item' && renderItemBadgeIcon(inspectedTarget.item)}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-[#f5efe4] leading-snug">
+                        {inspectedTarget.type === 'weapon' && inspectedTarget.weapon.name}
+                        {inspectedTarget.type === 'shield' && inspectedTarget.shield.name}
+                        {inspectedTarget.type === 'armor' && inspectedTarget.armor.name}
+                        {inspectedTarget.type === 'spell' && inspectedTarget.spell.name}
+                        {inspectedTarget.type === 'item' && inspectedTarget.item.name}
+                      </div>
+                      <div className="text-[11px] font-mono-tabular text-amber-300 mt-0.5">
+                        {inspectedTarget.type === 'weapon' &&
+                          `${inspectedTarget.weapon.material} ${inspectedTarget.weapon.kind}${
+                            (inspectedTarget.weapon.temperLevel ?? 0) > 0
+                              ? ` · +${inspectedTarget.weapon.temperLevel} Hardened`
+                              : ''
+                          }`}
+                        {inspectedTarget.type === 'shield' &&
+                          `${inspectedTarget.shield.material} shield${
+                            (inspectedTarget.shield.temperLevel ?? 0) > 0
+                              ? ` · +${inspectedTarget.shield.temperLevel} Hardened`
+                              : ''
+                          }`}
+                        {inspectedTarget.type === 'armor' &&
+                          `${inspectedTarget.armor.material} ${inspectedTarget.armor.slot}${
+                            (inspectedTarget.armor.temperLevel ?? 0) > 0
+                              ? ` · +${inspectedTarget.armor.temperLevel} Hardened`
+                              : ''
+                          }`}
+                        {inspectedTarget.type === 'spell' &&
+                          `${inspectedTarget.spell.element} · ${inspectedTarget.spell.delivery}`}
+                        {inspectedTarget.type === 'item' &&
+                          `${inspectedTarget.item.category} · Stack x${inspectedTarget.item.count}`}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Stats Block */}
+                  <div className="bg-[#121620] border border-[#23293a] rounded p-2.5 text-xs font-mono-tabular space-y-1.5">
+                    {inspectedTarget.type === 'weapon' && (
+                      <>
+                        <div className="flex justify-between">
+                          <span className="text-[#9fa4b5]">Damage</span>
+                          <span className="text-[#f5efe4]">{inspectedTarget.weapon.damage}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#9fa4b5]">Speed · Reach</span>
+                          <span className="text-[#f5efe4]">
+                            {inspectedTarget.weapon.speed}/s · {inspectedTarget.weapon.range}px
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#9fa4b5]">Stealth Crit</span>
+                          <span className="text-amber-300">{inspectedTarget.weapon.critMultiplier}x</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#9fa4b5]">Size · Weight</span>
+                          <span className="text-[#d4cfc4]">
+                            {getWeaponGridSize(inspectedTarget.weapon.kind).w}×
+                            {getWeaponGridSize(inspectedTarget.weapon.kind).h} ·{' '}
+                            {getWeaponWeight(inspectedTarget.weapon)} lbs
+                          </span>
+                        </div>
+                        {inspectedTarget.weapon.uniqueEffect && (
+                          <div className="pt-1 border-t border-[#1e2433] text-amber-300 text-[11px] font-sans">
+                            {inspectedTarget.weapon.uniqueEffect}
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {inspectedTarget.type === 'shield' && (
+                      <>
+                        <div className="flex justify-between">
+                          <span className="text-[#9fa4b5]">Block Mitigation</span>
+                          <span className="text-[#f5efe4]">
+                            {Math.round(inspectedTarget.shield.blockMitigation * 100)}%
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#9fa4b5]">Armor Bonus</span>
+                          <span className="text-[#f5efe4]">+{inspectedTarget.shield.armorBonus} Def</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#9fa4b5]">Size · Weight</span>
+                          <span className="text-[#d4cfc4]">
+                            2×2 · {getShieldWeight(inspectedTarget.shield)} lbs
+                          </span>
+                        </div>
+                      </>
+                    )}
+
+                    {inspectedTarget.type === 'armor' && (
+                      <>
+                        <div className="flex justify-between">
+                          <span className="text-[#9fa4b5]">Defense</span>
+                          <span className="text-[#f5efe4]">+{inspectedTarget.armor.defense}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#9fa4b5]">Max HP Bonus</span>
+                          <span className="text-emerald-300">+{inspectedTarget.armor.hpBonus}</span>
+                        </div>
+                        {(inspectedTarget.armor.arcanaBonus > 0 ||
+                          inspectedTarget.armor.stealthBonus > 0) && (
+                          <div className="flex justify-between">
+                            <span className="text-[#9fa4b5]">Special</span>
+                            <span className="text-amber-300">
+                              {inspectedTarget.armor.arcanaBonus > 0
+                                ? `+${inspectedTarget.armor.arcanaBonus} Arcana `
+                                : ''}
+                              {inspectedTarget.armor.stealthBonus > 0
+                                ? `+${inspectedTarget.armor.stealthBonus} Stealth`
+                                : ''}
+                            </span>
+                          </div>
+                        )}
+                        <div className="flex justify-between">
+                          <span className="text-[#9fa4b5]">Size · Weight</span>
+                          <span className="text-[#d4cfc4]">
+                            {getArmorGridSize(inspectedTarget.armor.slot).w}×
+                            {getArmorGridSize(inspectedTarget.armor.slot).h} ·{' '}
+                            {getArmorWeight(inspectedTarget.armor)} lbs
+                          </span>
+                        </div>
+                        {inspectedTarget.armor.uniqueEffect && (
+                          <div className="pt-1 border-t border-[#1e2433] text-amber-300 text-[11px] font-sans">
+                            {inspectedTarget.armor.uniqueEffect}
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {inspectedTarget.type === 'spell' && (
+                      <>
+                        <div className="flex justify-between">
+                          <span className="text-[#9fa4b5]">Power · Mana</span>
+                          <span className="text-purple-300">
+                            {inspectedTarget.spell.damage} DMG · {inspectedTarget.spell.manaCost} MP
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#9fa4b5]">Modifiers</span>
+                          <span className="text-[#f5efe4]">
+                            {inspectedTarget.spell.modifiers.join(', ') || 'None'}
+                          </span>
+                        </div>
+                      </>
+                    )}
+
+                    {inspectedTarget.type === 'item' && (
+                      <>
+                        <div className="flex justify-between">
+                          <span className="text-[#9fa4b5]">Pack Footprint</span>
+                          <span className="text-[#d4cfc4]">
+                            {getItemGridSize(inspectedTarget.item).w}×
+                            {getItemGridSize(inspectedTarget.item).h}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#9fa4b5]">Stack Weight</span>
+                          <span className="text-[#d4cfc4]">
+                            {getItemWeight(inspectedTarget.item)} lbs
+                          </span>
+                        </div>
+                        <p className="pt-1 border-t border-[#1e2433] text-[11px] font-sans text-[#b8b3a8]">
+                          {inspectedTarget.item.description}
+                        </p>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Primary Action Buttons */}
+                  {inspectedTarget.type === 'weapon' && !inspectedTarget.equipped && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onEquipWeapon(inspectedTarget.weapon.id);
+                        setHeldKey(null);
+                      }}
+                      className="w-full py-2 px-3 rounded bg-amber-500 hover:bg-amber-400 text-[#0d0f14] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Sword className="w-3.5 h-3.5" />
+                      Equip Primary Weapon
+                    </button>
+                  )}
+
+                  {inspectedTarget.type === 'shield' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onEquipShield(inspectedTarget.equipped ? null : inspectedTarget.shield.id);
+                        setHeldKey(null);
+                      }}
+                      className={`w-full py-2 px-3 rounded font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                        inspectedTarget.equipped
+                          ? 'bg-[#1d2333] hover:bg-[#272f45] text-[#e5e1d8]'
+                          : 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14]'
+                      }`}
+                    >
+                      <Shield className="w-3.5 h-3.5" />
+                      {inspectedTarget.equipped ? 'Unequip Shield to Pack' : 'Equip Shield'}
+                    </button>
+                  )}
+
+                  {inspectedTarget.type === 'armor' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onEquipArmor(
+                          inspectedTarget.armor.slot,
+                          inspectedTarget.equipped ? null : inspectedTarget.armor.id
+                        );
+                        setHeldKey(null);
+                      }}
+                      className={`w-full py-2 px-3 rounded font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                        inspectedTarget.equipped
+                          ? 'bg-[#1d2333] hover:bg-[#272f45] text-[#e5e1d8]'
+                          : 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14]'
+                      }`}
+                    >
+                      <Shield className="w-3.5 h-3.5" />
+                      {inspectedTarget.equipped ? 'Unequip to Pack' : `Equip ${inspectedTarget.armor.slot}`}
+                    </button>
+                  )}
+
+                  {inspectedTarget.type === 'item' &&
+                    (inspectedTarget.item.healHp ||
+                      inspectedTarget.item.restoreFood ||
+                      inspectedTarget.item.restoreMana ||
+                      inspectedTarget.item.restoreWarmth) && (
+                      <button
+                        type="button"
+                        onClick={() => onUseConsumable(inspectedTarget.item.id)}
+                        className="w-full py-2 px-3 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs cursor-pointer"
+                      >
+                        Use {inspectedTarget.item.name}
+                      </button>
+                    )}
+
+                  {/* Quick Hotbar 1-9 Binding */}
+                  {hotbarBindSpec && (
+                    <div className="space-y-1.5 pt-1">
+                      <div className="text-[11px] text-[#9fa4b5]">Assign to Hotbar (1–9)</div>
+                      <div className="grid grid-cols-9 gap-1">
+                        {Array.from({ length: 9 }).map((_, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => onAssignHotbar(idx, hotbarBindSpec)}
+                            className="py-1 rounded bg-[#161b28] hover:bg-amber-500 hover:text-[#0d0f14] border border-[#2c3448] text-[11px] font-mono-tabular font-semibold text-[#e5e1d8] cursor-pointer"
+                          >
+                            {idx + 1}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {(inspectedTarget.type === 'weapon' ||
+                    inspectedTarget.type === 'shield' ||
+                    inspectedTarget.type === 'armor') && (
+                    <div className="text-[11px] text-[#8d93a6] flex items-center gap-1.5 pt-1">
+                      {inspectedTarget.type === 'weapon' && inspectedTarget.weapon.isUnique ? (
+                        <>
+                          <Lock className="w-3 h-3 text-amber-400 shrink-0" />
+                          <span>Unique relic cannot be reshaped or hardened.</span>
+                        </>
+                      ) : (
+                        <span>
+                          Equip and use a <span className="text-amber-300">Runic Anvil</span> to reshape or harden up to +5.
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          /* TAB 2: Attributes, Skill Points & Level 10 Specialization */
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-6 bg-[#0b0d12] border border-[#262c3b] rounded-lg p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-[#f5efe4]">Skill Points</span>
+                <span className="text-xs font-mono-tabular text-amber-300 font-semibold">
+                  {character.stats.skillPoints} Available
+                </span>
+              </div>
+              <div className="space-y-2">
+                {skillRows.map((sk) => (
+                  <div
+                    key={sk.key}
+                    className="flex items-center justify-between gap-2 bg-[#11141d] border border-[#222838] rounded px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#e5e1d8]">{sk.label}</div>
+                      <div className="text-[11px] text-[#8d93a6] truncate">{sk.desc}</div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-sm font-mono-tabular font-bold text-amber-300 w-7 text-right">
+                        {sk.value}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={character.stats.skillPoints <= 0}
+                        onClick={() => onAllocateSkill(sk.key)}
+                        className={`p-1 rounded border ${
+                          character.stats.skillPoints > 0
+                            ? 'bg-amber-500/20 border-amber-400 text-amber-300 hover:bg-amber-500 hover:text-[#0d0f14] cursor-pointer'
+                            : 'bg-[#171b26] border-[#252b3b] text-[#4b5263] cursor-not-allowed'
+                        }`}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="lg:col-span-6 bg-[#0b0d12] border border-[#262c3b] rounded-lg p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-[#f5efe4] inline-flex items-center gap-1.5">
+                  <Award className="w-4 h-4 text-amber-400" />
+                  Class &amp; Lv.10 Specialization
+                </span>
+                <span className="text-xs text-emerald-300 font-medium">
+                  Detected: {detectedClass}
+                </span>
+              </div>
+              <p className="text-xs text-[#9fa4b5]">
+                Combat style tracks your sword hits ({character.combatStyle.bladeHits}), stealth daggers (
+                {character.combatStyle.daggerStealthHits}), bow shots ({character.combatStyle.bowShots}), spells (
+                {character.combatStyle.spellCasts}), and shield blocks ({character.combatStyle.shieldBlocks}).
+              </p>
+
+              {character.specializedClass ? (
+                <div className="bg-[#151a26] border border-amber-500/40 rounded p-3 text-xs">
+                  <div className="text-amber-300 font-semibold">Ascended: {character.specializedClass}</div>
+                  <div className="text-[#9fa4b5] mt-1">
+                    {Object.values(LEVEL10_SPECIALIZATIONS).find((s) => s.title === character.specializedClass)?.bonusDesc}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="text-xs text-[#b8b3a8]">
+                    {canSpecialize
+                      ? `Level ${character.stats.level} reached! Choose your specialization:`
+                      : `Reach Level 10 (currently Lv.${character.stats.level}) to specialize. Recommended: ${LEVEL10_SPECIALIZATIONS[detectedClass].title}`}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 max-h-64 overflow-y-auto pr-1">
+                    {(Object.keys(LEVEL10_SPECIALIZATIONS) as DetectedClass[]).map((cls) => {
+                      const spec = LEVEL10_SPECIALIZATIONS[cls];
+                      const isDetected = cls === detectedClass;
+                      return (
+                        <button
+                          key={cls}
+                          type="button"
+                          disabled={!canSpecialize}
+                          onClick={() => onChooseSpecialization(spec.title, cls)}
+                          className={`text-left px-3 py-2 rounded border text-xs transition-colors ${
+                            canSpecialize
+                              ? isDetected
+                                ? 'bg-amber-500/15 border-amber-400 text-[#f5efe4] hover:bg-amber-500/25 cursor-pointer'
+                                : 'bg-[#121620] border-[#2a3144] text-[#d4cfc4] hover:border-amber-400 cursor-pointer'
+                              : 'bg-[#10131b] border-[#1f2433] text-[#6d7489] cursor-not-allowed'
+                          }`}
+                        >
+                          <div className="font-semibold flex items-center justify-between">
+                            <span>{spec.title}</span>
+                            <span className="text-[11px] text-amber-300">
+                              {isDetected ? 'Matches Style' : cls}
+                            </span>
+                          </div>
+                          <div className="text-[11px] opacity-80">{spec.bonusDesc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

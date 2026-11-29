@@ -1,0 +1,6 @@
+{
+  "name": "My Pixel Life",
+  "description": "A dark medieval fantasy 2D survival RPG with custom pixel-grid crafting, base fortification, colonist AI, dynamic weather, cooperative multiplayer, and an AI Dungeon Master.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
