@@ -458,6 +458,12 @@ export class InfiniteWorldStore {
       this.writeTileRaw(cx, cy, 'torch_post', 55, 55);
     }
 
+    // Additional corner watchtowers for guild citadels (fortified villages)
+    if (isGuildTown) {
+      this.writeTileRaw(cx - 5, cy - 5, 'watchtower', 220, 220);
+      this.writeTileRaw(cx + 5, cy + 5, 'watchtower', 220, 220);
+    }
+
     // East Gate Stables Paddock
     for (let dy = -1; dy <= 2; dy++) {
       for (let dx = 5; dx <= 7; dx++) {
@@ -619,6 +625,9 @@ export class InfiniteWorldStore {
       recruited: false,
       faction: bp.factionId === 'guild' ? 'guild' : 'merchant',
       factionId: bp.factionId,
+      isElder: true,
+      homeTx: bp.cx,
+      homeTy: bp.cy,
     };
     this.npcs.push(trader);
     createdNpcs.push(trader);
@@ -656,9 +665,38 @@ export class InfiniteWorldStore {
         recruited: false,
         faction: 'stablemaster',
         factionId: bp.factionId,
+        homeTx: bp.cx + 5,
+        homeTy: bp.cy + 1,
       };
       this.npcs.push(stableNpc);
       createdNpcs.push(stableNpc);
+    }
+
+    // Add a village elder villager NPC for atmosphere
+    const villagerCount = 2 + Math.floor(hash2D(rx, ry, this.seed + 777) * 3);
+    for (let v = 0; v < villagerCount; v++) {
+      const angle = (v / villagerCount) * Math.PI * 2;
+      const vDist = 3 + Math.floor(hash2D(rx, ry, this.seed + v * 13) * 3);
+      const vx = bp.cx + Math.round(Math.cos(angle) * vDist);
+      const vy = bp.cy + Math.round(Math.sin(angle) * vDist);
+      const villager: WorldNPC = {
+        id: `npc_v_vill_${suffix}_${v}`,
+        name: this.generateVillagerName(rx, ry, v),
+        roleTitle: `${bp.name} Villager`,
+        x: vx * TILE_SIZE + 16,
+        y: vy * TILE_SIZE + 16,
+        spriteKey: ['merchant', 'artisan', 'ranger'][v % 3],
+        persona: `A resident of ${bp.name}, going about their daily life.`,
+        canTrade: false,
+        canRecruit: false,
+        recruited: false,
+        faction: 'refugee',
+        factionId: bp.factionId,
+        homeTx: vx,
+        homeTy: vy,
+      };
+      this.npcs.push(villager);
+      createdNpcs.push(villager);
     }
 
     return createdNpcs;

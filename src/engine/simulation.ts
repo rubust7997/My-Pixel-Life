@@ -1385,6 +1385,7 @@ export class GameSimulation {
       this.updatePlayer(dt, canvas);
       this.updateCrops(dt);
       this.updateColonists(dt);
+      this.updateNpcs(dt);
       this.updateWatchtowers(dt);
       this.updateEnemies(dt);
       this.updateProjectiles(dt);
@@ -1767,6 +1768,157 @@ export class GameSimulation {
         }
       }
     }
+  }
+
+  private npcGreetTimer = 0;
+  private hasGreetedOnEntry = false;
+
+  private updateNpcs(dt: number) {
+    const phase = this.getPhase();
+    const timeOfDay = this.worldSave.timeOfDay;
+
+    // Greeting on world entry — find nearest NPC within range and have them speak
+    if (!this.hasGreetedOnEntry) {
+      this.npcGreetTimer += dt;
+      if (this.npcGreetTimer > 1.5) {
+        this.hasGreetedOnEntry = true;
+        const nearest = this.getNearestNpc(400);
+        if (nearest) {
+          const rep = this.character.factions[nearest.factionId] ?? 0;
+          const standing = rep < 0 ? 'Unfriendly' : rep >= 150 ? 'Exalted' : rep >= 80 ? 'Honored' : rep >= 30 ? 'Friendly' : 'Neutral';
+          const greeting = this.generateNpcGreeting(nearest, standing);
+          this.callbacks.onChronicle(nearest.name, greeting, 'npc');
+          this.spawnFloatingText(nearest.x, nearest.y - 24, greeting.slice(0, 40) + (greeting.length > 40 ? '...' : ''), '#f5efe4', 2.5);
+        }
+      }
+    }
+
+    for (const npc of this.npcs) {
+      if (npc.recruited) continue;
+
+      // Initialize schedule fields
+      if (!npc.schedulePhase) {
+        npc.schedulePhase = 'wander';
+        npc.scheduleTimer = 3 + Math.random() * 5;
+        npc.walkPhase = 0;
+        npc.vx = 0;
+        npc.vy = 0;
+        npc.facing = 1;
+        npc.homeTx = Math.floor(npc.x / TILE_SIZE);
+        npc.homeTy = Math.floor(npc.y / TILE_SIZE);
+      }
+
+      npc.scheduleTimer = (npc.scheduleTimer ?? 0) - dt;
+      if ((npc.scheduleTimer ?? 0) <= 0) {
+        // Determine schedule based on time of day
+        if (phase === 'Night') {
+          npc.schedulePhase = 'rest';
+          npc.scheduleTimer = 8 + Math.random() * 6;
+        } else if (phase === 'Dawn' || (timeOfDay >= 0.08 && timeOfDay < 0.12)) {
+          npc.schedulePhase = 'eat';
+          npc.scheduleTimer = 5 + Math.random() * 4;
+        } else if (phase === 'Dusk') {
+          npc.schedulePhase = 'eat';
+          npc.scheduleTimer = 5 + Math.random() * 3;
+        } else {
+          // Daytime: alternate between work and wander
+          npc.schedulePhase = Math.random() < 0.5 ? 'work' : 'wander';
+          npc.scheduleTimer = 6 + Math.random() * 8;
+        }
+      }
+
+      // Execute schedule behavior
+      const homeX = (npc.homeTx ?? Math.floor(npc.x / TILE_SIZE)) * TILE_SIZE + 16;
+      const homeY = (npc.homeTy ?? Math.floor(npc.y / TILE_SIZE)) * TILE_SIZE + 16;
+
+      if (npc.schedulePhase === 'rest') {
+        // Stay near home, barely move
+        const dx = homeX - npc.x;
+        const dy = homeY - npc.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 24) {
+          this.tryMoveEntity({ x: npc.x, y: npc.y }, (dx / dist) * 22 * dt, (dy / dist) * 22 * dt, 9);
+          npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.3;
+        }
+      } else if (npc.schedulePhase === 'eat') {
+        // Move toward home and "eat" (stay put)
+        const dx = homeX - npc.x;
+        const dy = homeY - npc.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 20) {
+          this.tryMoveEntity(npc, (dx / dist) * 40 * dt, (dy / dist) * 40 * dt, 9);
+          npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.5;
+          npc.facing = dx >= 0 ? 1 : -1;
+        }
+      } else if (npc.schedulePhase === 'wander') {
+        // Wander around home area
+        const wanderRadius = 60;
+        const angle = Math.random() * Math.PI * 2;
+        const targetX = homeX + Math.cos(angle) * wanderRadius;
+        const targetY = homeY + Math.sin(angle) * wanderRadius;
+        const dx = targetX - npc.x;
+        const dy = targetY - npc.y;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        this.tryMoveEntity(npc, (dx / dist) * 36 * dt, (dy / dist) * 36 * dt, 9);
+        npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.6;
+        npc.facing = dx >= 0 ? 1 : -1;
+      } else if (npc.schedulePhase === 'work') {
+        // Work: move around village area more actively
+        const workRadius = 90;
+        const angle = (this.simTime * 0.3 + (npc.homeTx ?? 0) * 0.5) % (Math.PI * 2);
+        const targetX = homeX + Math.cos(angle) * workRadius;
+        const targetY = homeY + Math.sin(angle) * workRadius;
+        const dx = targetX - npc.x;
+        const dy = targetY - npc.y;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        if (dist > 12) {
+          this.tryMoveEntity(npc, (dx / dist) * 44 * dt, (dy / dist) * 44 * dt, 9);
+          npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.7;
+          npc.facing = dx >= 0 ? 1 : -1;
+        }
+      }
+    }
+  }
+
+  private generateNpcGreeting(npc: WorldNPC, standing: string): string {
+    const greetings: Record<string, string[]> = {
+      patron: [
+        'The ember flickers, child of another world. I pulled you through the veil — now prove your worth.',
+        'You walk again, Hearthbound. The fog grows restless. Fortify before dusk.',
+      ],
+      merchant: [
+        'Traveler! Step closer to the fire. I have goods and news of the roads — if your coin holds.',
+        'A new face! I am the quartermaster here. Trade, talk, or be on your way.',
+      ],
+      guild: [
+        'Another recruit for the frontier? Good. We need every blade we can get.',
+        'Well met. The Guild has work for those willing to bleed for it.',
+      ],
+      refugee: [
+        'You look like you can handle yourself. I have been waiting for someone to follow.',
+        'The roads are not safe. But together, perhaps we can hold back the dark.',
+      ],
+      hermit: [
+        'The runestones hum with warning. You feel it too, do you not?',
+        'I have seen your kind in the visions. Aurelion sent you. I will aid where I can.',
+      ],
+      stablemaster: [
+        'Looking for a mount? I have steeds that can outrun the fog itself.',
+        'A rider! Good. The frontier is no place for slow feet. Come see my stock.',
+      ],
+    };
+
+    const pool = greetings[npc.faction] || greetings.refugee;
+    let g = pool[Math.floor(Math.random() * pool.length)];
+
+    if (standing === 'Unfriendly') {
+      g = `Hold, ${this.character.name}. Your standing here is poor. Earn trust before asking favors.`;
+    } else if (standing === 'Exalted') {
+      g = `Legend walks among us! ${npc.name} bows deeply. The bastion is yours to command.`;
+    } else if (standing === 'Honored') {
+      g = `${npc.name} nods with respect. "Your deeds echo through the frontier. How can I serve?"`;
+    }
+    return g;
   }
 
   private updateWatchtowers(dt: number) {
