@@ -159,7 +159,7 @@ export function TitleScreen({
                       onClick={onOpenPixelStudioOnTitle}
                       className="text-xs text-amber-400 hover:text-amber-300 font-medium whitespace-nowrap cursor-pointer"
                     >
-                      Pixel Studio
+                      Hero Sprite
                     </button>
                     <span className="text-[#3a4052]" aria-hidden="true">·</span>
                     <button
@@ -417,15 +417,15 @@ export function TitleScreen({
                 <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">Left-Click — Attack / Tool / Build</div>
                 <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">Right-Click / F — Block &amp; Parry</div>
                 <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">C / Shift — Stealth Ambush</div>
-                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">E — Talk / Smelter / Forge / Anvil / Mill</div>
+                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">E — Talk / Enter Door, Crypt, Stairs</div>
                 <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">V — Mount / Dismount Steed</div>
                 <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">I — Equipment, Skills &amp; Class</div>
                 <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">B — Adventurers&apos; Guild &amp; Factions</div>
-                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">P — Pixel Sprite &amp; Forge Studio</div>
+                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">U — Bestiary · K — Craft · G — Garrison</div>
                 <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">R — Cast Equipped Spell</div>
               </div>
               <p className="text-[11px] text-[#9fa4b5] leading-relaxed">
-                Visit generated towns like <span className="text-amber-300">Oakhaven Guildhall</span> (northwest of the Hearth) to use Smelters, Forges, Mills, Anvils, and take Guild Contracts. Fighting style is tracked automatically for your Level 10 Specialization!
+                Pixel appearance is bound to real stations: use a <span className="text-amber-300">Standing Mirror</span> for your hero, an <span className="text-amber-300">Anvil</span> for equipped gear, a <span className="text-amber-300">Bastion Forge</span> for new arms, a <span className="text-amber-300">Beast Groomer</span> for mounts, and an <span className="text-amber-300">Arcane Lectern</span> for spells. Build <span className="text-amber-300">Doors &amp; Stairs</span> for multi-floor homes, place <span className="text-amber-300">Deed Signs</span> to sell/rent/donate village homes, and descend into <span className="text-purple-300">Crypt Portals</span>!
               </p>
             </div>
           )}
@@ -434,7 +434,7 @@ export function TitleScreen({
 
       {/* Footer */}
       <footer className="relative z-10 px-8 md:px-14 lg:px-20 py-4 flex items-center justify-between text-xs text-[#9fa4b5]">
-        <span>WASD Move · Left-Click Attack/Tool · Right-Click/F Block · I Equip/Skills · B Guild · V Mount · P Pixel Studio</span>
+        <span>WASD Move · Left-Click Attack/Tool · Right-Click/F Block · E Interact/Enter · I Equip/Skills · B Guild · V Mount</span>
         <span className="hidden sm:inline font-mono-tabular">Web · Linux · Windows</span>
       </footer>
     </div>

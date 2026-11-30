@@ -16,7 +16,7 @@ interface WorkstationModalProps {
   onClose: () => void;
 }
 
-const STATION_META: Record<Exclude<WorkstationKind, 'guild_board'>, { title: string; desc: string }> = {
+const STATION_META: Record<'smelter' | 'forge' | 'anvil' | 'mill', { title: string; desc: string }> = {
   smelter: {
     title: 'Stone Smelter',
     desc: 'Refine Raw Iron Ore into Iron Ingots and fuse Runesteel alloys.',
@@ -45,7 +45,8 @@ export function WorkstationModal({
   onClose,
 }: WorkstationModalProps) {
   const [msg, setMsg] = useState<string | null>(null);
-  const stationKey = kind === 'guild_board' ? 'forge' : kind;
+  const stationKey: 'smelter' | 'forge' | 'anvil' | 'mill' =
+    kind === 'smelter' || kind === 'forge' || kind === 'anvil' || kind === 'mill' ? kind : 'forge';
   const meta = STATION_META[stationKey];
 
   const countOf = (id: string) => character.inventory.find((i) => i.id === id)?.count ?? 0;

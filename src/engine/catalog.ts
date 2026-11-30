@@ -1,6 +1,7 @@
 import {
   ArmorDef,
   ArmorSlot,
+  BackpackId,
   CharacterSave,
   CombatStyleUsage,
   DetectedClass,
@@ -9,6 +10,7 @@ import {
   InventoryItem,
   MountDef,
   MountId,
+  PixelGrid16,
   RaceDef,
   RaceId,
   ShieldDef,
@@ -23,6 +25,8 @@ import {
 } from '../types/game';
 import {
   DEFAULT_HERO_SPRITE,
+  ITEM_SPRITES,
+  NAMED_SPRITES,
   SPRITE_ASHBORN_HERO,
   SPRITE_BATTLEAXE,
   SPRITE_BOW,
@@ -44,6 +48,7 @@ import {
   SPRITE_SUNBLADE,
   SPRITE_SWORD,
 } from './pixelArt';
+import { getDefaultWeaponSprite } from './customDefaults';
 
 export const RACES: Record<RaceId, RaceDef> = {
   human: {
@@ -406,6 +411,63 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     description: 'Carved granite rotary millstone. Press E nearby to grind grain & herbs into flour & powders.',
     tileToPlace: 'mill',
   },
+  mirror: {
+    id: 'mirror',
+    name: 'Standing Mirror',
+    category: 'structure',
+    description: 'Polished silver-glass mirror. Press E nearby to customize your Hero appearance sprite.',
+    tileToPlace: 'mirror',
+  },
+  beast_groomer: {
+    id: 'beast_groomer',
+    name: 'Beast Groomer Post',
+    category: 'structure',
+    description: 'Saddler & brush post. Press E nearby to customize your mount sprite.',
+    tileToPlace: 'beast_groomer',
+  },
+  alchemy_altar: {
+    id: 'alchemy_altar',
+    name: 'Arcane Lectern',
+    category: 'structure',
+    description: 'Runic spellwriting altar. Press E nearby to paint & weave custom spell projectiles.',
+    tileToPlace: 'alchemy_altar',
+  },
+  deed_sign: {
+    id: 'deed_sign',
+    name: 'Village Deed Sign',
+    category: 'structure',
+    description: 'Place beside a village home you built to Sell, Rent to villagers, or Donate to the town.',
+    tileToPlace: 'deed_sign',
+  },
+  door: {
+    id: 'door',
+    name: 'Timber Door',
+    category: 'structure',
+    description: 'Press E to enter a multi-floor building interior.',
+    tileToPlace: 'door',
+  },
+  stairs_up: {
+    id: 'stairs_up',
+    name: 'Timber Stairwell',
+    category: 'structure',
+    description: 'Place inside a building interior to add and climb an upper floor (2F, 3F+).',
+    tileToPlace: 'stairs_up',
+  },
+  chest: {
+    id: 'chest',
+    name: 'Wood Chest',
+    category: 'structure',
+    description: 'Iron-banded storage chest for your home or stronghold.',
+    tileToPlace: 'chest',
+  },
+  stronghold_banner: {
+    id: 'stronghold_banner',
+    name: 'Stronghold Banner',
+    category: 'structure',
+    weight: 2.5,
+    description: 'Claims an 18-tile stronghold zone, displays your bastion name, and rallies colonists.',
+    tileToPlace: 'stronghold_banner',
+  },
 };
 
 export interface CraftingRecipe {
@@ -423,6 +485,10 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_forge', outputId: 'forge', outputCount: 1, category: 'stations', ingredients: [{ id: 'stone', count: 6 }, { id: 'iron_ore', count: 4 }] },
   { id: 'r_anvil', outputId: 'anvil', outputCount: 1, category: 'stations', ingredients: [{ id: 'iron_ingot', count: 3 }, { id: 'stone', count: 4 }] },
   { id: 'r_mill', outputId: 'mill', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 8 }, { id: 'stone', count: 6 }] },
+  { id: 'r_mirror', outputId: 'mirror', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 3 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_groomer', outputId: 'beast_groomer', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 2 }] },
+  { id: 'r_altar', outputId: 'alchemy_altar', outputCount: 1, category: 'stations', ingredients: [{ id: 'stone', count: 5 }, { id: 'runestone', count: 2 }] },
+  { id: 'r_deed_sign', outputId: 'deed_sign', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 3 }, { id: 'iron_ore', count: 1 }] },
   // Smelter Recipes
   { id: 'r_smelt_iron', outputId: 'iron_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ore', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_smelt_rune', outputId: 'runesteel_ingot', outputCount: 1, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ingot', count: 2 }, { id: 'runestone', count: 2 }] },
@@ -444,9 +510,13 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_stone_wall', outputId: 'stone_wall', outputCount: 2, category: 'defense', ingredients: [{ id: 'stone', count: 4 }] },
   { id: 'r_gate', outputId: 'gate_closed', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 1 }] },
   { id: 'r_floor', outputId: 'wood_floor', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 2 }] },
+  { id: 'r_door', outputId: 'door', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_stairs', outputId: 'stairs_up', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 6 }] },
   { id: 'r_torch', outputId: 'torch_post', outputCount: 2, category: 'defense', ingredients: [{ id: 'wood', count: 2 }, { id: 'stone', count: 1 }] },
   { id: 'r_tower', outputId: 'watchtower', outputCount: 1, category: 'defense', ingredients: [{ id: 'stone', count: 6 }, { id: 'iron_ingot', count: 2 }, { id: 'runestone', count: 1 }] },
   { id: 'r_bedroll', outputId: 'bedroll', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 3 }, { id: 'berries', count: 2 }] },
+  { id: 'r_chest', outputId: 'chest', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 6 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_stronghold_banner', outputId: 'stronghold_banner', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }, { id: 'berries', count: 2 }] },
   // Survival & Alchemy
   { id: 'r_arrows', outputId: 'arrow_bundle', outputCount: 14, category: 'survival', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ore', count: 1 }] },
   { id: 'r_bone_arrows', outputId: 'arrow_bundle', outputCount: 10, category: 'survival', ingredients: [{ id: 'wood', count: 2 }, { id: 'bone_shard', count: 2 }] },
@@ -472,11 +542,20 @@ export const STRUCTURE_HP: Partial<Record<TileType, number>> = {
   torch_post: 55,
   watchtower: 190,
   bedroll: 50,
+  chest: 120,
   forge: 160,
   anvil: 180,
   smelter: 180,
   mill: 160,
   guild_board: 200,
+  alchemy_altar: 150,
+  mirror: 90,
+  beast_groomer: 110,
+  deed_sign: 90,
+  door: 140,
+  stairs_up: 140,
+  stairs_down: 140,
+  stronghold_banner: 180,
   hearth: 9999,
 };
 
@@ -909,8 +988,276 @@ export function getItemWeight(item: InventoryItem): number {
   return Number((unit * item.count).toFixed(1));
 }
 
-export function getCarryCapacity(might: number): number {
-  return 65 + might * 4;
+export interface BackpackDef {
+  id: BackpackId;
+  name: string;
+  cols: number;
+  rows: number;
+  carryBonus: number;
+  costGold: number;
+  description: string;
+}
+
+export const BACKPACK_ORDER: BackpackId[] = [
+  'satchel',
+  'leather_pack',
+  'traveler_rucksack',
+  'ironbound_pack',
+];
+
+export const BACKPACK_DEFS: Record<BackpackId, BackpackDef> = {
+  satchel: {
+    id: 'satchel',
+    name: "Adventurer's Satchel",
+    cols: 10,
+    rows: 7,
+    carryBonus: 35,
+    costGold: 0,
+    description: 'Standard cloth-and-leather starter satchel (10x7 grid, +35 lbs capacity).',
+  },
+  leather_pack: {
+    id: 'leather_pack',
+    name: "Trader's Leather Pack",
+    cols: 11,
+    rows: 8,
+    carryBonus: 65,
+    costGold: 65,
+    description: 'Stitched saddle-leather pack with side straps (11x8 grid, +65 lbs capacity).',
+  },
+  traveler_rucksack: {
+    id: 'traveler_rucksack',
+    name: "Traveler's Rucksack",
+    cols: 12,
+    rows: 9,
+    carryBonus: 105,
+    costGold: 135,
+    description: 'Reinforced expedition rucksack built for long raids (12x9 grid, +105 lbs capacity).',
+  },
+  ironbound_pack: {
+    id: 'ironbound_pack',
+    name: 'Ironbound Expedition Pack',
+    cols: 14,
+    rows: 10,
+    carryBonus: 165,
+    costGold: 245,
+    description: 'Iron-framed quartermaster haul pack (14x10 grid, +165 lbs capacity).',
+  },
+};
+
+export function getBackpackDef(id?: BackpackId): BackpackDef {
+  return (id && BACKPACK_DEFS[id]) ? BACKPACK_DEFS[id] : BACKPACK_DEFS.satchel;
+}
+
+export function getCarryCapacity(might: number, backpackId?: BackpackId): number {
+  const pack = getBackpackDef(backpackId);
+  return 110 + might * 5 + pack.carryBonus;
+}
+
+export function getTotalCarriedWeight(character: CharacterSave): number {
+  let total = 0;
+  for (const w of character.weapons) total += getWeaponWeight(w);
+  for (const s of character.shields) total += getShieldWeight(s);
+  for (const a of character.armors) total += getArmorWeight(a);
+  for (const item of character.inventory) {
+    if (item.count > 0) total += getItemWeight(item);
+  }
+  return Number(total.toFixed(1));
+}
+
+export interface PackLayoutEntry {
+  key: string;
+  kind: 'weapon' | 'shield' | 'armor' | 'item';
+  id: string;
+  name: string;
+  w: number;
+  h: number;
+  gx: number;
+  gy: number;
+  weight: number;
+  sprite: PixelGrid16;
+  count?: number;
+  subtitle: string;
+  weapon?: WeaponDef;
+  shield?: ShieldDef;
+  armor?: ArmorDef;
+  item?: InventoryItem;
+}
+
+function collectPackEntries(character: CharacterSave): Omit<PackLayoutEntry, 'gx' | 'gy'>[] {
+  const list: Omit<PackLayoutEntry, 'gx' | 'gy'>[] = [];
+  for (const w of character.weapons) {
+    if (w.id === character.equippedWeaponId) continue;
+    const sz = getWeaponGridSize(w.kind);
+    list.push({
+      key: `weapon:${w.id}`,
+      kind: 'weapon',
+      id: w.id,
+      name: w.name,
+      w: sz.w,
+      h: sz.h,
+      weight: getWeaponWeight(w),
+      sprite: w.sprite,
+      subtitle: `${w.material} ${w.kind} · ${w.damage} DMG`,
+      weapon: w,
+    });
+  }
+  for (const s of character.shields) {
+    if (s.id === character.equippedShieldId) continue;
+    list.push({
+      key: `shield:${s.id}`,
+      kind: 'shield',
+      id: s.id,
+      name: s.name,
+      w: 2,
+      h: 2,
+      weight: getShieldWeight(s),
+      sprite: s.sprite,
+      subtitle: `${s.material} shield · +${s.armorBonus} DEF`,
+      shield: s,
+    });
+  }
+  for (const a of character.armors) {
+    if (
+      a.id === character.equippedArmor.helm ||
+      a.id === character.equippedArmor.chest ||
+      a.id === character.equippedArmor.legs
+    ) {
+      continue;
+    }
+    const sz = getArmorGridSize(a.slot);
+    list.push({
+      key: `armor:${a.id}`,
+      kind: 'armor',
+      id: a.id,
+      name: a.name,
+      w: sz.w,
+      h: sz.h,
+      weight: getArmorWeight(a),
+      sprite: a.sprite,
+      subtitle: `${a.material} ${a.slot} · +${a.defense} DEF`,
+      armor: a,
+    });
+  }
+  for (const it of character.inventory) {
+    if (it.count <= 0) continue;
+    const sz = getItemGridSize(it);
+    list.push({
+      key: `item:${it.id}`,
+      kind: 'item',
+      id: it.id,
+      name: it.name,
+      w: sz.w,
+      h: sz.h,
+      weight: getItemWeight(it),
+      sprite: ITEM_SPRITES[it.id] || NAMED_SPRITES.wood,
+      count: it.count,
+      subtitle: `${it.category} · x${it.count}`,
+      item: it,
+    });
+  }
+  return list;
+}
+
+export function canPlaceRectInGrid(
+  grid: (string | null)[][],
+  cols: number,
+  rows: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): boolean {
+  if (x < 0 || y < 0 || x + w > cols || y + h > rows) return false;
+  for (let cy = y; cy < y + h; cy++) {
+    for (let cx = x; cx < x + w; cx++) {
+      if (grid[cy][cx] !== null) return false;
+    }
+  }
+  return true;
+}
+
+export function solveBackpackLayout(
+  character: CharacterSave,
+  customPositions?: Record<string, { x: number; y: number }>
+): {
+  cols: number;
+  rows: number;
+  placed: PackLayoutEntry[];
+  overflow: PackLayoutEntry[];
+  grid: (string | null)[][];
+} {
+  const packDef = getBackpackDef(character.equippedBackpackId);
+  const cols = packDef.cols;
+  const rows = packDef.rows;
+  const occ: (string | null)[][] = Array.from({ length: rows }, () => Array(cols).fill(null));
+  const savedPos = customPositions ?? character.backpackGrid ?? {};
+  const rawEntries = collectPackEntries(character);
+
+  const canPlace = (x: number, y: number, w: number, h: number) =>
+    canPlaceRectInGrid(occ, cols, rows, x, y, w, h);
+
+  const occupy = (key: string, x: number, y: number, w: number, h: number) => {
+    for (let cy = y; cy < y + h; cy++) {
+      for (let cx = x; cx < x + w; cx++) {
+        occ[cy][cx] = key;
+      }
+    }
+  };
+
+  const placed: PackLayoutEntry[] = [];
+  const unplaced: Omit<PackLayoutEntry, 'gx' | 'gy'>[] = [];
+
+  for (const e of rawEntries) {
+    const pos = savedPos[e.key];
+    if (pos && canPlace(pos.x, pos.y, e.w, e.h)) {
+      occupy(e.key, pos.x, pos.y, e.w, e.h);
+      placed.push({ ...e, gx: pos.x, gy: pos.y });
+    } else {
+      unplaced.push(e);
+    }
+  }
+
+  unplaced.sort((a, b) => b.w * b.h - a.w * a.h || b.h - a.h);
+  const overflow: PackLayoutEntry[] = [];
+
+  for (const e of unplaced) {
+    let found = false;
+    for (let y = 0; y <= rows - e.h && !found; y++) {
+      for (let x = 0; x <= cols - e.w && !found; x++) {
+        if (canPlace(x, y, e.w, e.h)) {
+          occupy(e.key, x, y, e.w, e.h);
+          placed.push({ ...e, gx: x, gy: y });
+          found = true;
+        }
+      }
+    }
+    if (!found) {
+      overflow.push({ ...e, gx: -1, gy: -1 });
+    }
+  }
+
+  return { cols, rows, placed, overflow, grid: occ };
+}
+
+export function canFitRectInPack(character: CharacterSave, w: number, h: number): boolean {
+  const layout = solveBackpackLayout(character);
+  for (let y = 0; y <= layout.rows - h; y++) {
+    for (let x = 0; x <= layout.cols - w; x++) {
+      if (canPlaceRectInGrid(layout.grid, layout.cols, layout.rows, x, y, w, h)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function canFitItemInPack(character: CharacterSave, itemId: string): boolean {
+  const existing = character.inventory.find((i) => i.id === itemId && i.count > 0);
+  if (existing) return true;
+  const def = ITEM_CATALOG[itemId];
+  if (!def) return false;
+  const sz = getItemGridSize({ ...def, count: 1 });
+  return canFitRectInPack(character, sz.w, sz.h);
 }
 
 export function createDefaultCharacter(
@@ -980,7 +1327,7 @@ export function createDefaultCharacter(
     range: 36,
     staminaCost: 4,
     critMultiplier: 2.2,
-    sprite: [...SPRITE_KNUCKLES],
+    sprite: getDefaultWeaponSprite('knuckles'),
     crafted: false,
   };
 
@@ -1217,6 +1564,8 @@ export function createDefaultCharacter(
       makeItem('repair_hammer', 1),
       makeItem('wheat_seed', 4),
     ],
+    equippedBackpackId: 'satchel',
+    ownedBackpacks: ['satchel'],
     hotbar: [
       { kind: 'weapon', refId: starterSword.id },
       { kind: 'weapon', refId: starterAxe.id },

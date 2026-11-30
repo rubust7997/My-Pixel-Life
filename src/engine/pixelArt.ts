@@ -208,6 +208,40 @@ export const SPRITE_ARTISAN: PixelGrid16 = parseSprite16(
   }
 );
 
+export const SPRITE_FARMER: PixelGrid16 = parseSprite16(
+  [
+    '....oooooooo....',
+    '...oYYYYyyyyo...',
+    '..oYYyyyyyyyyo..',
+    '.oYYYYyyyyyyyyo.',
+    '..oooSSSSSSooo..',
+    '...oSEoSSoESo...',
+    '....oSSSSSSo....',
+    '...ooGGGGGGoo...',
+    '..oGGgGGGGgGGo..',
+    '..oSSoBBBBBoSSo.',
+    '...ooBBBBBBoo...',
+    '....oCCooCCo....',
+    '....oCcoocCo....',
+    '...oDDoo..oDDo..',
+    '...ooo....oooo..',
+    '................',
+  ],
+  {
+    o: '#141013',
+    Y: '#b8862d',
+    y: '#e6c265',
+    S: '#d9b28c',
+    E: '#141013',
+    G: '#3b6b42',
+    g: '#598c4e',
+    B: '#693c21',
+    C: '#473023',
+    c: '#694632',
+    D: '#24140c',
+  }
+);
+
 export const SPRITE_MERCHANT: PixelGrid16 = parseSprite16(
   [
     '...oooooooooo...',
@@ -1716,6 +1750,248 @@ export const SPRITE_PLAGUE_RIDER: PixelGrid16 = parseSprite16(
   }
 );
 
+export const SPRITE_ITEM_MIRROR: PixelGrid16 = parseSprite16(
+  [
+    '....oooooooo....',
+    '...oGGGGGGGGo...',
+    '..oGooCCCCooGo..',
+    '..oGoCCmmCCoGo..',
+    '..oGoCmmmmCoGo..',
+    '..oGoCCmmCCoGo..',
+    '..oGoCCCCCCoGo..',
+    '..oGoCCCCCCoGo..',
+    '..oGooooooooGo..',
+    '...oGGGGGGGGo...',
+    '....ooBboooo....',
+    '.....oBbo.......',
+    '....ooBboo......',
+    '...oBBBBBBoo....',
+    '...ooooooooo....',
+    '................',
+  ],
+  { o: '#141013', G: '#cfa16b', C: '#63a6c9', m: '#e8e6e1', B: '#693c21', b: '#9c6137' }
+);
+
+export const SPRITE_ITEM_GROOMER: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '..oo......oooo..',
+    '.oBbo....oMMMMo.',
+    '.oBbo...oMmMMmMo',
+    '.oBbo...oMMMMmMo',
+    '.oBbo....oBbooo.',
+    '..oBbo..oBbo....',
+    '...oBbooBbo.....',
+    '....oBBBbo......',
+    '...oBboBbo......',
+    '..oBbo..oBbo....',
+    '..ooo....ooo....',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#693c21', b: '#9c6137', M: '#767185', m: '#e8e6e1' }
+);
+
+export const SPRITE_ITEM_DEED_SIGN: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '..oooooooooooo..',
+    '.oBBBBBBBBBBBBo.',
+    '.oBppppppppppBo.',
+    '.oBpPPppppPPpBo.',
+    '.oBppppppppppBo.',
+    '.oBppppRRppppBo.',
+    '.oBBBBBBBBBBBBo.',
+    '..oooooBbooooo..',
+    '......oBbo......',
+    '......oBbo......',
+    '......oBbo......',
+    '.....ooBboo.....',
+    '.....oooooo.....',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#693c21', p: '#e8e6e1', P: '#9c6137', R: '#a62b2b', b: '#9c6137' }
+);
+
+export const SPRITE_ITEM_DOOR: PixelGrid16 = parseSprite16(
+  [
+    '...oooooooooo...',
+    '..oBBBBBBBBBBo..',
+    '..oBbBBBBBBbBo..',
+    '..oBBBBBBBBbBo..',
+    '..oBbBBBBBBbBo..',
+    '..oBBBBBBBBbBo..',
+    '..oBbBBBBGbbBo..',
+    '..oBBBBBBGGbBo..',
+    '..oBbBBBBBBbBo..',
+    '..oBBBBBBBBbBo..',
+    '..oBbBBBBBBbBo..',
+    '..oBBBBBBBBbBo..',
+    '..oMMMMMMMMMMo..',
+    '..oooooooooooo..',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#693c21', b: '#9c6137', G: '#f7d66d', M: '#453e4f' }
+);
+
+export const SPRITE_ITEM_STAIRS: PixelGrid16 = parseSprite16(
+  [
+    '..........ooooo.',
+    '.........oBBBbo.',
+    '........oBBBBbo.',
+    '.......oBBBbooo.',
+    '......oBBBBbo...',
+    '.....oBBBbooo...',
+    '....oBBBBbo.....',
+    '...oBBBbooo.....',
+    '..oBBBBbo.......',
+    '.oBBBbooo.......',
+    '.oBBBbo.........',
+    '.oooooo.........',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#693c21', b: '#cfa16b' }
+);
+
+export const SPRITE_ITEM_ALTAR: PixelGrid16 = parseSprite16(
+  [
+    '.....oooooo.....',
+    '....oPPppPPo....',
+    '...oPpWWWWpPo...',
+    '....oPPPPPPo....',
+    '.....ooMMoo.....',
+    '...ooooMMoooo...',
+    '..oMMMMMMMMMMo..',
+    '..oMMgMMMMgMMo..',
+    '...ooMMMMMMoo...',
+    '....oMMMMMMo....',
+    '....oMmMMmMo....',
+    '...ooMMMMMMoo...',
+    '...oooooooooo...',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', P: '#6b3e82', p: '#b678db', W: '#e8e6e1', M: '#453e4f', m: '#767185', g: '#f7d66d' }
+);
+
+export const SPRITE_ITEM_CHEST: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '..oooooooooooo..',
+    '.oBBBBBBBBBBBBo.',
+    '.oBbbBBBBBBbbBo.',
+    '.oMMMMMMMMMMMMo.',
+    '.oBMMBBBBBBMMBo.',
+    '.oBBBBGGGGbbbBo.',
+    '.oBBBBGGGGbBBBo.',
+    '.oBBBBBBBBBBBBo.',
+    '.oBbbBBBBBBbbBo.',
+    '.oBBBBBBBBBBBBo.',
+    '.oMMMMMMMMMMMMo.',
+    '..oooooooooooo..',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#8a522e', b: '#b87645', M: '#453e4f', G: '#f7d66d' }
+);
+
+export const SPRITE_ITEM_BANNER: PixelGrid16 = parseSprite16(
+  [
+    '......oooo......',
+    '.....oGGGGoo....',
+    '....oGggggGGo...',
+    '....oMooooooo...',
+    '....oMoRRRRRRo..',
+    '....oMoRRGGRRo..',
+    '....oMoRRGgRRo..',
+    '....oMoRRGGRRo..',
+    '....oMoRRRRRRo..',
+    '....oMoRRooRRo..',
+    '....oMoRo..oRo..',
+    '....oMoo....oo..',
+    '....oMo.........',
+    '...ooMoo........',
+    '..oSSSSSo.......',
+    '..ooooooo.......',
+  ],
+  { o: '#141013', G: '#cfa16b', g: '#f7d66d', M: '#693c21', R: '#a62b2b', S: '#5c6070' }
+);
+
+export const SPRITE_BACKPACK_LEATHER: PixelGrid16 = parseSprite16(
+  [
+    '.....oooooo.....',
+    '....oBooooBo....',
+    '...ooBBBBBBoo...',
+    '..oBBbbbbbbBBo..',
+    '..oBbBBBBBBbBo..',
+    '..oBBBBGGGGGbo..',
+    '..oBBGGGGggBBo..',
+    '..oBBBBBBBBbBo..',
+    '..oBbbBBBBbbBo..',
+    '..oBBbGGGGbBBo..',
+    '..oBBBBBBBBbBo..',
+    '...oBBBBBBBBoo..',
+    '...oBbbBBbbBo...',
+    '....oooooooo....',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#693c21', b: '#9c6137', G: '#cfa16b', g: '#f7d66d' }
+);
+
+export const SPRITE_BACKPACK_RUCKSACK: PixelGrid16 = parseSprite16(
+  [
+    '....oooooooo....',
+    '...oCooooooCo...',
+    '..ooCCCCCCCCoo..',
+    '.oCCccccccccCCo.',
+    '.oCcCCCCCCCCcCo.',
+    '.oCCCCGGGGGGCCo.',
+    '.oCCCGGGggGCCCo.',
+    '.oCCmCCCCCCmCCo.',
+    '.oCCcCCCCCCcCCo.',
+    '.oCCCGGGGGGCCCo.',
+    '.oCCcCCCCCCcCCo.',
+    '..oCCCCCCCCCCoo.',
+    '..oCCccCCccCCo..',
+    '...oooooooooo...',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#2d5980', c: '#63a6c9', G: '#cfa16b', g: '#f7d66d', m: '#767185' }
+);
+
+export const SPRITE_BACKPACK_IRONBOUND: PixelGrid16 = parseSprite16(
+  [
+    '....oooooooo....',
+    '...oMooooooMo...',
+    '..ooMMMMMMMMoo..',
+    '.oMMmmmmmmmmMMo.',
+    '.oMmMMMMMMMMmMo.',
+    '.oMMMMGGGGGGMMo.',
+    '.oMMMGGGggGMMMo.',
+    '.oMMmMMMMMMmMMo.',
+    '.oMMmMMMMMMmMMo.',
+    '.oMMMMGGGGGGMMo.',
+    '.oMMmMMMMMMmMMo.',
+    '..oMMMMMMMMMMoo.',
+    '..oMMmmMMmmMMo..',
+    '...oooooooooo...',
+    '................',
+    '................',
+  ],
+  { o: '#141013', M: '#453e4f', m: '#b4b7c4', G: '#f29d38', g: '#f7d66d' }
+);
+
 export const ITEM_SPRITES: Record<string, PixelGrid16> = {
   gold_coin: SPRITE_ITEM_GOLD,
   soul_shard: SPRITE_ITEM_SOUL_SHARD,
@@ -1755,10 +2031,23 @@ export const ITEM_SPRITES: Record<string, PixelGrid16> = {
   torch_post: SPRITE_ITEM_TORCH,
   watchtower: SPRITE_ITEM_STONE,
   bedroll: SPRITE_ITEM_STRUCTURE,
+  chest: SPRITE_ITEM_CHEST,
   smelter: SPRITE_ITEM_STONE,
   forge: SPRITE_ITEM_TORCH,
   anvil: SPRITE_ITEM_INGOT,
   mill: SPRITE_ITEM_STONE,
+  mirror: SPRITE_ITEM_MIRROR,
+  beast_groomer: SPRITE_ITEM_GROOMER,
+  deed_sign: SPRITE_ITEM_DEED_SIGN,
+  door: SPRITE_ITEM_DOOR,
+  stairs_up: SPRITE_ITEM_STAIRS,
+  stairs_down: SPRITE_ITEM_STAIRS,
+  alchemy_altar: SPRITE_ITEM_ALTAR,
+  stronghold_banner: SPRITE_ITEM_BANNER,
+  satchel: SPRITE_BACKPACK_LEATHER,
+  leather_pack: SPRITE_BACKPACK_LEATHER,
+  traveler_rucksack: SPRITE_BACKPACK_RUCKSACK,
+  ironbound_pack: SPRITE_BACKPACK_IRONBOUND,
 };
 
 // Sprite offscreen canvas cache
@@ -1785,6 +2074,45 @@ export function getSpriteCanvas(grid: PixelGrid16): HTMLCanvasElement {
   return canvas;
 }
 
+export function drawHeroWithArmor(
+  ctx: CanvasRenderingContext2D,
+  heroGrid: PixelGrid16,
+  armor: { helm?: PixelGrid16 | null; chest?: PixelGrid16 | null; legs?: PixelGrid16 | null },
+  dx: number,
+  dy: number,
+  w: number,
+  h: number
+) {
+  ctx.drawImage(getSpriteCanvas(heroGrid), dx, dy, w, h);
+  if (armor.legs && armor.legs.length === 256) {
+    ctx.drawImage(
+      getSpriteCanvas(armor.legs),
+      dx + w * 0.12,
+      dy + h * 0.62,
+      w * 0.76,
+      h * 0.42
+    );
+  }
+  if (armor.chest && armor.chest.length === 256) {
+    ctx.drawImage(
+      getSpriteCanvas(armor.chest),
+      dx + w * 0.04,
+      dy + h * 0.36,
+      w * 0.92,
+      h * 0.46
+    );
+  }
+  if (armor.helm && armor.helm.length === 256) {
+    ctx.drawImage(
+      getSpriteCanvas(armor.helm),
+      dx + w * 0.1,
+      dy - h * 0.06,
+      w * 0.8,
+      h * 0.52
+    );
+  }
+}
+
 export const NAMED_SPRITES: Record<string, PixelGrid16> = {
   hero: DEFAULT_HERO_SPRITE,
   elf: SPRITE_ELF_HERO,
@@ -1794,6 +2122,7 @@ export const NAMED_SPRITES: Record<string, PixelGrid16> = {
   ranger: SPRITE_RANGER,
   acolyte: SPRITE_ACOLYTE,
   artisan: SPRITE_ARTISAN,
+  farmer: SPRITE_FARMER,
   merchant: SPRITE_MERCHANT,
   guildmaster: SPRITE_GUILDMASTER,
   corpse: SPRITE_CORPSE,

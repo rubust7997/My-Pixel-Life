@@ -4,7 +4,6 @@ import {
   VolumeX,
   Pause,
   Hammer,
-  Palette,
   Users,
   ScrollText,
   Wifi,
@@ -15,12 +14,14 @@ import {
   UserCheck,
   Award,
   Skull,
+  Flag,
+  Scale,
 } from 'lucide-react';
 import { CharacterSave, ChronicleEntry, HotbarSlot } from '../types/game';
 import { HudSnapshot } from '../engine/simulation';
 import { MOUNTS } from '../engine/catalog';
-import { PixelCanvasIcon } from './PixelCanvasIcon';
-import { ITEM_SPRITES, NAMED_SPRITES } from '../engine/pixelArt';
+import { LayeredHeroIcon, PixelCanvasIcon } from './PixelCanvasIcon';
+import { ITEM_SPRITES } from '../engine/pixelArt';
 
 interface GameHUDProps {
   hud: HudSnapshot;
@@ -34,7 +35,7 @@ interface GameHUDProps {
   onToggleMusic: () => void;
   onToggleMount: () => void;
   onSelectHotbar: (idx: number) => void;
-  onOpenModal: (modal: 'pixel' | 'craft' | 'garrison' | 'quests' | 'pause' | 'character' | 'guild' | 'bestiary') => void;
+  onOpenModal: (modal: 'craft' | 'garrison' | 'quests' | 'pause' | 'character' | 'guild' | 'bestiary') => void;
   onSendChat: (text: string) => void;
   onRespawn: () => void;
 }
@@ -118,7 +119,7 @@ export function GameHUD({
             title="Open Character & Equipment (I)"
             className="w-11 h-11 rounded bg-[#090b10] border border-[#353d52] hover:border-amber-400 flex items-center justify-center shrink-0 cursor-pointer"
           >
-            <PixelCanvasIcon grid={character.sprite.length === 256 ? character.sprite : NAMED_SPRITES.hero} size={34} />
+            <LayeredHeroIcon character={character} size={36} />
           </button>
           <div className="space-y-1.5 min-w-[205px]">
             <div className="flex items-center justify-between gap-2 text-xs">
@@ -156,12 +157,20 @@ export function GameHUD({
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 text-[11px] font-mono-tabular text-[#9fa4b5]">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-tabular text-[#9fa4b5]">
               <span>Food {hud.hunger}%</span>
               <span aria-hidden="true">·</span>
               <span>Warmth {hud.warmth}%</span>
               <span aria-hidden="true">·</span>
               <span className="text-amber-300">{hud.gold}g</span>
+              <span aria-hidden="true">·</span>
+              <span className={`inline-flex items-center gap-0.5 ${hud.overEncumbered ? 'text-red-400 font-semibold' : ''}`}>
+                <Scale className="w-3 h-3" />
+                {hud.carryWeight}/{hud.carryCapacity} lbs
+              </span>
+              {hud.overEncumbered && (
+                <span className="text-red-400 font-semibold">· SLOWED</span>
+              )}
               {hud.skillPoints > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -191,8 +200,19 @@ export function GameHUD({
               <span className="text-[#b8b3a8]">{weatherText}</span>
             </div>
             <div className="text-[11px] text-[#9fa4b5] font-mono-tabular flex items-center justify-end gap-2">
-              <span>{hud.biomeLabel}</span>
+              <span className={hud.zoneKind === 'dungeon' ? 'text-purple-300' : hud.zoneKind === 'interior' ? 'text-amber-200' : ''}>
+                {hud.zoneLabel ?? hud.biomeLabel}
+              </span>
               <span className="text-[#7c8296]">({hud.coords.tx}, {hud.coords.ty})</span>
+              {hud.activeStrongholdName && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-amber-300 inline-flex items-center gap-1 font-semibold">
+                    <Flag className="w-3 h-3" />
+                    {hud.activeStrongholdName}
+                  </span>
+                </>
+              )}
               {hud.townHint && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -340,14 +360,6 @@ export function GameHUD({
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#141822]/92 hover:bg-[#1e2433] border border-[#31384a] text-xs font-medium text-[#e5e1d8] cursor-pointer whitespace-nowrap"
             >
               <span>Mount (V): {character.activeMount === 'none' ? 'Off' : mountName.split(' ')[0]}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenModal('pixel')}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#141822]/92 hover:bg-[#1e2433] border border-[#31384a] text-xs font-medium text-[#e5e1d8] cursor-pointer whitespace-nowrap"
-            >
-              <Palette className="w-3.5 h-3.5 text-amber-400" />
-              Pixel Studio (P)
             </button>
             <button
               type="button"

@@ -4,6 +4,7 @@ import {
   ArmorDef,
   ArmorSlot,
   CharacterSave,
+  MountId,
   PixelGrid16,
   ShieldDef,
   SpellDef,
@@ -16,6 +17,7 @@ import {
 } from '../types/game';
 import {
   MASTER_PALETTE,
+  NAMED_SPRITES,
   SPRITE_ASHBORN_HERO,
   SPRITE_BATTLEAXE,
   SPRITE_BOW,
@@ -27,6 +29,7 @@ import {
   SPRITE_FIREBALL,
   SPRITE_GREAVES,
   SPRITE_HELM,
+  SPRITE_HORSE,
   SPRITE_KNUCKLES,
   SPRITE_MACE,
   SPRITE_SHADOWBOLT,
@@ -34,17 +37,22 @@ import {
   SPRITE_SPEAR,
   SPRITE_STAFF,
   SPRITE_SWORD,
+  SPRITE_WARHORSE,
+  SPRITE_WORG,
   DEFAULT_HERO_SPRITE,
 } from '../engine/pixelArt';
 import {
+  MOUNTS,
   computeArmorStats,
   computeSpellStats,
   computeWeaponStats,
   getForgingPixelBudget,
 } from '../engine/catalog';
+import { getDefaultWeaponSprite, setDefaultWeaponSprite } from '../engine/customDefaults';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
 
-export type StudioTab = 'hero' | 'weapon' | 'shield' | 'armor' | 'spell';
+export type StudioTab = 'hero' | 'weapon' | 'shield' | 'armor' | 'spell' | 'mount';
+export type StudioMode = 'full' | 'mirror' | 'anvil' | 'forge' | 'groomer' | 'altar';
 
 export interface StudioEditTarget {
   tab: StudioTab;
@@ -61,9 +69,11 @@ export interface ForgeCost {
 interface PixelStudioModalProps {
   character: CharacterSave;
   initialTarget?: StudioEditTarget;
+  studioMode?: StudioMode;
   anvilOnlyEquipped?: boolean;
   canSpendMaterials: boolean;
   onSaveHeroSprite: (sprite: PixelGrid16) => void;
+  onSaveMountSprite?: (mountId: Exclude<MountId, 'none'>, sprite: PixelGrid16) => void;
   onSaveItemSprite: (kind: 'weapon' | 'shield' | 'armor' | 'spell', id: string, sprite: PixelGrid16) => boolean;
   onForgeWeapon: (weapon: WeaponDef, cost: ForgeCost) => boolean;
   onCraftShield: (shield: ShieldDef, cost: ForgeCost) => boolean;
@@ -75,9 +85,11 @@ interface PixelStudioModalProps {
 export function PixelStudioModal({
   character,
   initialTarget,
+  studioMode = 'full',
   anvilOnlyEquipped = false,
   canSpendMaterials,
   onSaveHeroSprite,
+  onSaveMountSprite,
   onSaveItemSprite,
   onForgeWeapon,
   onCraftShield,
@@ -85,11 +97,42 @@ export function PixelStudioModal({
   onWeaveSpell,
   onClose,
 }: PixelStudioModalProps) {
-  const initialTab: StudioTab = anvilOnlyEquipped
-    ? initialTarget?.tab === 'weapon' || initialTarget?.tab === 'shield' || initialTarget?.tab === 'armor'
+  const effectiveAnvilOnly = anvilOnlyEquipped || studioMode === 'anvil';
+  const ownedMounts = character.unlockedMounts.filter(
+    (m): m is Exclude<MountId, 'none'> => m !== 'none'
+  );
+  const initialMountId: Exclude<MountId, 'none'> =
+    character.activeMount !== 'none'
+      ? character.activeMount
+      : (ownedMounts[0] ?? 'ashwood_steed');
+
+  const getDefaultMountSprite = (mId: Exclude<MountId, 'none'>): PixelGrid16 =>
+    mId === 'warhorse'
+      ? [...SPRITE_WARHORSE]
+      : mId === 'shadow_worg'
+        ? [...SPRITE_WORG]
+        : [...(NAMED_SPRITES[mId] ?? SPRITE_HORSE)];
+
+  const getMountSprite = (mId: Exclude<MountId, 'none'>): PixelGrid16 =>
+    character.mountSprites?.[mId]?.length === 256
+      ? [...character.mountSprites[mId]!]
+      : getDefaultMountSprite(mId);
+
+  const allowedTabs: StudioTab[] =
+    studioMode === 'mirror'
+      ? ['hero']
+      : studioMode === 'groomer'
+        ? ['mount']
+        : studioMode === 'altar'
+          ? ['spell']
+          : effectiveAnvilOnly || studioMode === 'forge'
+            ? ['weapon', 'shield', 'armor']
+            : ['hero', 'weapon', 'shield', 'armor', 'spell', 'mount'];
+
+  const initialTab: StudioTab =
+    initialTarget?.tab && allowedTabs.includes(initialTarget.tab)
       ? initialTarget.tab
-      : 'weapon'
-    : initialTarget?.tab ?? 'hero';
+      : allowedTabs[0];
 
   const getEquippedIdForTab = (t: StudioTab): string => {
     if (t === 'weapon') return character.equippedWeaponId || '';
@@ -105,13 +148,17 @@ export function PixelStudioModal({
     return '';
   };
 
-  const resolvedInitialItemId = anvilOnlyEquipped
+  const resolvedInitialItemId = effectiveAnvilOnly
     ? initialTarget?.itemId || getEquippedIdForTab(initialTab)
     : initialTarget?.itemId ?? 'new';
 
   const [tab, setTab] = useState<StudioTab>(initialTab);
+  const [selectedMount, setSelectedMount] = useState<Exclude<MountId, 'none'>>(initialMountId);
   const [editMode, setEditMode] = useState<'new' | string>(resolvedInitialItemId);
   const [grid, setGrid] = useState<PixelGrid16>(() => {
+    if (initialTab === 'mount') {
+      return getMountSprite(initialMountId);
+    }
     if (initialTab === 'weapon' && resolvedInitialItemId && resolvedInitialItemId !== 'new') {
       const w = character.weapons.find((x) => x.id === resolvedInitialItemId);
       if (w) return [...w.sprite];
@@ -134,7 +181,9 @@ export function PixelStudioModal({
         ? [...SPRITE_SHIELD]
         : initialTab === 'armor'
           ? [...SPRITE_CHESTPLATE]
-          : [...character.sprite];
+          : initialTab === 'spell'
+            ? [...SPRITE_FIREBALL]
+            : [...character.sprite];
   });
 
   const [selectedColor, setSelectedColor] = useState('#f29d38');
@@ -201,7 +250,7 @@ export function PixelStudioModal({
     }
     setTab(next);
     setFeedback(null);
-    if (anvilOnlyEquipped) {
+    if (effectiveAnvilOnly) {
       const eqId = getEquippedIdForTab(next);
       setEditMode(eqId);
       if (next === 'weapon') {
@@ -218,6 +267,7 @@ export function PixelStudioModal({
     }
     setEditMode('new');
     if (next === 'hero') setGrid([...character.sprite]);
+    else if (next === 'mount') setGrid(getMountSprite(selectedMount));
     else if (next === 'weapon') setGrid([...SPRITE_SWORD]);
     else if (next === 'shield') setGrid([...SPRITE_SHIELD]);
     else if (next === 'armor') setGrid([...SPRITE_CHESTPLATE]);
@@ -362,13 +412,33 @@ export function PixelStudioModal({
         <div className="flex items-center justify-between border-b border-[#252b3a] pb-3">
           <div>
             <h2 className="font-display text-xl font-bold text-[#f5efe4]">
-              {anvilOnlyEquipped ? 'Runic Anvil · Reshape Equipped Gear' : 'Pixel Sprite & Forge Studio'}
+              {studioMode === 'mirror'
+                ? 'Standing Mirror · Hero Appearance'
+                : studioMode === 'groomer'
+                  ? 'Beast Groomer · Mount Appearance'
+                  : studioMode === 'altar'
+                    ? 'Arcane Lectern · Spell Weaving'
+                    : studioMode === 'forge'
+                      ? 'Bastion Forge · Craft Custom Arms & Armor'
+                      : effectiveAnvilOnly
+                        ? 'Runic Anvil · Reshape Equipped Gear'
+                        : 'Pixel Sprite & Forge Studio'}
             </h2>
             <p className="text-xs text-[#9fa4b5]">
-              {anvilOnlyEquipped
-                ? `Runic Anvil: Reshaping equipped gear shape only (use a Bastion Forge to craft new items). Forging Lv.${character.stats.forging} grants `
-                : `Customize your hero and forge gear. Forging Lv.${character.stats.forging} grants `}
-              <span className="text-amber-300 font-mono-tabular">{pixelBudget}</span> gear pixels · Level &amp; material scale stats.
+              {studioMode === 'mirror'
+                ? 'Reflected in polished silver: adjust your hero sprite and save permanently to your character file.'
+                : studioMode === 'groomer'
+                  ? 'Trim, saddle, and dye your unlocked mounts. Changes appear immediately on your summoned steed.'
+                  : studioMode === 'altar'
+                    ? 'Inscribe arcane projectile runes and reshape spell bolts.'
+                    : effectiveAnvilOnly
+                      ? `Runic Anvil: Reshaping equipped gear shape only (use a Bastion Forge to craft new items). Forging Lv.${character.stats.forging} grants `
+                      : `Cast & customize gear. Forging Lv.${character.stats.forging} grants `}
+              {(hasPixelCap || studioMode === 'forge' || effectiveAnvilOnly) && (
+                <>
+                  <span className="text-amber-300 font-mono-tabular">{pixelBudget}</span> gear pixels · Level &amp; material scale stats.
+                </>
+              )}
             </p>
           </div>
           <button
@@ -381,33 +451,33 @@ export function PixelStudioModal({
         </div>
 
         {/* Studio Mode Tabs */}
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-[#0b0d12] rounded-lg border border-[#242938]">
-          {(anvilOnlyEquipped
-            ? [
-                { id: 'weapon', label: 'Equipped Weapon' },
-                { id: 'shield', label: 'Equipped Shield' },
-                { id: 'armor', label: 'Equipped Armor' },
-              ]
-            : [
+        {allowedTabs.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-[#0b0d12] rounded-lg border border-[#242938]">
+            {(
+              [
                 { id: 'hero', label: 'Hero Sprite' },
-                { id: 'weapon', label: 'Weapons' },
-                { id: 'shield', label: 'Shields' },
-                { id: 'armor', label: 'Armor' },
+                { id: 'weapon', label: effectiveAnvilOnly ? 'Equipped Weapon' : 'Weapons' },
+                { id: 'shield', label: effectiveAnvilOnly ? 'Equipped Shield' : 'Shields' },
+                { id: 'armor', label: effectiveAnvilOnly ? 'Equipped Armor' : 'Armor' },
                 { id: 'spell', label: 'Spells' },
-              ]
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => switchTab(t.id as StudioTab)}
-              className={`flex-1 py-2 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                tab === t.id ? 'bg-[#23293a] text-amber-300' : 'text-[#9fa4b5] hover:text-[#e5e1d8]'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+                { id: 'mount', label: 'Mounts' },
+              ] as { id: StudioTab; label: string }[]
+            )
+              .filter((t) => allowedTabs.includes(t.id))
+              .map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => switchTab(t.id)}
+                  className={`flex-1 py-2 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    tab === t.id ? 'bg-[#23293a] text-amber-300' : 'text-[#9fa4b5] hover:text-[#e5e1d8]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
           {/* Left: 16x16 Interactive Pixel Canvas */}
@@ -535,25 +605,7 @@ export function PixelStudioModal({
                       setGrid([...def]);
                       setDirtyHero(true);
                     } else if (tab === 'weapon') {
-                      const tpl =
-                        weaponKind === 'knuckles'
-                          ? SPRITE_KNUCKLES
-                          : weaponKind === 'dagger'
-                            ? SPRITE_DAGGER
-                            : weaponKind === 'axe'
-                              ? SPRITE_BATTLEAXE
-                              : weaponKind === 'mace'
-                                ? SPRITE_MACE
-                                : weaponKind === 'spear'
-                                  ? SPRITE_SPEAR
-                                  : weaponKind === 'bow'
-                                    ? SPRITE_BOW
-                                    : weaponKind === 'crossbow'
-                                      ? SPRITE_CROSSBOW
-                                      : weaponKind === 'staff'
-                                        ? SPRITE_STAFF
-                                        : SPRITE_SWORD;
-                      setGrid([...tpl]);
+                      setGrid(getDefaultWeaponSprite(weaponKind));
                     } else if (tab === 'shield') setGrid([...SPRITE_SHIELD]);
                     else if (tab === 'armor') {
                       setGrid(
@@ -563,6 +615,8 @@ export function PixelStudioModal({
                             ? [...SPRITE_GREAVES]
                             : [...SPRITE_CHESTPLATE]
                       );
+                    } else if (tab === 'mount') {
+                      setGrid(getDefaultMountSprite(selectedMount));
                     } else setGrid(spellElem === 'shadow' ? [...SPRITE_SHADOWBOLT] : [...SPRITE_FIREBALL]);
                   }}
                   className="px-3 py-1.5 rounded bg-[#1a1f2c] hover:bg-[#252c3e] border border-[#2f3648] text-[#d4cfc4] cursor-pointer"
@@ -609,19 +663,68 @@ export function PixelStudioModal({
               </div>
             )}
 
+            {tab === 'mount' && (
+              <div className="space-y-4">
+                {ownedMounts.length === 0 ? (
+                  <div className="bg-[#0b0d12] border border-[#262c3b] rounded-lg p-4 space-y-2">
+                    <h3 className="text-sm font-semibold text-[#f5efe4]">No Mount Owned Yet</h3>
+                    <p className="text-xs text-[#9fa4b5] leading-relaxed">
+                      Purchase an Ashwood Steed, Armored Warhorse, or Shadow Worg from the Oakhaven Stablemaster before grooming its coat and barding here.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-xs text-[#9fa4b5] mb-1">Owned Steed on Grooming Post</label>
+                      <select
+                        value={selectedMount}
+                        onChange={(e) => {
+                          const mId = e.target.value as Exclude<MountId, 'none'>;
+                          setSelectedMount(mId);
+                          setGrid(getMountSprite(mId));
+                          setFeedback(null);
+                        }}
+                        className="w-full bg-[#0b0d12] border border-[#303647] rounded px-2.5 py-1.5 text-xs text-[#f5efe4]"
+                      >
+                        {ownedMounts.map((mId) => (
+                          <option key={mId} value={mId}>
+                            {MOUNTS[mId].name} (+{MOUNTS[mId].speedBonus} Speed · +{MOUNTS[mId].armorBonus} Def)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="bg-[#0b0d12] border border-[#262c3b] rounded-lg p-3.5 text-xs text-[#9fa4b5] leading-relaxed">
+                      Custom barding and coat markings are saved with your hero across worlds and appear on both your tethered stable steed and when riding.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSaveMountSprite?.(selectedMount, [...grid]);
+                        setFeedback(`${MOUNTS[selectedMount].name} appearance saved!`);
+                      }}
+                      className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0d0f14] font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Check className="w-4 h-4" />
+                      Save Mount Appearance
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
             {tab === 'weapon' && (
               <div className="space-y-3">
                 <div>
                   <label className="block text-xs text-[#9fa4b5] mb-1">
-                    {anvilOnlyEquipped ? 'Equipped Weapon on Anvil' : 'Action Mode'}
+                    {effectiveAnvilOnly ? 'Equipped Weapon on Anvil' : 'Action Mode'}
                   </label>
                   <select
                     value={editMode}
                     onChange={(e) => selectExistingItem(e.target.value)}
                     className="w-full bg-[#0b0d12] border border-[#303647] rounded px-2.5 py-1.5 text-xs text-[#f5efe4]"
                   >
-                    {!anvilOnlyEquipped && <option value="new">+ Forge New Custom Weapon</option>}
-                    {(anvilOnlyEquipped
+                    {!effectiveAnvilOnly && <option value="new">+ Forge New Custom Weapon</option>}
+                    {(effectiveAnvilOnly
                       ? character.weapons.filter((w) => w.id === character.equippedWeaponId)
                       : character.weapons
                     ).map((w) => (
@@ -632,7 +735,7 @@ export function PixelStudioModal({
                   </select>
                 </div>
 
-                {anvilOnlyEquipped && !selectedExistingWeapon ? (
+                {effectiveAnvilOnly && !selectedExistingWeapon ? (
                   <div className="bg-[#0b0d12] border border-[#262c3b] rounded-lg p-3 text-xs text-[#9fa4b5]">
                     No weapon currently equipped. Equip a weapon in Inventory (I) before reshaping it on the Anvil.
                   </div>
@@ -656,25 +759,7 @@ export function PixelStudioModal({
                           onChange={(e) => {
                             const k = e.target.value as WeaponKind;
                             setWeaponKind(k);
-                            const tpl =
-                              k === 'knuckles'
-                                ? SPRITE_KNUCKLES
-                                : k === 'dagger'
-                                  ? SPRITE_DAGGER
-                                  : k === 'axe'
-                                    ? SPRITE_BATTLEAXE
-                                    : k === 'mace'
-                                      ? SPRITE_MACE
-                                      : k === 'spear'
-                                        ? SPRITE_SPEAR
-                                        : k === 'bow'
-                                          ? SPRITE_BOW
-                                          : k === 'crossbow'
-                                            ? SPRITE_CROSSBOW
-                                            : k === 'staff'
-                                              ? SPRITE_STAFF
-                                              : SPRITE_SWORD;
-                            setGrid([...tpl]);
+                            setGrid(getDefaultWeaponSprite(k));
                           }}
                           className="w-full bg-[#0b0d12] border border-[#303647] rounded px-2.5 py-1.5 text-xs text-[#f5efe4]"
                         >
@@ -742,6 +827,16 @@ export function PixelStudioModal({
                     >
                       Forge &amp; Equip Weapon
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDefaultWeaponSprite(weaponKind, [...grid]);
+                        setFeedback(`Saved as default ${weaponKind} sprite for all future weapons!`);
+                      }}
+                      className="w-full py-2 px-4 rounded-lg bg-[#1a1f2c] hover:bg-[#252c3e] border border-[#30384e] text-[#e5e1d8] font-medium text-xs cursor-pointer"
+                    >
+                      Set as Default {weaponKind.charAt(0).toUpperCase() + weaponKind.slice(1)} Sprite
+                    </button>
                   </>
                 ) : (
                   <div className="space-y-3">
@@ -773,6 +868,18 @@ export function PixelStudioModal({
                       <Check className="w-4 h-4" />
                       Save Custom Weapon Sprite
                     </button>
+                    {selectedExistingWeapon && !isLockedUnique && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDefaultWeaponSprite(selectedExistingWeapon.kind, [...grid]);
+                          setFeedback(`Set as default ${selectedExistingWeapon.kind} sprite!`);
+                        }}
+                        className="w-full py-2 px-4 rounded-lg bg-[#1a1f2c] hover:bg-[#252c3e] border border-[#30384e] text-[#e5e1d8] font-medium text-xs cursor-pointer"
+                      >
+                        Set as Default {selectedExistingWeapon.kind.charAt(0).toUpperCase() + selectedExistingWeapon.kind.slice(1)} Sprite
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -782,15 +889,15 @@ export function PixelStudioModal({
               <div className="space-y-3">
                 <div>
                   <label className="block text-xs text-[#9fa4b5] mb-1">
-                    {anvilOnlyEquipped ? 'Equipped Shield on Anvil' : 'Action Mode'}
+                    {effectiveAnvilOnly ? 'Equipped Shield on Anvil' : 'Action Mode'}
                   </label>
                   <select
                     value={editMode}
                     onChange={(e) => selectExistingItem(e.target.value)}
                     className="w-full bg-[#0b0d12] border border-[#303647] rounded px-2.5 py-1.5 text-xs text-[#f5efe4]"
                   >
-                    {!anvilOnlyEquipped && <option value="new">+ Craft New Custom Shield</option>}
-                    {(anvilOnlyEquipped
+                    {!effectiveAnvilOnly && <option value="new">+ Craft New Custom Shield</option>}
+                    {(effectiveAnvilOnly
                       ? character.shields.filter((s) => s.id === character.equippedShieldId)
                       : character.shields
                     ).map((s) => (
@@ -801,7 +908,7 @@ export function PixelStudioModal({
                   </select>
                 </div>
 
-                {anvilOnlyEquipped && !selectedExistingShield ? (
+                {effectiveAnvilOnly && !selectedExistingShield ? (
                   <div className="bg-[#0b0d12] border border-[#262c3b] rounded-lg p-3 text-xs text-[#9fa4b5]">
                     No shield currently equipped. Equip a shield in Inventory (I) before reshaping it on the Anvil.
                   </div>
@@ -882,15 +989,15 @@ export function PixelStudioModal({
               <div className="space-y-3">
                 <div>
                   <label className="block text-xs text-[#9fa4b5] mb-1">
-                    {anvilOnlyEquipped ? 'Equipped Armor on Anvil' : 'Action Mode'}
+                    {effectiveAnvilOnly ? 'Equipped Armor on Anvil' : 'Action Mode'}
                   </label>
                   <select
                     value={editMode}
                     onChange={(e) => selectExistingItem(e.target.value)}
                     className="w-full bg-[#0b0d12] border border-[#303647] rounded px-2.5 py-1.5 text-xs text-[#f5efe4]"
                   >
-                    {!anvilOnlyEquipped && <option value="new">+ Forge New Custom Armor</option>}
-                    {(anvilOnlyEquipped
+                    {!effectiveAnvilOnly && <option value="new">+ Forge New Custom Armor</option>}
+                    {(effectiveAnvilOnly
                       ? character.armors.filter(
                           (a) =>
                             a.id === character.equippedArmor.helm ||
@@ -906,7 +1013,7 @@ export function PixelStudioModal({
                   </select>
                 </div>
 
-                {anvilOnlyEquipped && !selectedExistingArmor ? (
+                {effectiveAnvilOnly && !selectedExistingArmor ? (
                   <div className="bg-[#0b0d12] border border-[#262c3b] rounded-lg p-3 text-xs text-[#9fa4b5]">
                     No armor currently equipped in this slot. Equip gear in your Inventory (I) before reshaping it on the Anvil.
                   </div>

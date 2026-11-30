@@ -7,6 +7,7 @@ import {
   Projectile,
   RemotePlayer,
   ResourceNode,
+  StrongholdMarker,
   TileType,
   WeaponKind,
   WeatherType,
@@ -14,7 +15,13 @@ import {
   WorldMount,
   WorldNPC,
 } from '../types/game';
-import { getSpriteCanvas, NAMED_SPRITES } from './pixelArt';
+import { drawHeroWithArmor, getSpriteCanvas, NAMED_SPRITES } from './pixelArt';
+import {
+  castVisionRay,
+  getEnemyVisionParams,
+  getNpcVisionParams,
+  isPointInVisionCone,
+} from './vision';
 import { TILE_SIZE } from './worldGen';
 
 export interface RenderState {
@@ -32,6 +39,7 @@ export interface RenderState {
   particles: Particle[];
   floatingTexts: FloatingText[];
   remotePlayers: Map<string, RemotePlayer>;
+  strongholds?: StrongholdMarker[];
   player: {
     x: number;
     y: number;
@@ -40,12 +48,18 @@ export interface RenderState {
     hp: number;
     maxHp: number;
     stealthing: boolean;
+    stealthVisionMult?: number;
     blocking: boolean;
     parryWindow: number;
     swingTimer: number;
     swingDuration: number;
     hitFlash: number;
     sprite: string[];
+    armorSprites?: {
+      helm?: string[];
+      chest?: string[];
+      legs?: string[];
+    };
     weaponSprite: string[];
     weaponKind?: WeaponKind;
     shieldSprite: string[];
@@ -58,6 +72,9 @@ export interface RenderState {
   mounts: WorldMount[];
   nearestMountId: string | null;
   nearestStation: { label: string; x: number; y: number } | null;
+  zoneKind?: 'overworld' | 'interior' | 'dungeon';
+  zoneBounds?: { width: number; height: number } | null;
+  mountSprites?: Partial<Record<string, string[]>>;
 }
 
 // Reusable offscreen lightmap canvas
@@ -250,6 +267,33 @@ function drawTile(
       ctx.fillStyle = 'rgba(0,0,0,0.4)';
       ctx.fillRect(px, py + TILE_SIZE, TILE_SIZE, 6);
     }
+  } else if (tile === 'wood_roof') {
+    ctx.fillStyle = '#4a2917';
+    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+    ctx.fillStyle = '#5e351e';
+    ctx.fillRect(px, py + 2, TILE_SIZE, 12);
+    ctx.fillRect(px, py + 17, TILE_SIZE, 12);
+    ctx.fillStyle = '#754428';
+    ctx.fillRect(px + 2, py + 3, 12, 4);
+    ctx.fillRect(px + 17, py + 3, 12, 4);
+    ctx.fillRect(px + 6, py + 18, 12, 4);
+    ctx.fillRect(px + 21, py + 18, 9, 4);
+    ctx.fillStyle = '#24140c';
+    ctx.fillRect(px, py + 14, TILE_SIZE, 2);
+    ctx.fillRect(px, py + 29, TILE_SIZE, 3);
+  } else if (tile === 'stone_roof') {
+    ctx.fillStyle = '#2c303d';
+    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+    ctx.fillStyle = '#3b4052';
+    ctx.fillRect(px, py + 2, TILE_SIZE, 12);
+    ctx.fillRect(px, py + 17, TILE_SIZE, 12);
+    ctx.fillStyle = '#4e556b';
+    ctx.fillRect(px + 2, py + 3, 11, 5);
+    ctx.fillRect(px + 17, py + 3, 11, 5);
+    ctx.fillRect(px + 7, py + 18, 11, 5);
+    ctx.fillStyle = '#1b1d26';
+    ctx.fillRect(px, py + 14, TILE_SIZE, 2);
+    ctx.fillRect(px, py + 29, TILE_SIZE, 3);
   } else if (tile === 'gate_closed' || tile === 'gate_open') {
     ctx.fillStyle = '#3e414d';
     ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
@@ -391,27 +435,191 @@ function drawTile(
     ctx.fillRect(px + 6, py + 8, 20, 16);
     ctx.fillStyle = '#cfa16b';
     ctx.fillRect(px + 14, py + 14, 4, 4);
+  } else if (tile === 'mirror') {
+    ctx.fillStyle = '#573620';
+    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+    ctx.fillStyle = '#473023';
+    ctx.fillRect(px + 7, py + 3, 18, 25);
+    ctx.fillStyle = '#cfa16b';
+    ctx.fillRect(px + 8, py + 4, 16, 20);
+    ctx.fillStyle = '#63a6c9';
+    ctx.fillRect(px + 10, py + 6, 12, 16);
+    ctx.fillStyle = '#b4e1f5';
+    ctx.fillRect(px + 11, py + 7, 4, 9);
+  } else if (tile === 'beast_groomer') {
+    ctx.fillStyle = '#59422e';
+    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+    ctx.fillStyle = '#473023';
+    ctx.fillRect(px + 5, py + 5, 4, 23);
+    ctx.fillRect(px + 23, py + 5, 4, 23);
+    ctx.fillStyle = '#8a522e';
+    ctx.fillRect(px + 4, py + 8, 24, 4);
+    ctx.fillStyle = '#cfa16b';
+    ctx.fillRect(px + 12, py + 14, 8, 6);
+    ctx.fillStyle = '#e05545';
+    ctx.fillRect(px + 19, py + 16, 4, 6);
+  } else if (tile === 'deed_sign') {
+    ctx.fillStyle = '#263829';
+    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+    ctx.fillStyle = '#473023';
+    ctx.fillRect(px + 14, py + 14, 4, 15);
+    ctx.fillStyle = '#8a522e';
+    ctx.fillRect(px + 5, py + 6, 22, 12);
+    ctx.fillStyle = '#e8e6e1';
+    ctx.fillRect(px + 7, py + 8, 18, 8);
+    ctx.fillStyle = '#59331e';
+    ctx.fillRect(px + 9, py + 10, 12, 1.5);
+    ctx.fillRect(px + 9, py + 13, 9, 1.5);
+  } else if (tile === 'door') {
+    ctx.fillStyle = '#362216';
+    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+    ctx.fillStyle = '#24140c';
+    ctx.fillRect(px + 3, py + 1, 26, 29);
+    ctx.fillStyle = '#754627';
+    ctx.fillRect(px + 6, py + 3, 20, 24);
+    ctx.fillStyle = '#5c351c';
+    ctx.fillRect(px + 8, py + 5, 7, 9);
+    ctx.fillRect(px + 17, py + 5, 7, 9);
+    ctx.fillRect(px + 8, py + 16, 7, 9);
+    ctx.fillRect(px + 17, py + 16, 7, 9);
+    ctx.fillStyle = '#f7d66d';
+    ctx.fillRect(px + 21, py + 14, 3, 3);
+    // Stone threshold step
+    ctx.fillStyle = '#5c6070';
+    ctx.fillRect(px + 2, py + 28, 28, 4);
+  } else if (tile === 'stairs_up' || tile === 'stairs_down') {
+    ctx.fillStyle = tile === 'stairs_down' ? '#1c1824' : '#573620';
+    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+    for (let s = 0; s < 4; s++) {
+      ctx.fillStyle = tile === 'stairs_up'
+        ? (s % 2 === 0 ? '#8a522e' : '#693c21')
+        : (s % 2 === 0 ? '#454857' : '#313440');
+      const yStep = tile === 'stairs_up' ? 22 - s * 5 : 5 + s * 5;
+      ctx.fillRect(px + 4, py + yStep, 24, 5);
+    }
+    ctx.fillStyle = '#f7d66d';
+    ctx.fillRect(px + 14, tile === 'stairs_up' ? py + 3 : py + 25, 4, 3);
+  } else if (tile === 'dungeon_entrance') {
+    ctx.fillStyle = '#241f29';
+    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+    ctx.fillStyle = '#4b4f5e';
+    ctx.fillRect(px + 2, py + 2, 28, 26);
+    ctx.fillStyle = '#09070d';
+    ctx.fillRect(px + 7, py + 8, 18, 20);
+    const pulse = 0.45 + Math.sin(time * 3.5 + tx) * 0.2;
+    ctx.fillStyle = `rgba(182, 120, 219, ${pulse})`;
+    ctx.fillRect(px + 10, py + 12, 12, 12);
+    ctx.fillStyle = '#6b3e82';
+    ctx.fillRect(px + 6, py + 4, 20, 4);
+  } else if (tile === 'dungeon_chest') {
+    ctx.fillStyle = '#241f29';
+    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+    ctx.fillStyle = '#473023';
+    ctx.fillRect(px + 5, py + 8, 22, 16);
+    ctx.fillStyle = '#b4b7c4';
+    ctx.fillRect(px + 5, py + 8, 22, 3);
+    ctx.fillStyle = '#f29d38';
+    ctx.fillRect(px + 14, py + 14, 4, 5);
+  } else if (tile === 'stronghold_banner') {
+    ctx.fillStyle = '#263829';
+    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+    // Carved stone base plinth
+    ctx.fillStyle = '#454857';
+    ctx.fillRect(px + 7, py + 23, 18, 7);
+    ctx.fillStyle = '#686d80';
+    ctx.fillRect(px + 9, py + 21, 14, 4);
+    // Iron-banded timber staff & golden spear finial
+    ctx.fillStyle = '#59331e';
+    ctx.fillRect(px + 14, py + 4, 3, 20);
+    ctx.fillStyle = '#f7d66d';
+    ctx.fillRect(px + 14, py + 1, 3, 3);
+    // Billowing crimson & gold heraldic cloth
+    const sway = Math.sin(time * 4.2 + tx * 0.9 + ty * 0.5) * 1.2;
+    ctx.fillStyle = '#8c1d1d';
+    ctx.fillRect(px + 17, py + 5, 11, 12);
+    ctx.fillStyle = '#c92a2a';
+    ctx.fillRect(px + 17, py + 5 + Math.round(sway * 0.4), 10, 10);
+    ctx.fillStyle = '#f7d66d';
+    ctx.fillRect(px + 20, py + 7 + Math.round(sway * 0.4), 4, 4);
+    ctx.fillStyle = '#8c1d1d';
+    ctx.fillRect(px + 17, py + 16, 4, 3);
+    ctx.fillRect(px + 23, py + 16, 4, 3);
   }
 }
 
 function drawCrop(ctx: CanvasRenderingContext2D, crop: CropPlot, px: number, py: number) {
-  const colorMap = {
-    wheat: ['#6b8e3e', '#99b84f', '#cfa16b', '#f0c965'],
+  if (crop.watered) {
+    ctx.fillStyle = 'rgba(42, 76, 98, 0.35)';
+    ctx.fillRect(px + 2, py + 2, 28, 28);
+    ctx.fillStyle = 'rgba(99, 166, 201, 0.45)';
+    ctx.fillRect(px + 4, py + 27, 24, 2);
+  }
+
+  if (crop.stage <= 0) {
+    // Stage 0: Freshly sown seeds nestled in dark soil furrows
+    const seedColor =
+      crop.type === 'wheat'
+        ? '#d9b56a'
+        : crop.type === 'sunroot'
+          ? '#f0a64d'
+          : crop.type === 'nightshade'
+            ? '#9a6bc7'
+            : '#8c6239';
+    ctx.fillStyle = '#331b0e';
+    ctx.fillRect(px + 5, py + 11, 6, 4);
+    ctx.fillRect(px + 19, py + 11, 6, 4);
+    ctx.fillRect(px + 12, py + 20, 6, 4);
+    ctx.fillStyle = seedColor;
+    ctx.fillRect(px + 7, py + 11, 3, 2);
+    ctx.fillRect(px + 21, py + 11, 3, 2);
+    ctx.fillRect(px + 14, py + 20, 3, 2);
+    return;
+  }
+
+  const stalkColors = {
+    wheat: ['#6b8e3e', '#99b84f', '#cfa16b', '#f2cf66'],
     sunroot: ['#567d46', '#7ba644', '#d99a26', '#f7d66d'],
     nightshade: ['#384f3a', '#4a3d66', '#6b3e82', '#b678db'],
     ironbark: ['#4a3423', '#5c4128', '#3c613f', '#58825a'],
   };
-  const col = colorMap[crop.type][Math.min(3, crop.stage)];
-  ctx.fillStyle = col;
-  const size = 4 + crop.stage * 3;
-  ctx.fillRect(px + 8, py + 24 - size, 4, size);
-  ctx.fillRect(px + 18, py + 22 - size, 4, size);
-  if (crop.stage >= 2) {
-    ctx.fillRect(px + 13, py + 20 - size, 4, size);
-  }
-  if (crop.watered) {
-    ctx.fillStyle = 'rgba(99, 166, 201, 0.35)';
-    ctx.fillRect(px + 3, py + 27, 26, 2);
+  const stageIdx = Math.min(3, crop.stage);
+  const stemColor = stageIdx === 1 ? '#7ba644' : stalkColors[crop.type][stageIdx];
+
+  if (stageIdx === 1) {
+    // Stage 1: Tender green sprouts
+    ctx.fillStyle = '#5c8a3c';
+    ctx.fillRect(px + 7, py + 15, 2, 7);
+    ctx.fillRect(px + 20, py + 14, 2, 7);
+    ctx.fillRect(px + 14, py + 19, 2, 6);
+    ctx.fillStyle = stemColor;
+    ctx.fillRect(px + 5, py + 13, 6, 3);
+    ctx.fillRect(px + 18, py + 12, 6, 3);
+    ctx.fillRect(px + 12, py + 17, 6, 3);
+  } else if (stageIdx === 2) {
+    // Stage 2: Growing stalks & leaves
+    ctx.fillStyle = '#4e7335';
+    ctx.fillRect(px + 7, py + 10, 3, 14);
+    ctx.fillRect(px + 15, py + 9, 3, 15);
+    ctx.fillRect(px + 22, py + 11, 3, 13);
+    ctx.fillStyle = stemColor;
+    ctx.fillRect(px + 5, py + 9, 6, 5);
+    ctx.fillRect(px + 13, py + 8, 6, 5);
+    ctx.fillRect(px + 20, py + 10, 6, 5);
+  } else {
+    // Stage 3: Lush ripe crop ready for harvest
+    ctx.fillStyle = crop.type === 'wheat' ? '#a67f37' : '#4a6b35';
+    ctx.fillRect(px + 6, py + 8, 3, 17);
+    ctx.fillRect(px + 14, py + 6, 3, 19);
+    ctx.fillRect(px + 22, py + 8, 3, 17);
+    ctx.fillStyle = stemColor;
+    ctx.fillRect(px + 4, py + 5, 6, 7);
+    ctx.fillRect(px + 12, py + 3, 7, 8);
+    ctx.fillRect(px + 20, py + 5, 6, 7);
+    // Ripe highlight pips
+    ctx.fillStyle = crop.type === 'nightshade' ? '#e5b8ff' : '#fff2a6';
+    ctx.fillRect(px + 6, py + 6, 2, 2);
+    ctx.fillRect(px + 14, py + 4, 3, 2);
+    ctx.fillRect(px + 22, py + 6, 2, 2);
   }
 }
 
@@ -514,17 +722,25 @@ export function renderGameWorld(
   ctx.save();
   ctx.translate(-camX, -camY);
 
-  // 1. Render Terrain & Structures (Unbounded Infinite World)
+  // 1. Render Terrain & Structures (Unbounded Infinite World or Bounded Floor)
   for (let ty = startTy; ty <= endTy; ty++) {
     for (let tx = startTx; tx <= endTx; tx++) {
+      if (
+        state.zoneBounds &&
+        (tx < 0 || ty < 0 || tx >= state.zoneBounds.width || ty >= state.zoneBounds.height)
+      ) {
+        continue;
+      }
       const tile = state.getTile(tx, ty);
       const px = tx * TILE_SIZE;
       const py = ty * TILE_SIZE;
       drawTile(ctx, tile, tx, ty, px, py, state.time, state.getTile);
 
-      const crop = state.crops.get(`${tx},${ty}`);
-      if (crop) {
-        drawCrop(ctx, crop, px, py);
+      if (!state.zoneKind || state.zoneKind === 'overworld') {
+        const crop = state.crops.get(`${tx},${ty}`);
+        if (crop) {
+          drawCrop(ctx, crop, px, py);
+        }
       }
     }
   }
@@ -577,12 +793,112 @@ export function renderGameWorld(
     ctx.drawImage(sprite, Math.round(drop.x - 8), Math.round(drop.y - 8 + bob), 16, 16);
   }
 
+  // 2c. Commandos-Style Vision Cones in Stealth Mode (Ground Projection)
+  type VisionConePoly = {
+    ox: number;
+    oy: number;
+    pts: Array<{ x: number; y: number }>;
+    fill: string;
+    overlayFill: string;
+    stroke: string;
+  };
+  const stealthCones: VisionConePoly[] = [];
+  if (state.player.stealthing) {
+    const fogFactor = state.weather === 'fog' ? 0.72 : 1;
+    const stealthMult = state.player.stealthVisionMult ?? 0.65;
+    const buildConePts = (ox: number, oy: number, look: number, halfAngle: number, range: number) => {
+      const rays = 20;
+      const pts: Array<{ x: number; y: number }> = [];
+      for (let r = 0; r <= rays; r++) {
+        const a = look - halfAngle + (halfAngle * 2 * r) / rays;
+        const hit = castVisionRay(ox, oy, a, range, state.getTile, 8);
+        pts.push({ x: hit.x, y: hit.y });
+      }
+      return pts;
+    };
+
+    for (const npc of state.npcs) {
+      if (npc.recruited || npc.dead || npc.faction === 'patron') continue;
+      if (Math.abs(npc.x - state.player.x) > width * 0.75 || Math.abs(npc.y - state.player.y) > height * 0.75) {
+        continue;
+      }
+      const params = getNpcVisionParams(npc);
+      const range = params.range * fogFactor;
+      const look = npc.lookAngle ?? ((npc.facing ?? 1) >= 0 ? 0 : Math.PI);
+      const spotted = isPointInVisionCone(
+        npc.x,
+        npc.y,
+        look,
+        params.halfAngle,
+        range,
+        state.player.x,
+        state.player.y,
+        state.getTile
+      );
+      stealthCones.push({
+        ox: npc.x,
+        oy: npc.y,
+        pts: buildConePts(npc.x, npc.y, look, params.halfAngle, range),
+        fill: spotted ? 'rgba(242, 157, 56, 0.25)' : 'rgba(247, 214, 109, 0.12)',
+        overlayFill: spotted ? 'rgba(242, 157, 56, 0.12)' : 'rgba(247, 214, 109, 0.05)',
+        stroke: spotted ? 'rgba(242, 157, 56, 0.78)' : 'rgba(247, 214, 109, 0.48)',
+      });
+    }
+
+    for (const en of state.enemies) {
+      if (Math.abs(en.x - state.player.x) > width * 0.75 || Math.abs(en.y - state.player.y) > height * 0.75) {
+        continue;
+      }
+      const params = getEnemyVisionParams(en);
+      const range = params.range * fogFactor * stealthMult;
+      const look = en.lookAngle ?? (en.facing >= 0 ? 0 : Math.PI);
+      const spotted =
+        en.aiState === 'hunt' ||
+        isPointInVisionCone(
+          en.x,
+          en.y,
+          look,
+          params.halfAngle,
+          range,
+          state.player.x,
+          state.player.y,
+          state.getTile
+        );
+      stealthCones.push({
+        ox: en.x,
+        oy: en.y,
+        pts: buildConePts(en.x, en.y, look, params.halfAngle, range),
+        fill: spotted ? 'rgba(224, 85, 69, 0.24)' : 'rgba(92, 204, 112, 0.17)',
+        overlayFill: spotted ? 'rgba(224, 85, 69, 0.13)' : 'rgba(92, 204, 112, 0.08)',
+        stroke: spotted ? 'rgba(240, 108, 92, 0.8)' : 'rgba(118, 232, 134, 0.58)',
+      });
+    }
+
+    for (const cone of stealthCones) {
+      ctx.beginPath();
+      ctx.moveTo(cone.ox, cone.oy);
+      for (const pt of cone.pts) ctx.lineTo(pt.x, pt.y);
+      ctx.closePath();
+      ctx.fillStyle = cone.fill;
+      ctx.fill();
+    }
+
+    // Subtle tactical stealth ring around player
+    ctx.strokeStyle = 'rgba(118, 232, 134, 0.45)';
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(state.player.x, state.player.y, 18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
   // 3. Y-Sorted Actors (NPCs, Mounts, Colonists, Enemies, Remote Players, Local Player)
   type DrawActor = { y: number; draw: () => void };
   const actors: DrawActor[] = [];
 
   for (const npc of state.npcs) {
-    if (npc.recruited) continue;
+    if (npc.recruited || npc.dead) continue;
     const ntx = Math.floor(npc.x / TILE_SIZE);
     const nty = Math.floor(npc.y / TILE_SIZE);
     if (ntx < startTx - 3 || ntx > endTx + 3 || nty < startTy - 3 || nty > endTy + 3) continue;
@@ -594,16 +910,36 @@ export function renderGameWorld(
         ctx.fillRect(npc.x - 10, npc.y + 10, 20, 5);
         ctx.drawImage(sprite, Math.round(npc.x - 16), Math.round(npc.y - 18), 32, 32);
 
+        if (npc.isElder) {
+          ctx.fillStyle = '#f7d66d';
+          ctx.fillRect(Math.round(npc.x - 5), Math.round(npc.y - 21), 10, 2);
+          ctx.fillRect(Math.round(npc.x - 5), Math.round(npc.y - 23), 2, 2);
+          ctx.fillRect(Math.round(npc.x - 1), Math.round(npc.y - 24), 2, 3);
+          ctx.fillRect(Math.round(npc.x + 3), Math.round(npc.y - 23), 2, 2);
+        }
+
+        if (npc.hitFlash && npc.hitFlash > 0) {
+          ctx.fillStyle = 'rgba(224, 85, 69, 0.5)';
+          ctx.fillRect(npc.x - 12, npc.y - 16, 24, 24);
+        }
+
+        if (npc.hp !== undefined && npc.maxHp && npc.hp < npc.maxHp) {
+          ctx.fillStyle = '#141013';
+          ctx.fillRect(npc.x - 14, npc.y - 26, 28, 4);
+          ctx.fillStyle = '#e05545';
+          ctx.fillRect(npc.x - 13, npc.y - 25, Math.round(26 * Math.max(0, npc.hp / npc.maxHp)), 2);
+        }
+
         if (state.nearestNpcId === npc.id) {
           ctx.strokeStyle = '#f7d66d';
           ctx.lineWidth = 1.5;
           ctx.strokeRect(npc.x - 16, npc.y - 18, 32, 32);
           ctx.fillStyle = '#0d0f14';
-          ctx.fillRect(npc.x - 42, npc.y - 34, 84, 13);
+          ctx.fillRect(npc.x - 46, npc.y - 36, 92, 13);
           ctx.fillStyle = '#f7d66d';
           ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(`[E] ${npc.name.split(' ')[0]}`, npc.x, npc.y - 24);
+          ctx.fillText(`[E] ${npc.isElder ? 'Elder ' : ''}${npc.name.split(' ')[0]}`, npc.x, npc.y - 26);
         }
       },
     });
@@ -613,7 +949,10 @@ export function renderGameWorld(
     actors.push({
       y: m.y,
       draw: () => {
-        const mSprite = getSpriteCanvas(NAMED_SPRITES[m.mountId] || NAMED_SPRITES.ashwood_steed);
+        const customMount = state.mountSprites?.[m.mountId];
+        const mSprite = getSpriteCanvas(
+          customMount && customMount.length === 256 ? customMount : NAMED_SPRITES[m.mountId] || NAMED_SPRITES.ashwood_steed
+        );
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
         ctx.fillRect(m.x - 13, m.y + 10, 26, 6);
         ctx.save();
@@ -736,7 +1075,7 @@ export function renderGameWorld(
     y: state.player.y,
     draw: () => {
       const p = state.player;
-      const sprite = getSpriteCanvas(p.sprite.length === 256 ? p.sprite : NAMED_SPRITES.hero);
+      const baseGrid = p.sprite.length === 256 ? p.sprite : NAMED_SPRITES.hero;
       const bob = Math.sin(p.walkPhase * 10) * 1.5;
 
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
@@ -747,11 +1086,14 @@ export function renderGameWorld(
       ctx.translate(Math.round(p.x), Math.round(p.y + bob));
       ctx.scale(p.facing, p.stealthing ? 0.88 : 1);
       if (p.activeMount && p.activeMount !== 'none' && NAMED_SPRITES[p.activeMount]) {
-        const mSprite = getSpriteCanvas(NAMED_SPRITES[p.activeMount]);
+        const customMount = state.mountSprites?.[p.activeMount];
+        const mSprite = getSpriteCanvas(
+          customMount && customMount.length === 256 ? customMount : NAMED_SPRITES[p.activeMount]
+        );
         ctx.drawImage(mSprite, -18, -10, 36, 36);
-        ctx.drawImage(sprite, -15, -24, 30, 30);
+        drawHeroWithArmor(ctx, baseGrid, p.armorSprites ?? {}, -15, -24, 30, 30);
       } else {
-        ctx.drawImage(sprite, -16, -18, 32, 32);
+        drawHeroWithArmor(ctx, baseGrid, p.armorSprites ?? {}, -16, -18, 32, 32);
       }
       ctx.restore();
 
@@ -849,22 +1191,28 @@ export function renderGameWorld(
   const { lightCanvas: lc, lightCtx: lctx } = ensureLightCanvas(width, height);
   if (lctx) {
     let darkness = 0.08;
-    if (state.timeOfDay > 0.52 && state.timeOfDay <= 0.64) {
-      darkness = 0.08 + ((state.timeOfDay - 0.52) / 0.12) * 0.72;
-    } else if (state.timeOfDay > 0.64 && state.timeOfDay <= 0.94) {
-      darkness = 0.84;
-    } else if (state.timeOfDay > 0.94) {
-      darkness = 0.84 - ((state.timeOfDay - 0.94) / 0.06) * 0.65;
-    } else if (state.timeOfDay < 0.08) {
-      darkness = 0.19 - (state.timeOfDay / 0.08) * 0.11;
+    if (state.zoneKind === 'interior') {
+      darkness = 0.18;
+    } else if (state.zoneKind === 'dungeon') {
+      darkness = 0.78;
+    } else {
+      if (state.timeOfDay > 0.52 && state.timeOfDay <= 0.64) {
+        darkness = 0.08 + ((state.timeOfDay - 0.52) / 0.12) * 0.72;
+      } else if (state.timeOfDay > 0.64 && state.timeOfDay <= 0.94) {
+        darkness = 0.84;
+      } else if (state.timeOfDay > 0.94) {
+        darkness = 0.84 - ((state.timeOfDay - 0.94) / 0.06) * 0.65;
+      } else if (state.timeOfDay < 0.08) {
+        darkness = 0.19 - (state.timeOfDay / 0.08) * 0.11;
+      }
+      if (state.weather === 'fog') darkness = Math.max(darkness, 0.48);
+      if (state.weather === 'blood_moon') darkness = Math.max(darkness, 0.78);
     }
-    if (state.weather === 'fog') darkness = Math.max(darkness, 0.48);
-    if (state.weather === 'blood_moon') darkness = Math.max(darkness, 0.78);
 
     lctx.globalCompositeOperation = 'source-over';
     lctx.clearRect(0, 0, lc.width, lc.height);
     lctx.fillStyle =
-      state.weather === 'blood_moon'
+      state.zoneKind !== 'interior' && state.zoneKind !== 'dungeon' && state.weather === 'blood_moon'
         ? `rgba(28, 7, 14, ${darkness})`
         : `rgba(7, 9, 15, ${darkness})`;
     lctx.fillRect(0, 0, lc.width, lc.height);
@@ -885,7 +1233,8 @@ export function renderGameWorld(
       lctx.fill();
     };
 
-    const playerLightRadius = state.weather === 'fog' ? 145 : 205;
+    const playerLightRadius =
+      state.zoneKind === 'dungeon' ? 175 : state.weather === 'fog' ? 145 : 205;
     cutLight(state.player.x, state.player.y, playerLightRadius);
     cutLight(
       state.player.x + Math.cos(state.player.aimAngle) * 95,
@@ -899,10 +1248,21 @@ export function renderGameWorld(
 
     for (let ty = startTy - 6; ty <= endTy + 6; ty++) {
       for (let tx = startTx - 6; tx <= endTx + 6; tx++) {
+        if (
+          state.zoneBounds &&
+          (tx < 0 || ty < 0 || tx >= state.zoneBounds.width || ty >= state.zoneBounds.height)
+        ) {
+          continue;
+        }
         const t = state.getTile(tx, ty);
         if (t === 'hearth') {
           cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 260 + Math.sin(state.time * 6) * 8);
-        } else if (t === 'torch_post' || t === 'watchtower') {
+        } else if (
+          t === 'torch_post' ||
+          t === 'watchtower' ||
+          t === 'dungeon_entrance' ||
+          t === 'stronghold_banner'
+        ) {
           cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 165 + Math.sin(state.time * 8 + tx) * 6);
         }
       }
@@ -915,44 +1275,79 @@ export function renderGameWorld(
     ctx.drawImage(lc, 0, 0, width, height);
   }
 
-  // 7. Persistent Weather Overlay (Rain / Fog / Frost / Blood Moon)
-  if (state.weather === 'rain') {
-    ctx.strokeStyle = 'rgba(148, 184, 214, 0.35)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let i = 0; i < 110; i++) {
-      const rx = ((i * 97 + state.time * 420) % (width + 80)) - 40;
-      const ry = ((i * 53 + state.time * 780) % (height + 40)) - 20;
-      ctx.moveTo(rx, ry);
-      ctx.lineTo(rx - 7, ry + 16);
-    }
-    ctx.stroke();
-  } else if (state.weather === 'frost_gale') {
-    ctx.fillStyle = 'rgba(215, 236, 250, 0.55)';
-    for (let i = 0; i < 75; i++) {
-      const sx = ((i * 113 + state.time * 120) % width);
-      const sy = ((i * 71 + state.time * 95) % height);
-      ctx.fillRect(Math.round(sx), Math.round(sy), 2, 2);
-    }
-  } else if (state.weather === 'fog') {
-    ctx.fillStyle = 'rgba(130, 148, 150, 0.14)';
-    for (let i = 0; i < 6; i++) {
-      const fx = ((i * 310 + state.time * (14 + i * 3)) % (width + 400)) - 200;
-      const fy = (i * 145) % height;
-      ctx.fillRect(fx, fy, 340, 90);
-    }
-  } else if (state.weather === 'blood_moon') {
-    ctx.fillStyle = 'rgba(224, 85, 69, 0.35)';
-    for (let i = 0; i < 40; i++) {
-      const ex = (i * 137 + Math.sin(state.time + i) * 30) % width;
-      const ey = height - ((i * 89 + state.time * 45) % height);
-      ctx.fillRect(Math.round(ex), Math.round(ey), 2, 2);
+  // 7. Persistent Weather Overlay (Overworld only: Rain / Fog / Frost / Blood Moon)
+  if (!state.zoneKind || state.zoneKind === 'overworld') {
+    if (state.weather === 'rain') {
+      ctx.strokeStyle = 'rgba(148, 184, 214, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < 110; i++) {
+        const rx = ((i * 97 + state.time * 420) % (width + 80)) - 40;
+        const ry = ((i * 53 + state.time * 780) % (height + 40)) - 20;
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx - 7, ry + 16);
+      }
+      ctx.stroke();
+    } else if (state.weather === 'frost_gale') {
+      ctx.fillStyle = 'rgba(215, 236, 250, 0.55)';
+      for (let i = 0; i < 75; i++) {
+        const sx = ((i * 113 + state.time * 120) % width);
+        const sy = ((i * 71 + state.time * 95) % height);
+        ctx.fillRect(Math.round(sx), Math.round(sy), 2, 2);
+      }
+    } else if (state.weather === 'fog') {
+      ctx.fillStyle = 'rgba(130, 148, 150, 0.14)';
+      for (let i = 0; i < 6; i++) {
+        const fx = ((i * 310 + state.time * (14 + i * 3)) % (width + 400)) - 200;
+        const fy = (i * 145) % height;
+        ctx.fillRect(fx, fy, 340, 90);
+      }
+    } else if (state.weather === 'blood_moon') {
+      ctx.fillStyle = 'rgba(224, 85, 69, 0.35)';
+      for (let i = 0; i < 40; i++) {
+        const ex = (i * 137 + Math.sin(state.time + i) * 30) % width;
+        const ey = height - ((i * 89 + state.time * 45) % height);
+        ctx.fillRect(Math.round(ex), Math.round(ey), 2, 2);
+      }
     }
   }
 
-  // 8. Floating Combat & Harvest Text (above darkness for readability)
+  // 8. Stealth Tactical Cone Outlines & Floating Combat Text (above darkness for readability)
   ctx.save();
   ctx.translate(-camX, -camY);
+  if (state.player.stealthing && stealthCones.length > 0) {
+    for (const cone of stealthCones) {
+      ctx.beginPath();
+      ctx.moveTo(cone.ox, cone.oy);
+      for (const pt of cone.pts) ctx.lineTo(pt.x, pt.y);
+      ctx.closePath();
+      ctx.fillStyle = cone.overlayFill;
+      ctx.fill();
+      ctx.strokeStyle = cone.stroke;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+    }
+  }
+  // 8b. Stronghold Banner Nameplates (Overworld)
+  if ((!state.zoneKind || state.zoneKind === 'overworld') && state.strongholds) {
+    for (const sh of state.strongholds) {
+      if (sh.tx < startTx - 3 || sh.tx > endTx + 3 || sh.ty < startTy - 3 || sh.ty > endTy + 3) continue;
+      const sx = sh.tx * TILE_SIZE + 16;
+      const sy = sh.ty * TILE_SIZE - 8;
+      const label = `★ ${sh.name}`;
+      ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
+      const tw = Math.max(68, ctx.measureText(label).width + 14);
+      ctx.fillStyle = 'rgba(13, 15, 20, 0.88)';
+      ctx.fillRect(Math.round(sx - tw / 2), Math.round(sy - 12), Math.round(tw), 15);
+      ctx.strokeStyle = '#cfa16b';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(Math.round(sx - tw / 2), Math.round(sy - 12), Math.round(tw), 15);
+      ctx.fillStyle = '#f7d66d';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, sx, sy - 1);
+    }
+  }
+
   for (const ft of state.floatingTexts) {
     ctx.globalAlpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
     ctx.font = `700 ${Math.round(11 * ft.scale)}px "JetBrains Mono", monospace`;

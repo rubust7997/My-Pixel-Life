@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArmorDef,
   ArmorSlot,
+  BackpackId,
   CharacterSave,
   ChronicleEntry,
   ColonistRole,
@@ -12,8 +13,11 @@ import {
   PlayerStats,
   Quest,
   RaceId,
+  ScriptedEventState,
   ShieldDef,
   SpellDef,
+  StrongholdMarker,
+  VillageBuilding,
   WeaponDef,
   WorkstationKind,
   WorldNPC,
@@ -21,9 +25,13 @@ import {
 } from './types/game';
 import { sfx } from './engine/audio';
 import {
+  BACKPACK_DEFS,
+  canFitItemInPack,
+  canFitRectInPack,
   CRAFTING_RECIPES,
   createDefaultCharacter,
   LEVEL10_SPECIALIZATIONS,
+  solveBackpackLayout,
   UNIQUE_ITEMS,
 } from './engine/catalog';
 import { generateOfflineQuests } from './engine/questGen';
@@ -40,7 +48,7 @@ import {
 import { HEARTH_TX, HEARTH_TY, TILE_SIZE } from './engine/worldGen';
 import { TitleScreen } from './components/TitleScreen';
 import { GameHUD } from './components/GameHUD';
-import { ForgeCost, PixelStudioModal, StudioEditTarget } from './components/PixelStudioModal';
+import { ForgeCost, PixelStudioModal, StudioEditTarget, StudioMode } from './components/PixelStudioModal';
 import { CraftingBuildModal } from './components/CraftingBuildModal';
 import { ColonistModal } from './components/ColonistModal';
 import { DialogueModal } from './components/DialogueModal';
@@ -51,6 +59,9 @@ import { GuildFactionModal } from './components/GuildFactionModal';
 import { WorkstationModal } from './components/WorkstationModal';
 import { MountVendorModal } from './components/MountVendorModal';
 import { BestiaryModal } from './components/BestiaryModal';
+import { DeedSignModal } from './components/DeedSignModal';
+import { VillageTrialModal } from './components/VillageTrialModal';
+import { StrongholdBannerModal } from './components/StrongholdBannerModal';
 
 type ActiveModal =
   | 'pixel'
@@ -73,12 +84,20 @@ export default function App() {
   );
 
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [studioMode, setStudioMode] = useState<StudioMode>('full');
   const [studioTarget, setStudioTarget] = useState<StudioEditTarget | undefined>(undefined);
   const [studioAnvilOnly, setStudioAnvilOnly] = useState(false);
   const [titlePixelOpen, setTitlePixelOpen] = useState(false);
   const [activeNpc, setActiveNpc] = useState<WorldNPC | null>(null);
   const [activeMountVendor, setActiveMountVendor] = useState<WorldNPC | null>(null);
   const [activeStation, setActiveStation] = useState<WorkstationKind | null>(null);
+  const [activeDeedSign, setActiveDeedSign] = useState<{
+    building: VillageBuilding;
+    townName: string;
+    factionId: FactionId;
+  } | null>(null);
+  const [activeStrongholdBanner, setActiveStrongholdBanner] = useState<StrongholdMarker | null>(null);
+  const [activeScriptedEvent, setActiveScriptedEvent] = useState<ScriptedEventState | null>(null);
   const [fishingOpen, setFishingOpen] = useState(false);
   const [muted, setMuted] = useState(false);
   const [musicEnabled, setMusicEnabled] = useState(true);
@@ -127,6 +146,12 @@ export default function App() {
     skillPoints: 3,
     activeMount: 'none',
     townHint: null,
+    zoneLabel: null,
+    zoneKind: 'overworld',
+    carryWeight: 0,
+    carryCapacity: 195,
+    overEncumbered: false,
+    activeStrongholdName: null,
     isDead: false,
   });
 
@@ -249,9 +274,36 @@ export default function App() {
             if (simRef.current) simRef.current.paused = true;
             if (kind === 'guild_board') {
               setActiveModal('guild');
+            } else if (kind === 'mirror') {
+              setStudioMode('mirror');
+              setStudioAnvilOnly(false);
+              setStudioTarget({ tab: 'hero' });
+              setActiveModal('pixel');
+            } else if (kind === 'beast_groomer') {
+              setStudioMode('groomer');
+              setStudioAnvilOnly(false);
+              setStudioTarget({ tab: 'mount' });
+              setActiveModal('pixel');
+            } else if (kind === 'alchemy_altar') {
+              setStudioMode('altar');
+              setStudioAnvilOnly(false);
+              setStudioTarget({ tab: 'spell' });
+              setActiveModal('pixel');
             } else {
               setActiveStation(kind);
             }
+          },
+          onOpenDeedSign: (building, townName, factionId) => {
+            if (simRef.current) simRef.current.paused = true;
+            setActiveDeedSign({ building: { ...building }, townName, factionId });
+          },
+          onOpenStrongholdBanner: (marker) => {
+            if (simRef.current) simRef.current.paused = true;
+            setActiveStrongholdBanner({ ...marker });
+          },
+          onScriptedEvent: (ev) => {
+            if (simRef.current) simRef.current.paused = true;
+            setActiveScriptedEvent(ev);
           },
           onStartFishing: () => {
             if (simRef.current) simRef.current.paused = true;
@@ -288,6 +340,9 @@ export default function App() {
       setActiveNpc(null);
       setActiveMountVendor(null);
       setActiveStation(null);
+      setActiveDeedSign(null);
+      setActiveStrongholdBanner(null);
+      setActiveScriptedEvent(null);
       setFishingOpen(false);
 
       if (roomToJoin) {
@@ -309,11 +364,29 @@ export default function App() {
   // Sync simulation pause state whenever any modal is open
   useEffect(() => {
     if (!simRef.current) return;
-    simRef.current.paused = Boolean(activeModal || activeNpc || activeMountVendor || activeStation || fishingOpen);
+    simRef.current.paused = Boolean(
+      activeModal ||
+        activeNpc ||
+        activeMountVendor ||
+        activeStation ||
+        activeDeedSign ||
+        activeStrongholdBanner ||
+        activeScriptedEvent ||
+        fishingOpen
+    );
     if (simRef.current.paused) {
       simRef.current.clearInputs();
     }
-  }, [activeModal, activeNpc, activeMountVendor, activeStation, fishingOpen]);
+  }, [
+    activeModal,
+    activeNpc,
+    activeMountVendor,
+    activeStation,
+    activeDeedSign,
+    activeStrongholdBanner,
+    activeScriptedEvent,
+    fishingOpen,
+  ]);
 
   // Isolated 60fps Canvas Loop + Window Input Listeners
   useEffect(() => {
@@ -341,7 +414,10 @@ export default function App() {
       if (!sim) return;
 
       if (k === 'escape') {
-        if (activeMountVendor) setActiveMountVendor(null);
+        if (activeScriptedEvent) return;
+        if (activeStrongholdBanner) setActiveStrongholdBanner(null);
+        else if (activeDeedSign) setActiveDeedSign(null);
+        else if (activeMountVendor) setActiveMountVendor(null);
         else if (activeNpc) setActiveNpc(null);
         else if (activeStation) setActiveStation(null);
         else if (fishingOpen) setFishingOpen(false);
@@ -349,17 +425,22 @@ export default function App() {
         return;
       }
 
-      if (activeModal || activeNpc || activeMountVendor || activeStation || fishingOpen) return;
+      if (
+        activeModal ||
+        activeNpc ||
+        activeMountVendor ||
+        activeStation ||
+        activeDeedSign ||
+        activeStrongholdBanner ||
+        activeScriptedEvent ||
+        fishingOpen
+      ) {
+        return;
+      }
 
       if (k >= '1' && k <= '9') {
         sim.activeHotbarIndex = Number(k) - 1;
         sim.emitHud();
-        return;
-      }
-      if (k === 'p') {
-        setStudioAnvilOnly(false);
-        setStudioTarget(undefined);
-        setActiveModal('pixel');
         return;
       }
       if (k === 'k') { setActiveModal('craft'); return; }
@@ -414,7 +495,18 @@ export default function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [screen, activeModal, activeNpc, activeMountVendor, activeStation, fishingOpen, persistCurrentProgress]);
+  }, [
+    screen,
+    activeModal,
+    activeNpc,
+    activeMountVendor,
+    activeStation,
+    activeDeedSign,
+    activeStrongholdBanner,
+    activeScriptedEvent,
+    fishingOpen,
+    persistCurrentProgress,
+  ]);
 
   const activeTitleChar = characters.find((c) => c.id === selectedCharId) || characters[0];
 
@@ -474,6 +566,7 @@ export default function App() {
           <PixelStudioModal
             character={activeTitleChar}
             initialTarget={studioTarget}
+            studioMode="mirror"
             canSpendMaterials={false}
             onSaveHeroSprite={(sprite: PixelGrid16) => {
               const updated = { ...activeTitleChar, sprite: [...sprite] };
@@ -562,10 +655,24 @@ export default function App() {
     const rec = CRAFTING_RECIPES.find((r) => r.id === recipeId);
     if (!rec) return false;
     if (!rec.ingredients.every((ing) => sim.getItemCount(ing.id) >= ing.count)) return false;
+    const simulatedChar: CharacterSave = {
+      ...sim.character,
+      inventory: sim.character.inventory
+        .map((item) => {
+          const used = rec.ingredients.find((ing) => ing.id === item.id);
+          return used ? { ...item, count: item.count - used.count } : { ...item };
+        })
+        .filter((item) => item.count > 0),
+    };
+    if (!canFitItemInPack(simulatedChar, rec.outputId)) {
+      addChronicle('Backpack Full', 'No room in your pack for crafted goods. Drop items or buy a bigger pack.', 'system');
+      return false;
+    }
     rec.ingredients.forEach((ing) => sim.consumeItem(ing.id, ing.count));
     sim.addItem(rec.outputId, rec.outputCount);
     sfx.build();
     persistCurrentProgress();
+    sim.emitHud();
     setUiRevision((v) => v + 1);
     return true;
   };
@@ -643,10 +750,6 @@ export default function App() {
             sim.emitHud();
           }}
           onOpenModal={(m) => {
-            if (m === 'pixel') {
-              setStudioAnvilOnly(false);
-              setStudioTarget(undefined);
-            }
             setActiveModal(m);
           }}
           onSendChat={(text) => {
@@ -656,15 +759,23 @@ export default function App() {
         />
       )}
 
-      {/* Pixel Studio Modal */}
+      {/* Item-Bound Pixel Studio Modal (Mirror / Anvil / Forge / Beast Groomer / Lectern) */}
       {sim && activeModal === 'pixel' && (
         <PixelStudioModal
           character={sim.character}
           initialTarget={studioTarget}
+          studioMode={studioMode}
           anvilOnlyEquipped={studioAnvilOnly}
           canSpendMaterials={true}
           onSaveHeroSprite={(sprite) => {
             sim.character.sprite = [...sprite];
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          onSaveMountSprite={(mountId, sprite) => {
+            if (!sim.character.mountSprites) sim.character.mountSprites = {};
+            sim.character.mountSprites[mountId] = [...sprite];
             persistCurrentProgress();
             sim.emitHud();
             setUiRevision((v) => v + 1);
@@ -695,6 +806,30 @@ export default function App() {
           }}
           onForgeWeapon={(w, cost) => {
             if (!canPayForgeCost(cost)) return false;
+            const simChar: CharacterSave = {
+              ...sim.character,
+              inventory: sim.character.inventory
+                .map((it) => {
+                  const spent =
+                    it.id === 'wood'
+                      ? cost.wood
+                      : it.id === 'iron_ingot'
+                        ? cost.iron_ingot
+                        : it.id === 'runesteel_ingot'
+                          ? cost.runesteel_ingot
+                          : it.id === 'runestone'
+                            ? cost.runestone
+                            : 0;
+                  return spent > 0 ? { ...it, count: it.count - spent } : { ...it };
+                })
+                .filter((it) => it.count > 0),
+              weapons: [...sim.character.weapons, w],
+              equippedWeaponId: w.id,
+            };
+            if (solveBackpackLayout(simChar).overflow.length > 0) {
+              addChronicle('Backpack Full', 'Not enough pack space to store your currently equipped weapon.', 'system');
+              return false;
+            }
             spendForgeCost(cost);
             sim.character.weapons.push(w);
             sim.character.equippedWeaponId = w.id;
@@ -708,6 +843,30 @@ export default function App() {
           }}
           onCraftShield={(sh, cost) => {
             if (!canPayForgeCost(cost)) return false;
+            const simChar: CharacterSave = {
+              ...sim.character,
+              inventory: sim.character.inventory
+                .map((it) => {
+                  const spent =
+                    it.id === 'wood'
+                      ? cost.wood
+                      : it.id === 'iron_ingot'
+                        ? cost.iron_ingot
+                        : it.id === 'runesteel_ingot'
+                          ? cost.runesteel_ingot
+                          : it.id === 'runestone'
+                            ? cost.runestone
+                            : 0;
+                  return spent > 0 ? { ...it, count: it.count - spent } : { ...it };
+                })
+                .filter((it) => it.count > 0),
+              shields: [...sim.character.shields, sh],
+              equippedShieldId: sh.id,
+            };
+            if (solveBackpackLayout(simChar).overflow.length > 0) {
+              addChronicle('Backpack Full', 'Not enough pack space to stow your current shield.', 'system');
+              return false;
+            }
             spendForgeCost(cost);
             sim.character.shields.push(sh);
             sim.character.equippedShieldId = sh.id;
@@ -719,6 +878,30 @@ export default function App() {
           }}
           onForgeArmor={(ar, cost) => {
             if (!canPayForgeCost(cost)) return false;
+            const simChar: CharacterSave = {
+              ...sim.character,
+              inventory: sim.character.inventory
+                .map((it) => {
+                  const spent =
+                    it.id === 'wood'
+                      ? cost.wood
+                      : it.id === 'iron_ingot'
+                        ? cost.iron_ingot
+                        : it.id === 'runesteel_ingot'
+                          ? cost.runesteel_ingot
+                          : it.id === 'runestone'
+                            ? cost.runestone
+                            : 0;
+                  return spent > 0 ? { ...it, count: it.count - spent } : { ...it };
+                })
+                .filter((it) => it.count > 0),
+              armors: [...sim.character.armors, ar],
+              equippedArmor: { ...sim.character.equippedArmor, [ar.slot]: ar.id },
+            };
+            if (solveBackpackLayout(simChar).overflow.length > 0) {
+              addChronicle('Backpack Full', `Not enough pack space to store your old ${ar.slot} armor.`, 'system');
+              return false;
+            }
             spendForgeCost(cost);
             sim.character.armors.push(ar);
             sim.character.equippedArmor[ar.slot] = ar.id;
@@ -782,6 +965,11 @@ export default function App() {
             setUiRevision((v) => v + 1);
           }}
           onEquipWeapon={(id) => {
+            const simulated: CharacterSave = { ...sim.character, equippedWeaponId: id };
+            if (solveBackpackLayout(simulated).overflow.length > 0) {
+              addChronicle('Backpack Full', 'No space in pack for swapped-out weapon.', 'system');
+              return;
+            }
             sim.character.equippedWeaponId = id;
             sim.character.hotbar[0] = { kind: 'weapon', refId: id };
             sim.activeHotbarIndex = 0;
@@ -790,12 +978,25 @@ export default function App() {
             setUiRevision((v) => v + 1);
           }}
           onEquipShield={(id) => {
+            const simulated: CharacterSave = { ...sim.character, equippedShieldId: id };
+            if (solveBackpackLayout(simulated).overflow.length > 0) {
+              addChronicle('Backpack Full', 'No space in pack to stow shield.', 'system');
+              return;
+            }
             sim.character.equippedShieldId = id;
             persistCurrentProgress();
             sim.emitHud();
             setUiRevision((v) => v + 1);
           }}
           onEquipArmor={(slot: ArmorSlot, id: string | null) => {
+            const simulated: CharacterSave = {
+              ...sim.character,
+              equippedArmor: { ...sim.character.equippedArmor, [slot]: id },
+            };
+            if (solveBackpackLayout(simulated).overflow.length > 0) {
+              addChronicle('Backpack Full', `No space in pack to stow ${slot} armor.`, 'system');
+              return;
+            }
             sim.character.equippedArmor[slot] = id;
             persistCurrentProgress();
             sim.emitHud();
@@ -806,6 +1007,25 @@ export default function App() {
             sim.character.hotbar[3] = { kind: 'spell', refId: id };
             persistCurrentProgress();
             sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          onEquipBackpack={(backpackId: BackpackId) => {
+            const owned = sim.character.ownedBackpacks ?? ['satchel'];
+            if (!owned.includes(backpackId)) return;
+            const simulated: CharacterSave = { ...sim.character, equippedBackpackId: backpackId };
+            if (solveBackpackLayout(simulated).overflow.length > 0) {
+              addChronicle('Backpack Too Small', 'Drop items before switching to a smaller pack.', 'system');
+              return;
+            }
+            sim.character.equippedBackpackId = backpackId;
+            sfx.build();
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          onDropPackEntry={(kind, id) => {
+            sim.dropPackEntry(kind, id);
+            persistCurrentProgress();
             setUiRevision((v) => v + 1);
           }}
           onUpdateBackpackGrid={(grid) => {
@@ -854,6 +1074,15 @@ export default function App() {
             const uw = UNIQUE_ITEMS.weapons.find((w) => w.id === weaponId);
             if (!uw || sim.character.gold < costGold || sim.character.guildPoints < 50) return false;
             if (sim.character.weapons.some((w) => w.id === uw.id)) return false;
+            const simChar: CharacterSave = {
+              ...sim.character,
+              weapons: [...sim.character.weapons, { ...uw, sprite: [...uw.sprite] }],
+              equippedWeaponId: uw.id,
+            };
+            if (solveBackpackLayout(simChar).overflow.length > 0) {
+              addChronicle('Backpack Full', 'Free pack space for your swapped-out weapon first.', 'system');
+              return false;
+            }
             sim.character.gold -= costGold;
             sim.character.weapons.push({ ...uw, sprite: [...uw.sprite] });
             sim.character.equippedWeaponId = uw.id;
@@ -868,6 +1097,15 @@ export default function App() {
             const ua = UNIQUE_ITEMS.armors.find((a) => a.id === armorId);
             if (!ua || sim.character.gold < costGold || sim.character.guildPoints < 50) return false;
             if (sim.character.armors.some((a) => a.id === ua.id)) return false;
+            const simChar: CharacterSave = {
+              ...sim.character,
+              armors: [...sim.character.armors, { ...ua, sprite: [...ua.sprite] }],
+              equippedArmor: { ...sim.character.equippedArmor, [ua.slot]: ua.id },
+            };
+            if (solveBackpackLayout(simChar).overflow.length > 0) {
+              addChronicle('Backpack Full', `Free pack space for your swapped-out ${ua.slot} armor first.`, 'system');
+              return false;
+            }
             sim.character.gold -= costGold;
             sim.character.armors.push({ ...ua, sprite: [...ua.sprite] });
             sim.character.equippedArmor[ua.slot] = ua.id;
@@ -949,12 +1187,14 @@ export default function App() {
           }}
           onOpenForgeStudio={() => {
             setActiveStation(null);
+            setStudioMode('forge');
             setStudioAnvilOnly(false);
             setStudioTarget({ tab: 'weapon' });
             setActiveModal('pixel');
           }}
           onOpenAnvilCustomize={(target) => {
             setActiveStation(null);
+            setStudioMode('anvil');
             setStudioAnvilOnly(true);
             setStudioTarget(target);
             setActiveModal('pixel');
@@ -1076,6 +1316,7 @@ export default function App() {
       {sim && activeNpc && (
         <DialogueModal
           npc={activeNpc}
+          character={sim.character}
           factionRep={sim.character.factions[activeNpc.factionId] ?? 0}
           playerName={sim.character.name}
           playerLevel={sim.character.stats.level}
@@ -1096,9 +1337,28 @@ export default function App() {
           }}
           onExecuteTrade={(itemId, count, costGold) => {
             if (sim.character.gold < costGold) return false;
+            if (!canFitItemInPack(sim.character, itemId)) {
+              addChronicle('Backpack Full', 'No room in your pack for that item. Drop gear or buy a bigger pack.', 'system');
+              return false;
+            }
             sim.character.gold -= costGold;
             sim.addItem(itemId, count);
             sfx.catchFish();
+            sim.emitHud();
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+            return true;
+          }}
+          onBuyBackpack={(backpackId: BackpackId, costGold: number) => {
+            const def = BACKPACK_DEFS[backpackId];
+            if (!def || sim.character.gold < costGold) return false;
+            const owned = sim.character.ownedBackpacks ?? ['satchel'];
+            if (owned.includes(backpackId)) return false;
+            sim.character.gold -= costGold;
+            sim.character.ownedBackpacks = [...owned, backpackId];
+            sim.character.equippedBackpackId = backpackId;
+            sfx.levelUp();
+            addChronicle(activeNpc.name, `Purchased & equipped ${def.name} (${def.cols}×${def.rows}, +${def.carryBonus} lbs)!`, 'npc');
             sim.emitHud();
             persistCurrentProgress();
             setUiRevision((v) => v + 1);
@@ -1146,6 +1406,60 @@ export default function App() {
             sim.player.facing = ptx >= 0 ? 1 : -1;
           }}
           onCancel={() => setFishingOpen(false)}
+        />
+      )}
+
+      {/* Village Real-Estate Deed Sign Modal */}
+      {sim && activeDeedSign && (
+        <DeedSignModal
+          building={activeDeedSign.building}
+          townName={activeDeedSign.townName}
+          factionId={activeDeedSign.factionId}
+          onUpdateListing={(buildingId, mode, priceGold, rentPerDay) => {
+            sim.updateBuildingListing(buildingId, mode, priceGold, rentPerDay);
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+          }}
+          onClose={() => setActiveDeedSign(null)}
+        />
+      )}
+
+      {/* Stronghold Banner Modal */}
+      {sim && activeStrongholdBanner && (
+        <StrongholdBannerModal
+          marker={activeStrongholdBanner}
+          colonistCount={sim.colonists.length}
+          onRename={(id, newName) => {
+            sim.renameStronghold(id, newName);
+            setActiveStrongholdBanner((prev) => (prev ? { ...prev, name: newName } : null));
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+          }}
+          onRallyColonists={(id) => {
+            sim.rallyColonistsToStronghold(id);
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+          }}
+          onClose={() => setActiveStrongholdBanner(null)}
+        />
+      )}
+
+      {/* Scripted Village Trial & Elder Decree Modal */}
+      {sim && activeScriptedEvent && (
+        <VillageTrialModal
+          event={activeScriptedEvent}
+          playerGold={sim.character.gold}
+          onResolveTrial={(choice, ev) => {
+            sim.resolveVillageTrial(choice, ev);
+            setActiveScriptedEvent(null);
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+          }}
+          onDismissDecree={() => {
+            setActiveScriptedEvent(null);
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+          }}
         />
       )}
     </div>

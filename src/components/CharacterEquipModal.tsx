@@ -15,10 +15,13 @@ import {
   Wheat,
   Flame,
   Package,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   ArmorDef,
   ArmorSlot,
+  BackpackId,
   CharacterSave,
   DetectedClass,
   HotbarSlot,
@@ -29,64 +32,28 @@ import {
   WeaponDef,
 } from '../types/game';
 import {
+  BACKPACK_DEFS,
+  canPlaceRectInGrid,
   detectFightingStyle,
   getArmorGridSize,
   getArmorWeight,
+  getBackpackDef,
   getCarryCapacity,
   getForgingPixelBudget,
   getItemGridSize,
   getItemWeight,
   getShieldWeight,
+  getTotalCarriedWeight,
   getWeaponGridSize,
   getWeaponWeight,
   LEVEL10_SPECIALIZATIONS,
   MOUNTS,
+  PackLayoutEntry,
   RACES,
+  solveBackpackLayout,
 } from '../engine/catalog';
-import { ITEM_SPRITES, NAMED_SPRITES } from '../engine/pixelArt';
-import { PixelCanvasIcon } from './PixelCanvasIcon';
-
-const GRID_COLS = 8;
-const GRID_ROWS = 6;
-const CELL_PX = 44;
-
-type PackEntry =
-  | {
-      key: string;
-      kind: 'weapon';
-      w: number;
-      h: number;
-      weight: number;
-      name: string;
-      weapon: WeaponDef;
-    }
-  | {
-      key: string;
-      kind: 'shield';
-      w: number;
-      h: number;
-      weight: number;
-      name: string;
-      shield: ShieldDef;
-    }
-  | {
-      key: string;
-      kind: 'armor';
-      w: number;
-      h: number;
-      weight: number;
-      name: string;
-      armor: ArmorDef;
-    }
-  | {
-      key: string;
-      kind: 'item';
-      w: number;
-      h: number;
-      weight: number;
-      name: string;
-      item: InventoryItem;
-    };
+import { ITEM_SPRITES } from '../engine/pixelArt';
+import { LayeredHeroIcon, PixelCanvasIcon } from './PixelCanvasIcon';
 
 type InspectedTarget =
   | { type: 'weapon'; weapon: WeaponDef; equipped: boolean }
@@ -112,21 +79,25 @@ interface CharacterEquipModalProps {
   onEquipShield: (id: string | null) => void;
   onEquipArmor: (slot: ArmorSlot, id: string | null) => void;
   onEquipSpell: (id: string) => void;
+  onEquipBackpack?: (backpackId: BackpackId) => void;
+  onDropPackEntry?: (kind: 'weapon' | 'shield' | 'armor' | 'item', id: string) => void;
   onUpdateBackpackGrid: (grid: Record<string, { x: number; y: number }>) => void;
   onUseConsumable: (itemId: string) => void;
   onAssignHotbar: (slotIdx: number, slot: HotbarSlot) => void;
   onClose: () => void;
 }
 
-function canFit(
+function canFitIgnore(
   occ: (string | null)[][],
+  cols: number,
+  rows: number,
   x: number,
   y: number,
   w: number,
   h: number,
   ignoreKey?: string
 ): boolean {
-  if (x < 0 || y < 0 || x + w > GRID_COLS || y + h > GRID_ROWS) return false;
+  if (x < 0 || y < 0 || x + w > cols || y + h > rows) return false;
   for (let dy = 0; dy < h; dy++) {
     for (let dx = 0; dx < w; dx++) {
       const cell = occ[y + dy][x + dx];
@@ -134,14 +105,6 @@ function canFit(
     }
   }
   return true;
-}
-
-function markGrid(occ: (string | null)[][], x: number, y: number, w: number, h: number, key: string) {
-  for (let dy = 0; dy < h; dy++) {
-    for (let dx = 0; dx < w; dx++) {
-      occ[y + dy][x + dx] = key;
-    }
-  }
 }
 
 export function CharacterEquipModal({
@@ -153,6 +116,8 @@ export function CharacterEquipModal({
   onEquipShield,
   onEquipArmor,
   onEquipSpell,
+  onEquipBackpack,
+  onDropPackEntry,
   onUpdateBackpackGrid,
   onUseConsumable,
   onAssignHotbar,
@@ -177,150 +142,28 @@ export function CharacterEquipModal({
   const equippedLegs = character.armors.find((a) => a.id === character.equippedArmor.legs) ?? null;
   const equippedSpell = character.spells.find((sp) => sp.id === character.equippedSpellId) ?? null;
 
-  // Build list of unequipped gear + carried inventory entries for the spatial grid
-  const packEntries = useMemo<PackEntry[]>(() => {
-    const entries: PackEntry[] = [];
+  const activePack = getBackpackDef(character.equippedBackpackId);
+  const ownedPacks = character.ownedBackpacks && character.ownedBackpacks.length > 0 ? character.ownedBackpacks : (['satchel'] as BackpackId[]);
 
-    for (const w of character.weapons) {
-      if (w.id === character.equippedWeaponId) continue;
-      const sz = getWeaponGridSize(w.kind);
-      entries.push({
-        key: `weapon:${w.id}`,
-        kind: 'weapon',
-        w: sz.w,
-        h: sz.h,
-        weight: getWeaponWeight(w),
-        name: w.name,
-        weapon: w,
-      });
-    }
+  const layout = useMemo(() => solveBackpackLayout(character), [character]);
+  const gridCols = layout.cols;
+  const gridRows = layout.rows;
+  const cellPx = gridCols >= 13 ? 32 : gridCols >= 11 ? 36 : 41;
+  const placed = layout.placed;
+  const overflow = layout.overflow;
+  const occGrid = layout.grid;
+  const allPackEntries = useMemo(() => [...placed, ...overflow], [placed, overflow]);
 
-    for (const s of character.shields) {
-      if (s.id === character.equippedShieldId) continue;
-      entries.push({
-        key: `shield:${s.id}`,
-        kind: 'shield',
-        w: 2,
-        h: 2,
-        weight: getShieldWeight(s),
-        name: s.name,
-        shield: s,
-      });
-    }
-
-    for (const a of character.armors) {
-      if (
-        a.id === character.equippedArmor.helm ||
-        a.id === character.equippedArmor.chest ||
-        a.id === character.equippedArmor.legs
-      ) {
-        continue;
-      }
-      const sz = getArmorGridSize(a.slot);
-      entries.push({
-        key: `armor:${a.id}`,
-        kind: 'armor',
-        w: sz.w,
-        h: sz.h,
-        weight: getArmorWeight(a),
-        name: a.name,
-        armor: a,
-      });
-    }
-
-    for (const item of character.inventory) {
-      if (item.count <= 0) continue;
-      const sz = getItemGridSize(item);
-      entries.push({
-        key: `item:${item.id}`,
-        kind: 'item',
-        w: sz.w,
-        h: sz.h,
-        weight: getItemWeight(item),
-        name: item.name,
-        item,
-      });
-    }
-
-    return entries;
-  }, [character]);
-
-  // Compute grid placements from saved coordinates + deterministic first-fit fallback
-  const { placed, overflow, occGrid } = useMemo(() => {
-    const saved = character.backpackGrid ?? {};
-    const occ: (string | null)[][] = Array.from({ length: GRID_ROWS }, () =>
-      Array.from({ length: GRID_COLS }, () => null)
-    );
-    const placedList: (PackEntry & { x: number; y: number })[] = [];
-    const unplaced: PackEntry[] = [];
-
-    // Pass 1: honor valid saved placements
-    for (const entry of packEntries) {
-      const pos = saved[entry.key];
-      if (pos && canFit(occ, pos.x, pos.y, entry.w, entry.h)) {
-        markGrid(occ, pos.x, pos.y, entry.w, entry.h, entry.key);
-        placedList.push({ ...entry, x: pos.x, y: pos.y });
-      } else {
-        unplaced.push(entry);
-      }
-    }
-
-    // Pass 2: auto-place remaining entries largest-first
-    const overflowList: PackEntry[] = [];
-    const sortedUnplaced = [...unplaced].sort((a, b) => b.w * b.h - a.w * a.h);
-    for (const entry of sortedUnplaced) {
-      let fitPos: { x: number; y: number } | null = null;
-      for (let y = 0; y < GRID_ROWS && !fitPos; y++) {
-        for (let x = 0; x < GRID_COLS && !fitPos; x++) {
-          if (canFit(occ, x, y, entry.w, entry.h)) {
-            fitPos = { x, y };
-          }
-        }
-      }
-      if (fitPos) {
-        markGrid(occ, fitPos.x, fitPos.y, entry.w, entry.h, entry.key);
-        placedList.push({ ...entry, x: fitPos.x, y: fitPos.y });
-      } else {
-        overflowList.push(entry);
-      }
-    }
-
-    return { placed: placedList, overflow: overflowList, occGrid: occ };
-  }, [packEntries, character.backpackGrid]);
-
-  // Compute total carried + equipped weight (lbs)
-  const { totalWeight, carryCapacity } = useMemo(() => {
-    let w = 0;
-    if (equippedWeapon) w += getWeaponWeight(equippedWeapon);
-    if (equippedShield) w += getShieldWeight(equippedShield);
-    if (equippedHelm) w += getArmorWeight(equippedHelm);
-    if (equippedChest) w += getArmorWeight(equippedChest);
-    if (equippedLegs) w += getArmorWeight(equippedLegs);
-    for (const entry of packEntries) {
-      w += entry.weight;
-    }
-    return {
-      totalWeight: Number(w.toFixed(1)),
-      carryCapacity: getCarryCapacity(character.stats.might),
-    };
-  }, [
-    equippedWeapon,
-    equippedShield,
-    equippedHelm,
-    equippedChest,
-    equippedLegs,
-    packEntries,
-    character.stats.might,
-  ]);
-
+  const totalWeight = useMemo(() => getTotalCarriedWeight(character), [character]);
+  const carryCapacity = getCarryCapacity(character.stats.might, character.equippedBackpackId);
   const overEncumbered = totalWeight > carryCapacity;
 
-  const heldEntry = heldKey ? packEntries.find((e) => e.key === heldKey) ?? null : null;
+  const heldEntry = heldKey ? allPackEntries.find((e) => e.key === heldKey) ?? null : null;
 
   const commitGridWithCurrent = (overrides: Record<string, { x: number; y: number }>) => {
     const next: Record<string, { x: number; y: number }> = {};
     for (const p of placed) {
-      next[p.key] = { x: p.x, y: p.y };
+      next[p.key] = { x: p.gx, y: p.gy };
     }
     for (const [k, pos] of Object.entries(overrides)) {
       next[k] = pos;
@@ -329,21 +172,25 @@ export function CharacterEquipModal({
   };
 
   const handleAutoPack = () => {
-    const occ: (string | null)[][] = Array.from({ length: GRID_ROWS }, () =>
-      Array.from({ length: GRID_COLS }, () => null)
+    const occ: (string | null)[][] = Array.from({ length: gridRows }, () =>
+      Array.from({ length: gridCols }, () => null)
     );
     const next: Record<string, { x: number; y: number }> = {};
-    const sorted = [...packEntries].sort((a, b) => {
+    const sorted = [...allPackEntries].sort((a, b) => {
       const areaDiff = b.w * b.h - a.w * a.h;
       if (areaDiff !== 0) return areaDiff;
       return a.kind.localeCompare(b.kind);
     });
     for (const entry of sorted) {
-      for (let y = 0; y < GRID_ROWS; y++) {
+      for (let y = 0; y <= gridRows - entry.h; y++) {
         let done = false;
-        for (let x = 0; x < GRID_COLS; x++) {
-          if (canFit(occ, x, y, entry.w, entry.h)) {
-            markGrid(occ, x, y, entry.w, entry.h, entry.key);
+        for (let x = 0; x <= gridCols - entry.w; x++) {
+          if (canPlaceRectInGrid(occ, gridCols, gridRows, x, y, entry.w, entry.h)) {
+            for (let cy = y; cy < y + entry.h; cy++) {
+              for (let cx = x; cx < x + entry.w; cx++) {
+                occ[cy][cx] = entry.key;
+              }
+            }
             next[entry.key] = { x, y };
             done = true;
             break;
@@ -358,20 +205,20 @@ export function CharacterEquipModal({
 
   const handlePlaceHeldAt = (tx: number, ty: number) => {
     if (!heldEntry) return;
-    if (!canFit(occGrid, tx, ty, heldEntry.w, heldEntry.h, heldEntry.key)) return;
+    if (!canFitIgnore(occGrid, gridCols, gridRows, tx, ty, heldEntry.w, heldEntry.h, heldEntry.key)) return;
     commitGridWithCurrent({ [heldEntry.key]: { x: tx, y: ty } });
     setHeldKey(null);
   };
 
   const handleClickPaperDollSlot = (slotType: 'weapon' | 'shield' | ArmorSlot) => {
     if (heldEntry) {
-      if (slotType === 'weapon' && heldEntry.kind === 'weapon') {
+      if (slotType === 'weapon' && heldEntry.kind === 'weapon' && heldEntry.weapon) {
         onEquipWeapon(heldEntry.weapon.id);
         setInspectedKey(heldEntry.key);
         setHeldKey(null);
         return;
       }
-      if (slotType === 'shield' && heldEntry.kind === 'shield') {
+      if (slotType === 'shield' && heldEntry.kind === 'shield' && heldEntry.shield) {
         onEquipShield(heldEntry.shield.id);
         setInspectedKey(heldEntry.key);
         setHeldKey(null);
@@ -380,6 +227,7 @@ export function CharacterEquipModal({
       if (
         (slotType === 'helm' || slotType === 'chest' || slotType === 'legs') &&
         heldEntry.kind === 'armor' &&
+        heldEntry.armor &&
         heldEntry.armor.slot === slotType
       ) {
         onEquipArmor(slotType, heldEntry.armor.id);
@@ -439,7 +287,7 @@ export function CharacterEquipModal({
     desc: string;
     value: number;
   }[] = [
-    { key: 'might', label: 'Might', desc: 'Melee & bow damage · +4 lbs Carry Cap', value: character.stats.might },
+    { key: 'might', label: 'Might', desc: 'Melee & bow damage · +5 lbs Carry Cap', value: character.stats.might },
     { key: 'agility', label: 'Agility', desc: 'Move speed & attack swiftness', value: character.stats.agility },
     { key: 'arcana', label: 'Arcana', desc: 'Spell damage & mana regen', value: effectiveStats.arcana },
     { key: 'stealth', label: 'Stealth', desc: 'Ambush crit & lower detection', value: effectiveStats.stealth },
@@ -506,11 +354,12 @@ export function CharacterEquipModal({
     );
   };
 
-  const renderEntryVisual = (entry: PackEntry, iconSize: number) => {
-    if (entry.kind === 'weapon') return <PixelCanvasIcon grid={entry.weapon.sprite} size={iconSize} />;
-    if (entry.kind === 'shield') return <PixelCanvasIcon grid={entry.shield.sprite} size={iconSize} />;
-    if (entry.kind === 'armor') return <PixelCanvasIcon grid={entry.armor.sprite} size={iconSize} />;
-    return renderItemBadgeIcon(entry.item, Math.min(28, iconSize));
+  const renderEntryVisual = (entry: PackLayoutEntry, iconSize: number) => {
+    if (entry.kind === 'weapon' && entry.weapon) return <PixelCanvasIcon grid={entry.weapon.sprite} size={iconSize} />;
+    if (entry.kind === 'shield' && entry.shield) return <PixelCanvasIcon grid={entry.shield.sprite} size={iconSize} />;
+    if (entry.kind === 'armor' && entry.armor) return <PixelCanvasIcon grid={entry.armor.sprite} size={iconSize} />;
+    if (entry.item) return renderItemBadgeIcon(entry.item, Math.min(28, iconSize));
+    return <PixelCanvasIcon grid={entry.sprite} size={iconSize} />;
   };
 
   const hotbarBindSpec = useMemo<HotbarSlot | null>(() => {
@@ -524,7 +373,7 @@ export function CharacterEquipModal({
 
   const hoverValid =
     heldEntry && hoverCell
-      ? canFit(occGrid, hoverCell.x, hoverCell.y, heldEntry.w, heldEntry.h, heldEntry.key)
+      ? canFitIgnore(occGrid, gridCols, gridRows, hoverCell.x, hoverCell.y, heldEntry.w, heldEntry.h, heldEntry.key)
       : false;
 
   const weightPct = Math.min(100, Math.round((totalWeight / Math.max(1, carryCapacity)) * 100));
@@ -544,7 +393,7 @@ export function CharacterEquipModal({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#252b3a] pb-3">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded bg-[#090b10] border border-[#343c50] flex items-center justify-center">
-              <PixelCanvasIcon grid={character.sprite} size={38} />
+              <LayeredHeroIcon character={character} size={40} />
             </div>
             <div>
               <h2 className="font-display text-xl font-bold text-[#f5efe4]">
@@ -611,10 +460,10 @@ export function CharacterEquipModal({
                   </span>
                 </div>
 
-                {/* Classic RPG Silhouette Grid */}
+                {/* Classic RPG Silhouette Grid + Live Armored Sprite Preview */}
                 <div className="relative bg-[#090b10] border border-[#222838] rounded-lg p-4 flex flex-col items-center gap-3">
-                  {/* Top: Helm */}
-                  <div className="flex justify-center">
+                  {/* Top: Helm + Armored Hero Preview */}
+                  <div className="flex items-center justify-center gap-3">
                     {renderPaperSlot(
                       'Helm',
                       'helm',
@@ -622,11 +471,17 @@ export function CharacterEquipModal({
                       equippedHelm?.name ?? null,
                       equippedHelm ? `+${equippedHelm.defense} Def` : 'None',
                       'w-16 h-16',
-                      heldEntry?.kind === 'armor' && heldEntry.armor.slot === 'helm'
+                      heldEntry?.kind === 'armor' && heldEntry.armor?.slot === 'helm'
                     )}
+                    <div
+                      title="Live Equipped Sprite Preview"
+                      className="w-14 h-14 rounded-lg bg-[#0d1018] border border-[#2a3142] flex items-center justify-center"
+                    >
+                      <LayeredHeroIcon character={character} size={42} />
+                    </div>
                   </div>
 
-                  {/* Middle Row: Main Hand Weapon | Chestplate + Hero | Off-Hand Shield */}
+                  {/* Middle Row: Main Hand Weapon | Chestplate | Off-Hand Shield */}
                   <div className="flex items-center justify-center gap-3">
                     {renderPaperSlot(
                       'Weapon',
@@ -646,7 +501,7 @@ export function CharacterEquipModal({
                         equippedChest?.name ?? null,
                         equippedChest ? `+${equippedChest.defense} Def` : 'None',
                         'w-20 h-20',
-                        heldEntry?.kind === 'armor' && heldEntry.armor.slot === 'chest'
+                        heldEntry?.kind === 'armor' && heldEntry.armor?.slot === 'chest'
                       )}
                     </div>
 
@@ -670,7 +525,7 @@ export function CharacterEquipModal({
                       equippedLegs?.name ?? null,
                       equippedLegs ? `+${equippedLegs.defense} Def` : 'None',
                       'w-16 h-16',
-                      heldEntry?.kind === 'armor' && heldEntry.armor.slot === 'legs'
+                      heldEntry?.kind === 'armor' && heldEntry.armor?.slot === 'legs'
                     )}
                   </div>
                 </div>
@@ -695,10 +550,64 @@ export function CharacterEquipModal({
                     />
                   </div>
                   {overEncumbered && (
-                    <p className="text-[11px] text-red-400">
-                      Overencumbered! Increase Might or drop/store heavy ore.
-                    </p>
+                    <div className="flex items-start gap-1.5 rounded bg-red-950/50 border border-red-700/50 px-2.5 py-1.5 text-[11px] text-red-300">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-400" />
+                      <span>
+                        Overencumbered! Movement is slowed &amp; dash disabled. Drop heavy cargo, increase Might, or buy a larger pack.
+                      </span>
+                    </div>
                   )}
+                </div>
+
+                {/* Equipped Backpack Selector */}
+                <div className="pt-2 border-t border-[#1e2330] space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[#e5e1d8] inline-flex items-center gap-1.5">
+                      <Backpack className="w-3.5 h-3.5 text-amber-400" />
+                      {activePack.name}
+                    </span>
+                    <span className="text-[11px] font-mono-tabular text-[#9fa4b5]">
+                      {activePack.cols}×{activePack.rows} · +{activePack.carryBonus} lbs
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ownedPacks.map((bpId) => {
+                      const def = BACKPACK_DEFS[bpId];
+                      if (!def) return null;
+                      const isEquipped = activePack.id === bpId;
+                      const fitsInPack =
+                        isEquipped ||
+                        solveBackpackLayout({ ...character, equippedBackpackId: bpId }).overflow.length === 0;
+                      return (
+                        <button
+                          key={bpId}
+                          type="button"
+                          disabled={isEquipped || !fitsInPack || !onEquipBackpack}
+                          onClick={() => onEquipBackpack?.(bpId)}
+                          title={
+                            isEquipped
+                              ? 'Currently equipped'
+                              : !fitsInPack
+                                ? 'Pack too small for current carried items'
+                                : `${def.name} (${def.cols}×${def.rows}, +${def.carryBonus} lbs)`
+                          }
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] ${
+                            isEquipped
+                              ? 'bg-amber-500/20 border-amber-400 text-amber-200 font-semibold'
+                              : fitsInPack
+                                ? 'bg-[#121620] border-[#293044] hover:border-amber-400 text-[#d4cfc4] cursor-pointer'
+                                : 'bg-[#0e1118] border-[#1f2433] text-[#5e657a] cursor-not-allowed'
+                          }`}
+                        >
+                          <PixelCanvasIcon grid={ITEM_SPRITES[bpId] || ITEM_SPRITES.satchel} size={14} />
+                          <span>{def.cols}×{def.rows}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[10px] text-[#8d93a6]">
+                    Buy larger packs from Village Merchants or Elders to expand slots &amp; carry weight.
+                  </p>
                 </div>
               </div>
 
@@ -753,17 +662,17 @@ export function CharacterEquipModal({
               </div>
             </div>
 
-            {/* CENTER: 8x6 Spatial Grid Backpack (Dungeon Siege II style) */}
+            {/* CENTER: Dynamic Spatial Grid Backpack (Dungeon Siege II style, No Overflow) */}
             <div className="lg:col-span-5 bg-[#0b0d12] border border-[#262c3b] rounded-lg p-3.5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <div className="text-sm font-semibold text-[#f5efe4]">
-                    Satchel Grid ({GRID_COLS}×{GRID_ROWS})
+                    {activePack.name} ({gridCols}×{gridRows})
                   </div>
                   <div className="text-[11px] text-[#9fa4b5]">
                     {heldEntry
                       ? `Moving ${heldEntry.name} (${heldEntry.w}×${heldEntry.h}) — click green cells or right-click to cancel`
-                      : 'Click an item to pick up & arrange, or click its slot to inspect.'}
+                      : 'Click an item to arrange or inspect. Strict capacity — no overflow.'}
                   </div>
                 </div>
                 <button
@@ -776,19 +685,19 @@ export function CharacterEquipModal({
                 </button>
               </div>
 
-              {/* 8x6 Spatial Canvas Container */}
+              {/* Dynamic Spatial Canvas Container */}
               <div className="overflow-x-auto pb-1">
                 <div
                   className="relative mx-auto bg-[#07090e] border-2 border-[#2a3142] rounded select-none"
                   style={{
-                    width: GRID_COLS * CELL_PX,
-                    height: GRID_ROWS * CELL_PX,
+                    width: gridCols * cellPx,
+                    height: gridRows * cellPx,
                   }}
                   onMouseLeave={() => setHoverCell(null)}
                 >
                   {/* Grid Background Cells */}
-                  {Array.from({ length: GRID_ROWS }).map((_, gy) =>
-                    Array.from({ length: GRID_COLS }).map((__, gx) => {
+                  {Array.from({ length: gridRows }).map((_, gy) =>
+                    Array.from({ length: gridCols }).map((__, gx) => {
                       const inHoverFootprint =
                         heldEntry &&
                         hoverCell &&
@@ -805,10 +714,10 @@ export function CharacterEquipModal({
                             if (heldEntry) handlePlaceHeldAt(gx, gy);
                           }}
                           style={{
-                            left: gx * CELL_PX,
-                            top: gy * CELL_PX,
-                            width: CELL_PX,
-                            height: CELL_PX,
+                            left: gx * cellPx,
+                            top: gy * cellPx,
+                            width: cellPx,
+                            height: cellPx,
                           }}
                           className={`absolute border border-[#1a2030] transition-colors ${
                             inHoverFootprint
@@ -826,14 +735,14 @@ export function CharacterEquipModal({
                   {placed.map((entry) => {
                     const isHeld = heldKey === entry.key;
                     const isSelected = inspectedKey === entry.key;
-                    const iconSz = Math.min(entry.w, entry.h) * CELL_PX - 12;
+                    const iconSz = Math.min(entry.w, entry.h) * cellPx - 10;
 
                     return (
                       <button
                         key={entry.key}
                         type="button"
                         onMouseEnter={() => {
-                          if (heldEntry) setHoverCell({ x: entry.x, y: entry.y });
+                          if (heldEntry) setHoverCell({ x: entry.gx, y: entry.gy });
                         }}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -841,17 +750,17 @@ export function CharacterEquipModal({
                           if (heldKey === entry.key) {
                             setHeldKey(null);
                           } else if (heldEntry) {
-                            handlePlaceHeldAt(entry.x, entry.y);
+                            handlePlaceHeldAt(entry.gx, entry.gy);
                           } else {
                             setHeldKey(entry.key);
                           }
                         }}
                         title={`${entry.name} (${entry.w}×${entry.h} · ${entry.weight} lbs)`}
                         style={{
-                          left: entry.x * CELL_PX + 2,
-                          top: entry.y * CELL_PX + 2,
-                          width: entry.w * CELL_PX - 4,
-                          height: entry.h * CELL_PX - 4,
+                          left: entry.gx * cellPx + 2,
+                          top: entry.gy * cellPx + 2,
+                          width: entry.w * cellPx - 4,
+                          height: entry.h * cellPx - 4,
                         }}
                         className={`absolute rounded flex flex-col items-center justify-center p-1 transition-all cursor-pointer ${
                           isHeld
@@ -861,8 +770,8 @@ export function CharacterEquipModal({
                               : 'bg-[#131824]/95 border border-[#2d3549] hover:border-amber-400/70'
                         }`}
                       >
-                        {renderEntryVisual(entry, Math.min(54, Math.max(22, iconSz)))}
-                        {entry.kind === 'item' ? (
+                        {renderEntryVisual(entry, Math.min(48, Math.max(18, iconSz)))}
+                        {entry.kind === 'item' && entry.item ? (
                           <span className="text-[9px] leading-tight text-[#d4cfc4] truncate max-w-full px-0.5 mt-0.5">
                             {entry.item.name.split(' ')[0]}
                           </span>
@@ -871,22 +780,22 @@ export function CharacterEquipModal({
                             {entry.name.split(' ')[0]}
                           </span>
                         )}
-                        {entry.kind === 'item' && entry.item.count > 1 && (
+                        {entry.kind === 'item' && entry.item && entry.item.count > 1 && (
                           <span className="absolute bottom-0.5 right-1 text-[10px] font-mono-tabular font-bold text-amber-300 drop-shadow">
                             {entry.item.count}
                           </span>
                         )}
                         {entry.kind !== 'item' &&
-                          ((entry.kind === 'weapon' && (entry.weapon.temperLevel ?? 0) > 0) ||
-                            (entry.kind === 'shield' && (entry.shield.temperLevel ?? 0) > 0) ||
-                            (entry.kind === 'armor' && (entry.armor.temperLevel ?? 0) > 0)) && (
+                          ((entry.kind === 'weapon' && (entry.weapon?.temperLevel ?? 0) > 0) ||
+                            (entry.kind === 'shield' && (entry.shield?.temperLevel ?? 0) > 0) ||
+                            (entry.kind === 'armor' && (entry.armor?.temperLevel ?? 0) > 0)) && (
                             <span className="absolute top-0.5 right-1 text-[9px] font-mono-tabular font-bold text-amber-300">
                               +
                               {entry.kind === 'weapon'
-                                ? entry.weapon.temperLevel
+                                ? entry.weapon?.temperLevel
                                 : entry.kind === 'shield'
-                                  ? entry.shield.temperLevel
-                                  : entry.armor.temperLevel}
+                                  ? entry.shield?.temperLevel
+                                  : entry.armor?.temperLevel}
                             </span>
                           )}
                       </button>
@@ -895,30 +804,43 @@ export function CharacterEquipModal({
                 </div>
               </div>
 
-              {/* Overflow Satchel if grid is full */}
+              {/* Legacy Unpacked Items warning (only shown if an older save exceeded bounds) */}
               {overflow.length > 0 && (
-                <div className="border-t border-[#212736] pt-2.5 space-y-1.5">
-                  <div className="text-[11px] font-semibold text-amber-300">
-                    Overflow Pack ({overflow.length} items — click to inspect or equip)
+                <div className="border-t border-red-900/50 pt-2.5 space-y-1.5">
+                  <div className="text-[11px] font-semibold text-red-300">
+                    Unpacked Legacy Items ({overflow.length}) — Drop or buy a larger pack to clear
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {overflow.map((entry) => (
-                      <button
+                      <div
                         key={entry.key}
-                        type="button"
-                        onClick={() => setInspectedKey(entry.key)}
-                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border text-xs cursor-pointer ${
-                          inspectedKey === entry.key
-                            ? 'bg-amber-500/15 border-amber-400 text-[#f5efe4]'
-                            : 'bg-[#121620] border-[#282f42] text-[#d4cfc4]'
-                        }`}
+                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded border bg-red-950/30 border-red-800/60 text-xs text-[#e5e1d8]"
                       >
-                        {renderEntryVisual(entry, 18)}
-                        <span>{entry.name}</span>
-                        {entry.kind === 'item' && (
-                          <span className="font-mono-tabular text-amber-300">x{entry.item.count}</span>
+                        <button
+                          type="button"
+                          onClick={() => setInspectedKey(entry.key)}
+                          className="inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          {renderEntryVisual(entry, 16)}
+                          <span>{entry.name}</span>
+                          {entry.kind === 'item' && entry.item && (
+                            <span className="font-mono-tabular text-amber-300">x{entry.item.count}</span>
+                          )}
+                        </button>
+                        {onDropPackEntry && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDropPackEntry(entry.kind, entry.id);
+                              if (inspectedKey === entry.key) setInspectedKey(null);
+                            }}
+                            title="Drop on ground"
+                            className="p-0.5 rounded hover:bg-red-900/60 text-red-300 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
                         )}
-                      </button>
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -1188,6 +1110,34 @@ export function CharacterEquipModal({
                         className="w-full py-2 px-3 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs cursor-pointer"
                       >
                         Use {inspectedTarget.item.name}
+                      </button>
+                    )}
+
+                  {/* Drop / Salvage Action */}
+                  {onDropPackEntry &&
+                    (inspectedTarget.type === 'item' ||
+                      (inspectedTarget.type === 'weapon' && !inspectedTarget.equipped) ||
+                      (inspectedTarget.type === 'shield' && !inspectedTarget.equipped) ||
+                      (inspectedTarget.type === 'armor' && !inspectedTarget.equipped)) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (inspectedTarget.type === 'item') {
+                            onDropPackEntry('item', inspectedTarget.item.id);
+                          } else if (inspectedTarget.type === 'weapon') {
+                            onDropPackEntry('weapon', inspectedTarget.weapon.id);
+                          } else if (inspectedTarget.type === 'shield') {
+                            onDropPackEntry('shield', inspectedTarget.shield.id);
+                          } else if (inspectedTarget.type === 'armor') {
+                            onDropPackEntry('armor', inspectedTarget.armor.id);
+                          }
+                          setHeldKey(null);
+                          setInspectedKey(null);
+                        }}
+                        className="w-full py-1.5 px-3 rounded bg-[#1a1316] hover:bg-red-950/60 border border-red-900/50 text-red-300 font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        {inspectedTarget.type === 'item' ? 'Drop Stack on Ground' : 'Drop / Salvage on Ground'}
                       </button>
                     )}
 

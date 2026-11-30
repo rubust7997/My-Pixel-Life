@@ -24,6 +24,8 @@ export type TileType =
   | 'stone_floor'
   | 'wood_wall'
   | 'stone_wall'
+  | 'wood_roof'
+  | 'stone_roof'
   | 'gate_closed'
   | 'gate_open'
   | 'torch_post'
@@ -36,9 +38,26 @@ export type TileType =
   | 'alchemy_altar'
   | 'watchtower'
   | 'bedroll'
-  | 'chest';
+  | 'chest'
+  | 'mirror'
+  | 'beast_groomer'
+  | 'deed_sign'
+  | 'door'
+  | 'stairs_up'
+  | 'stairs_down'
+  | 'dungeon_entrance'
+  | 'dungeon_chest'
+  | 'stronghold_banner';
 
-export type WorkstationKind = 'smelter' | 'forge' | 'anvil' | 'mill' | 'guild_board';
+export type WorkstationKind =
+  | 'smelter'
+  | 'forge'
+  | 'anvil'
+  | 'mill'
+  | 'guild_board'
+  | 'mirror'
+  | 'beast_groomer'
+  | 'alchemy_altar';
 
 export type ResourceNodeType =
   | 'oak_tree'
@@ -91,6 +110,8 @@ export interface RaceDef {
 }
 
 export type MountId = 'none' | 'ashwood_steed' | 'warhorse' | 'shadow_worg';
+
+export type BackpackId = 'satchel' | 'leather_pack' | 'traveler_rucksack' | 'ironbound_pack';
 
 export interface MountDef {
   id: MountId;
@@ -265,6 +286,7 @@ export interface CharacterSave {
   unlockedMounts: MountId[];
   activeMount: MountId;
   activeMountEntityId?: string | null;
+  mountSprites?: Partial<Record<Exclude<MountId, 'none'>, PixelGrid16>>;
   equippedWeaponId: string;
   equippedShieldId: string | null;
   equippedSpellId: string;
@@ -275,6 +297,8 @@ export interface CharacterSave {
   };
   inventory: InventoryItem[];
   backpackGrid?: Record<string, { x: number; y: number }>;
+  equippedBackpackId?: BackpackId;
+  ownedBackpacks?: BackpackId[];
   hotbar: HotbarSlot[];
   bestiary?: Partial<Record<EnemyKind, BestiaryEntry>>;
   gold: number;
@@ -284,8 +308,8 @@ export interface CharacterSave {
   createdAt: number;
 }
 
-export type ColonistRole = 'vanguard' | 'ranger' | 'acolyte' | 'artisan';
-export type ColonistState = 'idle' | 'gather' | 'repair' | 'eat' | 'warm' | 'rest' | 'combat';
+export type ColonistRole = 'vanguard' | 'ranger' | 'acolyte' | 'artisan' | 'farmer';
+export type ColonistState = 'idle' | 'gather' | 'repair' | 'eat' | 'warm' | 'rest' | 'combat' | 'farm';
 
 export interface Colonist {
   id: string;
@@ -333,6 +357,7 @@ export interface Enemy {
   vx: number;
   vy: number;
   facing: number;
+  lookAngle?: number;
   hp: number;
   maxHp: number;
   speed: number;
@@ -348,6 +373,9 @@ export interface Enemy {
   patrolY?: number;
   patrolTimer?: number;
   detectRange?: number;
+  lastKnownX?: number;
+  lastKnownY?: number;
+  alertTimer?: number;
 }
 
 export interface WorldDrop {
@@ -411,15 +439,31 @@ export interface WorldNPC {
   recruited: boolean;
   faction: 'patron' | 'refugee' | 'merchant' | 'hermit' | 'guild' | 'stablemaster';
   factionId: FactionId;
+  occupation?: 'farmer' | 'blacksmith' | 'miller' | 'guard' | 'elder' | 'merchant' | 'stablemaster' | 'scholar' | 'villager';
   isElder?: boolean;
   homeTx?: number;
   homeTy?: number;
+  workTx?: number;
+  workTy?: number;
+  workCooldown?: number;
+  homeDoorTx?: number;
+  homeDoorTy?: number;
+  workDoorTx?: number;
+  workDoorTy?: number;
+  insideZoneId?: string;
+  insideFloor?: number;
+  hp?: number;
+  maxHp?: number;
+  hitFlash?: number;
+  dead?: boolean;
+  homeBuildingId?: string;
   schedulePhase?: 'wander' | 'eat' | 'rest' | 'work';
   scheduleTimer?: number;
   walkPhase?: number;
   vx?: number;
   vy?: number;
   facing?: number;
+  lookAngle?: number;
 }
 
 export interface Quest {
@@ -492,6 +536,60 @@ export interface TownInfo {
   kind: 'outpost' | 'guild_citadel' | 'marsh_haven';
 }
 
+export interface ZoneLocation {
+  kind: 'overworld' | 'interior' | 'dungeon';
+  id: string;
+  name: string;
+  floor: number;
+  returnTx: number;
+  returnTy: number;
+}
+
+export interface FloorMapData {
+  width: number;
+  height: number;
+  tiles: TileType[];
+  openedChests?: string[];
+  cleared?: boolean;
+}
+
+export interface VillageBuilding {
+  id: string;
+  townName: string;
+  factionId: FactionId;
+  anchorTx: number;
+  anchorTy: number;
+  signTx: number;
+  signTy: number;
+  tileCount: number;
+  floors: number;
+  mode: 'unlisted' | 'for_sale' | 'for_rent' | 'sold' | 'rented' | 'donated';
+  priceGold: number;
+  rentPerDay: number;
+  buyerOrTenantName?: string;
+  buyerNpcId?: string;
+}
+
+export interface ScriptedEventState {
+  type: 'village_trial' | 'elder_decree';
+  townName: string;
+  factionId: FactionId;
+  elderName: string;
+  elderSpriteKey: string;
+  victimName?: string;
+  witnessCount?: number;
+  fineGold?: number;
+  rewardGold?: number;
+  summary: string;
+}
+
+export interface StrongholdMarker {
+  id: string;
+  name: string;
+  tx: number;
+  ty: number;
+}
+
 export interface WorldSave {
   id: string;
   name: string;
@@ -507,6 +605,12 @@ export interface WorldSave {
   mounts?: WorldMount[];
   quests: Quest[];
   guildContracts: Quest[];
+  buildings?: VillageBuilding[];
+  strongholds?: StrongholdMarker[];
+  interiorMaps?: Record<string, FloorMapData>;
+  dungeonMaps?: Record<string, FloorMapData>;
+  openedChests?: string[];
+  villageFarmsSeeded?: boolean;
   killsTotal: number;
   updatedAt: number;
 }

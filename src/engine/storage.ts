@@ -1,5 +1,7 @@
 import { CharacterSave, WorldSave } from '../types/game';
 import { createDefaultCharacter } from './catalog';
+import { getDefaultWeaponSprite } from './customDefaults';
+import { SPRITE_KNUCKLES } from './pixelArt';
 import { generateOfflineQuests } from './questGen';
 
 const CHAR_STORAGE_KEY = 'mypixellife_characters_v1';
@@ -21,7 +23,19 @@ function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
       ...base.combatStyle,
       ...(raw.combatStyle || {}),
     },
-    weapons: Array.isArray(raw.weapons) && raw.weapons.length > 0 ? raw.weapons : base.weapons,
+    weapons: (() => {
+      const list = Array.isArray(raw.weapons) && raw.weapons.length > 0 ? raw.weapons : base.weapons;
+      const defaultKnuckles = getDefaultWeaponSprite('knuckles');
+      const hasCustomDefault = defaultKnuckles.some((px, i) => px !== SPRITE_KNUCKLES[i]);
+      if (!hasCustomDefault) return list;
+      return list.map((w) =>
+        w.id === 'w_brass_knuckles' &&
+        w.kind === 'knuckles' &&
+        w.sprite.every((px, i) => px === SPRITE_KNUCKLES[i])
+          ? { ...w, sprite: [...defaultKnuckles] }
+          : w
+      );
+    })(),
     shields: Array.isArray(raw.shields) && raw.shields.length > 0 ? raw.shields : base.shields,
     armors: Array.isArray(raw.armors) && raw.armors.length > 0 ? raw.armors : base.armors,
     spells: Array.isArray(raw.spells) && raw.spells.length > 0 ? raw.spells : base.spells,
@@ -30,6 +44,7 @@ function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
         ? raw.unlockedMounts
         : base.unlockedMounts,
     activeMount: raw.activeMount ?? 'none',
+    mountSprites: raw.mountSprites ? { ...raw.mountSprites } : {},
     equippedArmor: {
       ...base.equippedArmor,
       ...(raw.equippedArmor || {}),
@@ -102,6 +117,9 @@ export function loadWorlds(): WorldSave[] {
           ...w,
           mounts: Array.isArray(w.mounts) ? w.mounts : [],
           harvestedNodeIds: Array.isArray(w.harvestedNodeIds) ? w.harvestedNodeIds : [],
+          buildings: Array.isArray(w.buildings) ? w.buildings : [],
+          interiorMaps: w.interiorMaps ?? {},
+          dungeonMaps: w.dungeonMaps ?? {},
           guildContracts: Array.isArray(w.guildContracts) && w.guildContracts.length > 0
             ? w.guildContracts
             : generateOfflineQuests(w.day || 1, 1, 3),
@@ -181,6 +199,9 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
       },
     ],
     guildContracts: generateOfflineQuests(1, 1, 3),
+    buildings: [],
+    interiorMaps: {},
+    dungeonMaps: {},
     killsTotal: 0,
     updatedAt: Date.now(),
   };

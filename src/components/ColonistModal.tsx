@@ -81,6 +81,7 @@ export function ColonistModal({ colonists, onChangeRole, onClose }: ColonistModa
                     <option value="ranger">Ranger (Bow Perimeter Sniper)</option>
                     <option value="acolyte">Acolyte (Arcane Bolts &amp; Healing)</option>
                     <option value="artisan">Artisan (Gathers Wood/Stone &amp; Repairs Walls)</option>
+                    <option value="farmer">Farmer (Tends, Waters, Harvests &amp; Replants Fields)</option>
                   </select>
                 </div>
               </div>

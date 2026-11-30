@@ -1,4 +1,5 @@
-import { DMDialogueResponse, FactionId, Quest } from '../types/game';
+import { BackpackId, DMDialogueResponse, FactionId, Quest, WorldNPC } from '../types/game';
+import { BACKPACK_DEFS } from './catalog';
 
 function pick<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
@@ -16,6 +17,7 @@ export interface DialogueContext {
   npcName: string;
   npcRole: string;
   npcPersona: string;
+  occupation?: WorldNPC['occupation'];
   faction: string;
   factionName: string;
   factionStanding: string;
@@ -63,19 +65,139 @@ const BUILD_TARGETS: Record<string, string> = {
   wood_bridge: 'Timber Bridges',
 };
 
-const TRADE_ITEMS: { id: string; label: string; baseCost: number; maxCount: number }[] = [
-  { id: 'iron_ore', label: 'Raw Iron Ore', baseCost: 8, maxCount: 6 },
-  { id: 'runestone', label: 'Runestone Shard', baseCost: 22, maxCount: 3 },
-  { id: 'arrow_bundle', label: 'Iron Arrows', baseCost: 5, maxCount: 5 },
-  { id: 'bolt_bundle', label: 'Steel Crossbow Bolts', baseCost: 7, maxCount: 4 },
-  { id: 'bread', label: 'Hearth Rations', baseCost: 10, maxCount: 4 },
-  { id: 'healing_salve', label: 'Sunroot Salve', baseCost: 18, maxCount: 3 },
-  { id: 'mana_vial', label: 'Aether Vial', baseCost: 16, maxCount: 3 },
-  { id: 'wheat_seed', label: 'Wheat Seeds', baseCost: 4, maxCount: 5 },
-  { id: 'sunroot_seed', label: 'Sunroot Spores', baseCost: 5, maxCount: 5 },
-  { id: 'nightshade_seed', label: 'Nightshade Seeds', baseCost: 6, maxCount: 5 },
-  { id: 'shovel', label: 'Iron Spade', baseCost: 12, maxCount: 1 },
-];
+export interface ProfessionTradeItem {
+  id: string;
+  label: string;
+  baseCost: number;
+  defaultCount: number;
+  maxCount: number;
+  kind?: 'item' | 'backpack';
+  backpackId?: BackpackId;
+  summary?: string;
+}
+
+export function getProfessionTradeCatalog(npc: {
+  occupation?: WorldNPC['occupation'];
+  faction?: string;
+  roleTitle?: string;
+  canTrade?: boolean;
+}): ProfessionTradeItem[] {
+  if (npc.faction === 'patron') return [];
+  const occ = npc.occupation;
+  const role = (npc.roleTitle ?? '').toLowerCase();
+
+  if (occ === 'blacksmith' || role.includes('blacksmith') || role.includes('smith')) {
+    return [
+      { id: 'iron_ore', label: 'Raw Iron Ore', baseCost: 8, defaultCount: 3, maxCount: 6, summary: 'Smelting ore' },
+      { id: 'iron_ingot', label: 'Iron Ingot', baseCost: 16, defaultCount: 2, maxCount: 4, summary: 'Forged iron bar' },
+      { id: 'runesteel_ingot', label: 'Runesteel Ingot', baseCost: 42, defaultCount: 1, maxCount: 2, summary: 'High-tier alloy' },
+      { id: 'arrow_bundle', label: 'Iron Arrows', baseCost: 4, defaultCount: 8, maxCount: 12, summary: 'Bow ammunition' },
+      { id: 'bolt_bundle', label: 'Steel Bolts', baseCost: 5, defaultCount: 6, maxCount: 10, summary: 'Crossbow bolts' },
+      { id: 'pickaxe', label: 'Iron Pickaxe', baseCost: 22, defaultCount: 1, maxCount: 1, summary: 'Ore mining tool' },
+      { id: 'axe', label: "Woodcutter's Axe", baseCost: 20, defaultCount: 1, maxCount: 1, summary: 'Logging tool' },
+      { id: 'repair_hammer', label: 'Mason Hammer', baseCost: 18, defaultCount: 1, maxCount: 1, summary: 'Repairs walls' },
+    ];
+  }
+
+  if (occ === 'farmer' || role.includes('farmer') || role.includes('field tender')) {
+    return [
+      { id: 'wheat_seed', label: 'Wheat Seeds', baseCost: 4, defaultCount: 4, maxCount: 8, summary: 'Tilled soil crop' },
+      { id: 'sunroot_seed', label: 'Sunroot Spores', baseCost: 6, defaultCount: 3, maxCount: 6, summary: 'Healing crop seed' },
+      { id: 'nightshade_seed', label: 'Nightshade Seeds', baseCost: 8, defaultCount: 2, maxCount: 5, summary: 'Alchemy herb seed' },
+      { id: 'berries', label: 'Wild Berries', baseCost: 4, defaultCount: 4, maxCount: 8, summary: 'Fresh rations' },
+      { id: 'bread', label: 'Hearth Rations', baseCost: 9, defaultCount: 2, maxCount: 5, summary: 'Restores Food & HP' },
+      { id: 'hoe', label: 'Farmer Hoe', baseCost: 14, defaultCount: 1, maxCount: 1, summary: 'Tills & tends crops' },
+      { id: 'shovel', label: 'Iron Spade', baseCost: 16, defaultCount: 1, maxCount: 1, summary: 'Digs trenches' },
+    ];
+  }
+
+  if (occ === 'miller' || role.includes('miller')) {
+    return [
+      { id: 'fine_flour', label: 'Fine Flour', baseCost: 7, defaultCount: 3, maxCount: 6, summary: 'Stone-milled grain' },
+      { id: 'bread', label: 'Loaf of Bread', baseCost: 8, defaultCount: 3, maxCount: 6, summary: 'Baked hearth loaf' },
+      { id: 'wheat_seed', label: 'Wheat Seeds', baseCost: 4, defaultCount: 4, maxCount: 8, summary: 'Planting seed' },
+    ];
+  }
+
+  if (occ === 'scholar' || role.includes('scholar') || role.includes('hermit') || role.includes('archivist')) {
+    return [
+      { id: 'runestone', label: 'Runestone Shard', baseCost: 24, defaultCount: 1, maxCount: 3, summary: 'Arcane catalyst' },
+      { id: 'arcane_powder', label: 'Arcane Powder', baseCost: 18, defaultCount: 2, maxCount: 4, summary: 'Spell reagent' },
+      { id: 'shadow_herb', label: 'Night-Moss Herb', baseCost: 11, defaultCount: 2, maxCount: 5, summary: 'Alchemical herb' },
+      { id: 'mana_vial', label: 'Aether Vial', baseCost: 18, defaultCount: 2, maxCount: 4, summary: 'Restores +55 Mana' },
+    ];
+  }
+
+  if (occ === 'elder' || role.includes('elder') || role.includes('commander')) {
+    return [
+      { id: 'stronghold_banner', label: 'Stronghold Banner', baseCost: 34, defaultCount: 1, maxCount: 1, summary: 'Claims stronghold zone' },
+      { id: 'deed_sign', label: 'Property Deed Sign', baseCost: 22, defaultCount: 1, maxCount: 2, summary: 'Sell/rent built homes' },
+      { id: 'stone_wall', label: 'Bastion Stone Wall', baseCost: 9, defaultCount: 4, maxCount: 8, summary: 'Heavy fortification' },
+      { id: 'torch_post', label: 'Brazier Torch', baseCost: 7, defaultCount: 3, maxCount: 6, summary: 'Lights night fog' },
+      {
+        id: 'leather_pack',
+        label: BACKPACK_DEFS.leather_pack.name,
+        baseCost: BACKPACK_DEFS.leather_pack.costGold,
+        defaultCount: 1,
+        maxCount: 1,
+        kind: 'backpack',
+        backpackId: 'leather_pack',
+        summary: `${BACKPACK_DEFS.leather_pack.cols}x${BACKPACK_DEFS.leather_pack.rows} grid · +${BACKPACK_DEFS.leather_pack.carryBonus} lbs`,
+      },
+    ];
+  }
+
+  if (occ === 'merchant' || npc.faction === 'merchant' || role.includes('quartermaster') || role.includes('merchant')) {
+    return [
+      {
+        id: 'leather_pack',
+        label: BACKPACK_DEFS.leather_pack.name,
+        baseCost: BACKPACK_DEFS.leather_pack.costGold,
+        defaultCount: 1,
+        maxCount: 1,
+        kind: 'backpack',
+        backpackId: 'leather_pack',
+        summary: `${BACKPACK_DEFS.leather_pack.cols}x${BACKPACK_DEFS.leather_pack.rows} grid · +${BACKPACK_DEFS.leather_pack.carryBonus} lbs`,
+      },
+      {
+        id: 'traveler_rucksack',
+        label: BACKPACK_DEFS.traveler_rucksack.name,
+        baseCost: BACKPACK_DEFS.traveler_rucksack.costGold,
+        defaultCount: 1,
+        maxCount: 1,
+        kind: 'backpack',
+        backpackId: 'traveler_rucksack',
+        summary: `${BACKPACK_DEFS.traveler_rucksack.cols}x${BACKPACK_DEFS.traveler_rucksack.rows} grid · +${BACKPACK_DEFS.traveler_rucksack.carryBonus} lbs`,
+      },
+      {
+        id: 'ironbound_pack',
+        label: BACKPACK_DEFS.ironbound_pack.name,
+        baseCost: BACKPACK_DEFS.ironbound_pack.costGold,
+        defaultCount: 1,
+        maxCount: 1,
+        kind: 'backpack',
+        backpackId: 'ironbound_pack',
+        summary: `${BACKPACK_DEFS.ironbound_pack.cols}x${BACKPACK_DEFS.ironbound_pack.rows} grid · +${BACKPACK_DEFS.ironbound_pack.carryBonus} lbs`,
+      },
+      { id: 'stronghold_banner', label: 'Stronghold Banner', baseCost: 34, defaultCount: 1, maxCount: 1, summary: 'Claims stronghold zone' },
+      { id: 'healing_salve', label: 'Sunroot Salve', baseCost: 18, defaultCount: 1, maxCount: 3, summary: 'Restores +48 HP' },
+      { id: 'mana_vial', label: 'Aether Vial', baseCost: 16, defaultCount: 1, maxCount: 3, summary: 'Restores +55 MP' },
+      { id: 'bread', label: 'Hearth Rations', baseCost: 10, defaultCount: 2, maxCount: 4, summary: 'Travel food' },
+      { id: 'torch_post', label: 'Brazier Torch', baseCost: 7, defaultCount: 2, maxCount: 5, summary: 'Night illumination' },
+      { id: 'arrow_bundle', label: 'Iron Arrows', baseCost: 5, defaultCount: 6, maxCount: 10, summary: 'Bow ammo' },
+    ];
+  }
+
+  if (occ === 'stablemaster' || npc.faction === 'stablemaster') {
+    return [
+      { id: 'wood_bridge', label: 'Timber Bridge', baseCost: 14, defaultCount: 2, maxCount: 4, summary: 'Stream crossing' },
+      { id: 'cobble_path', label: 'Cobble Road', baseCost: 7, defaultCount: 4, maxCount: 8, summary: '+20% travel speed' },
+      { id: 'bread', label: 'Travel Rations', baseCost: 10, defaultCount: 2, maxCount: 4, summary: 'Rider provisions' },
+    ];
+  }
+
+  return [];
+}
 
 const MOODS = [
   'Weary', 'Watchful', 'Guarded', 'Hopeful', 'Bitter', 'Resolved',
@@ -275,67 +397,221 @@ const PLAYER_KEYWORDS: { match: RegExp; replies: string[] }[] = [
 
 function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['questOffer']> {
   const scale = 1 + Math.floor((ctx.worldContext.day + ctx.playerLevel) / 4) * 0.25;
-  const roll = Math.random();
+  const role = `${ctx.npcRole} ${ctx.faction}`.toLowerCase();
+  const biomeLabel = ctx.worldContext.biome.replace('_', ' ');
 
-  if (roll < 0.4) {
-    const target = pick(KILL_TARGETS);
-    const count = clampInt(3 * scale, 1, 12);
+  // 1. Stablemasters & Ostlers -> road clearing, predator culling, paddock timber & bridges
+  if (role.includes('stable') || role.includes('ostler') || role.includes('mount')) {
+    const r = Math.random();
+    if (r < 0.45) {
+      const target = Math.random() < 0.6 ? 'blight_hound' : 'dire_bat';
+      const count = clampInt(3 * scale, 2, 10);
+      return {
+        title: `Clear the Bridle Roads`,
+        description: `My steeds refuse to bolt near ${KILL_LABELS[target].toLowerCase()}. Cull ${count} of them around the ${biomeLabel} approaches.`,
+        objectiveType: 'kill',
+        targetKey: target,
+        targetCount: count,
+        rewardGold: clampInt(55 * scale, 25, 210),
+        rewardXp: clampInt(95 * scale, 45, 380),
+      };
+    }
+    if (r < 0.75) {
+      const count = clampInt(4 * scale, 2, 12);
+      return {
+        title: `Repair Rider Roads`,
+        description: `Lay ${count} Cobblestone paths or Timber Bridges so mounts can gallop cleanly across the frontier.`,
+        objectiveType: 'build',
+        targetKey: Math.random() < 0.65 ? 'cobble_path' : 'wood_bridge',
+        targetCount: count,
+        rewardGold: clampInt(48 * scale, 20, 175),
+        rewardXp: clampInt(85 * scale, 35, 320),
+      };
+    }
+    const count = clampInt(8 * scale, 4, 22);
     return {
-      title: `${KILL_LABELS[target]} on the March`,
-      description: `Slay ${count} ${KILL_LABELS[target].toLowerCase()} threatening the ${ctx.worldContext.biome.replace('_', ' ')} region.`,
-      objectiveType: 'kill',
-      targetKey: target,
+      title: `Paddock Timber & Fodder`,
+      description: `Bring ${count} Timber Logs so I can shore up the stable stalls before nightfall.`,
+      objectiveType: 'gather',
+      targetKey: 'wood',
       targetCount: count,
-      rewardGold: clampInt(50 * scale, 20, 200),
-      rewardXp: clampInt(100 * scale, 40, 400),
+      rewardGold: clampInt(40 * scale, 18, 150),
+      rewardXp: clampInt(75 * scale, 30, 280),
     };
   }
 
-  if (roll < 0.7) {
-    const entries = Object.entries(GATHER_TARGETS);
-    const [key, label] = pick(entries);
-    const count = clampInt(6 * scale, 1, 20);
+  // 2. Merchants, Quartermasters & Millhands -> ore/berries/wood supply runs & bridge logistics
+  if (role.includes('merchant') || role.includes('quartermaster') || role.includes('mill')) {
+    const r = Math.random();
+    if (r < 0.7) {
+      const choices: Array<[string, string]> = [
+        ['iron_ore', 'Raw Iron Ore'],
+        ['wood', 'Timber Logs'],
+        ['berries', 'Wild Berries'],
+        ['stone', 'Granite Blocks'],
+      ];
+      const [key, label] = pick(choices);
+      const count = clampInt((key === 'iron_ore' ? 5 : 8) * scale, 3, 20);
+      return {
+        title: `Caravan Ledger: ${label}`,
+        description: `Trade stockpiles are running thin. Supply ${count} ${label.toLowerCase()} for the village stores.`,
+        objectiveType: 'gather',
+        targetKey: key,
+        targetCount: count,
+        rewardGold: clampInt(52 * scale, 22, 190),
+        rewardXp: clampInt(80 * scale, 35, 310),
+      };
+    }
+    const count = clampInt(3 * scale, 2, 8);
     return {
-      title: `Requisition: ${label}`,
-      description: `Gather ${count} ${label.toLowerCase()} from the wilds and bring proof of your haul.`,
+      title: `Open the Trade Crossing`,
+      description: `Build ${count} Timber Bridges or stone paths so supply wagons can cross safely.`,
+      objectiveType: 'build',
+      targetKey: 'wood_bridge',
+      targetCount: count,
+      rewardGold: clampInt(50 * scale, 20, 180),
+      rewardXp: clampInt(85 * scale, 35, 320),
+    };
+  }
+
+  // 3. Scholars, Hermits, Archivists & Acolytes -> runestones, shadow_herb, necromancers & wraiths
+  if (role.includes('scholar') || role.includes('hermit') || role.includes('archivist') || role.includes('acolyte') || role.includes('patron')) {
+    const r = Math.random();
+    if (r < 0.5) {
+      const target = Math.random() < 0.45 ? 'wraith' : Math.random() < 0.5 ? 'necromancer' : 'fog_stalker';
+      const count = target === 'necromancer' ? clampInt(1 * scale, 1, 3) : clampInt(3 * scale, 2, 8);
+      return {
+        title: `Purge the Unholy Tether`,
+        description: `The wards shudder. Banish ${count} ${KILL_LABELS[target]?.toLowerCase() ?? target.replace('_', ' ')} feeding on the ${biomeLabel}.`,
+        objectiveType: 'kill',
+        targetKey: target,
+        targetCount: count,
+        rewardGold: clampInt(75 * scale, 30, 260),
+        rewardXp: clampInt(135 * scale, 55, 450),
+      };
+    }
+    const useRune = Math.random() < 0.55;
+    const key = useRune ? 'runestone' : 'shadow_herb';
+    const count = clampInt((useRune ? 3 : 5) * scale, 2, 14);
+    return {
+      title: useRune ? `Resonating Runestones` : `Miasma Reagent Harvest`,
+      description: `Collect ${count} ${GATHER_TARGETS[key].toLowerCase()} so our wards hold against the Blood Moon.`,
       objectiveType: 'gather',
       targetKey: key,
       targetCount: count,
-      rewardGold: clampInt(40 * scale, 15, 160),
-      rewardXp: clampInt(75 * scale, 30, 300),
+      rewardGold: clampInt(62 * scale, 25, 220),
+      rewardXp: clampInt(110 * scale, 45, 390),
     };
   }
 
-  if (roll < 0.9) {
-    const entries = Object.entries(BUILD_TARGETS);
-    const [key, label] = pick(entries);
-    const count = clampInt(4 * scale, 1, 10);
+  // 4. Guild Commanders, Militiamen, Scouts & Rangers -> high-value combat bounties & watchtowers
+  if (
+    role.includes('guild') ||
+    role.includes('commander') ||
+    role.includes('knight') ||
+    role.includes('militia') ||
+    role.includes('scout') ||
+    role.includes('tracker') ||
+    role.includes('herbalist')
+  ) {
+    const r = Math.random();
+    if (r < 0.65) {
+      const martialPool = role.includes('scout') || role.includes('tracker')
+        ? ['bone_archer', 'fog_stalker', 'blight_hound']
+        : ['crypt_knight', 'bone_archer', 'corpse', 'fog_stalker'];
+      const target = pick(martialPool);
+      const count = clampInt((target === 'crypt_knight' ? 2 : 4) * scale, 1, 12);
+      return {
+        title: `Bounty: ${KILL_LABELS[target] ?? target}`,
+        description: `Eliminate ${count} ${(KILL_LABELS[target] ?? target).toLowerCase()} menacing the ${biomeLabel} patrol routes.`,
+        objectiveType: 'kill',
+        targetKey: target,
+        targetCount: count,
+        rewardGold: clampInt(65 * scale, 28, 240),
+        rewardXp: clampInt(120 * scale, 50, 420),
+      };
+    }
+    if (r < 0.85) {
+      const count = clampInt(2 * scale, 1, 5);
+      return {
+        title: `Raise Perimeter Sentries`,
+        description: `Erect ${count} Sentry Brazier Watchtowers to bolster frontier fire lines.`,
+        objectiveType: 'build',
+        targetKey: 'watchtower',
+        targetCount: count,
+        rewardGold: clampInt(70 * scale, 30, 230),
+        rewardXp: clampInt(115 * scale, 45, 380),
+      };
+    }
     return {
-      title: `Raise ${label}`,
-      description: `Construct ${count} ${label} to fortify the bastion perimeter.`,
+      title: 'Hold the Night Watch',
+      description: 'Stand unbroken through a full night cycle and report back at dawn.',
+      objectiveType: 'survive_night',
+      targetKey: 'night',
+      targetCount: 1,
+      rewardGold: clampInt(80 * scale, 35, 260),
+      rewardXp: clampInt(155 * scale, 65, 500),
+    };
+  }
+
+  // 5. Village Elders, Stewards & Townfolk -> housing, walls, torches, stone & local defense
+  const roll = Math.random();
+  if (roll < 0.45) {
+    const buildChoices: Array<[string, string]> = [
+      ['wood_wall', 'Timber Palisade walls'],
+      ['stone_wall', 'Bastion Stone walls'],
+      ['torch_post', 'Brazier Torches'],
+      ['door', 'Timber Doors'],
+    ];
+    const [key, label] = pick(buildChoices);
+    const count = clampInt((key === 'door' ? 2 : 4) * scale, 1, 10);
+    return {
+      title: `Village Upkeep: ${label}`,
+      description: `Help our settlement endure by raising ${count} ${label} around town or your stronghold.`,
       objectiveType: 'build',
       targetKey: key,
       targetCount: count,
-      rewardGold: clampInt(45 * scale, 20, 180),
-      rewardXp: clampInt(85 * scale, 35, 340),
+      rewardGold: clampInt(48 * scale, 20, 185),
+      rewardXp: clampInt(90 * scale, 35, 340),
     };
   }
-
+  if (roll < 0.78) {
+    const target = pick(['corpse', 'blight_hound', 'bone_archer']);
+    const count = clampInt(4 * scale, 2, 10);
+    return {
+      title: `Defend the Village Outskirts`,
+      description: `Drive off ${count} ${KILL_LABELS[target].toLowerCase()} prowling outside our gates.`,
+      objectiveType: 'kill',
+      targetKey: target,
+      targetCount: count,
+      rewardGold: clampInt(50 * scale, 22, 195),
+      rewardXp: clampInt(95 * scale, 40, 360),
+    };
+  }
+  const [gKey, gLabel] = pick(Object.entries(GATHER_TARGETS));
+  const count = clampInt(6 * scale, 2, 18);
   return {
-    title: 'Endure the Long Night',
-    description: 'Survive through a full night cycle without falling to the undead.',
-    objectiveType: 'survive_night',
-    targetKey: 'night',
-    targetCount: 1,
-    rewardGold: clampInt(75 * scale, 30, 250),
-    rewardXp: clampInt(150 * scale, 60, 500),
+    title: `Town Requisition: ${gLabel}`,
+    description: `Gather ${count} ${gLabel.toLowerCase()} to aid the village households.`,
+    objectiveType: 'gather',
+    targetKey: gKey,
+    targetCount: count,
+    rewardGold: clampInt(42 * scale, 18, 165),
+    rewardXp: clampInt(80 * scale, 30, 300),
   };
 }
 
-function generateTrade(ctx: DialogueContext): NonNullable<DMDialogueResponse['tradeOffer']> {
-  const item = pick(TRADE_ITEMS);
+function generateTrade(ctx: DialogueContext): DMDialogueResponse['tradeOffer'] {
+  const catalog = getProfessionTradeCatalog({
+    occupation: ctx.occupation,
+    faction: ctx.faction,
+    roleTitle: ctx.npcRole,
+    canTrade: ctx.canTrade,
+  }).filter((it) => it.kind !== 'backpack');
+  if (catalog.length === 0) return null;
+  const item = pick(catalog);
   const count = 1 + Math.floor(Math.random() * item.maxCount);
-  const cost = clampInt(item.baseCost * count * (0.9 + Math.random() * 0.3), 1, 200);
+  const cost = clampInt(item.baseCost * count * (0.9 + Math.random() * 0.25), 1, 260);
   return {
     giveItemId: item.id,
     giveCount: count,
