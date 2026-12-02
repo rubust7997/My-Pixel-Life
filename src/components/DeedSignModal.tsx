@@ -7,6 +7,8 @@ interface DeedSignModalProps {
   building: VillageBuilding;
   townName: string;
   factionId: FactionId;
+  housingDemand?: number;
+  townTreasury?: number;
   onUpdateListing: (
     buildingId: string,
     mode: VillageBuilding['mode'],
@@ -20,6 +22,8 @@ export function DeedSignModal({
   building,
   townName,
   factionId,
+  housingDemand = 1,
+  townTreasury,
   onUpdateListing,
   onClose,
 }: DeedSignModalProps) {
@@ -72,6 +76,18 @@ export function DeedSignModal({
             </span>
           </div>
           <div className="flex justify-between">
+            <span className="text-[#9fa4b5]">Housing Demand · Fair Appraisal</span>
+            <span className="text-emerald-300">
+              {housingDemand.toFixed(2)}x · ~{Math.max(40, Math.round((building.tileCount * 5 + building.floors * 28) * housingDemand))}g
+            </span>
+          </div>
+          {townTreasury !== undefined && (
+            <div className="flex justify-between">
+              <span className="text-[#9fa4b5]">{townName} Treasury</span>
+              <span className="text-amber-300">{townTreasury}g</span>
+            </div>
+          )}
+          <div className="flex justify-between">
             <span className="text-[#9fa4b5]">Current Deed Status</span>
             <span className="text-amber-300 font-semibold">{statusLabel}</span>
           </div>
@@ -109,7 +125,7 @@ export function DeedSignModal({
             </div>
 
             <p className="text-[11px] text-[#9fa4b5] leading-relaxed">
-              Unhomed villagers nearby inspect posted signs and walk over to purchase or lease available homes. Rent is collected automatically at each dawn.
+              Unhomed villagers inspect signs and only buy or lease homes priced reasonably near appraisal ({townTreasury !== undefined ? `capped by ${townName}'s ${townTreasury}g treasury` : 'within village budget'}). Rent is collected automatically at each dawn.
             </p>
 
             <div className="space-y-2">

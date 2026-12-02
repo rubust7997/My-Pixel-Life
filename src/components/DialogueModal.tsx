@@ -1,17 +1,58 @@
 import { useState } from 'react';
-import { X, Send, Sparkles, UserPlus, Coins, ScrollText, Shield, ShoppingBag, Backpack } from 'lucide-react';
-import { BackpackId, CharacterSave, DMDialogueResponse, FactionId, Quest, WorldNPC } from '../types/game';
+import {
+  X,
+  Send,
+  Sparkles,
+  UserPlus,
+  Coins,
+  ScrollText,
+  Shield,
+  ShoppingBag,
+  Backpack,
+  BookOpen,
+  BedDouble,
+  Lock,
+} from 'lucide-react';
+import {
+  BackpackId,
+  CharacterSave,
+  DMDialogueResponse,
+  FactionId,
+  Quest,
+  SettlementEconomy,
+  TownInfo,
+  TownSpecialization,
+  WeatherType,
+  WorldNPC,
+} from '../types/game';
 import {
   BACKPACK_DEFS,
   canFitItemInPack,
   FACTION_META,
   getFactionDiscount,
   getFactionStanding,
+  isArmorEquipped,
+  isWeaponEquipped,
   ITEM_CATALOG,
 } from '../engine/catalog';
-import { ITEM_SPRITES, NAMED_SPRITES } from '../engine/pixelArt';
+import {
+  appraiseEquipmentValue,
+  BLUEPRINT_DEFS,
+  getBackpackAccessGate,
+  getQualityLabel,
+  MARKET_ITEM_META,
+  quoteItemInSettlement,
+} from '../engine/economy';
+import { ITEM_SPRITES } from '../engine/pixelArt';
 import { generateDialogue, getProfessionTradeCatalog } from '../engine/offlineDM';
-import { PixelCanvasIcon } from './PixelCanvasIcon';
+import { PaperDollPortrait, PixelCanvasIcon } from './PixelCanvasIcon';
+
+const SPEC_LABELS: Record<TownSpecialization, string> = {
+  hearth_trade: 'Frontier Trade Post',
+  mining_forge: 'Mining & Forge Hub',
+  agrarian_mill: 'Agrarian & Mill Hub',
+  marsh_apothecary: 'Marsh Apothecary',
+};
 
 interface DialogueModalProps {
   npc: WorldNPC;
@@ -29,9 +70,26 @@ interface DialogueModalProps {
     colonists: number;
     kills: number;
   };
+  economyContext?: {
+    town: TownInfo;
+    settlement: SettlementEconomy;
+    towns: TownInfo[];
+    weather: WeatherType;
+  } | null;
+  innInfo?: {
+    available: boolean;
+    cost: number;
+    townName: string;
+    lockedReason: string | null;
+  };
   onAcceptQuest: (quest: Quest) => void;
   onExecuteTrade: (itemId: string, count: number, costGold: number) => boolean;
   onBuyBackpack: (backpackId: BackpackId, costGold: number) => boolean;
+  onVendorBuyItem?: (itemId: string, count: number) => { ok: boolean; message: string };
+  onVendorSellItem?: (itemId: string, count: number) => { ok: boolean; message: string };
+  onVendorSellEquip?: (kind: 'weapon' | 'shield' | 'armor', equipId: string) => { ok: boolean; message: string };
+  onStudyBlueprint?: (blueprintId: string) => { ok: boolean; message: string };
+  onRestAtInn?: () => { ok: boolean; message: string };
   onDonateFaction?: (factionId: FactionId, goldCost: number, repGain: number) => boolean;
   onRecruit: (npcId: string) => void;
   onClose: () => void;
@@ -51,9 +109,16 @@ export function DialogueModal({
   playerLevel,
   playerGold,
   worldContext,
+  economyContext,
+  innInfo,
   onAcceptQuest,
   onExecuteTrade,
   onBuyBackpack,
+  onVendorBuyItem,
+  onVendorSellItem,
+  onVendorSellEquip,
+  onStudyBlueprint,
+  onRestAtInn,
   onDonateFaction,
   onRecruit,
   onClose,
@@ -63,6 +128,12 @@ export function DialogueModal({
   const discount = getFactionDiscount(factionRep);
   const professionCatalog = npc.canTrade ? getProfessionTradeCatalog(npc) : [];
   const ownedPacks = character.ownedBackpacks ?? ['satchel'];
+  const knownBlueprints = character.knownBlueprints ?? [];
+  const teacherBlueprints = Object.values(BLUEPRINT_DEFS).filter(
+    (bp) =>
+      bp.teacherOccupation === npc.occupation ||
+      (npc.occupation === 'elder' && bp.id === 'bp_siege_masonry')
+  );
 
   const [turns, setTurns] = useState<ChatTurn[]>([
     {
@@ -81,6 +152,7 @@ export function DialogueModal({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [tradeFeedback, setTradeFeedback] = useState<string | null>(null);
+  const [shopMode, setShopMode] = useState<'buy' | 'sell'>('buy');
   const [pendingQuest, setPendingQuest] = useState<DMDialogueResponse['questOffer']>(null);
   const [pendingTrade, setPendingTrade] = useState<DMDialogueResponse['tradeOffer']>(null);
   const [canJoinNow, setCanJoinNow] = useState(npc.canRecruit && !npc.recruited);
@@ -132,7 +204,15 @@ export function DialogueModal({
         <div className="flex items-center justify-between border-b border-[#252b3a] pb-3">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-lg bg-[#090b10] border border-[#32384a] flex items-center justify-center">
-              <PixelCanvasIcon grid={NAMED_SPRITES[npc.spriteKey] || NAMED_SPRITES.merchant} size={36} />
+              <PaperDollPortrait
+                id={npc.id}
+                name={npc.name}
+                spriteKey={npc.spriteKey}
+                occupation={npc.occupation}
+                guardKind={npc.guardKind}
+                isElder={npc.isElder}
+                size={40}
+              />
             </div>
             <div>
               <h2 className="font-display text-lg font-bold text-[#f5efe4]">{npc.name}</h2>
@@ -259,85 +339,453 @@ export function DialogueModal({
           </div>
         )}
 
-        {/* Profession-Locked Shop Wares */}
+        {/* Profession-Locked Settlement Market (Buy & Sell) */}
         {npc.canTrade && professionCatalog.length > 0 && (
           <div className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3 space-y-2.5">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-[#f5efe4]">
                 <ShoppingBag className="w-4 h-4 text-amber-400" />
                 <span className="capitalize">
-                  {npc.occupation ?? npc.faction} Wares (Profession Stock Only)
+                  {npc.occupation ?? npc.faction} Wares
                 </span>
+                {economyContext && (
+                  <span className="text-[11px] font-normal text-[#9fa4b5] font-mono-tabular">
+                    · {SPEC_LABELS[economyContext.settlement.specialization]} · Treasury{' '}
+                    <span className="text-amber-300">{economyContext.settlement.treasuryGold}g</span> · Routes{' '}
+                    <span className="text-emerald-300">{economyContext.settlement.roadScore.toFixed(2)}x</span>
+                  </span>
+                )}
               </div>
-              {discount.hostile && (
-                <span className="text-[11px] text-red-400 font-semibold">Refused — Improve Standing</span>
-              )}
+
+              <div className="flex items-center gap-1.5">
+                {discount.hostile && (
+                  <span className="text-[11px] text-red-400 font-semibold mr-1">Refused</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShopMode('buy')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                    shopMode === 'buy'
+                      ? 'bg-amber-500 text-[#0d0f14]'
+                      : 'bg-[#171b27] text-[#9fa4b5] hover:text-[#e5e1d8]'
+                  }`}
+                >
+                  Buy Stock
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShopMode('sell')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                    shopMode === 'sell'
+                      ? 'bg-amber-500 text-[#0d0f14]'
+                      : 'bg-[#171b27] text-[#9fa4b5] hover:text-[#e5e1d8]'
+                  }`}
+                >
+                  Sell Goods
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
-              {professionCatalog.map((entry) => {
-                const isPack = entry.kind === 'backpack' && entry.backpackId;
-                const count = entry.defaultCount;
-                const cost = Math.max(1, Math.round(entry.baseCost * count * (discount.hostile ? 1 : discount.mult)));
-                const alreadyOwnedPack = isPack && entry.backpackId ? ownedPacks.includes(entry.backpackId) : false;
-                const isEquippedPack = isPack && character.equippedBackpackId === entry.backpackId;
-                const fitsPack = isPack ? true : canFitItemInPack(character, entry.id);
-                const canAfford = playerGold >= cost;
-                const disabled = discount.hostile || alreadyOwnedPack || !canAfford || !fitsPack;
+            {shopMode === 'buy' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
+                {professionCatalog.map((entry) => {
+                  const isPack = entry.kind === 'backpack' && entry.backpackId;
+                  const quote =
+                    !isPack && economyContext
+                      ? quoteItemInSettlement(
+                          entry.id,
+                          economyContext.settlement,
+                          economyContext.towns,
+                          economyContext.town,
+                          economyContext.weather,
+                          character,
+                          npc.factionId
+                        )
+                      : null;
+                  const availableStock = quote ? quote.stock : 99;
+                  const count = quote ? Math.max(1, Math.min(entry.defaultCount, availableStock)) : entry.defaultCount;
+                  const unitCost = quote
+                    ? quote.buyPrice
+                    : Math.max(1, Math.round(entry.baseCost * (discount.hostile ? 1 : discount.mult)));
+                  const cost = unitCost * count;
 
-                return (
-                  <div
-                    key={entry.id}
-                    className="bg-[#121621] border border-[#272e40] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {ITEM_SPRITES[entry.id] ? (
-                        <PixelCanvasIcon grid={ITEM_SPRITES[entry.id]} size={24} />
-                      ) : (
-                        <Backpack className="w-5 h-5 text-amber-300 shrink-0" />
-                      )}
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-[#f5efe4] truncate">
-                          {entry.label}{' '}
-                          {!isPack && count > 1 && (
-                            <span className="text-amber-300 font-mono-tabular">x{count}</span>
-                          )}
-                        </div>
-                        <div className="text-[10px] text-[#8d93a6] truncate">
-                          {entry.summary ?? (isPack && entry.backpackId ? BACKPACK_DEFS[entry.backpackId].description : '')}
+                  const packLock =
+                    isPack && entry.backpackId ? getBackpackAccessGate(entry.backpackId, character) : null;
+                  const lockReason = packLock ?? quote?.lockedReason ?? null;
+                  const outOfStock = !isPack && availableStock <= 0;
+                  const alreadyOwnedPack = isPack && entry.backpackId ? ownedPacks.includes(entry.backpackId) : false;
+                  const isEquippedPack = isPack && character.equippedBackpackId === entry.backpackId;
+                  const fitsPack = isPack ? true : canFitItemInPack(character, entry.id);
+                  const canAfford = playerGold >= cost;
+                  const disabled =
+                    discount.hostile ||
+                    Boolean(lockReason) ||
+                    outOfStock ||
+                    alreadyOwnedPack ||
+                    !canAfford ||
+                    !fitsPack;
+
+                  return (
+                    <div
+                      key={entry.id}
+                      className="bg-[#121621] border border-[#272e40] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {ITEM_SPRITES[entry.id] ? (
+                          <PixelCanvasIcon grid={ITEM_SPRITES[entry.id]} size={24} />
+                        ) : (
+                          <Backpack className="w-5 h-5 text-amber-300 shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[#f5efe4] truncate">
+                            {entry.label}{' '}
+                            {!isPack && count > 1 && (
+                              <span className="text-amber-300 font-mono-tabular">x{count}</span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-[#8d93a6] truncate">
+                            {lockReason ? (
+                              <span className="text-amber-300 inline-flex items-center gap-1">
+                                <Lock className="w-2.5 h-2.5" />
+                                {lockReason}
+                              </span>
+                            ) : quote ? (
+                              <span className="font-mono-tabular">
+                                Stock {quote.stock} ·{' '}
+                                <span
+                                  className={
+                                    quote.demandTag === 'Shortage'
+                                      ? 'text-red-400'
+                                      : quote.demandTag === 'Surplus'
+                                        ? 'text-emerald-300'
+                                        : 'text-[#b8b3a8]'
+                                  }
+                                >
+                                  {quote.demandTag}
+                                </span>
+                                {quote.transportPct > 0 ? ` · +${quote.transportPct}% route` : ''}
+                                {quote.weatherNote ? ` · ${quote.weatherNote}` : ''}
+                              </span>
+                            ) : (
+                              entry.summary ??
+                              (isPack && entry.backpackId ? BACKPACK_DEFS[entry.backpackId].description : '')
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
 
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => {
+                          if (isPack && entry.backpackId) {
+                            if (onBuyBackpack(entry.backpackId, cost)) {
+                              setTradeFeedback(`Purchased & equipped ${entry.label} for ${cost}g!`);
+                            }
+                          } else if (onVendorBuyItem) {
+                            const res = onVendorBuyItem(entry.id, count);
+                            setTradeFeedback(res.message);
+                          } else if (onExecuteTrade(entry.id, count, cost)) {
+                            setTradeFeedback(`Purchased ${count}x ${entry.label} for ${cost}g.`);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded text-[11px] font-semibold font-mono-tabular shrink-0 ${
+                          isEquippedPack
+                            ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-700/50 cursor-default'
+                            : alreadyOwnedPack
+                              ? 'bg-[#1a1e29] text-[#7c8296] cursor-default'
+                              : disabled
+                                ? 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
+                                : 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14] cursor-pointer'
+                        }`}
+                      >
+                        {isEquippedPack
+                          ? 'Equipped'
+                          : alreadyOwnedPack
+                            ? 'Owned'
+                            : lockReason
+                              ? 'Locked'
+                              : outOfStock
+                                ? 'Sold Out'
+                                : !fitsPack
+                                  ? 'Pack Full'
+                                  : `${cost}g`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                {character.inventory
+                  .filter((it) => it.count > 0 && it.id !== 'gold_coin')
+                  .map((it) => {
+                    const quote = economyContext
+                      ? quoteItemInSettlement(
+                          it.id,
+                          economyContext.settlement,
+                          economyContext.towns,
+                          economyContext.town,
+                          economyContext.weather,
+                          character,
+                          npc.factionId
+                        )
+                      : null;
+                    const unitSell = quote
+                      ? quote.sellPrice
+                      : Math.max(1, Math.round((MARKET_ITEM_META[it.id]?.baseValue ?? 4) * 0.5));
+                    const treasury = economyContext?.settlement.treasuryGold ?? 9999;
+                    const canBuyOne = !discount.hostile && treasury >= unitSell;
+                    const bulkCount = Math.min(it.count, Math.floor(treasury / Math.max(1, unitSell)));
+
+                    return (
+                      <div
+                        key={it.id}
+                        className="bg-[#121621] border border-[#272e40] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {ITEM_SPRITES[it.id] && <PixelCanvasIcon grid={ITEM_SPRITES[it.id]} size={22} />}
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-[#f5efe4] truncate">
+                              {it.name} <span className="text-amber-300 font-mono-tabular">x{it.count}</span>
+                            </div>
+                            <div className="text-[10px] text-[#8d93a6] font-mono-tabular">
+                              Pays {unitSell}g ea ·{' '}
+                              <span
+                                className={
+                                  quote?.demandTag === 'Shortage'
+                                    ? 'text-emerald-300'
+                                    : quote?.demandTag === 'Surplus'
+                                      ? 'text-amber-300'
+                                      : ''
+                                }
+                              >
+                                {quote?.demandTag ?? 'Standard'} Demand
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={!canBuyOne || !onVendorSellItem}
+                            onClick={() => {
+                              if (!onVendorSellItem) return;
+                              const res = onVendorSellItem(it.id, 1);
+                              setTradeFeedback(res.message);
+                            }}
+                            className={`px-2 py-1 rounded text-[11px] font-semibold font-mono-tabular ${
+                              canBuyOne && onVendorSellItem
+                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                                : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
+                            }`}
+                          >
+                            +1 ({unitSell}g)
+                          </button>
+                          {it.count > 1 && bulkCount > 1 && onVendorSellItem && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = onVendorSellItem(it.id, bulkCount);
+                                setTradeFeedback(res.message);
+                              }}
+                              className="px-2 py-1 rounded bg-[#1b202e] hover:bg-[#262d40] border border-[#323a50] text-[11px] font-semibold font-mono-tabular text-amber-300 cursor-pointer"
+                            >
+                              x{bulkCount} ({bulkCount * unitSell}g)
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                {/* Non-equipped Weapons, Shields & Armor Appraisal */}
+                {character.weapons
+                  .filter((w) => !isWeaponEquipped(character, w.id))
+                  .map((w) => {
+                    const qMeta = getQualityLabel(w.quality);
+                    const specMult =
+                      npc.occupation === 'blacksmith'
+                        ? 0.92
+                        : economyContext?.settlement.specialization === 'mining_forge'
+                          ? 0.85
+                          : 0.78;
+                    const price = Math.max(5, Math.round(appraiseEquipmentValue(w, 'weapon') * specMult));
+                    const canAffordTown = !discount.hostile && (economyContext?.settlement.treasuryGold ?? 9999) >= price;
+                    return (
+                      <div
+                        key={w.id}
+                        className="bg-[#121621] border border-[#272e40] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <PixelCanvasIcon grid={w.sprite} size={22} />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-[#f5efe4] truncate">{w.name}</div>
+                            <div className="text-[10px] font-mono-tabular" style={{ color: qMeta.color }}>
+                              {qMeta.label} · {w.damage} DMG
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!canAffordTown || !onVendorSellEquip}
+                          onClick={() => {
+                            if (!onVendorSellEquip) return;
+                            const res = onVendorSellEquip('weapon', w.id);
+                            setTradeFeedback(res.message);
+                          }}
+                          className={`px-2.5 py-1 rounded text-[11px] font-semibold font-mono-tabular shrink-0 ${
+                            canAffordTown && onVendorSellEquip
+                              ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                              : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
+                          }`}
+                        >
+                          Sell ({price}g)
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                {character.shields
+                  .filter((s) => s.id !== character.equippedShieldId)
+                  .map((s) => {
+                    const qMeta = getQualityLabel(s.quality);
+                    const specMult =
+                      npc.occupation === 'blacksmith'
+                        ? 0.92
+                        : economyContext?.settlement.specialization === 'mining_forge'
+                          ? 0.85
+                          : 0.78;
+                    const price = Math.max(5, Math.round(appraiseEquipmentValue(s, 'shield') * specMult));
+                    const canAffordTown = !discount.hostile && (economyContext?.settlement.treasuryGold ?? 9999) >= price;
+                    return (
+                      <div
+                        key={s.id}
+                        className="bg-[#121621] border border-[#272e40] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <PixelCanvasIcon grid={s.sprite} size={22} />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-[#f5efe4] truncate">{s.name}</div>
+                            <div className="text-[10px] font-mono-tabular" style={{ color: qMeta.color }}>
+                              {qMeta.label} · {Math.round(s.blockMitigation * 100)}% Block
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!canAffordTown || !onVendorSellEquip}
+                          onClick={() => {
+                            if (!onVendorSellEquip) return;
+                            const res = onVendorSellEquip('shield', s.id);
+                            setTradeFeedback(res.message);
+                          }}
+                          className={`px-2.5 py-1 rounded text-[11px] font-semibold font-mono-tabular shrink-0 ${
+                            canAffordTown && onVendorSellEquip
+                              ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                              : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
+                          }`}
+                        >
+                          Sell ({price}g)
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                {character.armors
+                  .filter((a) => !isArmorEquipped(character, a.id))
+                  .map((a) => {
+                    const qMeta = getQualityLabel(a.quality);
+                    const specMult =
+                      npc.occupation === 'blacksmith'
+                        ? 0.92
+                        : economyContext?.settlement.specialization === 'mining_forge'
+                          ? 0.85
+                          : 0.78;
+                    const price = Math.max(5, Math.round(appraiseEquipmentValue(a, 'armor') * specMult));
+                    const canAffordTown = !discount.hostile && (economyContext?.settlement.treasuryGold ?? 9999) >= price;
+                    return (
+                      <div
+                        key={a.id}
+                        className="bg-[#121621] border border-[#272e40] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <PixelCanvasIcon grid={a.sprite} size={22} />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-[#f5efe4] truncate">{a.name}</div>
+                            <div className="text-[10px] font-mono-tabular" style={{ color: qMeta.color }}>
+                              {qMeta.label} · +{a.defense} Def
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!canAffordTown || !onVendorSellEquip}
+                          onClick={() => {
+                            if (!onVendorSellEquip) return;
+                            const res = onVendorSellEquip('armor', a.id);
+                            setTradeFeedback(res.message);
+                          }}
+                          className={`px-2.5 py-1 rounded text-[11px] font-semibold font-mono-tabular shrink-0 ${
+                            canAffordTown && onVendorSellEquip
+                              ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                              : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
+                          }`}
+                        >
+                          Sell ({price}g)
+                        </button>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Craft Blueprint Study */}
+        {teacherBlueprints.length > 0 && onStudyBlueprint && (
+          <div className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3 space-y-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#f5efe4]">
+              <BookOpen className="w-4 h-4 text-amber-400" />
+              <span>Guild Blueprints &amp; Mentorship</span>
+            </div>
+            <div className="space-y-1.5">
+              {teacherBlueprints.map((bp) => {
+                const learned = knownBlueprints.includes(bp.id);
+                const bpRep = character.factions[bp.requiredFaction] ?? 0;
+                const repMet = bpRep >= bp.requiredRep;
+                const canLearn = !learned && repMet && playerGold >= bp.studyGold;
+                return (
+                  <div
+                    key={bp.id}
+                    className="bg-[#121621] border border-[#272e40] rounded-lg px-3 py-2 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#f5efe4]">{bp.name}</div>
+                      <div className="text-[11px] text-[#9fa4b5]">{bp.description}</div>
+                      {!learned && !repMet && (
+                        <div className="text-[10px] text-amber-300 font-mono-tabular mt-0.5">
+                          Requires {bp.requiredRep} {FACTION_META[bp.requiredFaction].shortName} Rep (have {bpRep})
+                        </div>
+                      )}
+                    </div>
                     <button
                       type="button"
-                      disabled={disabled}
+                      disabled={!canLearn}
                       onClick={() => {
-                        if (isPack && entry.backpackId) {
-                          if (onBuyBackpack(entry.backpackId, cost)) {
-                            setTradeFeedback(`Purchased & equipped ${entry.label} for ${cost}g!`);
-                          }
-                        } else if (onExecuteTrade(entry.id, count, cost)) {
-                          setTradeFeedback(`Purchased ${count}x ${entry.label} for ${cost}g.`);
-                        }
+                        const res = onStudyBlueprint(bp.id);
+                        setTradeFeedback(res.message);
                       }}
-                      className={`px-2.5 py-1 rounded text-[11px] font-semibold font-mono-tabular shrink-0 cursor-pointer ${
-                        isEquippedPack
+                      className={`px-3 py-1.5 rounded text-xs font-semibold shrink-0 font-mono-tabular ${
+                        learned
                           ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-700/50 cursor-default'
-                          : alreadyOwnedPack
-                            ? 'bg-[#1a1e29] text-[#7c8296] cursor-default'
-                            : disabled
-                              ? 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
-                              : 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14]'
+                          : canLearn
+                            ? 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14] cursor-pointer'
+                            : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
                       }`}
                     >
-                      {isEquippedPack
-                        ? 'Equipped'
-                        : alreadyOwnedPack
-                          ? 'Owned'
-                          : !fitsPack
-                            ? 'Pack Full'
-                            : `${cost}g`}
+                      {learned ? 'Learned' : `Study (${bp.studyGold}g)`}
                     </button>
                   </div>
                 );
@@ -346,7 +794,7 @@ export function DialogueModal({
           </div>
         )}
 
-        {/* Quick Prompts, Tribute & Recruitment */}
+        {/* Quick Prompts, Inn Lodging, Tribute & Recruitment */}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -356,6 +804,20 @@ export function DialogueModal({
             <Sparkles className="w-3 h-3 text-amber-400" />
             Ask for Quest
           </button>
+          {innInfo?.available && onRestAtInn && (
+            <button
+              type="button"
+              disabled={Boolean(innInfo.lockedReason) || playerGold < innInfo.cost}
+              onClick={() => {
+                const res = onRestAtInn();
+                setTradeFeedback(res.message);
+              }}
+              className="px-2.5 py-1.5 rounded bg-teal-900/50 hover:bg-teal-800/60 disabled:opacity-50 border border-teal-600/50 text-xs text-teal-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+            >
+              <BedDouble className="w-3.5 h-3.5" />
+              {innInfo.lockedReason ? innInfo.lockedReason : `Rest at Inn Until Dawn (${innInfo.cost}g)`}
+            </button>
+          )}
           {npc.canTrade && professionCatalog.length > 0 && (
             <button
               type="button"

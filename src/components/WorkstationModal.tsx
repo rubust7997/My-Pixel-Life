@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { X, Flame, Hammer, Palette, CircleDot, Lock } from 'lucide-react';
 import { CharacterSave, WorkstationKind } from '../types/game';
 import { CRAFTING_RECIPES, ITEM_CATALOG } from '../engine/catalog';
+import { BLUEPRINT_DEFS } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
 import { StudioEditTarget } from './PixelStudioModal';
@@ -53,10 +54,17 @@ export function WorkstationModal({
   const recipes = CRAFTING_RECIPES.filter((r) => r.station === stationKey);
 
   const equippedWeapon = character.weapons.find((w) => w.id === character.equippedWeaponId);
+  const equippedOffhand = character.weapons.find((w) => w.id === character.equippedOffhandWeaponId);
   const equippedShield = character.shields.find((s) => s.id === character.equippedShieldId);
-  const equippedHelm = character.armors.find((a) => a.id === character.equippedArmor.helm);
-  const equippedChest = character.armors.find((a) => a.id === character.equippedArmor.chest);
-  const equippedLegs = character.armors.find((a) => a.id === character.equippedArmor.legs);
+  const equippedArmors = [
+    character.armors.find((a) => a.id === character.equippedArmor.helm),
+    character.armors.find((a) => a.id === character.equippedArmor.chest),
+    character.armors.find((a) => a.id === character.equippedArmor.legs),
+    character.armors.find((a) => a.id === character.equippedArmor.boots),
+    character.armors.find((a) => a.id === character.equippedArmor.belt),
+    character.armors.find((a) => a.id === character.equippedArmor.ring),
+    character.armors.find((a) => a.id === character.equippedArmor.ring2),
+  ];
 
   const equippedGearList: {
     kind: 'weapon' | 'shield' | 'armor';
@@ -74,11 +82,23 @@ export function WorkstationModal({
       kind: 'weapon',
       tab: 'weapon',
       id: equippedWeapon.id,
-      name: equippedWeapon.name,
+      name: `${equippedWeapon.name} (Main)`,
       statLine: `${equippedWeapon.damage} DMG · ${equippedWeapon.kind}`,
       temperLevel: equippedWeapon.temperLevel ?? 0,
       isUnique: equippedWeapon.isUnique,
       sprite: equippedWeapon.sprite,
+    });
+  }
+  if (equippedOffhand) {
+    equippedGearList.push({
+      kind: 'weapon',
+      tab: 'weapon',
+      id: equippedOffhand.id,
+      name: `${equippedOffhand.name} (Offhand)`,
+      statLine: `${equippedOffhand.damage} DMG · ${equippedOffhand.kind}`,
+      temperLevel: equippedOffhand.temperLevel ?? 0,
+      isUnique: equippedOffhand.isUnique,
+      sprite: equippedOffhand.sprite,
     });
   }
   if (equippedShield) {
@@ -93,14 +113,14 @@ export function WorkstationModal({
       sprite: equippedShield.sprite,
     });
   }
-  for (const ar of [equippedHelm, equippedChest, equippedLegs]) {
+  for (const ar of equippedArmors) {
     if (ar) {
       equippedGearList.push({
         kind: 'armor',
         tab: 'armor',
         id: ar.id,
         name: ar.name,
-        statLine: `+${ar.defense} Def · +${ar.hpBonus} HP`,
+        statLine: `${ar.slot} · +${ar.defense} Def · +${ar.hpBonus} HP`,
         temperLevel: ar.temperLevel ?? 0,
         isUnique: ar.isUnique,
         sprite: ar.sprite,
@@ -230,7 +250,11 @@ export function WorkstationModal({
           <div className="space-y-2">
             {recipes.map((rec) => {
               const out = ITEM_CATALOG[rec.outputId];
-              const canCraft = rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
+              const hasBlueprint =
+                !rec.requiredBlueprint ||
+                (character.knownBlueprints ?? []).includes(rec.requiredBlueprint);
+              const canCraft =
+                hasBlueprint && rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
               return (
                 <div
                   key={rec.id}
@@ -243,8 +267,16 @@ export function WorkstationModal({
                       </div>
                     )}
                     <div className="min-w-0">
-                      <div className="text-sm font-semibold text-[#f5efe4]">
-                        {out?.name} <span className="text-amber-300 font-mono-tabular">x{rec.outputCount}</span>
+                      <div className="text-sm font-semibold text-[#f5efe4] flex flex-wrap items-center gap-2">
+                        <span>
+                          {out?.name} <span className="text-amber-300 font-mono-tabular">x{rec.outputCount}</span>
+                        </span>
+                        {!hasBlueprint && rec.requiredBlueprint && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-300 bg-amber-950/50 border border-amber-700/50 px-1.5 py-0.5 rounded">
+                            <Lock className="w-3 h-3" />
+                            Blueprint: {BLUEPRINT_DEFS[rec.requiredBlueprint]?.name ?? rec.requiredBlueprint}
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-[#9fa4b5] mt-0.5">{out?.description}</div>
                       <div className="flex flex-wrap gap-3 mt-1.5 text-[11px] font-mono-tabular">
@@ -273,7 +305,7 @@ export function WorkstationModal({
                         : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
                     }`}
                   >
-                    Process
+                    {!hasBlueprint ? 'Locked' : 'Process'}
                   </button>
                 </div>
               );

@@ -1,4 +1,7 @@
 import {
+  AnimalKind,
+  ArmorDef,
+  ArmorSlot,
   BiomeType,
   CharacterSave,
   Colonist,
@@ -10,12 +13,14 @@ import {
   FloorMapData,
   HotbarSlot,
   MountId,
+  PaperDollView,
   Particle,
   Projectile,
   Quest,
   RemotePlayer,
   ResourceNode,
   ScriptedEventState,
+  SettlementEconomy,
   SpellDef,
   StrongholdMarker,
   TileOverride,
@@ -23,8 +28,10 @@ import {
   TownInfo,
   VillageBuilding,
   WeaponKind,
+  WeaponMaterial,
   WeatherType,
   WorkstationKind,
+  WorldAnimal,
   WorldDrop,
   WorldMount,
   WorldNPC,
@@ -33,17 +40,34 @@ import {
 } from '../types/game';
 import { sfx } from './audio';
 import {
+  BACKPACK_DEFS,
   BESTIARY_DEFS,
+  canDualWieldWeapon,
   canFitItemInPack,
+  canFitRectInPack,
+  computeArmorStats,
   detectFightingStyle,
   FACTION_META,
+  getArmorGridSize,
   getCarryCapacity,
+  getEquippedArmorList,
   getFactionDiscount,
   getTotalCarriedWeight,
+  isArmorEquipped,
+  isTwoHandedWeapon,
+  isWeaponEquipped,
   ITEM_CATALOG,
   MOUNTS,
   STRUCTURE_HP,
 } from './catalog';
+import {
+  appraiseEquipmentValue,
+  BLUEPRINT_DEFS,
+  ensureAllSettlementEconomies,
+  getSettlementGuardPlan,
+  quoteItemInSettlement,
+  tickSettlementEconomiesForDawn,
+} from './economy';
 import { NAMED_SPRITES } from './pixelArt';
 import { renderGameWorld, RenderState } from './renderer';
 import {
@@ -118,6 +142,7 @@ export interface SimulationCallbacks {
   onChronicle: (speaker: string, text: string, tone: 'omen' | 'god' | 'npc' | 'coop' | 'system') => void;
   onSyncTile?: (ov: TileOverride) => void;
   onSyncCrop?: (crop: CropPlot, remove?: boolean) => void;
+  onDepleteNode?: (data: { nodeId: string; tx: number; ty: number; readyDay: number }) => void;
   onSyncPlayer?: (payload: {
     x: number;
     y: number;
@@ -142,6 +167,7 @@ export class GameSimulation {
   public crops = new Map<string, CropPlot>();
   public colonists: Colonist[] = [];
   public mounts: WorldMount[] = [];
+  public animals: WorldAnimal[] = [];
   public drops: WorldDrop[] = [];
   public enemies: Enemy[] = [];
   public projectiles: Projectile[] = [];
@@ -152,6 +178,7 @@ export class GameSimulation {
   public dungeonMaps = new Map<string, FloorMapData>();
   public buildings: VillageBuilding[] = [];
   public strongholds: StrongholdMarker[] = [];
+  public signLabels = new Map<string, { title: string; profession: string }>();
 
   public currentZone: ZoneLocation = {
     kind: 'overworld',
@@ -213,6 +240,7 @@ export class GameSimulation {
     vx: 0,
     vy: 0,
     facing: 1,
+    facingView: 'center' as PaperDollView,
     aimAngle: 0,
     hp: 120,
     stamina: 100,
@@ -228,6 +256,7 @@ export class GameSimulation {
     dashCooldown: 0,
     hitFlash: 0,
     walkPhase: 0,
+    isMoving: false,
   };
 
   public camera = {
@@ -260,6 +289,7 @@ export class GameSimulation {
   private doorBumpTimer = 0;
   private packFullWarnTimer = 0;
   private encumberedWarnTimer = 0;
+  private nodeRespawnTimer = 0;
 
   constructor(
     character: CharacterSave,
@@ -274,6 +304,7 @@ export class GameSimulation {
 
   public initFromSaves() {
     if (!this.character.bestiary) this.character.bestiary = {};
+    if (!this.character.knownBlueprints) this.character.knownBlueprints = [];
     if (!this.character.equippedBackpackId) this.character.equippedBackpackId = 'satchel';
     if (!this.character.ownedBackpacks || this.character.ownedBackpacks.length === 0) {
       this.character.ownedBackpacks = ['satchel'];
@@ -291,7 +322,9 @@ export class GameSimulation {
       this.worldSave.seed,
       this.worldSave.tileOverrides,
       this.worldSave.harvestedNodeIds ?? [],
-      recruitedIds
+      recruitedIds,
+      this.worldSave.depletedNodes ?? {},
+      this.worldSave.day + this.worldSave.timeOfDay
     );
 
     this.tileOverrides.clear();
@@ -317,16 +350,20 @@ export class GameSimulation {
     }
     this.worldSave.villageFarmsSeeded = true;
 
-    this.colonists = this.worldSave.colonists.map((c) => ({ ...c }));
+    this.colonists = this.worldSave.colonists.map((c) => {
+      const copy = { ...c };
+      this.ensureNotStuck(copy, 9, (tx, ty) => this.worldStore.getTile(tx, ty));
+      return copy;
+    });
     this.mounts = Array.isArray(this.worldSave.mounts) ? this.worldSave.mounts.map((m) => ({ ...m })) : [];
-    // Ensure Oakhaven stables paddock has display stock mounts if none spawned yet
+    // Ensure Oakhaven stables paddock has display stock mounts inside the fenced stableyard
     if (!this.mounts.some((m) => m.ownerId === null)) {
       this.mounts.push(
         {
           id: 'stable_oak_1',
           mountId: 'ashwood_steed',
           name: 'Ashwood Steed',
-          x: 41 * TILE_SIZE + 16,
+          x: 42 * TILE_SIZE + 16,
           y: 39 * TILE_SIZE + 16,
           facing: -1,
           hp: 160,
@@ -339,7 +376,7 @@ export class GameSimulation {
           mountId: 'warhorse',
           name: 'Armored Warhorse',
           x: 43 * TILE_SIZE + 16,
-          y: 39 * TILE_SIZE + 16,
+          y: 40 * TILE_SIZE + 16,
           facing: -1,
           hp: 260,
           maxHp: 260,
@@ -348,12 +385,30 @@ export class GameSimulation {
         }
       );
     }
+    for (const m of this.mounts) {
+      this.ensureNotStuck(m, 9, (tx, ty) => this.worldStore.getTile(tx, ty));
+    }
     this.buildings = Array.isArray(this.worldSave.buildings)
       ? this.worldSave.buildings.map((b) => ({ ...b }))
       : [];
     this.strongholds = Array.isArray(this.worldSave.strongholds)
       ? this.worldSave.strongholds.map((s) => ({ ...s }))
       : [];
+    this.animals = Array.isArray(this.worldSave.animals)
+      ? this.worldSave.animals.filter((a) => !a.dead).map((a) => ({ ...a }))
+      : [];
+    this.signLabels.clear();
+    for (const [k, v] of this.worldStore.signLabels.entries()) {
+      this.signLabels.set(k, { ...v });
+    }
+    if (this.worldSave.signLabels) {
+      for (const [k, v] of Object.entries(this.worldSave.signLabels)) {
+        this.signLabels.set(k, { ...v });
+      }
+    }
+    ensureAllSettlementEconomies(this.worldSave, this.towns);
+    this.ensureTownAndWildAnimals();
+    this.ensureSettlementGuards();
 
     this.interiorMaps.clear();
     if (this.worldSave.interiorMaps) {
@@ -454,15 +509,15 @@ export class GameSimulation {
 
   public getEffectiveStats() {
     const s = this.character.stats;
-    const armors = [
-      this.character.armors.find((a) => a.id === this.character.equippedArmor.helm),
-      this.character.armors.find((a) => a.id === this.character.equippedArmor.chest),
-      this.character.armors.find((a) => a.id === this.character.equippedArmor.legs),
-    ];
-    const armorDef = armors.reduce((acc, a) => acc + (a?.defense ?? 0), 0);
-    const armorHp = armors.reduce((acc, a) => acc + (a?.hpBonus ?? 0), 0);
-    const armorArcana = armors.reduce((acc, a) => acc + (a?.arcanaBonus ?? 0), 0);
-    const armorStealth = armors.reduce((acc, a) => acc + (a?.stealthBonus ?? 0), 0);
+    const armors = getEquippedArmorList(this.character);
+    const armorDef = armors.reduce((acc, a) => acc + (a.defense ?? 0), 0);
+    const armorHp = armors.reduce((acc, a) => acc + (a.hpBonus ?? 0), 0);
+    const armorArcana = armors.reduce((acc, a) => acc + (a.arcanaBonus ?? 0), 0);
+    const armorStealth = armors.reduce((acc, a) => acc + (a.stealthBonus ?? 0), 0);
+    const armorSpeed = armors.reduce((acc, a) => acc + (a.speedBonus ?? 0), 0);
+    const armorCarry = armors.reduce((acc, a) => acc + (a.carryBonus ?? 0), 0);
+    const armorMight = armors.reduce((acc, a) => acc + (a.mightBonus ?? 0), 0);
+    const armorAgility = armors.reduce((acc, a) => acc + (a.agilityBonus ?? 0), 0);
     const mount = MOUNTS[this.character.activeMount] ?? MOUNTS.none;
     const slot = this.getActiveHotbarSlot();
     const activeWep =
@@ -470,19 +525,35 @@ export class GameSimulation {
         ? this.character.weapons.find((w) => w.id === slot.refId)
         : this.character.weapons.find((w) => w.id === this.character.equippedWeaponId);
     const staffArcana = activeWep?.kind === 'staff' ? 2 : 0;
+    const twoHanded = isTwoHandedWeapon(activeWep);
+    const activeShield = !twoHanded
+      ? this.character.shields.find((sh) => sh.id === this.character.equippedShieldId)
+      : undefined;
+    const offhandWep =
+      !twoHanded && !activeShield && canDualWieldWeapon(activeWep) && this.character.equippedOffhandWeaponId
+        ? this.character.weapons.find((w) => w.id === this.character.equippedOffhandWeaponId)
+        : undefined;
+    const dualWielding = Boolean(offhandWep && canDualWieldWeapon(offhandWep));
 
     return {
       maxHp: s.maxHp + armorHp,
-      defense: s.defense + armorDef + mount.armorBonus,
+      defense: s.defense + armorDef + (activeShield?.armorBonus ?? 0) + mount.armorBonus,
       arcana: s.arcana + armorArcana + staffArcana,
       stealth: s.stealth + armorStealth + mount.stealthBonus,
       mountSpeed: mount.speedBonus,
+      speedBonus: armorSpeed,
+      carryBonus: armorCarry,
+      might: s.might + armorMight,
+      agility: s.agility + armorAgility,
+      twoHanded,
+      dualWielding,
     };
   }
 
   public getEncumbranceState() {
+    const eff = this.getEffectiveStats();
     const weight = getTotalCarriedWeight(this.character);
-    const capacity = getCarryCapacity(this.character.stats.might, this.character.equippedBackpackId);
+    const capacity = getCarryCapacity(eff.might, this.character.equippedBackpackId, eff.carryBonus);
     return {
       weight,
       capacity,
@@ -505,7 +576,7 @@ export class GameSimulation {
       return true;
     }
     if (kind === 'weapon') {
-      if (id === this.character.equippedWeaponId) return false;
+      if (isWeaponEquipped(this.character, id)) return false;
       const w = this.character.weapons.find((x) => x.id === id);
       if (!w) return false;
       this.character.weapons = this.character.weapons.filter((x) => x.id !== id);
@@ -534,11 +605,7 @@ export class GameSimulation {
       this.emitHud();
       return true;
     }
-    if (
-      id === this.character.equippedArmor.helm ||
-      id === this.character.equippedArmor.chest ||
-      id === this.character.equippedArmor.legs
-    ) {
+    if (isArmorEquipped(this.character, id)) {
       return false;
     }
     const a = this.character.armors.find((x) => x.id === id);
@@ -795,6 +862,15 @@ export class GameSimulation {
     this.tileOverrides.set(`${ov.tx},${ov.ty}`, ov);
   }
 
+  public applyRemoteNodeDepletion(nodeId: string, tx: number, ty: number, readyDay: number) {
+    this.worldStore.depletedNodes.set(nodeId, readyDay);
+    this.worldStore.nodeMap.delete(`${tx},${ty}`);
+    const idx = this.nodes.findIndex((n) => n.id === nodeId || (n.tx === tx && n.ty === ty));
+    if (idx !== -1) {
+      this.nodes.splice(idx, 1);
+    }
+  }
+
   public setTileAndSync(tx: number, ty: number, tile: TileType, hp?: number, maxHp?: number) {
     if (this.currentZone.kind !== 'overworld') {
       const fm = this.getActiveFloorMap();
@@ -806,6 +882,13 @@ export class GameSimulation {
     const prevTile = this.getTile(tx, ty);
     if (prevTile === 'stronghold_banner' && tile !== 'stronghold_banner') {
       this.strongholds = this.strongholds.filter((s) => !(s.tx === tx && s.ty === ty));
+    }
+    if (prevTile === 'profession_sign' && tile !== 'profession_sign') {
+      this.signLabels.delete(`${tx},${ty}`);
+    }
+    if (tile === 'profession_sign' && !this.signLabels.has(`${tx},${ty}`)) {
+      this.signLabels.set(`${tx},${ty}`, { title: 'Guild Workshop', profession: 'Blacksmith & Forge' });
+      this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE - 12, 'Shop Sign Posted ([E] to cycle)', '#f7d66d', 1.0);
     }
     if (tile === 'stronghold_banner' && !this.strongholds.some((s) => s.tx === tx && s.ty === ty)) {
       const defaultNames = [
@@ -884,6 +967,8 @@ export class GameSimulation {
       alchemy_altar: 'Arcane Lectern',
       deed_sign: 'Property Deed Sign',
       stronghold_banner: 'Stronghold Banner',
+      bed: 'Sleep in Bed',
+      bedroll: 'Rest at Bedroll',
       door: this.currentZone.kind === 'interior' ? 'Exit Building' : 'Enter Building',
       stairs_up: 'Go Upstairs',
       stairs_down: this.currentZone.kind === 'dungeon' && this.currentZone.floor <= 1 ? 'Exit Dungeon' : 'Go Downstairs',
@@ -906,61 +991,83 @@ export class GameSimulation {
         const tx = ptx + dx;
         const ty = pty + dy;
         const t = this.getTile(tx, ty);
-      if (t === 'stronghold_banner') {
-        const marker = this.strongholds.find((s) => s.tx === tx && s.ty === ty);
-        return {
-          tile: t,
-          tx,
-          ty,
-          label: marker ? `Banner: ${marker.name}` : 'Stronghold Banner',
-          x: tx * TILE_SIZE + 16,
-          y: ty * TILE_SIZE + 16,
-        };
-      }
-      if (t === 'door' && this.currentZone.kind === 'overworld') {
-        const info = this.getBuildingInfoForDoor(tx, ty);
-        return {
-          tile: t,
-          tx,
-          ty,
-          label: `Enter ${info.label}`,
-          x: tx * TILE_SIZE + 16,
-          y: ty * TILE_SIZE + 16,
-        };
-      }
-      if (t === 'chest') {
-        const prop = this.getChestPropertyInfo(tx, ty);
-        const opened = this.isRegularChestOpened(tx, ty);
-        const chestLabel = opened
-          ? 'Chest (Empty)'
-          : prop.isOwned
-            ? 'Loot Chest (Steal)'
-            : 'Open Chest';
-        return {
-          tile: t,
-          tx,
-          ty,
-          label: chestLabel,
-          x: tx * TILE_SIZE + 16,
-          y: ty * TILE_SIZE + 16,
-        };
-      }
-      const label = labels[t];
-      if (label) {
-        return {
-          tile: t,
-          tx,
-          ty,
-          label,
-          x: tx * TILE_SIZE + 16,
-          y: ty * TILE_SIZE + 16,
-          stationKind: stationKinds.has(t as WorkstationKind) ? (t as WorkstationKind) : undefined,
-        };
+        if (t === 'stronghold_banner') {
+          const marker = this.strongholds.find((s) => s.tx === tx && s.ty === ty);
+          return {
+            tile: t,
+            tx,
+            ty,
+            label: marker ? `Banner: ${marker.name}` : 'Stronghold Banner',
+            x: tx * TILE_SIZE + 16,
+            y: ty * TILE_SIZE + 16,
+          };
+        }
+        if (t === 'profession_sign') {
+          const info = this.signLabels.get(`${tx},${ty}`);
+          return {
+            tile: t,
+            tx,
+            ty,
+            label: info ? `${info.title} (${info.profession})` : 'Profession Sign',
+            x: tx * TILE_SIZE + 16,
+            y: ty * TILE_SIZE + 16,
+          };
+        }
+        if (t === 'door' && this.currentZone.kind === 'overworld') {
+          const info = this.getBuildingInfoForDoor(tx, ty);
+          return {
+            tile: t,
+            tx,
+            ty,
+            label: info.isCustom && !info.enclosed ? 'Door (Needs Walls & Roof)' : `Enter ${info.label}`,
+            x: tx * TILE_SIZE + 16,
+            y: ty * TILE_SIZE + 16,
+          };
+        }
+        if (t === 'bed' || t === 'bedroll') {
+          const owned = this.isBedOwnedByPlayer(tx, ty);
+          return {
+            tile: t,
+            tx,
+            ty,
+            label: owned ? (t === 'bed' ? 'Sleep in Bed' : 'Sleep on Bedroll') : 'Bed (Owned by Villager)',
+            x: tx * TILE_SIZE + 16,
+            y: ty * TILE_SIZE + 16,
+          };
+        }
+        if (t === 'chest') {
+          const prop = this.getChestPropertyInfo(tx, ty);
+          const opened = this.isRegularChestOpened(tx, ty);
+          const chestLabel = opened
+            ? 'Chest (Empty)'
+            : prop.isOwned
+              ? 'Loot Chest (Steal)'
+              : 'Open Chest';
+          return {
+            tile: t,
+            tx,
+            ty,
+            label: chestLabel,
+            x: tx * TILE_SIZE + 16,
+            y: ty * TILE_SIZE + 16,
+          };
+        }
+        const label = labels[t];
+        if (label) {
+          return {
+            tile: t,
+            tx,
+            ty,
+            label,
+            x: tx * TILE_SIZE + 16,
+            y: ty * TILE_SIZE + 16,
+            stationKind: stationKinds.has(t as WorkstationKind) ? (t as WorkstationKind) : undefined,
+          };
+        }
       }
     }
+    return null;
   }
-  return null;
-}
 
   public getNearestWorkstation(): { kind: WorkstationKind; label: string; x: number; y: number } | null {
     const hit = this.getNearestInteractTile();
@@ -994,6 +1101,38 @@ export class GameSimulation {
         this.openStrongholdBannerAt(inter.tx, inter.ty);
         return;
       }
+      if (inter.tile === 'profession_sign') {
+        const key = `${inter.tx},${inter.ty}`;
+        if (this.tileOverrides.has(key)) {
+          const presets: Array<{ title: string; profession: string }> = [
+            { title: 'Guild Workshop', profession: 'Blacksmith & Forge' },
+            { title: 'Mill & Bakery', profession: 'Miller' },
+            { title: 'Lumber Camp', profession: 'Lumberjack' },
+            { title: 'General Goods', profession: 'Merchant' },
+            { title: 'Village Stables', profession: 'Stable Master' },
+            { title: 'Alchemist Shop', profession: 'Alchemist' },
+            { title: 'Town Farmstead', profession: 'Farmer' },
+          ];
+          const cur = this.signLabels.get(key);
+          const curIdx = presets.findIndex((p) => p.title === cur?.title);
+          const next = presets[(curIdx + 1) % presets.length];
+          this.signLabels.set(key, next);
+          this.spawnFloatingText(inter.x, inter.y - 18, `${next.title} (${next.profession})`, '#f7d66d', 1.0);
+        } else {
+          const info = this.signLabels.get(key);
+          this.spawnFloatingText(
+            inter.x,
+            inter.y - 18,
+            info ? `${info.title} · ${info.profession}` : 'Workshop Sign',
+            '#f5efe4',
+            1.0
+          );
+          if (info) {
+            this.callbacks.onChronicle('Signpost', `${info.title} — ${info.profession}.`, 'system');
+          }
+        }
+        return;
+      }
       if (inter.tile === 'door') {
         if (this.currentZone.kind === 'interior') {
           this.exitToOverworld();
@@ -1022,12 +1161,25 @@ export class GameSimulation {
         this.openRegularChest(inter.tx, inter.ty);
         return;
       }
+      if (inter.tile === 'bed' || inter.tile === 'bedroll') {
+        this.sleepAtTile(inter.tx, inter.ty, inter.tile);
+        return;
+      }
     }
 
     // 2b. Check nearest owned WorldMount to mount/dismount (overworld only)
     if (this.currentZone.kind === 'overworld' && this.character.activeMount === 'none' && this.getNearestMount(64, true)) {
       this.toggleMount();
       return;
+    }
+
+    // 2c. Check nearest interactable animal (sheep/chicken/cat/pig)
+    if (this.currentZone.kind === 'overworld') {
+      const an = this.getNearestAnimal(54);
+      if (an) {
+        this.interactWithAnimal(an);
+        return;
+      }
     }
 
     // 3. Check nearby gate toggle or mature crop harvest
@@ -1063,21 +1215,25 @@ export class GameSimulation {
     this.callbacks.onSyncCrop?.(crop, true);
     const cx = tx * TILE_SIZE + 16;
     const cy = ty * TILE_SIZE + 16;
+    const gatherBonus = Math.random() < (this.character.stats.gathering ?? 2) * 0.06 ? 1 : 0;
     if (crop.type === 'wheat') {
-      this.spawnDrop(cx, cy, 'bread', 2);
+      this.spawnDrop(cx, cy, 'wheat_grain', 2 + gatherBonus);
       this.spawnDrop(cx, cy, 'wheat_seed', 2);
-      this.spawnDrop(cx, cy, 'fine_flour', 1);
-      this.spawnFloatingText(cx, cy - 16, 'Harvested Wheat!', '#f7d66d');
+      this.spawnFloatingText(cx, cy - 16, 'Harvested Grain!', '#f7d66d');
     } else if (crop.type === 'sunroot') {
-      this.spawnDrop(cx, cy, 'healing_salve', 1);
+      this.spawnDrop(cx, cy, 'berries', 2 + gatherBonus);
       this.spawnDrop(cx, cy, 'sunroot_seed', 1);
       this.spawnFloatingText(cx, cy - 16, 'Harvested Sunroot!', '#f7d66d');
     } else if (crop.type === 'nightshade') {
-      this.spawnDrop(cx, cy, 'shadow_herb', 2);
+      this.spawnDrop(cx, cy, 'shadow_herb', 2 + gatherBonus);
       this.spawnDrop(cx, cy, 'nightshade_seed', 1);
       this.spawnFloatingText(cx, cy - 16, 'Harvested Nightshade!', '#b678db');
+    } else if (crop.type === 'flax') {
+      this.spawnDrop(cx, cy, 'flax_fiber', 2 + gatherBonus);
+      this.spawnDrop(cx, cy, 'flax_seed', 2);
+      this.spawnFloatingText(cx, cy - 16, 'Harvested Flax!', '#63a6c9');
     } else {
-      this.spawnDrop(cx, cy, 'wood', 5);
+      this.spawnDrop(cx, cy, 'wood', 5 + gatherBonus);
       this.spawnFloatingText(cx, cy - 16, 'Harvested Timber!', '#9c6137');
     }
     sfx.catchFish();
@@ -1161,13 +1317,26 @@ export class GameSimulation {
         return;
       }
 
-      // Iron Spade -> dig trench / irrigation line
+      // Iron Spade -> harvest clay banks or dig trench / irrigation line
       if (item.id === 'shovel' && distToCursor <= 115) {
+        for (let i = this.nodes.length - 1; i >= 0; i--) {
+          const node = this.nodes[i];
+          if (node.type !== 'clay_bank') continue;
+          const nx = node.tx * TILE_SIZE + 16;
+          const ny = node.ty * TILE_SIZE + 16;
+          if (Math.hypot(nx - worldX, ny - worldY) <= 36) {
+            this.player.attackCooldown = 0.34;
+            this.player.swingTimer = 0.15;
+            this.player.swingDuration = 0.15;
+            this.hitResourceNode(i, 24 + (this.character.stats.gathering ?? 2) * 2, 'shovel');
+            return;
+          }
+        }
         this.digTrenchAt(tx, ty);
         return;
       }
 
-      // Woodcutter's Axe -> fell trees fast!
+      // Woodcutter's Axe -> fell oak, pine, ironwood & willow trees fast!
       if (item.id === 'axe' && distToCursor <= 76) {
         this.player.attackCooldown = 0.34;
         this.player.swingTimer = 0.16;
@@ -1177,15 +1346,20 @@ export class GameSimulation {
           const nx = node.tx * TILE_SIZE + 16;
           const ny = node.ty * TILE_SIZE + 16;
           if (Math.hypot(nx - worldX, ny - worldY) <= 36) {
-            const isTree = node.type === 'oak_tree' || node.type === 'pine_tree';
-            this.hitResourceNode(i, isTree ? 28 : 10, 'axe');
+            const isTree =
+              node.type === 'oak_tree' ||
+              node.type === 'pine_tree' ||
+              node.type === 'ironwood_tree' ||
+              node.type === 'marsh_willow';
+            const gBonus = (this.character.stats.gathering ?? 2) * 1.5;
+            this.hitResourceNode(i, Math.round((isTree ? 28 : 11) + gBonus), 'axe');
             break;
           }
         }
         return;
       }
 
-      // Iron Pickaxe -> mine stone, iron & runestones fast!
+      // Iron Pickaxe -> mine stone, copper, iron, silver & runestones fast!
       if (item.id === 'pickaxe' && distToCursor <= 76) {
         this.player.attackCooldown = 0.36;
         this.player.swingTimer = 0.16;
@@ -1197,10 +1371,13 @@ export class GameSimulation {
           if (Math.hypot(nx - worldX, ny - worldY) <= 36) {
             const isOre =
               node.type === 'stone_outcrop' ||
+              node.type === 'copper_vein' ||
               node.type === 'iron_vein' ||
+              node.type === 'silver_vein' ||
               node.type === 'runestone_vein' ||
               node.type === 'crypt_obelisk';
-            this.hitResourceNode(i, isOre ? 32 : 10, 'pickaxe');
+            const gBonus = (this.character.stats.gathering ?? 2) * 1.6;
+            this.hitResourceNode(i, Math.round((isOre ? 32 : 11) + gBonus), 'pickaxe');
             break;
           }
         }
@@ -1370,7 +1547,7 @@ export class GameSimulation {
       if (tileToPlace === 'stronghold_banner') return false;
       const fm = this.getActiveFloorMap();
       if (!fm || tx <= 0 || ty <= 0 || tx >= fm.width - 1 || ty >= fm.height - 1) return false;
-      if (t === 'door' || t === 'stairs_up' || t === 'stairs_down' || t === 'wood_wall' || t === 'stone_wall') {
+      if (t === 'door' || t === 'stairs_up' || t === 'stairs_down' || t === 'wood_wall' || t === 'stone_wall' || t === 'brick_wall') {
         return false;
       }
       if (tx === ptx && ty === pty) return false;
@@ -1380,7 +1557,7 @@ export class GameSimulation {
       return t === 'water' || t === 'marsh' || t === 'trench' || t === 'irrigated_trench';
     }
     if (tileToPlace === 'dirt_path' || tileToPlace === 'cobble_path') {
-      if (t === 'water' || t === 'hearth' || t === 'wood_wall' || t === 'stone_wall' || t === 'watchtower') {
+      if (t === 'water' || t === 'hearth' || t === 'wood_wall' || t === 'stone_wall' || t === 'brick_wall' || t === 'watchtower') {
         return false;
       }
       return !this.nodes.some((n) => n.tx === tx && n.ty === ty);
@@ -1392,7 +1569,9 @@ export class GameSimulation {
       t === 'hearth' ||
       t === 'wood_wall' ||
       t === 'stone_wall' ||
+      t === 'brick_wall' ||
       t === 'watchtower' ||
+      t === 'town_gate' ||
       t === 'dungeon_entrance'
     ) {
       return false;
@@ -1473,8 +1652,18 @@ export class GameSimulation {
     if (this.player.attackCooldown > 0) return;
     if (this.player.stamina < weapon.staminaCost) return;
 
+    const eff = this.getEffectiveStats();
+    const offhand =
+      !isTwoHandedWeapon(weapon) &&
+      canDualWieldWeapon(weapon) &&
+      !this.character.equippedShieldId &&
+      this.character.equippedOffhandWeaponId
+        ? this.character.weapons.find((w) => w.id === this.character.equippedOffhandWeaponId)
+        : undefined;
+    const isDual = Boolean(offhand && canDualWieldWeapon(offhand));
+
     this.player.stamina -= weapon.staminaCost;
-    this.player.attackCooldown = 1 / weapon.speed;
+    this.player.attackCooldown = (1 / weapon.speed) * (isDual ? 0.8 : 1);
     this.player.swingDuration = Math.min(0.24, 0.85 / weapon.speed);
     this.player.swingTimer = this.player.swingDuration;
 
@@ -1488,7 +1677,7 @@ export class GameSimulation {
         return;
       }
       this.character.combatStyle.bowShots += 1;
-      const agiBonus = 1 + (this.character.stats.agility - 10) * 0.04;
+      const agiBonus = 1 + (eff.agility - 10) * 0.04;
       const isStealthCrit = this.player.stealthing;
       const dmg = Math.round(weapon.damage * agiBonus * (isStealthCrit ? weapon.critMultiplier : 1));
       this.projectiles.push({
@@ -1517,7 +1706,7 @@ export class GameSimulation {
         return;
       }
       this.character.combatStyle.bowShots += 1;
-      const agiBonus = 1 + (this.character.stats.agility - 10) * 0.035;
+      const agiBonus = 1 + (eff.agility - 10) * 0.035;
       const isStealthCrit = this.player.stealthing;
       const dmg = Math.round(weapon.damage * agiBonus * (isStealthCrit ? weapon.critMultiplier : 1));
       this.projectiles.push({
@@ -1540,9 +1729,10 @@ export class GameSimulation {
       return;
     }
 
-    // Melee strike across remaining 7 melee/arcane kinds
+    // Melee strike across remaining 7 melee/arcane kinds (+ offhand dual-wield bonus!)
     sfx.swing(weapon.kind === 'dagger' || weapon.kind === 'knuckles');
-    const mightBonus = 1 + (this.character.stats.might - 10) * 0.045;
+    const mightBonus = 1 + (eff.might - 10) * 0.045;
+    const offhandDmgBonus = isDual && offhand ? offhand.damage * 0.45 : 0;
     const arc =
       weapon.kind === 'axe'
         ? 1.35
@@ -1571,12 +1761,16 @@ export class GameSimulation {
           } else {
             this.character.combatStyle.bladeHits += 1;
           }
-          const armorBreaker = weapon.kind === 'axe' && en.kind === 'crypt_knight' ? 1.25 : 1;
-          const dmg = Math.round(
-            weapon.damage * mightBonus * armorBreaker * (isBackstab ? weapon.critMultiplier : 1)
-          );
+          const armorBreaker =
+            (weapon.kind === 'axe' || (isDual && offhand?.kind === 'axe')) && en.kind === 'crypt_knight'
+              ? 1.25
+              : 1;
+          const critMult = isBackstab
+            ? weapon.critMultiplier + (isDual && offhand?.kind === 'dagger' ? 0.25 : 0)
+            : 1;
+          const dmg = Math.round((weapon.damage + offhandDmgBonus) * mightBonus * armorBreaker * critMult);
           const knockForce = weapon.kind === 'mace' ? 170 : weapon.kind === 'axe' ? 140 : 115;
-          if (weapon.kind === 'mace') {
+          if (weapon.kind === 'mace' || (isDual && offhand?.kind === 'mace')) {
             en.staggerTimer = Math.max(en.staggerTimer, 0.45);
           }
           this.damageEnemy(en, dmg, isBackstab, Math.cos(angle) * knockForce, Math.sin(angle) * knockForce);
@@ -1584,7 +1778,7 @@ export class GameSimulation {
       }
     }
 
-    // Check melee hits against living overworld non-patron villagers/Elders
+    // Check melee hits against living overworld non-patron villagers/Elders & animals
     if (this.currentZone.kind === 'overworld') {
       for (const npc of this.npcs) {
         if (npc.recruited || npc.dead || npc.insideZoneId || npc.faction === 'patron') continue;
@@ -1597,8 +1791,24 @@ export class GameSimulation {
           );
           if (angDiff <= arc || dist < 24) {
             const isBackstab = this.player.stealthing;
-            const dmg = Math.round(weapon.damage * mightBonus * (isBackstab ? weapon.critMultiplier : 1));
+            const dmg = Math.round((weapon.damage + offhandDmgBonus) * mightBonus * (isBackstab ? weapon.critMultiplier : 1));
             this.damageNpc(npc, dmg, isBackstab);
+          }
+        }
+      }
+      for (let ai = this.animals.length - 1; ai >= 0; ai--) {
+        const an = this.animals[ai];
+        if (an.dead) continue;
+        const dx = an.x - this.player.x;
+        const dy = an.y - this.player.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= reachDist) {
+          const angDiff = Math.abs(
+            Math.atan2(Math.sin(Math.atan2(dy, dx) - angle), Math.cos(Math.atan2(dy, dx) - angle))
+          );
+          if (angDiff <= arc || dist < 24) {
+            const dmg = Math.round((weapon.damage + offhandDmgBonus) * mightBonus);
+            this.damageAnimal(an, dmg);
           }
         }
       }
@@ -1619,70 +1829,192 @@ export class GameSimulation {
     }
   }
 
-  private hitResourceNode(index: number, dmg: number, usedTool: 'axe' | 'pickaxe' | 'weapon' = 'weapon') {
+  private hitResourceNode(index: number, dmg: number, usedTool: 'axe' | 'pickaxe' | 'shovel' | 'weapon' = 'weapon') {
     const node = this.nodes[index];
-    const isStone = node.type === 'stone_outcrop' || node.type === 'iron_vein' || node.type === 'runestone_vein' || node.type === 'crypt_obelisk';
-    let finalDmg = dmg;
+    const isStone =
+      node.type === 'stone_outcrop' ||
+      node.type === 'copper_vein' ||
+      node.type === 'iron_vein' ||
+      node.type === 'silver_vein' ||
+      node.type === 'runestone_vein' ||
+      node.type === 'crypt_obelisk';
+    const isClay = node.type === 'clay_bank';
+    const isSoftFlora =
+      node.type === 'berry_bush' ||
+      node.type === 'sunleaf_herb' ||
+      node.type === 'shadow_herb' ||
+      node.type === 'mire_mushroom' ||
+      node.type === 'glowcap_shroom';
+
+    const gatherSkill = this.character.stats.gathering ?? 2;
+    let finalDmg = dmg + (usedTool === 'weapon' ? Math.round(gatherSkill * 0.9) : 0);
     if (isStone && usedTool !== 'pickaxe') {
-      finalDmg = Math.max(4, Math.round(dmg * 0.5));
-      if (node.type === 'iron_vein' || node.type === 'runestone_vein') {
+      finalDmg = Math.max(4, Math.round(finalDmg * 0.48));
+      if (node.type === 'iron_vein' || node.type === 'silver_vein' || node.type === 'runestone_vein') {
         this.spawnFloatingText(node.tx * TILE_SIZE + 16, node.ty * TILE_SIZE - 8, 'Pickaxe faster!', '#9fa4b5', 0.8);
       }
+    } else if (isClay && usedTool !== 'shovel' && usedTool !== 'pickaxe') {
+      finalDmg = Math.max(5, Math.round(finalDmg * 0.65));
+    } else if (isSoftFlora) {
+      finalDmg = Math.max(finalDmg, node.hp);
     }
+
     node.hp -= finalDmg;
     node.hitFlash = 0.14;
     sfx.chopOrMine(isStone);
-    this.spawnParticles(node.tx * TILE_SIZE + 16, node.ty * TILE_SIZE + 16, isStone ? '#9aa0b0' : '#8a522e', 6, 70);
+    this.spawnParticles(
+      node.tx * TILE_SIZE + 16,
+      node.ty * TILE_SIZE + 16,
+      isStone ? '#9aa0b0' : isClay ? '#b86c4d' : isSoftFlora ? '#63e6be' : '#8a522e',
+      6,
+      70
+    );
 
     if (node.hp <= 0) {
-      this.worldStore.harvestedNodeIds.add(node.id);
+      const nowDay = this.worldSave.day + this.worldSave.timeOfDay;
+      const regenDays = isSoftFlora
+        ? 1.35
+        : isClay || node.type === 'marsh_willow' || node.type === 'oak_tree' || node.type === 'pine_tree'
+          ? 2.1
+          : node.type === 'stone_outcrop' || node.type === 'copper_vein' || node.type === 'ironwood_tree'
+            ? 2.8
+            : node.type === 'iron_vein'
+              ? 3.5
+              : node.type === 'silver_vein'
+                ? 4.5
+                : 5.5;
+      const readyDay = nowDay + regenDays;
+      this.worldStore.depletedNodes.set(node.id, readyDay);
       this.worldStore.nodeMap.delete(`${node.tx},${node.ty}`);
       this.nodes.splice(index, 1);
+      this.callbacks.onDepleteNode?.({ nodeId: node.id, tx: node.tx, ty: node.ty, readyDay });
+
       const nx = node.tx * TILE_SIZE + 16;
       const ny = node.ty * TILE_SIZE + 16;
+      const quality = node.quality ?? 'standard';
+      const qualMult = quality === 'pristine' ? 1.85 : quality === 'rich' ? 1.45 : quality === 'poor' ? 0.75 : 1.0;
+      const skillBonus = Math.random() < gatherSkill * 0.065 ? 1 : 0;
+      const rareChance = 0.08 + gatherSkill * 0.025 + (quality === 'pristine' ? 0.18 : quality === 'rich' ? 0.08 : 0);
+      const scaleAmt = (base: number) => Math.max(1, Math.round(base * qualMult) + skillBonus);
+
       const weatherYield =
-        this.worldSave.weather === 'fog' && node.type === 'shadow_herb'
+        this.worldSave.weather === 'fog' && (node.type === 'shadow_herb' || node.type === 'glowcap_shroom')
           ? 2
           : this.worldSave.weather === 'frost_gale' && node.type === 'runestone_vein'
             ? 2
             : 1;
 
-      if (node.type === 'oak_tree' || node.type === 'pine_tree') {
-        const amt = node.type === 'pine_tree' ? 5 : 4;
+      if (node.type === 'oak_tree') {
+        const amt = scaleAmt(4);
         this.spawnDrop(nx, ny, 'wood', amt);
-        this.spawnFloatingText(nx, ny - 10, `+${amt} Timber`, '#cfa16b');
+        if (Math.random() < rareChance * 0.8) this.spawnDrop(nx, ny, 'feathers', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Oak Timber`, '#cfa16b');
+      } else if (node.type === 'pine_tree') {
+        const pineAmt = scaleAmt(3);
+        this.spawnDrop(nx, ny, 'softwood_pine', pineAmt);
+        this.spawnDrop(nx, ny, 'wood', 1);
+        if (Math.random() < 0.34 + gatherSkill * 0.04) this.spawnDrop(nx, ny, 'pine_resin', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${pineAmt} Pine Timber`, '#cfa16b');
+      } else if (node.type === 'ironwood_tree') {
+        const amt = scaleAmt(2);
+        this.spawnDrop(nx, ny, 'ironwood_log', amt);
+        if (Math.random() < 0.45 + gatherSkill * 0.03) this.spawnDrop(nx, ny, 'pine_resin', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Ironwood`, '#63e6be');
+      } else if (node.type === 'marsh_willow') {
+        const reedsAmt = scaleAmt(3);
+        this.spawnDrop(nx, ny, 'reeds', reedsAmt);
+        this.spawnDrop(nx, ny, 'wood', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${reedsAmt} Marsh Reeds`, '#99c94f');
+      } else if (node.type === 'clay_bank') {
+        const clayAmt = scaleAmt(3);
+        this.spawnDrop(nx, ny, 'river_clay', clayAmt);
+        if (Math.random() < rareChance * 0.65) this.spawnDrop(nx, ny, 'copper_ore', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${clayAmt} River Clay`, '#d98a5f');
       } else if (node.type === 'stone_outcrop') {
-        this.spawnDrop(nx, ny, 'stone', 4);
-        this.spawnFloatingText(nx, ny - 10, '+4 Granite', '#b4b7c4');
+        const amt = scaleAmt(3);
+        this.spawnDrop(nx, ny, 'stone', amt);
+        const slateChance = node.biome === 'shattered_crags' || node.biome === 'blighted_ruins' ? 0.45 : 0.16;
+        if (Math.random() < slateChance + gatherSkill * 0.03) this.spawnDrop(nx, ny, 'slate_stone', 1);
+        if (Math.random() < rareChance * 0.7) this.spawnDrop(nx, ny, 'coal_ore', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Granite`, '#b4b7c4');
+      } else if (node.type === 'copper_vein') {
+        const amt = scaleAmt(3);
+        this.spawnDrop(nx, ny, 'copper_ore', amt);
+        this.spawnDrop(nx, ny, 'stone', 1);
+        if (Math.random() < 0.25 + rareChance * 0.5) this.spawnDrop(nx, ny, 'coal_ore', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Copper Ore`, '#e88b48');
       } else if (node.type === 'iron_vein') {
-        this.spawnDrop(nx, ny, 'iron_ore', 3);
+        const amt = scaleAmt(3);
+        this.spawnDrop(nx, ny, 'iron_ore', amt);
+        this.spawnDrop(nx, ny, 'coal_ore', 1);
+        this.spawnDrop(nx, ny, 'stone', 1);
+        if (Math.random() < rareChance) this.spawnDrop(nx, ny, 'raw_gem', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Iron Ore`, '#f29d38');
+      } else if (node.type === 'silver_vein') {
+        const amt = scaleAmt(2);
+        this.spawnDrop(nx, ny, 'silver_ore', amt);
         this.spawnDrop(nx, ny, 'stone', 2);
-        this.spawnFloatingText(nx, ny - 10, '+3 Iron Ore', '#f29d38');
+        if (Math.random() < rareChance * 1.4) this.spawnDrop(nx, ny, 'raw_gem', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Silver Ore`, '#d4e2ed');
       } else if (node.type === 'runestone_vein') {
-        const amt = 2 * weatherYield;
+        const amt = scaleAmt(2) * weatherYield;
         this.spawnDrop(nx, ny, 'runestone', amt);
+        if (Math.random() < rareChance * 1.2) this.spawnDrop(nx, ny, 'raw_gem', 1);
         this.spawnFloatingText(nx, ny - 10, `+${amt} Runestone`, '#63a6c9');
       } else if (node.type === 'berry_bush') {
-        this.spawnDrop(nx, ny, 'berries', 3);
-        this.spawnFloatingText(nx, ny - 10, '+3 Berries', '#e05545');
+        const amt = scaleAmt(3);
+        this.spawnDrop(nx, ny, 'berries', amt);
+        if (Math.random() < rareChance) this.spawnDrop(nx, ny, 'sunleaf_herb', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Berries`, '#e05545');
+      } else if (node.type === 'sunleaf_herb') {
+        const amt = scaleAmt(2);
+        this.spawnDrop(nx, ny, 'sunleaf_herb', amt);
+        if (Math.random() < rareChance) this.spawnDrop(nx, ny, 'flax_seed', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Sunleaf Herb`, '#a8e05f');
       } else if (node.type === 'shadow_herb') {
-        const amt = 2 * weatherYield;
+        const amt = scaleAmt(2) * weatherYield;
         this.spawnDrop(nx, ny, 'shadow_herb', amt);
         this.spawnFloatingText(nx, ny - 10, `+${amt} Night-Moss`, '#b678db');
+      } else if (node.type === 'mire_mushroom') {
+        const amt = scaleAmt(2);
+        this.spawnDrop(nx, ny, 'mire_cap', amt);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Mire Cap`, '#d6b68d');
+      } else if (node.type === 'glowcap_shroom') {
+        const amt = scaleAmt(2) * weatherYield;
+        this.spawnDrop(nx, ny, 'glowcap_mushroom', amt);
+        if (Math.random() < 0.35) this.spawnDrop(nx, ny, 'shadow_herb', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Glowcap`, '#38d9a9');
       } else if (node.type === 'crypt_obelisk') {
         this.spawnDrop(nx, ny, 'soul_shard', 2);
-        this.spawnDrop(nx, ny, 'runestone', 2);
+        this.spawnDrop(nx, ny, 'runestone', scaleAmt(2));
+        if (Math.random() < 0.4) this.spawnDrop(nx, ny, 'raw_gem', 1);
         this.spawnFloatingText(nx, ny - 10, '+2 Soul Shards', '#b678db');
       }
-      this.addXp(12);
+
+      if (quality === 'pristine' || quality === 'rich') {
+        this.spawnFloatingText(nx, ny - 24, `${quality === 'pristine' ? 'Pristine' : 'Rich'} Vein!`, '#7df9ff', 0.82);
+      }
+      this.addXp(quality === 'pristine' ? 20 : quality === 'rich' ? 16 : 12);
     }
   }
 
-  public damageEnemy(en: Enemy, dmg: number, isCrit: boolean, knockX = 0, knockY = 0) {
+  public damageEnemy(
+    en: Enemy,
+    dmg: number,
+    isCrit: boolean,
+    knockX = 0,
+    knockY = 0,
+    source: 'player' | 'colonist' | 'player_tower' | 'village_tower' = 'player'
+  ) {
     en.hp -= dmg;
     en.hitFlash = 0.14;
-    en.x += knockX * 0.08;
-    en.y += knockY * 0.08;
+    const isPhasingOrFlying = en.kind === 'wraith' || en.kind === 'dire_bat';
+    if (isPhasingOrFlying) {
+      en.x += knockX * 0.08;
+      en.y += knockY * 0.08;
+    } else {
+      this.tryMoveEntity(en, knockX * 0.08, knockY * 0.08, 9, undefined, true);
+    }
     en.aiState = 'hunt';
     en.alertTimer = 4.5;
     en.lastKnownX = this.player.x;
@@ -1708,59 +2040,74 @@ export class GameSimulation {
       if (idx >= 0) this.enemies.splice(idx, 1);
       this.worldSave.killsTotal += 1;
 
-      // Bestiary progression
-      if (!this.character.bestiary) this.character.bestiary = {};
-      const prevEntry = this.character.bestiary[en.kind];
-      const isNewDiscovery = !prevEntry || prevEntry.kills === 0;
-      this.character.bestiary[en.kind] = {
-        kills: (prevEntry?.kills ?? 0) + 1,
-        firstSeenDay: prevEntry?.firstSeenDay ?? this.worldSave.day,
-        highestLevel: Math.max(prevEntry?.highestLevel ?? 0, en.level),
-      };
-      if (isNewDiscovery) {
-        const bDef = BESTIARY_DEFS[en.kind];
-        this.callbacks.onChronicle('Bestiary Updated', `Recorded ${bDef.name} (${bDef.threat} Threat) in your Bestiary.`, 'system');
+      const isVillageTowerKill = source === 'village_tower';
+
+      if (!isVillageTowerKill) {
+        // Bestiary progression
+        if (!this.character.bestiary) this.character.bestiary = {};
+        const prevEntry = this.character.bestiary[en.kind];
+        const isNewDiscovery = !prevEntry || prevEntry.kills === 0;
+        this.character.bestiary[en.kind] = {
+          kills: (prevEntry?.kills ?? 0) + 1,
+          firstSeenDay: prevEntry?.firstSeenDay ?? this.worldSave.day,
+          highestLevel: Math.max(prevEntry?.highestLevel ?? 0, en.level),
+        };
+        if (isNewDiscovery) {
+          const bDef = BESTIARY_DEFS[en.kind];
+          this.callbacks.onChronicle('Bestiary Updated', `Recorded ${bDef.name} (${bDef.threat} Threat) in your Bestiary.`, 'system');
+        }
       }
 
-      // Physical ground drops (with player-scaled gold)
+      // Physical ground drops (rebalanced economy: scarce coin, meaningful materials)
       const baseGold =
         en.kind === 'necromancer'
-          ? 18
-          : en.kind === 'crypt_knight'
-            ? 12
-            : en.kind === 'fog_stalker'
-              ? 8
-              : 4;
-      const goldDrop = Math.round(baseGold + (en.level - 1) * 1.5);
-      this.spawnDrop(en.x, en.y, 'gold_coin', goldDrop);
+          ? 7
+          : en.kind === 'plague_rider'
+            ? 6
+            : en.kind === 'crypt_knight'
+              ? 4
+              : en.kind === 'fog_stalker'
+                ? 2
+                : Math.random() < 0.45
+                  ? 1
+                  : 0;
+      const goldDrop = baseGold > 0 ? Math.max(1, Math.round(baseGold + (en.level - 1) * 0.4)) : 0;
+      if (goldDrop > 0) this.spawnDrop(en.x, en.y, 'gold_coin', goldDrop);
       this.spawnDrop(en.x, en.y, 'bone_shard', en.kind === 'crypt_knight' ? 2 : 1);
       if (en.kind === 'bone_archer') this.spawnDrop(en.x, en.y, 'arrow_bundle', 2);
       else if (en.kind === 'fog_stalker') this.spawnDrop(en.x, en.y, 'shadow_herb', 1);
-      else if (en.kind === 'blight_hound') this.spawnDrop(en.x, en.y, 'berries', 1);
-      else if (en.kind === 'crypt_knight') this.spawnDrop(en.x, en.y, 'iron_ore', 2);
+      else if (en.kind === 'blight_hound') {
+        this.spawnDrop(en.x, en.y, 'raw_meat', 1);
+        this.spawnDrop(en.x, en.y, 'raw_hide', 1);
+      } else if (en.kind === 'crypt_knight') {
+        this.spawnDrop(en.x, en.y, 'iron_ore', 1);
+        if (Math.random() < 0.45) this.spawnDrop(en.x, en.y, 'coal_ore', 1);
+      }
       if (en.kind === 'necromancer' || this.worldSave.weather === 'blood_moon') {
         this.spawnDrop(en.x, en.y, 'soul_shard', 1);
         if (en.kind === 'necromancer') this.spawnDrop(en.x, en.y, 'runestone', 1);
       }
 
-      // Faction standing reward for defending towns or the Hearth
-      let rewardedFaction: FactionId | null = null;
-      for (const npc of this.npcs) {
-        if (!npc.recruited && !npc.insideZoneId && Math.hypot(npc.x - en.x, npc.y - en.y) <= 320) {
-          rewardedFaction = npc.factionId;
-          break;
+      // Town defense standing, XP, and kill quests apply only when player/allies/player-built towers get the kill
+      if (!isVillageTowerKill) {
+        let rewardedFaction: FactionId | null = null;
+        for (const npc of this.npcs) {
+          if (!npc.recruited && !npc.insideZoneId && Math.hypot(npc.x - en.x, npc.y - en.y) <= 320) {
+            rewardedFaction = npc.factionId;
+            break;
+          }
         }
-      }
-      if (!rewardedFaction && Math.hypot(HEARTH_TX * TILE_SIZE - en.x, HEARTH_TY * TILE_SIZE - en.y) <= 320) {
-        rewardedFaction = 'hearthwardens';
-      }
-      if (rewardedFaction) {
-        this.character.factions[rewardedFaction] = (this.character.factions[rewardedFaction] ?? 0) + 2;
-      }
+        if (!rewardedFaction && Math.hypot(HEARTH_TX * TILE_SIZE - en.x, HEARTH_TY * TILE_SIZE - en.y) <= 320) {
+          rewardedFaction = 'hearthwardens';
+        }
+        if (rewardedFaction) {
+          this.character.factions[rewardedFaction] = (this.character.factions[rewardedFaction] ?? 0) + 2;
+        }
 
-      const baseXp = en.kind === 'necromancer' ? 45 : en.kind === 'crypt_knight' ? 32 : 18;
-      this.addXp(Math.round(baseXp * (1 + (en.level - 1) * 0.14)));
-      this.advanceQuestProgress('kill', en.kind, 1);
+        const baseXp = en.kind === 'necromancer' ? 45 : en.kind === 'crypt_knight' ? 32 : 18;
+        this.addXp(Math.round(baseXp * (1 + (en.level - 1) * 0.14)));
+        this.advanceQuestProgress('kill', en.kind, 1);
+      }
       this.spawnParticles(en.x, en.y, '#6b3e82', 14, 130);
     }
   }
@@ -1837,6 +2184,7 @@ export class GameSimulation {
       this.updateCrops(dt);
       this.updateColonists(dt);
       this.updateNpcs(dt);
+      this.updateAnimals(dt);
       this.updateWatchtowers(dt);
       this.updateEnemies(dt);
       this.updateProjectiles(dt);
@@ -1881,27 +2229,66 @@ export class GameSimulation {
     }
   }
 
+  private advanceToNextDawn(sleepQuality = 0, newTimeOfDay?: number) {
+    this.worldSave.day += 1;
+    if (newTimeOfDay !== undefined) {
+      this.worldSave.timeOfDay = newTimeOfDay;
+    }
+    this.advanceQuestProgress('survive_night', 'night', 1);
+    this.callbacks.onChronicle('Dawn Breaks', `Day ${this.worldSave.day} dawns over the frontier.`, 'omen');
+
+    const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
+    tickSettlementEconomiesForDawn(
+      this.worldSave,
+      this.towns,
+      this.worldSave.weather,
+      (x, y) => this.worldStore.getTile(x, y)
+    );
+
+    // Collect daily rent funded by settlement treasuries
+    let totalRent = 0;
+    for (const b of this.buildings) {
+      if (b.mode === 'rented') {
+        const econ = econMap[b.townName];
+        const payable = econ ? Math.min(b.rentPerDay, Math.max(4, econ.treasuryGold - 20)) : b.rentPerDay;
+        if (payable > 0) {
+          totalRent += payable;
+          if (econ) econ.treasuryGold = Math.max(20, econ.treasuryGold - payable);
+        }
+      }
+    }
+    if (totalRent > 0) {
+      this.character.gold += totalRent;
+      this.spawnFloatingText(this.player.x, this.player.y - 26, `+${totalRent}g Village Rent`, '#f7d66d', 1.05);
+      this.callbacks.onChronicle('Village Steward', `Tenants paid ${totalRent}g in morning house rent.`, 'system');
+    }
+
+    if (sleepQuality > 0) {
+      const eff = this.getEffectiveStats();
+      this.player.hp = Math.min(eff.maxHp, Math.max(this.player.hp, Math.round(eff.maxHp * sleepQuality)));
+      this.player.stamina = this.character.stats.maxStamina;
+      this.player.mana = this.character.stats.maxMana;
+      this.player.warmth = 100;
+      this.player.hunger = Math.max(20, this.player.hunger - 6);
+      for (const crop of this.crops.values()) {
+        if (crop.stage < 3 && (crop.watered || this.worldSave.weather === 'rain')) {
+          crop.stage = Math.min(3, crop.stage + 1);
+          crop.growthProgress = 0;
+          this.callbacks.onSyncCrop?.(crop, false);
+        }
+      }
+    }
+
+    this.ensureSettlementGuards();
+    this.checkPositiveDecrees();
+  }
+
   private updateClockAndWeather(dt: number) {
     // Full day-night cycle takes ~180 seconds
     this.worldSave.timeOfDay += dt / 180;
     if (this.worldSave.timeOfDay >= 1) {
       this.worldSave.timeOfDay -= 1;
-      this.worldSave.day += 1;
-      this.advanceQuestProgress('survive_night', 'night', 1);
-      this.callbacks.onChronicle('Dawn Breaks', `Day ${this.worldSave.day} dawns over the stronghold.`, 'omen');
-      // Collect daily rent from village tenants
-      let totalRent = 0;
-      for (const b of this.buildings) {
-        if (b.mode === 'rented') {
-          totalRent += b.rentPerDay;
-        }
-      }
-      if (totalRent > 0) {
-        this.character.gold += totalRent;
-        this.spawnFloatingText(this.player.x, this.player.y - 26, `+${totalRent}g Village Rent`, '#f7d66d', 1.05);
-        this.callbacks.onChronicle('Village Steward', `Tenants paid ${totalRent}g in morning house rent.`, 'system');
-      }
-      this.checkPositiveDecrees();
+      this.advanceToNextDawn(0);
     }
 
     const phase = this.getPhase();
@@ -1931,6 +2318,15 @@ export class GameSimulation {
       else if (roll < 0.88) nextW = 'frost_gale';
       this.worldSave.weather = nextW;
       this.callbacks.onChronicle('Weather Shift', `The skies shift into ${nextW.replace('_', ' ')}.`, 'system');
+    }
+
+    // Periodically regenerate depleted resource nodes whose world-day cooldown elapsed
+    if (this.currentZone.kind === 'overworld') {
+      this.nodeRespawnTimer += dt;
+      if (this.nodeRespawnTimer >= 4.0) {
+        this.nodeRespawnTimer = 0;
+        this.worldStore.tryRespawnDepletedNodes(this.worldSave.day + this.worldSave.timeOfDay);
+      }
     }
 
     if (this.isMultiplayerHost && Math.floor(this.simTime * 2) !== Math.floor((this.simTime - dt) * 2)) {
@@ -1973,12 +2369,14 @@ export class GameSimulation {
     }
     const wantsBlock = this.mouse.rightDown || this.keys.has('f');
     if (wantsBlock && !p.blocking) {
-      const shield = this.character.shields.find((s) => s.id === this.character.equippedShieldId);
-      p.parryWindow = shield?.parryWindow ?? 0.22;
+      const shield = !eff.twoHanded
+        ? this.character.shields.find((s) => s.id === this.character.equippedShieldId)
+        : undefined;
+      p.parryWindow = shield?.parryWindow ?? (eff.dualWielding ? 0.17 : 0.12);
     }
     p.blocking = wantsBlock;
 
-    // Movement (includes Mount Speed Bonus!)
+    // Movement (includes Mount Speed Bonus + Boots/Ring Speed Bonus!)
     let dx = 0;
     let dy = 0;
     if (this.keys.has('w') || this.keys.has('arrowup')) dy -= 1;
@@ -1986,7 +2384,7 @@ export class GameSimulation {
     if (this.keys.has('a') || this.keys.has('arrowleft')) dx -= 1;
     if (this.keys.has('d') || this.keys.has('arrowright')) dx += 1;
 
-    const agiSpeed = 138 + (this.character.stats.agility - 10) * 3 + eff.mountSpeed;
+    const agiSpeed = 138 + (eff.agility - 10) * 3 + eff.mountSpeed + eff.speedBonus;
     let speed = agiSpeed;
     if (p.stealthing) speed *= 0.6;
     if (p.blocking) speed *= 0.55;
@@ -2024,6 +2422,14 @@ export class GameSimulation {
           if (newestTown) {
             this.callbacks.onChronicle('Frontier Mapped', `Sighted ${newestTown.name} in the outer wilds.`, 'system');
           }
+          for (const [sk, sv] of this.worldStore.signLabels.entries()) {
+            if (!this.signLabels.has(sk)) {
+              this.signLabels.set(sk, { ...sv });
+            }
+          }
+          ensureAllSettlementEconomies(this.worldSave, this.towns);
+          this.ensureTownAndWildAnimals();
+          this.ensureSettlementGuards();
         }
       }
     }
@@ -2035,6 +2441,18 @@ export class GameSimulation {
     else if (currentTile === 'trench' || currentTile === 'irrigated_trench') speed *= 0.68;
 
     if (dx !== 0 || dy !== 0) {
+      p.isMoving = true;
+      if (dx < 0) p.facingView = 'left';
+      else if (dx > 0) p.facingView = 'right';
+      else if (dy > 0) p.facingView = 'center';
+      else {
+        p.facingView =
+          Math.sin(p.aimAngle) > 0.78 && Math.abs(Math.cos(p.aimAngle)) < 0.62
+            ? 'center'
+            : p.facing < 0
+              ? 'left'
+              : 'right';
+      }
       const len = Math.hypot(dx, dy);
       const stepX = (dx / len) * speed * dt;
       const stepY = (dy / len) * speed * dt;
@@ -2063,6 +2481,13 @@ export class GameSimulation {
         }
       }
     } else {
+      p.isMoving = false;
+      p.facingView =
+        Math.sin(p.aimAngle) > 0.78 && Math.abs(Math.cos(p.aimAngle)) < 0.62
+          ? 'center'
+          : p.facing < 0
+            ? 'left'
+            : 'right';
       this.doorBumpTimer = 0;
     }
 
@@ -2116,15 +2541,41 @@ export class GameSimulation {
     mx: number,
     my: number,
     radius: number,
-    tileLookup?: (tx: number, ty: number) => TileType
+    tileLookup?: (tx: number, ty: number) => TileType,
+    blockGates = false
   ) {
     const nx = ent.x + mx;
-    if (!this.collidesAt(nx, ent.y, radius, tileLookup)) {
+    if (!this.collidesAt(nx, ent.y, radius, tileLookup, blockGates)) {
       ent.x = nx;
     }
     const ny = ent.y + my;
-    if (!this.collidesAt(ent.x, ny, radius, tileLookup)) {
+    if (!this.collidesAt(ent.x, ny, radius, tileLookup, blockGates)) {
       ent.y = ny;
+    }
+  }
+
+  private ensureNotStuck(
+    ent: { x: number; y: number },
+    radius: number,
+    tileLookup?: (tx: number, ty: number) => TileType,
+    blockGates = false
+  ) {
+    if (!this.collidesAt(ent.x, ent.y, radius, tileLookup, blockGates)) return;
+    const baseTx = Math.floor(ent.x / TILE_SIZE);
+    const baseTy = Math.floor(ent.y / TILE_SIZE);
+    for (let r = 1; r <= 4; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          const cx = (baseTx + dx) * TILE_SIZE + 16;
+          const cy = (baseTy + dy) * TILE_SIZE + 16;
+          if (!this.collidesAt(cx, cy, radius, tileLookup, blockGates)) {
+            ent.x = cx;
+            ent.y = cy;
+            return;
+          }
+        }
+      }
     }
   }
 
@@ -2132,7 +2583,8 @@ export class GameSimulation {
     x: number,
     y: number,
     r: number,
-    tileLookup?: (tx: number, ty: number) => TileType
+    tileLookup?: (tx: number, ty: number) => TileType,
+    blockGates = false
   ): boolean {
     const minTx = Math.floor((x - r) / TILE_SIZE);
     const maxTx = Math.floor((x + r) / TILE_SIZE);
@@ -2141,7 +2593,8 @@ export class GameSimulation {
     const readTile = tileLookup ?? ((tx: number, ty: number) => this.getTile(tx, ty));
     for (let ty = minTy; ty <= maxTy; ty++) {
       for (let tx = minTx; tx <= maxTx; tx++) {
-        if (isTileSolid(readTile(tx, ty))) return true;
+        const t = readTile(tx, ty);
+        if (isTileSolid(t) || (blockGates && (t === 'town_gate' || t === 'pen_gate'))) return true;
       }
     }
     return false;
@@ -2161,42 +2614,117 @@ export class GameSimulation {
     return { tx: doorTx, ty: doorTy + 1 };
   }
 
-  private getBuildingInfoForDoor(
-    tx: number,
-    ty: number
-  ): { kind: 'hall' | 'smithy' | 'millhouse' | 'cottage'; zoneId: string; label: string } {
+  private getBuildingInfoForDoor(tx: number, ty: number): {
+    kind: 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'house';
+    zoneId: string;
+    label: string;
+    width: number;
+    height: number;
+    wallTile: TileType;
+    floorTile: TileType;
+    isCustom: boolean;
+    enclosed: boolean;
+  } {
     const knownKind = this.worldStore.buildingKinds.get(`${tx},${ty}`);
     const nearTown = this.towns.find((t) => Math.hypot(t.tx - tx, t.ty - ty) <= 18);
 
-    let kind: 'hall' | 'smithy' | 'millhouse' | 'cottage' = knownKind ?? 'cottage';
-    if (!knownKind) {
-      let hasSmithy = false;
-      let hasMill = false;
-      let hasHallMirror = false;
-      for (let dy = -4; dy <= 4; dy++) {
-        for (let dx = -3; dx <= 3; dx++) {
-          const nt = this.worldStore.getTile(tx + dx, ty + dy);
-          if (nt === 'forge' || nt === 'anvil' || nt === 'smelter') hasSmithy = true;
-          if (nt === 'mill') hasMill = true;
-          if (nt === 'mirror') hasHallMirror = true;
-        }
-      }
-      if (hasSmithy) kind = 'smithy';
-      else if (hasMill) kind = 'millhouse';
-      else if (hasHallMirror || (nearTown && Math.abs(nearTown.tx - tx) <= 2 && ty < nearTown.ty)) kind = 'hall';
+    if (knownKind) {
+      const townPrefix = nearTown ? `${nearTown.name} ` : 'Frontier ';
+      const isStone = knownKind === 'hall' || knownKind === 'smithy';
+      return {
+        kind: knownKind,
+        zoneId: `${knownKind}_${tx}_${ty}`,
+        label:
+          knownKind === 'hall'
+            ? `${townPrefix}Hall`
+            : knownKind === 'smithy'
+              ? `${townPrefix}Smithy`
+              : knownKind === 'millhouse'
+                ? `${townPrefix}Mill House`
+                : `${townPrefix}Cottage`,
+        width: knownKind === 'hall' ? 13 : knownKind === 'cottage' ? 9 : 11,
+        height: knownKind === 'cottage' ? 7 : 9,
+        wallTile: isStone ? 'stone_wall' : 'wood_wall',
+        floorTile: isStone ? 'stone_floor' : 'wood_floor',
+        isCustom: false,
+        enclosed: true,
+      };
     }
 
+    // Survey player-built structure around door by connected same-material walls & roofs
+    let stoneAdj = 0;
+    let brickAdj = 0;
+    let woodAdj = 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nt = this.worldStore.getTile(tx + dx, ty + dy);
+        if (nt === 'stone_wall' || nt === 'stone_roof') stoneAdj += 1;
+        else if (nt === 'brick_wall') brickAdj += 1;
+        else if (nt === 'wood_wall' || nt === 'wood_roof') woodAdj += 1;
+      }
+    }
+    const useBrick = brickAdj > stoneAdj && brickAdj >= woodAdj;
+    const useStone = !useBrick && stoneAdj > woodAdj;
+    const matchWall: TileType = useBrick ? 'brick_wall' : useStone ? 'stone_wall' : 'wood_wall';
+    const matchRoof: TileType = useBrick || useStone ? 'stone_roof' : 'wood_roof';
+    const matchFloor: TileType = useBrick || useStone ? 'stone_floor' : 'wood_floor';
+
+    const visited = new Set<string>([`${tx},${ty}`]);
+    const queue: Array<[number, number]> = [[tx, ty]];
+    let minX = tx;
+    let maxX = tx;
+    let minY = ty;
+    let maxY = ty;
+    let wallCount = 0;
+    let roofCount = 0;
+
+    while (queue.length > 0 && visited.size < 260) {
+      const [cx, cy] = queue.shift()!;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (Math.abs(nx - tx) > 12 || Math.abs(ny - ty) > 10) continue;
+          const k = `${nx},${ny}`;
+          if (visited.has(k)) continue;
+          const nt = this.worldStore.getTile(nx, ny);
+          if (
+            nt === matchWall ||
+            nt === matchRoof ||
+            nt === 'door' ||
+            nt === 'wood_floor' ||
+            nt === 'stone_floor'
+          ) {
+            visited.add(k);
+            queue.push([nx, ny]);
+            if (nt === matchWall) wallCount += 1;
+            if (nt === matchRoof) roofCount += 1;
+            minX = Math.min(minX, nx);
+            maxX = Math.max(maxX, nx);
+            minY = Math.min(minY, ny);
+            maxY = Math.max(maxY, ny);
+          }
+        }
+      }
+    }
+
+    const enclosed = wallCount >= 6 && roofCount >= 1;
+    const width = Math.max(5, Math.min(19, maxX - minX + 1));
+    const height = Math.max(5, Math.min(15, maxY - minY + 1));
     const townPrefix = nearTown ? `${nearTown.name} ` : 'Frontier ';
-    const zoneId = `${kind}_${tx}_${ty}`;
-    const label =
-      kind === 'hall'
-        ? `${townPrefix}Hall`
-        : kind === 'smithy'
-          ? `${townPrefix}Smithy`
-          : kind === 'millhouse'
-            ? `${townPrefix}Mill House`
-            : `${townPrefix}Cottage`;
-    return { kind, zoneId, label };
+    return {
+      kind: 'house',
+      zoneId: `house_${tx}_${ty}`,
+      label: `${townPrefix}Homestead`,
+      width,
+      height,
+      wallTile: matchWall,
+      floorTile: matchFloor,
+      isCustom: true,
+      enclosed,
+    };
   }
 
   private updateCrops(dt: number) {
@@ -2221,6 +2749,9 @@ export class GameSimulation {
     const hearthY = HEARTH_TY * TILE_SIZE + 16;
 
     for (const col of this.colonists) {
+      const prevColX = col.x;
+      const prevColY = col.y;
+      this.ensureNotStuck(col, 9);
       col.attackCooldown = Math.max(0, col.attackCooldown - dt);
       col.hitFlash = Math.max(0, col.hitFlash - dt);
       col.hunger = Math.max(0, col.hunger - 0.25 * dt);
@@ -2339,6 +2870,7 @@ export class GameSimulation {
         const hasSeedItem =
           this.character.inventory.find((i) => i.id === 'wheat_seed' && i.count > 0) ||
           this.character.inventory.find((i) => i.id === 'sunroot_seed' && i.count > 0) ||
+          this.character.inventory.find((i) => i.id === 'flax_seed' && i.count > 0) ||
           this.character.inventory.find((i) => i.id === 'nightshade_seed' && i.count > 0);
 
         for (let dy = -16; dy <= 16; dy++) {
@@ -2393,15 +2925,17 @@ export class GameSimulation {
               this.crops.delete(key);
               this.callbacks.onSyncCrop?.(crop, true);
               if (crop.type === 'wheat') {
-                this.addItem('bread', 1);
-                this.addItem('fine_flour', 1);
+                this.addItem('wheat_grain', 2);
                 this.addItem('wheat_seed', 2);
               } else if (crop.type === 'sunroot') {
-                this.addItem('healing_salve', 1);
+                this.addItem('berries', 2);
                 this.addItem('sunroot_seed', 1);
               } else if (crop.type === 'nightshade') {
                 this.addItem('shadow_herb', 2);
                 this.addItem('nightshade_seed', 1);
+              } else if (crop.type === 'flax') {
+                this.addItem('flax_fiber', 2);
+                this.addItem('flax_seed', 2);
               } else {
                 this.addItem('wood', 4);
               }
@@ -2410,9 +2944,11 @@ export class GameSimulation {
                   ? 'wheat_seed'
                   : crop.type === 'sunroot'
                     ? 'sunroot_seed'
-                    : crop.type === 'nightshade'
-                      ? 'nightshade_seed'
-                      : null;
+                    : crop.type === 'flax'
+                      ? 'flax_seed'
+                      : crop.type === 'nightshade'
+                        ? 'nightshade_seed'
+                        : null;
               if (seedId && this.consumeItem(seedId, 1)) {
                 const replanted: CropPlot = {
                   tx: targetTx,
@@ -2477,6 +3013,9 @@ export class GameSimulation {
           this.tryMoveEntity(col, (dx / dist) * 56 * dt, (dy / dist) * 56 * dt, 9);
         }
       }
+      const invDt = 1 / Math.max(dt, 0.0001);
+      col.vx = (col.x - prevColX) * invDt;
+      col.vy = (col.y - prevColY) * invDt;
     }
   }
 
@@ -2508,6 +3047,10 @@ export class GameSimulation {
 
     for (const npc of this.npcs) {
       if (npc.recruited || npc.dead) continue;
+      const prevNpcX = npc.x;
+      const prevNpcY = npc.y;
+      const prevNpcZone = npc.insideZoneId;
+      try {
       if (npc.hitFlash && npc.hitFlash > 0) {
         npc.hitFlash = Math.max(0, npc.hitFlash - dt);
       }
@@ -2534,10 +3077,21 @@ export class GameSimulation {
       if (npc.workCooldown && npc.workCooldown > 0) {
         npc.workCooldown = Math.max(0, npc.workCooldown - dt);
       }
+      if (npc.attackCooldown && npc.attackCooldown > 0) {
+        npc.attackCooldown = Math.max(0, npc.attackCooldown - dt);
+      }
+      if (npc.swingTimer && npc.swingTimer > 0) {
+        npc.swingTimer = Math.max(0, npc.swingTimer - dt);
+      }
 
+      const isActiveGuard = npc.occupation === 'guard' && !npc.canRecruit;
       npc.scheduleTimer = (npc.scheduleTimer ?? 0) - dt;
       if ((npc.scheduleTimer ?? 0) <= 0) {
-        if (phase === 'Night') {
+        if (isActiveGuard) {
+          // Town guards patrol gates & ramparts round the clock
+          npc.schedulePhase = Math.random() < 0.72 ? 'work' : 'wander';
+          npc.scheduleTimer = 6 + Math.random() * 5;
+        } else if (phase === 'Night') {
           npc.schedulePhase = 'rest';
           npc.scheduleTimer = 8 + Math.random() * 6;
         } else if (phase === 'Dawn' || (timeOfDay >= 0.08 && timeOfDay < 0.12)) {
@@ -2556,10 +3110,12 @@ export class GameSimulation {
 
       // Determine which interior building (if any) this NPC wants to be inside right now
       let desiredDoor: { tx: number; ty: number } | null = null;
-      if (npc.schedulePhase === 'rest' && npc.homeDoorTx !== undefined && npc.homeDoorTy !== undefined) {
-        desiredDoor = { tx: npc.homeDoorTx, ty: npc.homeDoorTy };
-      } else if (npc.schedulePhase === 'work' && npc.workDoorTx !== undefined && npc.workDoorTy !== undefined) {
-        desiredDoor = { tx: npc.workDoorTx, ty: npc.workDoorTy };
+      if (!isActiveGuard) {
+        if (npc.schedulePhase === 'rest' && npc.homeDoorTx !== undefined && npc.homeDoorTy !== undefined) {
+          desiredDoor = { tx: npc.homeDoorTx, ty: npc.homeDoorTy };
+        } else if (npc.schedulePhase === 'work' && npc.workDoorTx !== undefined && npc.workDoorTy !== undefined) {
+          desiredDoor = { tx: npc.workDoorTx, ty: npc.workDoorTy };
+        }
       }
       const desiredBuilding = desiredDoor ? this.getBuildingInfoForDoor(desiredDoor.tx, desiredDoor.ty) : null;
 
@@ -2645,7 +3201,8 @@ export class GameSimulation {
         continue;
       }
 
-      // 2. NPC is on OVERWORLD — check if an unhomed villager wants to buy/rent a listed building
+      // 2. NPC is on OVERWORLD — ensure never wedged inside a building wall/roof
+      this.ensureNotStuck(npc, 9, owTile);
       if (!npc.isElder && npc.faction !== 'patron' && !npc.homeBuildingId && openListings.length > 0) {
         const rep = this.character.factions[npc.factionId] ?? 0;
         if (rep >= 0) {
@@ -2671,12 +3228,28 @@ export class GameSimulation {
               npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
               npc.walkPhase = (npc.walkPhase ?? 0) + dt;
             } else {
-              // Claim property and locate its front door if built with one
+              // Claim property only if town treasury & appraised fair price allow it
+              const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
+              const econ = econMap[targetBuilding.townName];
+              const fairAppraisal = Math.max(
+                40,
+                Math.round((targetBuilding.tileCount * 5 + targetBuilding.floors * 28) * (econ?.housingDemand ?? 1))
+              );
               if (targetBuilding.mode === 'for_sale') {
+                if (
+                  targetBuilding.priceGold > fairAppraisal * 1.45 ||
+                  (econ && econ.treasuryGold < Math.min(targetBuilding.priceGold, 45))
+                ) {
+                  continue;
+                }
                 targetBuilding.mode = 'sold';
                 targetBuilding.buyerOrTenantName = npc.name;
                 targetBuilding.buyerNpcId = npc.id;
                 this.character.gold += targetBuilding.priceGold;
+                if (econ) {
+                  econ.treasuryGold = Math.max(25, econ.treasuryGold - Math.min(targetBuilding.priceGold, econ.treasuryGold - 25));
+                  econ.housingDemand = Number(Math.max(0.65, econ.housingDemand - 0.12).toFixed(2));
+                }
                 this.character.factions[targetBuilding.factionId] =
                   (this.character.factions[targetBuilding.factionId] ?? 0) + 12;
                 this.spawnFloatingText(sx, sy - 22, `Sold! +${targetBuilding.priceGold}g`, '#f7d66d', 1.15);
@@ -2686,10 +3259,17 @@ export class GameSimulation {
                   'npc'
                 );
               } else {
+                if (targetBuilding.rentPerDay > Math.max(20, Math.round(fairAppraisal * 0.4))) {
+                  continue;
+                }
                 targetBuilding.mode = 'rented';
                 targetBuilding.buyerOrTenantName = npc.name;
                 targetBuilding.buyerNpcId = npc.id;
                 this.character.gold += targetBuilding.rentPerDay;
+                if (econ) {
+                  econ.treasuryGold = Math.max(20, econ.treasuryGold - Math.min(targetBuilding.rentPerDay, econ.treasuryGold - 20));
+                  econ.housingDemand = Number(Math.max(0.65, econ.housingDemand - 0.1).toFixed(2));
+                }
                 this.character.factions[targetBuilding.factionId] =
                   (this.character.factions[targetBuilding.factionId] ?? 0) + 8;
                 this.spawnFloatingText(sx, sy - 22, `Rented! +${targetBuilding.rentPerDay}g/day`, '#63e6be', 1.1);
@@ -2760,6 +3340,73 @@ export class GameSimulation {
 
       const homeX = (npc.homeTx ?? Math.floor(npc.x / TILE_SIZE)) * TILE_SIZE + 16;
       const homeY = (npc.homeTy ?? Math.floor(npc.y / TILE_SIZE)) * TILE_SIZE + 16;
+
+      // Active settlement guard defense against nearby hostile enemies
+      if (this.currentZone.kind === 'overworld' && npc.occupation === 'guard' && this.enemies.length > 0) {
+        const isArcher =
+          npc.guardKind === 'archer' || npc.spriteKey === 'guard_archer' || npc.spriteKey === 'ranger';
+        const detectRange = isArcher ? 295 : 165;
+        let target: Enemy | null = null;
+        let bestDist = detectRange;
+        for (const en of this.enemies) {
+          if (en.hp <= 0) continue;
+          const d = Math.hypot(en.x - npc.x, en.y - npc.y);
+          if (d < bestDist) {
+            bestDist = d;
+            target = en;
+          }
+        }
+        if (target) {
+          const dx = target.x - npc.x;
+          const dy = target.y - npc.y;
+          const dist = Math.max(1, Math.hypot(dx, dy));
+          const aimAng = Math.atan2(dy, dx);
+          npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, aimAng, dt * 8);
+          npc.facing = dx >= 0 ? 1 : -1;
+
+          if (isArcher) {
+            if (dist < 90 && Math.hypot(npc.x - homeX, npc.y - homeY) < 160) {
+              this.tryMoveEntity(npc, (-dx / dist) * 42 * dt, (-dy / dist) * 42 * dt, 9, owTile);
+              npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.6;
+            }
+            if ((npc.attackCooldown ?? 0) <= 0 && dist <= 290) {
+              npc.attackCooldown = 1.25;
+              const spd = 360;
+              this.projectiles.push({
+                id: `gproj_${Date.now()}_${Math.random()}`,
+                owner: 'colonist',
+                killSource: 'village_tower',
+                x: npc.x + Math.cos(aimAng) * 14,
+                y: npc.y + Math.sin(aimAng) * 14,
+                vx: Math.cos(aimAng) * spd,
+                vy: Math.sin(aimAng) * spd,
+                radius: 4,
+                damage: 20,
+                color: '#e8e6e1',
+                life: 0.9,
+                maxLife: 0.9,
+                piercedIds: [],
+                bouncesLeft: 0,
+              });
+              sfx.swing(true);
+            }
+            continue;
+          } else {
+            const distFromPost = Math.hypot(npc.x - homeX, npc.y - homeY);
+            if (dist > 40 && distFromPost < 210) {
+              this.tryMoveEntity(npc, (dx / dist) * 68 * dt, (dy / dist) * 68 * dt, 9, owTile);
+              npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.95;
+            }
+            if (dist <= 44 && (npc.attackCooldown ?? 0) <= 0) {
+              npc.attackCooldown = 1.0;
+              npc.swingTimer = 0.22;
+              this.damageEnemy(target, 22, false, (dx / dist) * 120, (dy / dist) * 120, 'village_tower');
+              sfx.swing(false);
+            }
+            continue;
+          }
+        }
+      }
 
       if (npc.schedulePhase === 'rest') {
         const dx = homeX - npc.x;
@@ -2851,7 +3498,96 @@ export class GameSimulation {
             }
           }
 
-          if (targetTx !== null && targetTy !== null && taskKind) {
+          let tendAnimal: WorldAnimal | null = null;
+          for (const an of this.animals) {
+            if (
+              an.dead ||
+              an.flying ||
+              (an.tendedCooldown ?? 0) > 0 ||
+              (an.kind !== 'cow' && an.kind !== 'sheep' && an.kind !== 'chicken' && an.kind !== 'pig')
+            ) {
+              continue;
+            }
+            const ad = Math.hypot(an.x - npc.x, an.y - npc.y);
+            if (ad > 520) continue;
+            const score = 95 + ad * 0.65;
+            if (score < bestScore) {
+              bestScore = score;
+              tendAnimal = an;
+              targetTx = null;
+              targetTy = null;
+              taskKind = null;
+            }
+          }
+
+          if (tendAnimal) {
+            const dxA = tendAnimal.x - npc.x;
+            const dyA = tendAnimal.y - npc.y;
+            const distA = Math.max(1, Math.hypot(dxA, dyA));
+            if (distA > 32) {
+              // Steer through nearest pen_gate if direct path hits a fence
+              let steerX = tendAnimal.x;
+              let steerY = tendAnimal.y;
+              const midTx = Math.floor(((npc.x + tendAnimal.x) * 0.5) / TILE_SIZE);
+              const midTy = Math.floor(((npc.y + tendAnimal.y) * 0.5) / TILE_SIZE);
+              const npcTile = owTile(Math.floor(npc.x / TILE_SIZE), Math.floor(npc.y / TILE_SIZE));
+              const anTx = Math.floor(tendAnimal.x / TILE_SIZE);
+              const anTy = Math.floor(tendAnimal.y / TILE_SIZE);
+              const inSamePen =
+                tendAnimal.penBounds &&
+                Math.floor(npc.x / TILE_SIZE) >= tendAnimal.penBounds.minTx &&
+                Math.floor(npc.x / TILE_SIZE) <= tendAnimal.penBounds.maxTx &&
+                Math.floor(npc.y / TILE_SIZE) >= tendAnimal.penBounds.minTy &&
+                Math.floor(npc.y / TILE_SIZE) <= tendAnimal.penBounds.maxTy;
+              if (tendAnimal.penBounds && !inSamePen && npcTile !== 'pen_gate') {
+                let bestGateDist = Infinity;
+                for (let gy = tendAnimal.penBounds.minTy - 1; gy <= tendAnimal.penBounds.maxTy + 1; gy++) {
+                  for (let gx = tendAnimal.penBounds.minTx - 1; gx <= tendAnimal.penBounds.maxTx + 1; gx++) {
+                    if (owTile(gx, gy) === 'pen_gate') {
+                      const gpx = gx * TILE_SIZE + 16;
+                      const gpy = gy * TILE_SIZE + 16;
+                      const gd = Math.hypot(gpx - npc.x, gpy - npc.y);
+                      if (gd < bestGateDist) {
+                        bestGateDist = gd;
+                        steerX = gpx;
+                        steerY = gpy;
+                      }
+                    }
+                  }
+                }
+              } else if (owTile(midTx, midTy) === 'wood_fence' || (anTx === midTx && anTy === midTy)) {
+                steerX = tendAnimal.x;
+                steerY = tendAnimal.y;
+              }
+              const sdx = steerX - npc.x;
+              const sdy = steerY - npc.y;
+              const sdist = Math.max(1, Math.hypot(sdx, sdy));
+              npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(sdy, sdx), dt * 4.5);
+              npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+              const prevX = npc.x;
+              const prevY = npc.y;
+              this.tryMoveEntity(npc, (sdx / sdist) * 48 * dt, (sdy / sdist) * 48 * dt, 9, owTile);
+              if (Math.hypot(npc.x - prevX, npc.y - prevY) < 0.15) {
+                // Slide perpendicular around obstacles
+                this.tryMoveEntity(npc, (-sdy / sdist) * 42 * dt, (sdx / sdist) * 42 * dt, 9, owTile);
+              }
+              npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.75;
+            } else if ((npc.workCooldown ?? 0) <= 0) {
+              npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dyA, dxA), dt * 5);
+              npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+              tendAnimal.hp = Math.min(tendAnimal.maxHp, tendAnimal.hp + 12);
+              tendAnimal.produceCooldown = Math.max(0, (tendAnimal.produceCooldown ?? 0) - 20);
+              tendAnimal.tendedCooldown = 28;
+              npc.workCooldown = 2.6;
+              if (this.currentZone.kind === 'overworld') {
+                this.spawnParticles(tendAnimal.x, tendAnimal.y - 6, '#e89ba3', 4, 24);
+                this.spawnParticles(tendAnimal.x, tendAnimal.y, '#f7d66d', 3, 20);
+                if (Math.hypot(tendAnimal.x - this.player.x, tendAnimal.y - this.player.y) < 220) {
+                  this.spawnFloatingText(tendAnimal.x, tendAnimal.y - 16, 'Livestock Tended', '#e89ba3', 0.7);
+                }
+              }
+            }
+          } else if (targetTx !== null && targetTy !== null && taskKind) {
             const txPx = targetTx * TILE_SIZE + 16;
             const tyPx = targetTy * TILE_SIZE + 16;
             const dx = txPx - npc.x;
@@ -2878,7 +3614,13 @@ export class GameSimulation {
                 this.callbacks.onSyncCrop?.(replanted, false);
                 if (this.currentZone.kind === 'overworld') {
                   if (Math.random() < 0.35 && this.drops.length < 40) {
-                    this.spawnDrop(txPx, tyPx, crop.type === 'wheat' ? 'wheat_seed' : 'sunroot_seed', 1);
+                    const seedDrop =
+                      crop.type === 'wheat'
+                        ? 'wheat_seed'
+                        : crop.type === 'flax'
+                          ? 'flax_seed'
+                          : 'sunroot_seed';
+                    this.spawnDrop(txPx, tyPx, seedDrop, 1);
                   }
                   this.spawnParticles(txPx, tyPx, '#f7d66d', 5, 30);
                   if (Math.hypot(txPx - this.player.x, tyPx - this.player.y) < 220) {
@@ -2894,8 +3636,8 @@ export class GameSimulation {
                 }
                 npc.workCooldown = 2.0;
               } else if (taskKind === 'plant' && !crop) {
-                const mod = Math.abs(targetTx + targetTy * 3) % 5;
-                const cType = mod === 3 ? 'sunroot' : mod === 4 ? 'nightshade' : 'wheat';
+                const mod = Math.abs(targetTx + targetTy * 3) % 6;
+                const cType = mod === 3 ? 'sunroot' : mod === 4 ? 'flax' : mod === 5 ? 'nightshade' : 'wheat';
                 const planted: CropPlot = {
                   tx: targetTx,
                   ty: targetTy,
@@ -2944,6 +3686,16 @@ export class GameSimulation {
             npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, guardSweep, dt * 1.4);
             npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
           }
+        }
+      }
+      } finally {
+        if (npc.insideZoneId !== prevNpcZone) {
+          npc.vx = 0;
+          npc.vy = 0;
+        } else {
+          const invDt = 1 / Math.max(dt, 0.0001);
+          npc.vx = (npc.x - prevNpcX) * invDt;
+          npc.vy = (npc.y - prevNpcY) * invDt;
         }
       }
     }
@@ -3006,9 +3758,11 @@ export class GameSimulation {
           if (target) {
             this.watchtowerTimers.set(key, 1.45);
             const ang = Math.atan2(target.y - wy, target.x - wx);
+            const isPlayerBuilt = this.tileOverrides.has(key);
             this.projectiles.push({
               id: `wt_${Math.random()}`,
               owner: 'colonist',
+              killSource: isPlayerBuilt ? 'player_tower' : 'village_tower',
               x: wx,
               y: wy,
               vx: Math.cos(ang) * 340,
@@ -3101,6 +3855,9 @@ export class GameSimulation {
       const isPhasing = en.kind === 'wraith';
       // Dire bats fly — ignore terrain
       const isFlying = en.kind === 'dire_bat';
+      if (!isPhasing && !isFlying) {
+        this.ensureNotStuck(en, 9);
+      }
 
       // Determine target based on vision cones + LoS
       let targetX = en.patrolX ?? en.x;
@@ -3225,13 +3982,18 @@ export class GameSimulation {
             if (en.kind === 'necromancer' && this.enemies.length < 30 && Math.random() < 0.45) {
               const summonLv = Math.max(1, en.level - 1);
               const summonScale = 1 + (summonLv - 1) * 0.16;
+              const sumPt = {
+                x: en.x + (Math.random() - 0.5) * 40,
+                y: en.y + (Math.random() - 0.5) * 40,
+              };
+              this.ensureNotStuck(sumPt, 9);
               this.enemies.push({
                 id: `en_${Math.random()}`,
                 kind: 'corpse',
                 name: 'Risen Corpse',
                 level: summonLv,
-                x: en.x + (Math.random() - 0.5) * 40,
-                y: en.y + (Math.random() - 0.5) * 40,
+                x: sumPt.x,
+                y: sumPt.y,
                 vx: 0, vy: 0, facing: 1,
                 hp: Math.round(36 * summonScale),
                 maxHp: Math.round(36 * summonScale),
@@ -3244,7 +4006,7 @@ export class GameSimulation {
                 hitFlash: 0,
                 aiState: 'hunt',
               });
-              this.spawnParticles(en.x, en.y, '#7ce86b', 10, 80);
+              this.spawnParticles(sumPt.x, sumPt.y, '#7ce86b', 10, 80);
             }
           } else if (en.kind === 'wraith') {
             // Wraith drains warmth + HP on hit
@@ -3311,14 +4073,23 @@ export class GameSimulation {
         } else {
           const prevX = en.x;
           const prevY = en.y;
-          this.tryMoveEntity(en, stepX, stepY, 9);
+          this.tryMoveEntity(en, stepX, stepY, 9, undefined, true);
 
           // If blocked by wall/gate, attack it — but only when actively hunting
           if (Math.hypot(en.x - prevX, en.y - prevY) < 0.15 && en.attackCooldown <= 0 && en.aiState === 'hunt') {
             const checkTx = Math.floor((en.x + (dx / dist) * 20) / TILE_SIZE);
             const checkTy = Math.floor((en.y + (dy / dist) * 20) / TILE_SIZE);
             const bt = this.getTile(checkTx, checkTy);
-            if (bt === 'wood_wall' || bt === 'stone_wall' || bt === 'gate_closed' || bt === 'watchtower') {
+            if (
+              bt === 'wood_wall' ||
+              bt === 'stone_wall' ||
+              bt === 'brick_wall' ||
+              bt === 'wood_fence' ||
+              bt === 'gate_closed' ||
+              bt === 'town_gate' ||
+              bt === 'pen_gate' ||
+              bt === 'watchtower'
+            ) {
               en.aiState = 'bash';
               en.attackCooldown = en.kind === 'crypt_knight' || en.kind === 'plague_rider' ? 0.9 : 1.25;
               const hpObj = this.tileHp.get(`${checkTx},${checkTy}`);
@@ -3326,7 +4097,7 @@ export class GameSimulation {
                 const wallDmg = en.kind === 'crypt_knight' || en.kind === 'plague_rider' ? en.damage * 1.5 : en.damage;
                 hpObj.hp -= wallDmg;
                 this.spawnParticles(checkTx * TILE_SIZE + 16, checkTy * TILE_SIZE + 16, '#9c6137', 5, 60);
-                sfx.chopOrMine(bt === 'stone_wall');
+                sfx.chopOrMine(bt === 'stone_wall' || bt === 'brick_wall' || bt === 'town_gate');
                 if (hpObj.hp <= 0) {
                   this.setTileAndSync(checkTx, checkTy, this.getBaseTile(checkTx, checkTy));
                   this.spawnFloatingText(checkTx * TILE_SIZE + 16, checkTy * TILE_SIZE, 'Breached!', '#e05545');
@@ -3348,13 +4119,40 @@ export class GameSimulation {
   }
 
   private spawnWaveEnemy(isNight: boolean) {
-    const angle = Math.random() * Math.PI * 2;
-    const dist = 360 + Math.random() * 140;
-    const x = this.player.x + Math.cos(angle) * dist;
-    const y = this.player.y + Math.sin(angle) * dist;
-    const tx = Math.floor(x / TILE_SIZE);
-    const ty = Math.floor(y / TILE_SIZE);
-    if (isTileSolid(this.getTile(tx, ty))) return;
+    let x = 0;
+    let y = 0;
+    let tx = 0;
+    let ty = 0;
+    let foundSpot = false;
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const angle = Math.random() * Math.PI * 2;
+      const dist = 360 + Math.random() * 140;
+      const cx = this.player.x + Math.cos(angle) * dist;
+      const cy = this.player.y + Math.sin(angle) * dist;
+      const ctx = Math.floor(cx / TILE_SIZE);
+      const cty = Math.floor(cy / TILE_SIZE);
+      const t = this.getTile(ctx, cty);
+      const insideWalledTown = this.towns.some(
+        (tw) => ctx >= tw.tx - 16 && ctx <= tw.tx + 13 && cty >= tw.ty - 11 && cty <= tw.ty + 14
+      );
+      if (
+        !insideWalledTown &&
+        !isTileSolid(t) &&
+        t !== 'town_gate' &&
+        t !== 'pen_gate' &&
+        t !== 'wood_floor' &&
+        t !== 'stone_floor' &&
+        !this.collidesAt(cx, cy, 11, undefined, true)
+      ) {
+        x = cx;
+        y = cy;
+        tx = ctx;
+        ty = cty;
+        foundSpot = true;
+        break;
+      }
+    }
+    if (!foundSpot) return;
 
     const biome = this.getBiome(tx, ty);
     const distChunks = Math.hypot(tx - HEARTH_TX, ty - HEARTH_TY) / 16;
@@ -3422,8 +4220,10 @@ export class GameSimulation {
   private applyDamageToPlayer(rawDmg: number, attacker?: Enemy) {
     const p = this.player;
     const eff = this.getEffectiveStats();
-    const shield = this.character.shields.find((s) => s.id === this.character.equippedShieldId);
-    const armor = eff.defense + (shield?.armorBonus ?? 0);
+    const shield = !eff.twoHanded
+      ? this.character.shields.find((s) => s.id === this.character.equippedShieldId)
+      : undefined;
+    const armor = eff.defense;
     let dmg = Math.max(2, rawDmg - Math.floor(armor * 0.45));
 
     if (p.blocking) {
@@ -3434,12 +4234,12 @@ export class GameSimulation {
         this.hitstopTimer = 0.055;
         this.camera.shake = Math.max(this.camera.shake, 0.6);
         attacker.staggerTimer = 1.6;
-        this.damageEnemy(attacker, Math.round(12 + this.character.stats.might * 0.8), false);
+        this.damageEnemy(attacker, Math.round(12 + eff.might * 0.8), false);
         this.spawnParticles(p.x, p.y, '#f7d66d', 14, 140);
         this.spawnFloatingText(p.x, p.y - 24, 'PARRY!', '#f7d66d', 1.3);
         return;
       }
-      const mit = shield?.blockMitigation ?? 0.6;
+      const mit = shield?.blockMitigation ?? (eff.dualWielding ? 0.42 : 0.30);
       dmg = Math.max(1, Math.round(dmg * (1 - mit)));
       sfx.block();
       this.spawnFloatingText(p.x, p.y - 18, `Blocked (-${dmg})`, '#b4b7c4', 0.9);
@@ -3488,7 +4288,7 @@ export class GameSimulation {
       const tx = Math.floor(pr.x / TILE_SIZE);
       const ty = Math.floor(pr.y / TILE_SIZE);
       const tile = this.getTile(tx, ty);
-      if (tile === 'wood_wall' || tile === 'stone_wall' || tile === 'gate_closed') {
+      if (tile === 'wood_wall' || tile === 'stone_wall' || tile === 'brick_wall' || tile === 'gate_closed') {
         if (pr.bouncesLeft > 0) {
           pr.bouncesLeft -= 1;
           pr.vx = -pr.vx;
@@ -3506,7 +4306,8 @@ export class GameSimulation {
           if (pr.piercedIds.includes(en.id)) continue;
           if (Math.hypot(en.x - pr.x, en.y - pr.y) <= pr.radius + 13) {
             pr.piercedIds.push(en.id);
-            this.damageEnemy(en, pr.damage, false, pr.vx * 0.25, pr.vy * 0.25);
+            const killSource = pr.killSource ?? (pr.owner === 'colonist' ? 'colonist' : 'player');
+            this.damageEnemy(en, pr.damage, false, pr.vx * 0.25, pr.vy * 0.25, killSource);
 
             // Vampiric spell modifier
             if (pr.modifiers?.includes('vampiric')) {
@@ -3517,7 +4318,7 @@ export class GameSimulation {
             if (pr.modifiers?.includes('chain')) {
               const other = this.enemies.find((o) => o.id !== en.id && Math.hypot(o.x - en.x, o.y - en.y) < 110);
               if (other) {
-                this.damageEnemy(other, Math.round(pr.damage * 0.65), false);
+                this.damageEnemy(other, Math.round(pr.damage * 0.65), false, 0, 0, killSource);
                 this.spawnParticles(other.x, other.y, '#63a6c9', 5, 70);
               }
             }
@@ -3528,8 +4329,9 @@ export class GameSimulation {
             }
           }
         }
-        // Player projectile hits against overworld villagers/Elders
+        // Player projectile hits against overworld villagers/Elders & animals
         if (pr.owner === 'player' && this.currentZone.kind === 'overworld' && this.projectiles[i] === pr) {
+          let hitEntity = false;
           for (const npc of this.npcs) {
             if (npc.recruited || npc.dead || npc.insideZoneId || npc.faction === 'patron') continue;
             if (pr.piercedIds.includes(npc.id)) continue;
@@ -3537,7 +4339,19 @@ export class GameSimulation {
               pr.piercedIds.push(npc.id);
               this.damageNpc(npc, pr.damage, false);
               this.projectiles.splice(i, 1);
+              hitEntity = true;
               break;
+            }
+          }
+          if (!hitEntity) {
+            for (const an of this.animals) {
+              if (an.dead || pr.piercedIds.includes(an.id)) continue;
+              if (Math.hypot(an.x - pr.x, an.y - pr.y) <= pr.radius + 12) {
+                pr.piercedIds.push(an.id);
+                this.damageAnimal(an, pr.damage);
+                this.projectiles.splice(i, 1);
+                break;
+              }
             }
           }
         }
@@ -3601,11 +4415,22 @@ export class GameSimulation {
   public exportWorldState(): WorldSave {
     this.worldSave.tileOverrides = Array.from(this.tileOverrides.values());
     this.worldSave.harvestedNodeIds = Array.from(this.worldStore.harvestedNodeIds);
+    const depletedRecord: Record<string, number> = {};
+    for (const [id, readyDay] of this.worldStore.depletedNodes.entries()) {
+      depletedRecord[id] = readyDay;
+    }
+    this.worldSave.depletedNodes = depletedRecord;
     this.worldSave.crops = Array.from(this.crops.values());
     this.worldSave.colonists = this.colonists.map((c) => ({ ...c }));
     this.worldSave.mounts = this.mounts.map((m) => ({ ...m }));
+    this.worldSave.animals = this.animals.filter((a) => !a.dead).map((a) => ({ ...a }));
     this.worldSave.buildings = this.buildings.map((b) => ({ ...b }));
     this.worldSave.strongholds = this.strongholds.map((s) => ({ ...s }));
+    const signObj: Record<string, { title: string; profession: string }> = {};
+    for (const [k, v] of this.signLabels.entries()) {
+      signObj[k] = { ...v };
+    }
+    this.worldSave.signLabels = signObj;
     const iObj: Record<string, FloorMapData> = {};
     for (const [k, v] of this.interiorMaps.entries()) {
       iObj[k] = { ...v, tiles: [...v.tiles], openedChests: [...(v.openedChests ?? [])] };
@@ -3626,13 +4451,17 @@ export class GameSimulation {
   private buildBuildingFloor(
     zoneId: string,
     floor: number,
-    kind: 'hall' | 'smithy' | 'millhouse' | 'cottage'
+    kind: 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'house',
+    overrideDims?: { width: number; height: number; wallTile?: TileType; floorTile?: TileType }
   ): FloorMapData {
-    const isStone = kind === 'hall' || kind === 'smithy';
-    const width = kind === 'hall' ? 13 : kind === 'cottage' ? 9 : 11;
-    const height = kind === 'cottage' ? 7 : 9;
-    const tiles: TileType[] = new Array(width * height).fill(isStone ? 'stone_floor' : 'wood_floor');
-    const wall: TileType = isStone ? 'stone_wall' : 'wood_wall';
+    const isStone =
+      overrideDims?.wallTile === 'stone_wall' ||
+      (overrideDims?.wallTile === undefined && (kind === 'hall' || kind === 'smithy'));
+    const width = overrideDims?.width ?? (kind === 'hall' ? 13 : kind === 'cottage' ? 9 : 11);
+    const height = overrideDims?.height ?? (kind === 'cottage' ? 7 : 9);
+    const floorTile: TileType = overrideDims?.floorTile ?? (isStone ? 'stone_floor' : 'wood_floor');
+    const wall: TileType = overrideDims?.wallTile ?? (isStone ? 'stone_wall' : 'wood_wall');
+    const tiles: TileType[] = new Array(width * height).fill(floorTile);
     for (let x = 0; x < width; x++) {
       tiles[x] = wall;
       tiles[(height - 1) * width + x] = wall;
@@ -3642,8 +4471,8 @@ export class GameSimulation {
       tiles[y * width + (width - 1)] = wall;
     }
     tiles[1 * width + 1] = 'torch_post';
-    tiles[1 * width + (width - 2)] = 'torch_post';
-    tiles[(height - 2) * width + 1] = 'torch_post';
+    if (width > 3) tiles[1 * width + (width - 2)] = 'torch_post';
+    if (height > 3) tiles[(height - 2) * width + 1] = 'torch_post';
 
     if (floor === 1) {
       tiles[(height - 1) * width + Math.floor(width / 2)] = 'door';
@@ -3662,24 +4491,28 @@ export class GameSimulation {
         tiles[2 * width + 2] = 'chest';
         tiles[2 * width + (width - 3)] = 'stairs_up';
         tiles[4 * width + 2] = 'chest';
-      } else {
-        tiles[2 * width + 2] = 'bedroll';
+      } else if (kind === 'cottage') {
+        tiles[2 * width + 2] = 'bed';
         tiles[2 * width + Math.floor(width / 2)] = 'hearth';
         tiles[2 * width + (width - 3)] = 'chest';
       }
     } else {
-      tiles[2 * width + (width - 3)] = 'stairs_down';
-      tiles[2 * width + Math.floor(width / 2)] = 'bedroll';
-      if (kind === 'hall' && floor === 2) {
-        tiles[4 * width + 3] = 'mirror';
-        tiles[4 * width + (width - 4)] = 'chest';
-      } else if (kind === 'millhouse') {
-        tiles[2 * width + 2] = 'chest';
-        tiles[4 * width + 2] = 'chest';
+      const stairX = Math.max(1, Math.min(width - 2, width - 3));
+      const stairY = Math.max(1, Math.min(height - 2, 2));
+      tiles[stairY * width + stairX] = 'stairs_down';
+      if (kind !== 'house') {
+        tiles[2 * width + Math.floor(width / 2)] = 'bed';
+        if (kind === 'hall' && floor === 2) {
+          tiles[4 * width + 3] = 'mirror';
+          tiles[4 * width + (width - 4)] = 'chest';
+        } else if (kind === 'millhouse') {
+          tiles[2 * width + 2] = 'chest';
+          tiles[4 * width + 2] = 'chest';
+        }
       }
     }
     const key = `${zoneId}:${floor}`;
-    const fm: FloorMapData = { width, height, tiles, openedChests: [] };
+    const fm: FloorMapData = { width, height, tiles, wallTile: wall, floorTile, openedChests: [] };
     this.interiorMaps.set(key, fm);
     return fm;
   }
@@ -3827,10 +4660,34 @@ export class GameSimulation {
   }
 
   public enterBuildingDoor(tx: number, ty: number) {
+    const info = this.getBuildingInfoForDoor(tx, ty);
+    if (info.isCustom && !info.enclosed) {
+      this.spawnFloatingText(
+        tx * TILE_SIZE + 16,
+        ty * TILE_SIZE - 16,
+        'Enclose with matching walls (6+) & roof tiles!',
+        '#e05545',
+        1.05
+      );
+      this.callbacks.onChronicle(
+        'Incomplete Building',
+        'A custom door requires at least 6 connected same-material wall tiles and 1 matching roof tile to form a habitable interior.',
+        'system'
+      );
+      return;
+    }
+
     this.stashOverworldIfLeaving();
-    const { kind, zoneId, label: name } = this.getBuildingInfoForDoor(tx, ty);
+    const { kind, zoneId, label: name } = info;
     const key = `${zoneId}:1`;
-    const fm = this.interiorMaps.get(key) ?? this.buildBuildingFloor(zoneId, 1, kind);
+    const fm =
+      this.interiorMaps.get(key) ??
+      this.buildBuildingFloor(zoneId, 1, kind, {
+        width: info.width,
+        height: info.height,
+        wallTile: info.wallTile,
+        floorTile: info.floorTile,
+      });
 
     this.currentZone = {
       kind: 'interior',
@@ -3880,17 +4737,40 @@ export class GameSimulation {
         return;
       }
       const key = `${this.currentZone.id}:${nextFloor}`;
-      const zoneKind: 'hall' | 'smithy' | 'millhouse' | 'cottage' = this.currentZone.id.startsWith('hall_')
+      const zoneKind: 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'house' = this.currentZone.id.startsWith('hall_')
         ? 'hall'
         : this.currentZone.id.startsWith('millhouse_')
           ? 'millhouse'
           : this.currentZone.id.startsWith('smithy_')
             ? 'smithy'
-            : 'cottage';
+            : this.currentZone.id.startsWith('cottage_')
+              ? 'cottage'
+              : 'house';
+      const baseFm =
+        this.interiorMaps.get(`${this.currentZone.id}:1`) ??
+        this.interiorMaps.get(`${this.currentZone.id}:${this.currentZone.floor}`);
+
       let fm = this.interiorMaps.get(key);
       if (!fm) {
-        fm = this.buildBuildingFloor(this.currentZone.id, nextFloor, zoneKind);
-        // Align stairs_down on the new upper floor near stairs_up coordinates
+        fm = this.buildBuildingFloor(
+          this.currentZone.id,
+          nextFloor,
+          zoneKind,
+          baseFm
+            ? {
+                width: baseFm.width,
+                height: baseFm.height,
+                wallTile: baseFm.wallTile,
+                floorTile: baseFm.floorTile,
+              }
+            : undefined
+        );
+        // Clear auto stair tile and align stairs_down directly with the previous floor's stairs_up
+        for (let idx = 0; idx < fm.tiles.length; idx++) {
+          if (fm.tiles[idx] === 'stairs_down') {
+            fm.tiles[idx] = fm.floorTile ?? 'wood_floor';
+          }
+        }
         const downTx = Math.max(1, Math.min(fm.width - 2, tx));
         const downTy = Math.max(1, Math.min(fm.height - 2, ty));
         fm.tiles[downTy * fm.width + downTx] = 'stairs_down';
@@ -3940,6 +4820,20 @@ export class GameSimulation {
     this.emitHud();
   }
 
+  private tryGrantBlueprintDiscovery(): string | null {
+    const known = this.character.knownBlueprints ?? [];
+    const candidates = Object.values(BLUEPRINT_DEFS).filter((b) => !known.includes(b.id));
+    if (candidates.length === 0) return null;
+    const picked = candidates[Math.floor(Math.random() * candidates.length)];
+    this.character.knownBlueprints = [...known, picked.id];
+    this.callbacks.onChronicle(
+      'Blueprint Discovered!',
+      `Recovered "${picked.name}" treatise: ${picked.description}`,
+      'god'
+    );
+    return picked.name;
+  }
+
   private openDungeonChest(tx: number, ty: number) {
     const fm = this.getActiveFloorMap();
     if (!fm) return;
@@ -3951,13 +4845,67 @@ export class GameSimulation {
     const cx = tx * TILE_SIZE + 16;
     const cy = ty * TILE_SIZE + 16;
     const depth = Math.max(1, this.currentZone.floor);
-    this.spawnDrop(cx, cy, 'gold_coin', 18 + depth * 14);
+    this.spawnDrop(cx, cy, 'gold_coin', 6 + depth * 6);
     this.spawnDrop(cx, cy, 'runestone', 1 + Math.floor(depth / 2));
     this.spawnDrop(cx, cy, depth >= 2 ? 'runesteel_ingot' : 'iron_ingot', 1);
     this.spawnDrop(cx, cy, 'healing_salve', 1);
     if (depth >= 2) this.spawnDrop(cx, cy, 'soul_shard', 1);
+    let bpLearned: string | null = null;
+    if (Math.random() < (depth >= 2 ? 0.45 : 0.25)) {
+      bpLearned = this.tryGrantBlueprintDiscovery();
+    }
+    let foundGear: string | null = null;
+    if (Math.random() < 0.55) {
+      const slotPool: ArmorSlot[] = ['ring', 'boots', 'belt'];
+      const slot = slotPool[Math.floor(Math.random() * slotPool.length)];
+      const mat: WeaponMaterial = depth >= 3 ? 'runesteel' : depth >= 2 ? 'iron' : 'wood';
+      const st = computeArmorStats(slot, mat, Math.max(1, this.character.stats.level), this.character.stats.forging);
+      const sz = getArmorGridSize(slot);
+      if (canFitRectInPack(this.character, sz.w, sz.h)) {
+        const gearName =
+          slot === 'ring'
+            ? depth >= 3
+              ? 'Runesteel Signet'
+              : depth >= 2
+                ? 'Silverwind Band'
+                : 'Copperward Ring'
+            : slot === 'boots'
+              ? depth >= 2
+                ? 'Cryptstrider Boots'
+                : 'Ranger Leather Boots'
+              : depth >= 2
+                ? 'Bastion Warbelt'
+                : 'Quartermaster Belt';
+        const spriteKey = slot === 'ring' ? 'ring' : slot === 'boots' ? 'boots' : 'belt';
+        const newArmor: ArmorDef = {
+          id: `loot_${slot}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+          name: gearName,
+          slot,
+          material: mat,
+          defense: st.defense,
+          hpBonus: st.hpBonus,
+          arcanaBonus: st.arcanaBonus,
+          stealthBonus: st.stealthBonus,
+          speedBonus: st.speedBonus,
+          carryBonus: st.carryBonus,
+          mightBonus: st.mightBonus,
+          agilityBonus: st.agilityBonus,
+          sprite: [...NAMED_SPRITES[spriteKey]],
+          crafted: false,
+          quality: depth >= 2 ? 'fine' : 'standard',
+        };
+        this.character.armors.push(newArmor);
+        foundGear = gearName;
+      }
+    }
     this.spawnParticles(cx, cy, '#f7d66d', 14, 95);
-    this.spawnFloatingText(cx, cy - 18, 'Crypt Loot!', '#f7d66d', 1.15);
+    this.spawnFloatingText(
+      cx,
+      cy - 18,
+      foundGear ? `Found ${foundGear}!` : bpLearned ? `Blueprint: ${bpLearned}` : 'Crypt Loot!',
+      '#f7d66d',
+      1.15
+    );
     sfx.levelUp();
   }
 
@@ -4137,7 +5085,7 @@ export class GameSimulation {
         return;
       }
       this.openedOverworldChests.add(`${tx},${ty}`);
-      this.spawnDrop(cx, cy, 'gold_coin', 10 + Math.floor(Math.random() * 8));
+      this.spawnDrop(cx, cy, 'gold_coin', 4 + Math.floor(Math.random() * 5));
       this.spawnDrop(cx, cy, 'bread', 1);
       this.spawnParticles(cx, cy, '#f7d66d', 8, 60);
       this.spawnFloatingText(cx, cy - 16, 'Found Supplies!', '#f7d66d', 1.0);
@@ -4184,21 +5132,22 @@ export class GameSimulation {
     }
 
     if (prop.buildingKind === 'smithy') {
-      this.spawnDrop(cx, cy, 'gold_coin', 14);
+      this.spawnDrop(cx, cy, 'gold_coin', 6);
       this.spawnDrop(cx, cy, 'iron_ingot', 2);
       this.spawnDrop(cx, cy, 'iron_ore', 2);
     } else if (prop.buildingKind === 'millhouse') {
-      this.spawnDrop(cx, cy, 'gold_coin', 10);
+      this.spawnDrop(cx, cy, 'gold_coin', 5);
       this.spawnDrop(cx, cy, 'fine_flour', 2);
       this.spawnDrop(cx, cy, 'wheat_seed', 2);
     } else if (prop.buildingKind === 'hall') {
-      this.spawnDrop(cx, cy, 'gold_coin', 22);
+      this.spawnDrop(cx, cy, 'gold_coin', 11);
       this.spawnDrop(cx, cy, 'healing_salve', 1);
       this.spawnDrop(cx, cy, 'iron_ingot', 1);
+      if (Math.random() < 0.28) this.tryGrantBlueprintDiscovery();
     } else {
-      this.spawnDrop(cx, cy, 'gold_coin', 12);
+      this.spawnDrop(cx, cy, 'gold_coin', 5);
       this.spawnDrop(cx, cy, 'bread', 1);
-      this.spawnDrop(cx, cy, 'berries', 2);
+      this.spawnDrop(cx, cy, 'wool', 1);
     }
     this.spawnParticles(cx, cy, '#f7d66d', 9, 65);
     this.spawnFloatingText(cx, cy - 16, 'Stolen unseen!', '#f7d66d', 1.0);
@@ -4271,34 +5220,41 @@ export class GameSimulation {
 
     let existing = this.buildings.find((b) => b.signTx === signTx && b.signTy === signTy);
     if (!existing) {
-      // Inspect nearby walls/floors/doors to appraise built home size
+      // Inspect nearby walls/floors/roofs/furnishings/doors to appraise built home size
       let count = 0;
       let floors = 1;
-      for (let dy = -5; dy <= 5; dy++) {
-        for (let dx = -5; dx <= 5; dx++) {
+      for (let dy = -6; dy <= 6; dy++) {
+        for (let dx = -6; dx <= 6; dx++) {
           const tile = this.getTile(signTx + dx, signTy + dy);
           if (
             tile === 'wood_wall' ||
             tile === 'stone_wall' ||
+            tile === 'brick_wall' ||
             tile === 'wood_roof' ||
             tile === 'stone_roof' ||
             tile === 'wood_floor' ||
             tile === 'stone_floor' ||
             tile === 'door' ||
             tile === 'bedroll' ||
+            tile === 'bed' ||
+            tile === 'wood_table' ||
             tile === 'torch_post'
           ) {
             count += 1;
           }
           if (tile === 'door') {
             const info = this.getBuildingInfoForDoor(signTx + dx, signTy + dy);
-            if (this.interiorMaps.has(`${info.zoneId}:2`) || this.interiorMaps.has(`house_${signTx + dx}_${signTy + dy}:2`)) {
-              floors = Math.max(floors, 2);
+            let f = 2;
+            while (this.interiorMaps.has(`${info.zoneId}:${f}`)) {
+              floors = Math.max(floors, f);
+              f += 1;
             }
           }
         }
       }
-      const appraised = Math.max(45, count * 6 + floors * 35);
+      const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
+      const demandMult = econMap[townName]?.housingDemand ?? 1;
+      const appraised = Math.max(40, Math.round((count * 5 + floors * 28) * demandMult));
       existing = {
         id: `bld_${signTx}_${signTy}`,
         townName,
@@ -4632,6 +5588,7 @@ export class GameSimulation {
     const fm = this.getActiveFloorMap();
     const nearest = isOverworld || isInterior ? this.getNearestNpc(68) : null;
     const nearestMount = isOverworld ? this.getNearestMount(72, false) : null;
+    const nearestAnimal = isOverworld && !nearest ? this.getNearestAnimal(54) : null;
     const interactTile = this.getNearestInteractTile();
     const eff = this.getEffectiveStats();
     const visibleNpcs = isOverworld
@@ -4642,6 +5599,15 @@ export class GameSimulation {
     const helmArmor = this.character.armors.find((a) => a.id === this.character.equippedArmor.helm);
     const chestArmor = this.character.armors.find((a) => a.id === this.character.equippedArmor.chest);
     const legsArmor = this.character.armors.find((a) => a.id === this.character.equippedArmor.legs);
+    const bootsArmor = this.character.armors.find((a) => a.id === this.character.equippedArmor.boots);
+    const beltArmor = this.character.armors.find((a) => a.id === this.character.equippedArmor.belt);
+    const offhandWeapon =
+      !eff.twoHanded &&
+      canDualWieldWeapon(weapon) &&
+      !shield &&
+      this.character.equippedOffhandWeaponId
+        ? this.character.weapons.find((w) => w.id === this.character.equippedOffhandWeaponId)
+        : undefined;
 
     const state: RenderState = {
       time: this.simTime,
@@ -4653,16 +5619,19 @@ export class GameSimulation {
       drops: this.drops,
       npcs: visibleNpcs,
       colonists: isOverworld ? this.colonists : [],
+      animals: isOverworld ? this.animals : [],
       enemies: this.enemies,
       projectiles: this.projectiles,
       particles: this.particles,
       floatingTexts: this.floatingTexts,
       remotePlayers: isOverworld ? this.remotePlayers : new Map(),
       strongholds: isOverworld ? this.strongholds : [],
+      signLabels: isOverworld ? this.signLabels : new Map(),
       player: {
         x: this.player.x,
         y: this.player.y,
         facing: this.player.facing,
+        facingView: this.player.facingView,
         aimAngle: this.player.aimAngle,
         hp: this.player.hp,
         maxHp: eff.maxHp,
@@ -4674,22 +5643,37 @@ export class GameSimulation {
         swingDuration: this.player.swingDuration,
         hitFlash: this.player.hitFlash,
         sprite: this.character.sprite,
+        paperDollViews: this.character.paperDollViews,
+        race: this.character.race,
         armorSprites: {
           helm: helmArmor?.sprite,
           chest: chestArmor?.sprite,
           legs: legsArmor?.sprite,
+          boots: bootsArmor?.sprite,
+          belt: beltArmor?.sprite,
+        },
+        armorDefs: {
+          helm: helmArmor,
+          chest: chestArmor,
+          legs: legsArmor,
+          boots: bootsArmor,
+          belt: beltArmor,
         },
         weaponSprite: weapon?.sprite ?? NAMED_SPRITES.sword,
         weaponKind: weapon?.kind,
-        shieldSprite: shield?.sprite ?? NAMED_SPRITES.shield,
+        offhandWeaponSprite: offhandWeapon?.sprite,
+        offhandWeaponKind: offhandWeapon?.kind,
+        shieldSprite: !eff.twoHanded && shield ? shield.sprite : [],
         activeMount: isOverworld ? this.character.activeMount : 'none',
         walkPhase: this.player.walkPhase,
+        isMoving: this.player.isMoving,
       },
       camera: this.camera,
       hoverTile: { tx: htx, ty: hty, valid: validHover, showBuildGhost, ghostTile },
       nearestNpcId: nearest ? nearest.id : null,
       mounts: isOverworld ? this.mounts : [],
       nearestMountId: nearestMount ? nearestMount.id : null,
+      nearestAnimalId: nearestAnimal ? nearestAnimal.id : null,
       nearestStation: interactTile ? { label: interactTile.label, x: interactTile.x, y: interactTile.y } : null,
       zoneKind: this.currentZone.kind,
       zoneBounds: fm ? { width: fm.width, height: fm.height } : null,
@@ -4697,5 +5681,788 @@ export class GameSimulation {
     };
 
     renderGameWorld(ctx, canvas.width, canvas.height, state);
+  }
+
+  // ---------------- WORLD ANIMALS, BED OWNERSHIP, INNS & SETTLEMENT ECONOMY ----------------
+
+  private ensureTownAndWildAnimals() {
+    const townsRepresented = new Set(
+      this.animals.filter((a) => !a.dead && a.townName).map((a) => a.townName!)
+    );
+    const penStockDefs: Array<{ kind: AnimalKind; name: string; dx: number; dy: number; hp: number }> = [
+      { kind: 'cow', name: 'Dairy Cow', dx: -11, dy: 8, hp: 52 },
+      { kind: 'pig', name: 'Village Pig', dx: -9, dy: 8, hp: 38 },
+      { kind: 'sheep', name: 'Woolly Sheep', dx: -10, dy: 9, hp: 34 },
+      { kind: 'chicken', name: 'Town Hen', dx: -11, dy: 9, hp: 16 },
+      { kind: 'chicken', name: 'Farm Rooster', dx: -9, dy: 9, hp: 18 },
+    ];
+    for (const town of this.towns) {
+      // Ensure procedural stable villages also have a display mount inside their roofed paddock
+      const hasTownStableNpc = this.npcs.some(
+        (n) => !n.dead && n.occupation === 'stablemaster' && Math.hypot(n.x - town.tx * TILE_SIZE, n.y - town.ty * TILE_SIZE) < TILE_SIZE * 10
+      );
+      if (
+        hasTownStableNpc &&
+        !this.mounts.some((m) => m.ownerId === null && Math.hypot(m.x - (town.tx + 6) * TILE_SIZE, m.y - (town.ty + 2) * TILE_SIZE) < TILE_SIZE * 5)
+      ) {
+        this.mounts.push({
+          id: `stable_proc_${town.tx}_${town.ty}`,
+          mountId: 'ashwood_steed',
+          name: 'Ashwood Steed',
+          x: (town.tx + 6) * TILE_SIZE + 16,
+          y: (town.ty + 2) * TILE_SIZE + 16,
+          facing: -1,
+          hp: 160,
+          maxHp: 160,
+          ownerId: null,
+          hitched: true,
+        });
+      }
+
+      if (townsRepresented.has(town.name)) continue;
+      townsRepresented.add(town.name);
+      const penBounds = {
+        minTx: town.tx - 12,
+        maxTx: town.tx - 9,
+        minTy: town.ty + 8,
+        maxTy: town.ty + 9,
+      };
+      penStockDefs.forEach((def, idx) => {
+        const htx = town.tx + def.dx;
+        const hty = town.ty + def.dy;
+        this.animals.push({
+          id: `an_${town.name.replace(/\W+/g, '_')}_${def.kind}_${idx}`,
+          kind: def.kind,
+          name: def.name,
+          x: htx * TILE_SIZE + 16,
+          y: hty * TILE_SIZE + 16,
+          z: 0,
+          vx: 0,
+          vy: 0,
+          facing: idx % 2 === 0 ? 1 : -1,
+          hp: def.hp,
+          maxHp: def.hp,
+          hitFlash: 0,
+          homeTx: htx,
+          homeTy: hty,
+          penBounds,
+          townName: town.name,
+          townOwned: true,
+          produceCooldown: 0,
+          wanderTimer: 1 + Math.random() * 4,
+          flying: false,
+        });
+      });
+
+      const catSpot = this.worldStore.findNearestWalkableTile(town.tx - 1, town.ty + 2, 3, true);
+      this.animals.push({
+        id: `an_${town.name.replace(/\W+/g, '_')}_cat`,
+        kind: 'cat',
+        name: 'Barn Cat',
+        x: catSpot.tx * TILE_SIZE + 16,
+        y: catSpot.ty * TILE_SIZE + 16,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        facing: 1,
+        hp: 24,
+        maxHp: 24,
+        hitFlash: 0,
+        homeTx: catSpot.tx,
+        homeTy: catSpot.ty,
+        townName: town.name,
+        townOwned: true,
+        wanderTimer: 2,
+      });
+
+      this.animals.push({
+        id: `an_${town.name.replace(/\W+/g, '_')}_bird`,
+        kind: 'bird',
+        name: 'Songbird',
+        x: (town.tx + 2) * TILE_SIZE + 16,
+        y: (town.ty - 2) * TILE_SIZE + 16,
+        z: 6,
+        vx: 0,
+        vy: 0,
+        facing: -1,
+        hp: 12,
+        maxHp: 12,
+        hitFlash: 0,
+        homeTx: town.tx + 2,
+        homeTy: town.ty - 2,
+        townName: town.name,
+        townOwned: false,
+        wanderTimer: 1.5,
+        flying: true,
+      });
+
+      const ratSpot = this.worldStore.findNearestWalkableTile(town.tx - 4, town.ty + 1, 3, true);
+      this.animals.push({
+        id: `an_wild_rat_${town.tx}_${town.ty}`,
+        kind: 'rat',
+        name: 'Cellar Rat',
+        x: ratSpot.tx * TILE_SIZE + 16,
+        y: ratSpot.ty * TILE_SIZE + 16,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        facing: 1,
+        hp: 14,
+        maxHp: 14,
+        hitFlash: 0,
+        homeTx: ratSpot.tx,
+        homeTy: ratSpot.ty,
+        townOwned: false,
+        wanderTimer: 1.5,
+      });
+    }
+
+    // Wild meadow sheep, pigs & birds near Hearth
+    if (!this.animals.some((a) => a.id.startsWith('an_hearth_wild_'))) {
+      const wildDefs: Array<{ kind: AnimalKind; name: string; tx: number; ty: number; hp: number }> = [
+        { kind: 'sheep', name: 'Wild Ewe', tx: HEARTH_TX - 9, ty: HEARTH_TY + 6, hp: 34 },
+        { kind: 'pig', name: 'Foraging Boarlet', tx: HEARTH_TX + 9, ty: HEARTH_TY + 7, hp: 38 },
+        { kind: 'bird', name: 'Meadow Thrush', tx: HEARTH_TX - 5, ty: HEARTH_TY - 6, hp: 12 },
+        { kind: 'rat', name: 'Field Rat', tx: HEARTH_TX + 11, ty: HEARTH_TY - 7, hp: 14 },
+      ];
+      wildDefs.forEach((wd, idx) => {
+        const safe = wd.kind === 'bird' ? { tx: wd.tx, ty: wd.ty } : this.worldStore.findNearestWalkableTile(wd.tx, wd.ty, 4, true);
+        this.animals.push({
+          id: `an_hearth_wild_${idx}`,
+          kind: wd.kind,
+          name: wd.name,
+          x: safe.tx * TILE_SIZE + 16,
+          y: safe.ty * TILE_SIZE + 16,
+          z: 0,
+          vx: 0,
+          vy: 0,
+          facing: 1,
+          hp: wd.hp,
+          maxHp: wd.hp,
+          hitFlash: 0,
+          homeTx: safe.tx,
+          homeTy: safe.ty,
+          townOwned: false,
+          produceCooldown: 0,
+          wanderTimer: 1 + idx,
+          flying: wd.kind === 'bird',
+        });
+      });
+    }
+
+    // Validate all non-flying animals from legacy or fresh saves against solid buildings/water/gates
+    for (const an of this.animals) {
+      if (!an.flying) {
+        this.ensureNotStuck(an, 7, (tx, ty) => this.worldStore.getTile(tx, ty), true);
+      }
+    }
+  }
+
+  private ensureSettlementGuards() {
+    const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
+    const spearNames = [
+      'Halberdier Rowan',
+      'Watchman Bram',
+      'Pikeman Oswin',
+      'Gatekeeper Torin',
+      'Sentinel Ward',
+      'Spearman Corvus',
+    ];
+    const archerNames = [
+      'Bowyer Tamsin',
+      'Fletcher Soren',
+      'Watcher Astrid',
+      'Longbowman Fen',
+      'Rampart Kira',
+      'Marksman Galen',
+    ];
+    const townFactionMap: Record<TownInfo['kind'], FactionId> = {
+      guild_citadel: 'guild',
+      outpost: 'hearthwardens',
+      marsh_haven: 'ashen_order',
+    };
+
+    this.towns.forEach((town, townIdx) => {
+      const econ = econMap[town.name];
+      const plan = getSettlementGuardPlan(econ, town.kind);
+      const townSlug = town.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      const factionId = townFactionMap[town.kind] ?? 'guild';
+      const faction: WorldNPC['faction'] =
+        factionId === 'hearthwardens'
+          ? 'merchant'
+          : factionId === 'ashen_order'
+            ? 'hermit'
+            : 'guild';
+
+      const spearPosts: Array<[number, number, number]> = [
+        [town.tx - 1, town.ty + 12, Math.PI / 2],
+        [town.tx - 14, town.ty, Math.PI],
+        [town.tx + 11, town.ty, 0],
+      ];
+      const archerPosts: Array<[number, number, number]> = [
+        [town.tx, town.ty - 9, -Math.PI / 2],
+        [town.tx - 13, town.ty - 8, -Math.PI * 0.75],
+        [town.tx + 10, town.ty + 11, Math.PI * 0.25],
+      ];
+
+      for (let i = 0; i < plan.spearmen; i++) {
+        const id = `guard_${townSlug}_spear_${i}`;
+        if (this.npcs.some((n) => n.id === id)) continue;
+        const post = spearPosts[i % spearPosts.length];
+        const safe = this.worldStore.findNearestWalkableTile(post[0], post[1], 3, true);
+        const name = spearNames[(townIdx * 3 + i) % spearNames.length];
+        this.npcs.push({
+          id,
+          name,
+          roleTitle: `${town.name.split(' ')[0]} Gate Spearman`,
+          faction,
+          factionId,
+          occupation: 'guard',
+          guardKind: 'spearman',
+          townName: town.name,
+          x: safe.tx * TILE_SIZE + 16,
+          y: safe.ty * TILE_SIZE + 16,
+          homeTx: safe.tx,
+          homeTy: safe.ty,
+          spriteKey: 'guard_spearman',
+          persona: `Stalwart ${plan.tierLabel.toLowerCase()} gate spearman holding ${town.name}'s walls.`,
+          canTrade: false,
+          canRecruit: false,
+          recruited: false,
+          hp: 155,
+          maxHp: 155,
+          lookAngle: post[2],
+          facing: Math.cos(post[2]) >= 0 ? 1 : -1,
+        });
+      }
+
+      for (let i = 0; i < plan.archers; i++) {
+        const id = `guard_${townSlug}_archer_${i}`;
+        if (this.npcs.some((n) => n.id === id)) continue;
+        const post = archerPosts[i % archerPosts.length];
+        const safe = this.worldStore.findNearestWalkableTile(post[0], post[1], 3, true);
+        const name = archerNames[(townIdx * 3 + i) % archerNames.length];
+        this.npcs.push({
+          id,
+          name,
+          roleTitle: `${town.name.split(' ')[0]} Wall Archer`,
+          faction,
+          factionId,
+          occupation: 'guard',
+          guardKind: 'archer',
+          townName: town.name,
+          x: safe.tx * TILE_SIZE + 16,
+          y: safe.ty * TILE_SIZE + 16,
+          homeTx: safe.tx,
+          homeTy: safe.ty,
+          spriteKey: 'guard_archer',
+          persona: `Sharp-eyed ${plan.tierLabel.toLowerCase()} rampart archer watching ${town.name}'s gates.`,
+          canTrade: false,
+          canRecruit: false,
+          recruited: false,
+          hp: 130,
+          maxHp: 130,
+          lookAngle: post[2],
+          facing: Math.cos(post[2]) >= 0 ? 1 : -1,
+        });
+      }
+    });
+  }
+
+  private getNearestAnimal(maxDist = 54): WorldAnimal | null {
+    let best: WorldAnimal | null = null;
+    let bestDist = maxDist;
+    for (const an of this.animals) {
+      if (an.dead || an.kind === 'rat' || an.kind === 'bird') continue;
+      const d = Math.hypot(an.x - this.player.x, an.y - this.player.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = an;
+      }
+    }
+    return best;
+  }
+
+  private interactWithAnimal(an: WorldAnimal) {
+    const gatherBonus = Math.random() < (this.character.stats.gathering ?? 2) * 0.06 ? 1 : 0;
+    if (an.kind === 'cow') {
+      if ((an.produceCooldown ?? 0) > 0) {
+        this.spawnFloatingText(an.x, an.y - 16, 'Milk replenishing...', '#9fa4b5', 0.85);
+        return;
+      }
+      an.produceCooldown = 60;
+      const count = 1 + gatherBonus;
+      this.addItem('milk', count);
+      sfx.catchFish();
+      this.spawnParticles(an.x, an.y, '#f5efe4', 7, 40);
+      this.spawnFloatingText(an.x, an.y - 18, `+${count} Fresh Milk`, '#f5efe4', 0.95);
+    } else if (an.kind === 'sheep') {
+      if ((an.produceCooldown ?? 0) > 0) {
+        this.spawnFloatingText(an.x, an.y - 16, 'Fleece regrowing...', '#9fa4b5', 0.85);
+        return;
+      }
+      an.produceCooldown = 60;
+      const count = 2 + gatherBonus;
+      this.addItem('wool', count);
+      sfx.catchFish();
+      this.spawnParticles(an.x, an.y, '#e8e6e1', 7, 40);
+      this.spawnFloatingText(an.x, an.y - 18, `+${count} Raw Fleece`, '#e8e6e1', 0.95);
+    } else if (an.kind === 'chicken') {
+      if ((an.produceCooldown ?? 0) > 0) {
+        this.spawnFloatingText(an.x, an.y - 16, 'No fresh egg yet', '#9fa4b5', 0.85);
+        return;
+      }
+      an.produceCooldown = 60;
+      this.addItem('egg', 1 + gatherBonus);
+      sfx.catchFish();
+      this.spawnParticles(an.x, an.y, '#f7d66d', 5, 35);
+      this.spawnFloatingText(an.x, an.y - 18, `+${1 + gatherBonus} Fresh Egg`, '#f7d66d', 0.95);
+    } else if (an.kind === 'cat') {
+      this.player.warmth = Math.min(100, this.player.warmth + 6);
+      this.player.stamina = Math.min(this.character.stats.maxStamina, this.player.stamina + 10);
+      sfx.catchFish();
+      this.spawnFloatingText(an.x, an.y - 18, 'Purrs softly (+Warmth)', '#f7d66d', 0.9);
+    } else if (an.kind === 'pig') {
+      this.spawnFloatingText(an.x, an.y - 18, 'Oink!', '#f0a697', 0.85);
+    }
+    this.emitHud();
+  }
+
+  public damageAnimal(an: WorldAnimal, dmg: number) {
+    if (an.dead) return;
+    an.hp -= dmg;
+    an.hitFlash = 0.2;
+    sfx.hit(false);
+    this.spawnParticles(an.x, an.y, '#a62b2b', 6, 70);
+    this.spawnFloatingText(an.x, an.y - 14, `-${dmg}`, '#e05545', 0.95);
+
+    // Scare away from player
+    const dx = an.x - this.player.x;
+    const dy = an.y - this.player.y;
+    const d = Math.max(1, Math.hypot(dx, dy));
+    an.vx = (dx / d) * 65;
+    an.vy = (dy / d) * 65;
+    an.wanderTimer = 1.8;
+
+    if (an.townOwned && an.townName) {
+      const witness = this.findCrimeWitness();
+      if (witness) {
+        const town = this.towns.find((t) => t.name === an.townName);
+        const fid: FactionId = town ? this.getTownFaction(town) : 'hearthwardens';
+        this.character.factions[fid] = (this.character.factions[fid] ?? 0) - 12;
+        this.spawnFloatingText(witness.x, witness.y - 22, 'Livestock Crime! (-12 Rep)', '#e05545', 1.0);
+        this.callbacks.onChronicle(
+          witness.name,
+          `Witnessed you harming ${an.townName}'s ${an.name}! (${FACTION_META[fid].name} -12 Standing)`,
+          'omen'
+        );
+      }
+    }
+
+    if (an.hp <= 0) {
+      an.dead = true;
+      const idx = this.animals.indexOf(an);
+      if (idx >= 0) this.animals.splice(idx, 1);
+      if (an.kind === 'cow') {
+        this.spawnDrop(an.x, an.y, 'raw_meat', 3);
+        this.spawnDrop(an.x, an.y, 'raw_hide', 2);
+      } else if (an.kind === 'pig') {
+        this.spawnDrop(an.x, an.y, 'raw_meat', 2);
+        this.spawnDrop(an.x, an.y, 'raw_hide', 1);
+      } else if (an.kind === 'sheep') {
+        this.spawnDrop(an.x, an.y, 'raw_meat', 2);
+        this.spawnDrop(an.x, an.y, 'wool', 1);
+        this.spawnDrop(an.x, an.y, 'raw_hide', 1);
+      } else if (an.kind === 'chicken') {
+        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
+        this.spawnDrop(an.x, an.y, 'egg', 1);
+        this.spawnDrop(an.x, an.y, 'feathers', 2);
+      } else if (an.kind === 'bird') {
+        this.spawnDrop(an.x, an.y, 'feathers', 2);
+      } else if (an.kind === 'cat') {
+        this.spawnDrop(an.x, an.y, 'wool', 1);
+      } else if (an.kind === 'rat') {
+        this.spawnDrop(an.x, an.y, 'bone_shard', 1);
+      } else {
+        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
+      }
+    }
+    this.emitHud();
+  }
+
+  private updateAnimals(dt: number) {
+    if (this.currentZone.kind !== 'overworld') return;
+    const owTile = (tx: number, ty: number) => this.worldStore.getTile(tx, ty);
+    for (let i = this.animals.length - 1; i >= 0; i--) {
+      const an = this.animals[i];
+      if (an.dead) {
+        this.animals.splice(i, 1);
+        continue;
+      }
+      if (Math.hypot(an.x - this.player.x, an.y - this.player.y) > 1200) continue;
+
+      if (!an.flying) {
+        this.ensureNotStuck(an, 7, owTile, true);
+      }
+
+      an.hitFlash = Math.max(0, an.hitFlash - dt);
+      if ((an.produceCooldown ?? 0) > 0) {
+        an.produceCooldown = Math.max(0, (an.produceCooldown ?? 0) - dt);
+      }
+      if ((an.tendedCooldown ?? 0) > 0) {
+        an.tendedCooldown = Math.max(0, (an.tendedCooldown ?? 0) - dt);
+      }
+      an.wanderTimer -= dt;
+      if (an.wanderTimer <= 0) {
+        an.wanderTimer = an.kind === 'rat' || an.kind === 'bird' ? 1.4 + Math.random() * 2.2 : 2.5 + Math.random() * 4;
+        const homeX = an.homeTx * TILE_SIZE + 16;
+        const homeY = an.homeTy * TILE_SIZE + 16;
+        if (!an.penBounds && Math.hypot(an.x - homeX, an.y - homeY) > TILE_SIZE * 5) {
+          const ang = Math.atan2(homeY - an.y, homeX - an.x);
+          const spd = an.kind === 'bird' ? 42 : an.kind === 'rat' ? 38 : 22;
+          an.vx = Math.cos(ang) * spd;
+          an.vy = Math.sin(ang) * spd;
+        } else if (Math.random() < 0.45) {
+          an.vx = 0;
+          an.vy = 0;
+        } else {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = an.kind === 'bird' ? 42 : an.kind === 'rat' ? 38 : an.kind === 'cat' ? 28 : 18;
+          an.vx = Math.cos(ang) * spd;
+          an.vy = Math.sin(ang) * spd;
+        }
+      }
+
+      // Cats playfully chase nearby rats!
+      if (an.kind === 'cat') {
+        const rat = this.animals.find(
+          (r) => !r.dead && r.kind === 'rat' && Math.hypot(r.x - an.x, r.y - an.y) < 140
+        );
+        if (rat) {
+          const dx = rat.x - an.x;
+          const dy = rat.y - an.y;
+          const d = Math.max(1, Math.hypot(dx, dy));
+          an.vx = (dx / d) * 46;
+          an.vy = (dy / d) * 46;
+          if (d < 16) {
+            this.damageAnimal(rat, 5);
+          }
+        }
+      }
+
+      if (an.vx !== 0 || an.vy !== 0) {
+        if (Math.abs(an.vx) > 0.5) {
+          an.facing = an.vx >= 0 ? 1 : -1;
+        }
+        if (an.flying) {
+          an.x += an.vx * dt;
+          an.y += an.vy * dt;
+          an.z = 5 + Math.abs(Math.sin(this.simTime * 7 + i)) * 5;
+        } else {
+          const prevX = an.x;
+          const prevY = an.y;
+          this.tryMoveEntity(an, an.vx * dt, an.vy * dt, 7, owTile, true);
+          const movedDist = Math.hypot(an.x - prevX, an.y - prevY);
+          const wantedDist = Math.hypot(an.vx * dt, an.vy * dt);
+          if (wantedDist > 0.05 && movedDist < wantedDist * 0.25) {
+            // Re-steer smoothly away from fences, walls, or water instead of walking in place
+            const spd = Math.max(16, Math.hypot(an.vx, an.vy));
+            const newAng = Math.atan2(-an.vy, -an.vx) + (Math.random() - 0.5) * 1.4;
+            an.vx = Math.cos(newAng) * spd;
+            an.vy = Math.sin(newAng) * spd;
+            if (Math.abs(an.vx) > 0.5) an.facing = an.vx >= 0 ? 1 : -1;
+            an.wanderTimer = 1.0 + Math.random() * 1.6;
+          }
+          if (an.penBounds) {
+            const minX = an.penBounds.minTx * TILE_SIZE + 10;
+            const maxX = (an.penBounds.maxTx + 1) * TILE_SIZE - 10;
+            const minY = an.penBounds.minTy * TILE_SIZE + 10;
+            const maxY = (an.penBounds.maxTy + 1) * TILE_SIZE - 10;
+            if (an.x < minX) {
+              an.x = minX;
+              an.vx = Math.abs(an.vx);
+            } else if (an.x > maxX) {
+              an.x = maxX;
+              an.vx = -Math.abs(an.vx);
+            }
+            if (an.y < minY) {
+              an.y = minY;
+              an.vy = Math.abs(an.vy);
+            } else if (an.y > maxY) {
+              an.y = maxY;
+              an.vy = -Math.abs(an.vy);
+            }
+          }
+          an.z = 0;
+        }
+      } else {
+        an.z = an.flying ? Math.max(0, (an.z ?? 0) - dt * 12) : 0;
+      }
+    }
+  }
+
+  public isBedOwnedByPlayer(tx: number, ty: number): boolean {
+    if (this.currentZone.kind === 'interior') {
+      const zid = this.currentZone.id;
+      if (
+        zid.startsWith('hall_') ||
+        zid.startsWith('smithy_') ||
+        zid.startsWith('millhouse_') ||
+        zid.startsWith('cottage_')
+      ) {
+        return false;
+      }
+      const deededAway = this.buildings.some(
+        (b) =>
+          (b.mode === 'sold' || b.mode === 'rented' || b.mode === 'donated') &&
+          Math.hypot(b.anchorTx - this.currentZone.returnTx, b.anchorTy - this.currentZone.returnTy) <= 8
+      );
+      return !deededAway;
+    }
+
+    const isPlayerPlaced = this.tileOverrides.has(`${tx},${ty}`);
+    if (!isPlayerPlaced) return false;
+    const deededAway = this.buildings.some(
+      (b) =>
+        (b.mode === 'sold' || b.mode === 'rented' || b.mode === 'donated') &&
+        Math.hypot(b.anchorTx - tx, b.anchorTy - ty) <= 6
+    );
+    if (deededAway) return false;
+    const nearStronghold = this.strongholds.some((s) => Math.hypot(s.tx - tx, s.ty - ty) <= 18);
+    if (nearStronghold) return true;
+    const nearTown = this.towns.some((t) => Math.hypot(t.tx - tx, t.ty - ty) <= 18);
+    return !nearTown;
+  }
+
+  private sleepAtTile(tx: number, ty: number, tile: 'bed' | 'bedroll') {
+    const cx = tx * TILE_SIZE + 16;
+    const cy = ty * TILE_SIZE + 16;
+    if (!this.isBedOwnedByPlayer(tx, ty)) {
+      this.spawnFloatingText(cx, cy - 18, 'Not your bed — rest at an Inn!', '#e05545', 1.0);
+      this.callbacks.onChronicle(
+        'Private Quarters',
+        'You do not own this bed. Rest only in beds you crafted/built or pay coin at a village Inn.',
+        'system'
+      );
+      return;
+    }
+    this.sleepUntilDawn(tile === 'bed' ? 1.0 : 0.78);
+  }
+
+  public sleepUntilDawn(quality = 1.0, innTown?: TownInfo, coinCost = 0) {
+    if (innTown && coinCost > 0) {
+      if (this.character.gold < coinCost) return;
+      this.character.gold -= coinCost;
+      const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
+      if (econMap[innTown.name]) {
+        econMap[innTown.name].treasuryGold += coinCost;
+      }
+    }
+    this.lastPhase = 'Day';
+    sfx.setMusicMood('day');
+    this.advanceToNextDawn(quality, 0.09);
+    sfx.catchFish();
+    this.spawnParticles(this.player.x, this.player.y, '#f7d66d', 12, 55);
+    this.spawnFloatingText(
+      this.player.x,
+      this.player.y - 24,
+      innTown ? `Rested at ${innTown.name.split(' ')[0]} Inn` : 'Slept Until Dawn',
+      '#63e6be',
+      1.15
+    );
+    this.emitHud();
+  }
+
+  public getTownForNpc(npc: WorldNPC): TownInfo {
+    let best = this.towns[0] ?? { name: 'Oakhaven Guildhall', tx: 37, ty: 38, kind: 'guild_citadel' as const };
+    let bestD = Infinity;
+    for (const t of this.towns) {
+      const refTx = npc.insideZoneId ? this.currentZone.returnTx : npc.x / TILE_SIZE;
+      const refTy = npc.insideZoneId ? this.currentZone.returnTy : npc.y / TILE_SIZE;
+      const d = Math.hypot(t.tx - refTx, t.ty - refTy);
+      if (d < bestD) {
+        bestD = d;
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  public getSettlementEconomyForNpc(npc: WorldNPC): {
+    town: TownInfo;
+    settlement: SettlementEconomy;
+    towns: TownInfo[];
+  } {
+    const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
+    const town = this.getTownForNpc(npc);
+    return {
+      town,
+      settlement: econMap[town.name],
+      towns: this.towns,
+    };
+  }
+
+  public getInnSleepInfo(npc: WorldNPC): { available: boolean; cost: number; townName: string; lockedReason: string | null } {
+    const town = this.getTownForNpc(npc);
+    const offersInn =
+      npc.occupation === 'elder' ||
+      npc.occupation === 'merchant' ||
+      npc.faction === 'merchant' ||
+      npc.faction === 'guild';
+    const rep = this.character.factions[npc.factionId] ?? 0;
+    const cost = rep >= 30 ? 7 : 11;
+    return {
+      available: offersInn,
+      cost,
+      townName: town.name,
+      lockedReason: rep < 0 ? 'Refused — Unfriendly standing' : null,
+    };
+  }
+
+  public restAtNpcInn(npc: WorldNPC): { ok: boolean; message: string } {
+    const info = this.getInnSleepInfo(npc);
+    if (!info.available) return { ok: false, message: 'No inn quarters available here.' };
+    if (info.lockedReason) return { ok: false, message: info.lockedReason };
+    if (this.character.gold < info.cost) {
+      return { ok: false, message: `Requires ${info.cost}g to lodge until dawn.` };
+    }
+    const town = this.getTownForNpc(npc);
+    this.sleepUntilDawn(1.0, town, info.cost);
+    return { ok: true, message: `Lodged in ${town.name} for ${info.cost}g. Awakened refreshed at Dawn!` };
+  }
+
+  public buyItemFromNpcVendor(npc: WorldNPC, itemId: string, count: number): { ok: boolean; message: string } {
+    const { town, settlement, towns } = this.getSettlementEconomyForNpc(npc);
+    const quote = quoteItemInSettlement(itemId, settlement, towns, town, this.worldSave.weather, this.character, npc.factionId);
+    if (quote.lockedReason) return { ok: false, message: quote.lockedReason };
+    if (quote.stock < count) return { ok: false, message: `Only ${quote.stock} left in town stock.` };
+    const totalCost = quote.buyPrice * count;
+    if (this.character.gold < totalCost) return { ok: false, message: `Requires ${totalCost}g.` };
+    if (!canFitItemInPack(this.character, itemId)) {
+      return { ok: false, message: 'Pack Full! Drop items or buy a larger pack.' };
+    }
+    this.character.gold -= totalCost;
+    settlement.treasuryGold += totalCost;
+    settlement.stock[itemId] = Math.max(0, (settlement.stock[itemId] ?? 0) - count);
+    this.addItem(itemId, count);
+    sfx.catchFish();
+    this.emitHud();
+    return {
+      ok: true,
+      message: `Bought ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} for ${totalCost}g.`,
+    };
+  }
+
+  public sellItemToNpcVendor(npc: WorldNPC, itemId: string, count: number): { ok: boolean; message: string } {
+    const have = this.getItemCount(itemId);
+    if (have < count) return { ok: false, message: 'Not enough in pack.' };
+    const { town, settlement, towns } = this.getSettlementEconomyForNpc(npc);
+    if ((this.character.factions[npc.factionId] ?? 0) < 0) {
+      return { ok: false, message: 'Refused due to Unfriendly faction standing.' };
+    }
+    const quote = quoteItemInSettlement(itemId, settlement, towns, town, this.worldSave.weather, this.character, npc.factionId);
+    const totalPayout = quote.sellPrice * count;
+    if (settlement.treasuryGold < totalPayout) {
+      return { ok: false, message: `${town.name} treasury only holds ${settlement.treasuryGold}g right now.` };
+    }
+    this.consumeItem(itemId, count);
+    this.character.gold += totalPayout;
+    settlement.treasuryGold -= totalPayout;
+    settlement.stock[itemId] = (settlement.stock[itemId] ?? 0) + count;
+    sfx.catchFish();
+    this.emitHud();
+    return {
+      ok: true,
+      message: `Sold ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} for ${totalPayout}g.`,
+    };
+  }
+
+  public sellEquipmentToNpcVendor(
+    npc: WorldNPC,
+    kind: 'weapon' | 'shield' | 'armor',
+    equipId: string
+  ): { ok: boolean; message: string } {
+    const { town, settlement } = this.getSettlementEconomyForNpc(npc);
+    if ((this.character.factions[npc.factionId] ?? 0) < 0) {
+      return { ok: false, message: 'Refused due to Unfriendly standing.' };
+    }
+    const specMult =
+      npc.occupation === 'blacksmith' ? 0.92 : settlement.specialization === 'mining_forge' ? 0.85 : 0.78;
+    let name = '';
+    let value = 0;
+
+    if (kind === 'weapon') {
+      if (isWeaponEquipped(this.character, equipId)) return { ok: false, message: 'Unequip before selling.' };
+      const w = this.character.weapons.find((x) => x.id === equipId);
+      if (!w) return { ok: false, message: 'Weapon not found.' };
+      value = Math.max(5, Math.round(appraiseEquipmentValue(w, 'weapon') * specMult));
+      name = w.name;
+      if (settlement.treasuryGold < value) {
+        return { ok: false, message: `${town.name} treasury (${settlement.treasuryGold}g) cannot afford ${value}g.` };
+      }
+      this.character.weapons = this.character.weapons.filter((x) => x.id !== equipId);
+      if (this.character.backpackGrid) delete this.character.backpackGrid[`weapon:${equipId}`];
+      this.character.hotbar = this.character.hotbar.map((s) =>
+        s && s.kind === 'weapon' && s.refId === equipId ? null : s
+      );
+    } else if (kind === 'shield') {
+      if (equipId === this.character.equippedShieldId) return { ok: false, message: 'Unequip before selling.' };
+      const s = this.character.shields.find((x) => x.id === equipId);
+      if (!s) return { ok: false, message: 'Shield not found.' };
+      value = Math.max(5, Math.round(appraiseEquipmentValue(s, 'shield') * specMult));
+      name = s.name;
+      if (settlement.treasuryGold < value) {
+        return { ok: false, message: `${town.name} treasury (${settlement.treasuryGold}g) cannot afford ${value}g.` };
+      }
+      this.character.shields = this.character.shields.filter((x) => x.id !== equipId);
+      if (this.character.backpackGrid) delete this.character.backpackGrid[`shield:${equipId}`];
+      this.character.hotbar = this.character.hotbar.map((slot) =>
+        slot && slot.kind === 'shield' && slot.refId === equipId ? null : slot
+      );
+    } else {
+      if (isArmorEquipped(this.character, equipId)) {
+        return { ok: false, message: 'Unequip before selling.' };
+      }
+      const a = this.character.armors.find((x) => x.id === equipId);
+      if (!a) return { ok: false, message: 'Armor not found.' };
+      value = Math.max(5, Math.round(appraiseEquipmentValue(a, 'armor') * specMult));
+      name = a.name;
+      if (settlement.treasuryGold < value) {
+        return { ok: false, message: `${town.name} treasury (${settlement.treasuryGold}g) cannot afford ${value}g.` };
+      }
+      this.character.armors = this.character.armors.filter((x) => x.id !== equipId);
+      if (this.character.backpackGrid) delete this.character.backpackGrid[`armor:${equipId}`];
+    }
+
+    settlement.treasuryGold -= value;
+    this.character.gold += value;
+    sfx.catchFish();
+    this.emitHud();
+    return { ok: true, message: `Sold ${name} to ${npc.name.split(' ')[0]} for ${value}g.` };
+  }
+
+  public studyBlueprintFromNpc(npc: WorldNPC, blueprintId: string): { ok: boolean; message: string } {
+    const bp = BLUEPRINT_DEFS[blueprintId];
+    if (!bp) return { ok: false, message: 'Unknown blueprint.' };
+    const known = this.character.knownBlueprints ?? [];
+    if (known.includes(blueprintId)) return { ok: false, message: 'Already learned.' };
+    const rep = this.character.factions[bp.requiredFaction] ?? 0;
+    if (rep < bp.requiredRep) {
+      return {
+        ok: false,
+        message: `Requires ${bp.requiredRep} ${FACTION_META[bp.requiredFaction].shortName} Rep (have ${rep}).`,
+      };
+    }
+    if (this.character.gold < bp.studyGold) {
+      return { ok: false, message: `Requires ${bp.studyGold}g study fee.` };
+    }
+    this.character.gold -= bp.studyGold;
+    const { settlement } = this.getSettlementEconomyForNpc(npc);
+    settlement.treasuryGold += bp.studyGold;
+    this.character.knownBlueprints = [...known, blueprintId];
+    sfx.levelUp();
+    this.callbacks.onChronicle(npc.name, `Taught you "${bp.name}"! ${bp.description}`, 'npc');
+    this.emitHud();
+    return { ok: true, message: `Learned ${bp.name}!` };
   }
 }

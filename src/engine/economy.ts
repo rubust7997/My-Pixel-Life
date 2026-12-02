@@ -1,0 +1,994 @@
+import {
+  ArmorDef,
+  BackpackId,
+  CharacterSave,
+  CraftQuality,
+  FactionId,
+  MountId,
+  SettlementEconomy,
+  ShieldDef,
+  TownInfo,
+  TownSpecialization,
+  WeaponDef,
+  WeatherType,
+  WorldSave,
+} from '../types/game';
+import { getFactionStanding } from './catalog';
+
+export interface BlueprintDef {
+  id: string;
+  name: string;
+  teacherOccupation: 'blacksmith' | 'scholar' | 'elder' | 'miller' | 'merchant';
+  requiredFaction: FactionId;
+  requiredRep: number;
+  studyGold: number;
+  description: string;
+}
+
+export const BLUEPRINT_DEFS: Record<string, BlueprintDef> = {
+  bp_runesteel: {
+    id: 'bp_runesteel',
+    name: 'Runesteel Metallurgy',
+    teacherOccupation: 'blacksmith',
+    requiredFaction: 'hearthwardens',
+    requiredRep: 30,
+    studyGold: 5500,
+    description: 'Unlocks Runesteel smelting and forging Runesteel/Blightbone weapons & armor.',
+  },
+  bp_siege_masonry: {
+    id: 'bp_siege_masonry',
+    name: 'Bastion Siege Masonry',
+    teacherOccupation: 'elder',
+    requiredFaction: 'hearthwardens',
+    requiredRep: 30,
+    studyGold: 4500,
+    description: 'Unlocks Sentry Brazier Towers and fortified Stone Roof construction.',
+  },
+  bp_arcane_alchemy: {
+    id: 'bp_arcane_alchemy',
+    name: 'Aether Distillation',
+    teacherOccupation: 'scholar',
+    requiredFaction: 'ashen_order',
+    requiredRep: 25,
+    studyGold: 5000,
+    description: 'Unlocks Arcane Lecterns, Aether Mana Vials, and arcane bolt weaving.',
+  },
+  bp_expedition_pack: {
+    id: 'bp_expedition_pack',
+    name: 'Expedition Saddlery',
+    teacherOccupation: 'merchant',
+    requiredFaction: 'guild',
+    requiredRep: 30,
+    studyGold: 4000,
+    description: 'Unlocks Heavy Rucksacks, Warhorse tack, and long-haul caravan contracts.',
+  },
+};
+
+export interface MarketItemMeta {
+  id: string;
+  baseValue: number;
+  targetStock: number;
+  category: 'raw' | 'food' | 'processed' | 'tool' | 'structure' | 'medical' | 'arcane';
+  producedBy: TownSpecialization[];
+  consumedBy: TownSpecialization[];
+  requiredRep?: number;
+  requiredGuildPoints?: number;
+  requiredBlueprint?: string;
+}
+
+export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
+  wood: {
+    id: 'wood',
+    baseValue: 3,
+    targetStock: 18,
+    category: 'raw',
+    producedBy: ['hearth_trade', 'agrarian_mill'],
+    consumedBy: ['mining_forge', 'marsh_apothecary'],
+  },
+  stone: {
+    id: 'stone',
+    baseValue: 4,
+    targetStock: 14,
+    category: 'raw',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade', 'agrarian_mill', 'marsh_apothecary'],
+  },
+  iron_ore: {
+    id: 'iron_ore',
+    baseValue: 7,
+    targetStock: 10,
+    category: 'raw',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade'],
+  },
+  iron_ingot: {
+    id: 'iron_ingot',
+    baseValue: 16,
+    targetStock: 8,
+    category: 'processed',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade', 'agrarian_mill', 'marsh_apothecary'],
+  },
+  runestone: {
+    id: 'runestone',
+    baseValue: 26,
+    targetStock: 4,
+    category: 'arcane',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['mining_forge'],
+    requiredRep: 20,
+  },
+  runesteel_ingot: {
+    id: 'runesteel_ingot',
+    baseValue: 48,
+    targetStock: 3,
+    category: 'processed',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade'],
+    requiredRep: 40,
+    requiredBlueprint: 'bp_runesteel',
+  },
+  shadow_herb: {
+    id: 'shadow_herb',
+    baseValue: 6,
+    targetStock: 10,
+    category: 'raw',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['hearth_trade', 'mining_forge'],
+  },
+  arcane_powder: {
+    id: 'arcane_powder',
+    baseValue: 15,
+    targetStock: 6,
+    category: 'arcane',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['hearth_trade'],
+    requiredRep: 15,
+  },
+  bone_shard: {
+    id: 'bone_shard',
+    baseValue: 4,
+    targetStock: 12,
+    category: 'raw',
+    producedBy: [],
+    consumedBy: ['marsh_apothecary', 'mining_forge'],
+  },
+  wheat_grain: {
+    id: 'wheat_grain',
+    baseValue: 3,
+    targetStock: 18,
+    category: 'raw',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['hearth_trade', 'mining_forge', 'marsh_apothecary'],
+  },
+  fine_flour: {
+    id: 'fine_flour',
+    baseValue: 7,
+    targetStock: 12,
+    category: 'processed',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['hearth_trade', 'mining_forge', 'marsh_apothecary'],
+  },
+  wool: {
+    id: 'wool',
+    baseValue: 6,
+    targetStock: 10,
+    category: 'raw',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge', 'marsh_apothecary'],
+  },
+  woven_cloth: {
+    id: 'woven_cloth',
+    baseValue: 16,
+    targetStock: 6,
+    category: 'processed',
+    producedBy: ['hearth_trade', 'agrarian_mill'],
+    consumedBy: ['mining_forge', 'marsh_apothecary'],
+  },
+  berries: {
+    id: 'berries',
+    baseValue: 3,
+    targetStock: 14,
+    category: 'food',
+    producedBy: ['hearth_trade', 'agrarian_mill'],
+    consumedBy: ['mining_forge'],
+  },
+  raw_fish: {
+    id: 'raw_fish',
+    baseValue: 5,
+    targetStock: 10,
+    category: 'food',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['hearth_trade', 'mining_forge'],
+  },
+  raw_meat: {
+    id: 'raw_meat',
+    baseValue: 6,
+    targetStock: 10,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge', 'marsh_apothecary'],
+  },
+  roast_meat: {
+    id: 'roast_meat',
+    baseValue: 15,
+    targetStock: 6,
+    category: 'food',
+    producedBy: ['hearth_trade'],
+    consumedBy: ['mining_forge', 'marsh_apothecary'],
+  },
+  egg: {
+    id: 'egg',
+    baseValue: 4,
+    targetStock: 10,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  bread: {
+    id: 'bread',
+    baseValue: 13,
+    targetStock: 10,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge', 'marsh_apothecary'],
+  },
+  healing_salve: {
+    id: 'healing_salve',
+    baseValue: 22,
+    targetStock: 5,
+    category: 'medical',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['hearth_trade', 'mining_forge'],
+  },
+  mana_vial: {
+    id: 'mana_vial',
+    baseValue: 28,
+    targetStock: 4,
+    category: 'arcane',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['hearth_trade'],
+    requiredRep: 20,
+    requiredBlueprint: 'bp_arcane_alchemy',
+  },
+  arrow_bundle: {
+    id: 'arrow_bundle',
+    baseValue: 3,
+    targetStock: 30,
+    category: 'tool',
+    producedBy: ['mining_forge', 'hearth_trade'],
+    consumedBy: ['marsh_apothecary'],
+  },
+  bolt_bundle: {
+    id: 'bolt_bundle',
+    baseValue: 4,
+    targetStock: 24,
+    category: 'tool',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade', 'marsh_apothecary'],
+    requiredGuildPoints: 15,
+  },
+  wheat_seed: {
+    id: 'wheat_seed',
+    baseValue: 4,
+    targetStock: 14,
+    category: 'raw',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['hearth_trade'],
+  },
+  sunroot_seed: {
+    id: 'sunroot_seed',
+    baseValue: 6,
+    targetStock: 8,
+    category: 'raw',
+    producedBy: ['marsh_apothecary', 'agrarian_mill'],
+    consumedBy: ['hearth_trade'],
+  },
+  nightshade_seed: {
+    id: 'nightshade_seed',
+    baseValue: 8,
+    targetStock: 6,
+    category: 'arcane',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['hearth_trade'],
+    requiredRep: 15,
+  },
+  torch_post: {
+    id: 'torch_post',
+    baseValue: 8,
+    targetStock: 8,
+    category: 'structure',
+    producedBy: ['hearth_trade', 'mining_forge'],
+    consumedBy: ['marsh_apothecary'],
+  },
+  wood_wall: {
+    id: 'wood_wall',
+    baseValue: 7,
+    targetStock: 10,
+    category: 'structure',
+    producedBy: ['hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  stone_wall: {
+    id: 'stone_wall',
+    baseValue: 12,
+    targetStock: 8,
+    category: 'structure',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade'],
+  },
+  wood_roof: {
+    id: 'wood_roof',
+    baseValue: 8,
+    targetStock: 8,
+    category: 'structure',
+    producedBy: ['hearth_trade', 'agrarian_mill'],
+    consumedBy: [],
+  },
+  stone_roof: {
+    id: 'stone_roof',
+    baseValue: 13,
+    targetStock: 6,
+    category: 'structure',
+    producedBy: ['mining_forge'],
+    consumedBy: [],
+    requiredBlueprint: 'bp_siege_masonry',
+  },
+  cobble_path: {
+    id: 'cobble_path',
+    baseValue: 6,
+    targetStock: 12,
+    category: 'structure',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade'],
+  },
+  wood_bridge: {
+    id: 'wood_bridge',
+    baseValue: 10,
+    targetStock: 6,
+    category: 'structure',
+    producedBy: ['hearth_trade'],
+    consumedBy: ['marsh_apothecary'],
+  },
+  bed: {
+    id: 'bed',
+    baseValue: 26,
+    targetStock: 3,
+    category: 'structure',
+    producedBy: ['hearth_trade', 'agrarian_mill'],
+    consumedBy: [],
+  },
+  wood_table: {
+    id: 'wood_table',
+    baseValue: 14,
+    targetStock: 4,
+    category: 'structure',
+    producedBy: ['hearth_trade'],
+    consumedBy: [],
+  },
+  deed_sign: {
+    id: 'deed_sign',
+    baseValue: 18,
+    targetStock: 4,
+    category: 'structure',
+    producedBy: ['hearth_trade'],
+    consumedBy: [],
+  },
+  profession_sign: {
+    id: 'profession_sign',
+    baseValue: 12,
+    targetStock: 5,
+    category: 'structure',
+    producedBy: ['hearth_trade', 'agrarian_mill'],
+    consumedBy: [],
+  },
+  town_gate: {
+    id: 'town_gate',
+    baseValue: 28,
+    targetStock: 3,
+    category: 'structure',
+    producedBy: ['mining_forge', 'hearth_trade'],
+    consumedBy: ['agrarian_mill'],
+  },
+  repair_hammer: {
+    id: 'repair_hammer',
+    baseValue: 18,
+    targetStock: 3,
+    category: 'tool',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade'],
+  },
+  axe: {
+    id: 'axe',
+    baseValue: 16,
+    targetStock: 3,
+    category: 'tool',
+    producedBy: ['mining_forge'],
+    consumedBy: ['agrarian_mill'],
+  },
+  pickaxe: {
+    id: 'pickaxe',
+    baseValue: 20,
+    targetStock: 3,
+    category: 'tool',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade'],
+  },
+  hoe: {
+    id: 'hoe',
+    baseValue: 14,
+    targetStock: 3,
+    category: 'tool',
+    producedBy: ['mining_forge'],
+    consumedBy: ['agrarian_mill'],
+  },
+  shovel: {
+    id: 'shovel',
+    baseValue: 16,
+    targetStock: 3,
+    category: 'tool',
+    producedBy: ['mining_forge'],
+    consumedBy: ['agrarian_mill'],
+  },
+  fishing_rod: {
+    id: 'fishing_rod',
+    baseValue: 12,
+    targetStock: 3,
+    category: 'tool',
+    producedBy: ['hearth_trade', 'marsh_apothecary'],
+    consumedBy: [],
+  },
+  stronghold_banner: {
+    id: 'stronghold_banner',
+    baseValue: 34,
+    targetStock: 2,
+    category: 'structure',
+    producedBy: ['hearth_trade'],
+    consumedBy: [],
+    requiredRep: 20,
+  },
+  copper_ore: {
+    id: 'copper_ore',
+    baseValue: 5,
+    targetStock: 12,
+    category: 'raw',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade', 'agrarian_mill'],
+  },
+  copper_ingot: {
+    id: 'copper_ingot',
+    baseValue: 11,
+    targetStock: 8,
+    category: 'processed',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade', 'agrarian_mill'],
+  },
+  coal_ore: {
+    id: 'coal_ore',
+    baseValue: 6,
+    targetStock: 12,
+    category: 'raw',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade'],
+  },
+  silver_ore: {
+    id: 'silver_ore',
+    baseValue: 16,
+    targetStock: 5,
+    category: 'raw',
+    producedBy: ['mining_forge'],
+    consumedBy: ['marsh_apothecary'],
+    requiredRep: 15,
+  },
+  silver_ingot: {
+    id: 'silver_ingot',
+    baseValue: 32,
+    targetStock: 4,
+    category: 'processed',
+    producedBy: ['mining_forge'],
+    consumedBy: ['marsh_apothecary', 'hearth_trade'],
+    requiredRep: 20,
+  },
+  raw_gem: {
+    id: 'raw_gem',
+    baseValue: 38,
+    targetStock: 3,
+    category: 'arcane',
+    producedBy: ['mining_forge'],
+    consumedBy: ['marsh_apothecary', 'hearth_trade'],
+    requiredRep: 25,
+  },
+  softwood_pine: {
+    id: 'softwood_pine',
+    baseValue: 4,
+    targetStock: 14,
+    category: 'raw',
+    producedBy: ['hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  ironwood_log: {
+    id: 'ironwood_log',
+    baseValue: 9,
+    targetStock: 8,
+    category: 'raw',
+    producedBy: ['hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  pine_resin: {
+    id: 'pine_resin',
+    baseValue: 6,
+    targetStock: 10,
+    category: 'raw',
+    producedBy: ['hearth_trade', 'marsh_apothecary'],
+    consumedBy: ['agrarian_mill', 'mining_forge'],
+  },
+  reeds: {
+    id: 'reeds',
+    baseValue: 3,
+    targetStock: 14,
+    category: 'raw',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['agrarian_mill', 'hearth_trade'],
+  },
+  slate_stone: {
+    id: 'slate_stone',
+    baseValue: 6,
+    targetStock: 10,
+    category: 'raw',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade'],
+  },
+  river_clay: {
+    id: 'river_clay',
+    baseValue: 4,
+    targetStock: 12,
+    category: 'raw',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['mining_forge', 'hearth_trade'],
+  },
+  fired_brick: {
+    id: 'fired_brick',
+    baseValue: 9,
+    targetStock: 10,
+    category: 'processed',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade', 'agrarian_mill'],
+  },
+  brick_wall: {
+    id: 'brick_wall',
+    baseValue: 14,
+    targetStock: 8,
+    category: 'structure',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade'],
+  },
+  wood_fence: {
+    id: 'wood_fence',
+    baseValue: 5,
+    targetStock: 10,
+    category: 'structure',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: [],
+  },
+  pen_gate: {
+    id: 'pen_gate',
+    baseValue: 9,
+    targetStock: 4,
+    category: 'structure',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: [],
+  },
+  sunleaf_herb: {
+    id: 'sunleaf_herb',
+    baseValue: 6,
+    targetStock: 10,
+    category: 'raw',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['marsh_apothecary', 'hearth_trade'],
+  },
+  mire_cap: {
+    id: 'mire_cap',
+    baseValue: 6,
+    targetStock: 10,
+    category: 'raw',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['hearth_trade', 'agrarian_mill'],
+  },
+  glowcap_mushroom: {
+    id: 'glowcap_mushroom',
+    baseValue: 12,
+    targetStock: 6,
+    category: 'arcane',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['hearth_trade'],
+  },
+  flax_fiber: {
+    id: 'flax_fiber',
+    baseValue: 5,
+    targetStock: 12,
+    category: 'raw',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['hearth_trade'],
+  },
+  flax_seed: {
+    id: 'flax_seed',
+    baseValue: 5,
+    targetStock: 10,
+    category: 'raw',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['hearth_trade'],
+  },
+  milk: {
+    id: 'milk',
+    baseValue: 5,
+    targetStock: 10,
+    category: 'food',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['hearth_trade', 'mining_forge'],
+  },
+  cheese: {
+    id: 'cheese',
+    baseValue: 14,
+    targetStock: 6,
+    category: 'food',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['hearth_trade', 'mining_forge', 'marsh_apothecary'],
+  },
+  raw_hide: {
+    id: 'raw_hide',
+    baseValue: 6,
+    targetStock: 10,
+    category: 'raw',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['hearth_trade'],
+  },
+  cured_leather: {
+    id: 'cured_leather',
+    baseValue: 16,
+    targetStock: 6,
+    category: 'processed',
+    producedBy: ['hearth_trade'],
+    consumedBy: ['mining_forge', 'agrarian_mill'],
+  },
+  feathers: {
+    id: 'feathers',
+    baseValue: 3,
+    targetStock: 16,
+    category: 'raw',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['mining_forge', 'hearth_trade'],
+  },
+  mushroom_stew: {
+    id: 'mushroom_stew',
+    baseValue: 18,
+    targetStock: 5,
+    category: 'food',
+    producedBy: ['marsh_apothecary', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  antidote_tonic: {
+    id: 'antidote_tonic',
+    baseValue: 26,
+    targetStock: 4,
+    category: 'medical',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['hearth_trade', 'mining_forge'],
+  },
+  glowcap_elixir: {
+    id: 'glowcap_elixir',
+    baseValue: 32,
+    targetStock: 3,
+    category: 'arcane',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['hearth_trade'],
+    requiredRep: 15,
+  },
+};
+
+export function getTownSpecialization(town: TownInfo): TownSpecialization {
+  if (town.kind === 'guild_citadel') return 'mining_forge';
+  if (town.kind === 'marsh_haven') return 'marsh_apothecary';
+  const hash = Math.abs(town.tx * 17 + town.ty * 31);
+  return hash % 2 === 1 ? 'agrarian_mill' : 'hearth_trade';
+}
+
+export function createSettlementEconomy(town: TownInfo, day: number): SettlementEconomy {
+  const spec = getTownSpecialization(town);
+  const stock: Record<string, number> = {};
+  for (const [id, meta] of Object.entries(MARKET_ITEM_META)) {
+    let base = Math.max(1, Math.round(meta.targetStock * 0.65));
+    if (meta.producedBy.includes(spec)) {
+      base = Math.round(meta.targetStock * 1.45);
+    } else if (meta.consumedBy.includes(spec)) {
+      base = Math.max(1, Math.round(meta.targetStock * 0.45));
+    }
+    stock[id] = base;
+  }
+
+  return {
+    townName: town.name,
+    kind: town.kind,
+    specialization: spec,
+    treasuryGold:
+      town.kind === 'guild_citadel'
+        ? 54000
+        : spec === 'hearth_trade'
+          ? 36000
+          : spec === 'mining_forge'
+            ? 31500
+            : 22500,
+    population: town.kind === 'guild_citadel' ? 9 : town.kind === 'outpost' ? 7 : 6,
+    housingDemand: spec === 'hearth_trade' ? 1.15 : 1.0,
+    roadScore: town.kind === 'outpost' ? 1.0 : 0.8,
+    stock,
+    lastTickDay: day,
+  };
+}
+
+export function getSettlementGuardPlan(
+  econ: SettlementEconomy | undefined,
+  townKind: TownInfo['kind']
+): { spearmen: number; archers: number; tierLabel: string } {
+  const gold = econ?.treasuryGold ?? (townKind === 'guild_citadel' ? 54000 : townKind === 'outpost' ? 31500 : 22500);
+  if (gold >= 50000 || (townKind === 'guild_citadel' && gold >= 42000)) {
+    return { spearmen: 3, archers: 3, tierLabel: 'Wealthy Citadel' };
+  }
+  if (gold >= 31000) {
+    return { spearmen: 2, archers: 2, tierLabel: 'Prosperous Town' };
+  }
+  return { spearmen: 1, archers: 1, tierLabel: 'Modest Outpost' };
+}
+
+export function ensureAllSettlementEconomies(worldSave: WorldSave, towns: TownInfo[]): Record<string, SettlementEconomy> {
+  if (!worldSave.economyState) worldSave.economyState = {};
+  for (const t of towns) {
+    if (!worldSave.economyState[t.name]) {
+      worldSave.economyState[t.name] = createSettlementEconomy(t, worldSave.day);
+    }
+  }
+  return worldSave.economyState;
+}
+
+export function computeRoadScoreForTown(
+  town: TownInfo,
+  getTile: (tx: number, ty: number) => string
+): number {
+  let pathTiles = 0;
+  for (let dy = -18; dy <= 18; dy++) {
+    for (let dx = -18; dx <= 18; dx++) {
+      const t = getTile(town.tx + dx, town.ty + dy);
+      if (t === 'cobble_path') pathTiles += 1.4;
+      else if (t === 'dirt_path') pathTiles += 0.8;
+      else if (t === 'wood_bridge') pathTiles += 1.6;
+    }
+  }
+  return Number(Math.min(1.8, Math.max(0.55, 0.5 + pathTiles / 60)).toFixed(2));
+}
+
+export function tickSettlementEconomiesForDawn(
+  worldSave: WorldSave,
+  towns: TownInfo[],
+  weather: WeatherType,
+  getTile?: (tx: number, ty: number) => string
+) {
+  const econMap = ensureAllSettlementEconomies(worldSave, towns);
+  const weatherDisrupt = weather === 'blood_moon' ? 0.72 : weather === 'frost_gale' ? 0.78 : weather === 'fog' ? 0.85 : 1.0;
+
+  for (const town of towns) {
+    const econ = econMap[town.name];
+    if (!econ || econ.lastTickDay >= worldSave.day) continue;
+    const daysElapsed = Math.min(5, Math.max(1, worldSave.day - econ.lastTickDay));
+    econ.lastTickDay = worldSave.day;
+
+    if (getTile) {
+      econ.roadScore = computeRoadScoreForTown(town, getTile);
+    }
+
+    const builtHomes = (worldSave.buildings || []).filter(
+      (b) => b.townName === town.name && (b.mode === 'sold' || b.mode === 'rented' || b.mode === 'donated')
+    ).length;
+    econ.population = Math.min(16, (town.kind === 'guild_citadel' ? 9 : 7) + builtHomes);
+    econ.housingDemand = Number(Math.max(0.65, 1.25 - builtHomes * 0.14).toFixed(2));
+
+    for (let d = 0; d < daysElapsed; d++) {
+      for (const [id, meta] of Object.entries(MARKET_ITEM_META)) {
+        let qty = econ.stock[id] ?? Math.round(meta.targetStock * 0.6);
+        if (meta.producedBy.includes(econ.specialization)) {
+          const prod = Math.max(1, Math.round(meta.targetStock * 0.25 * weatherDisrupt));
+          qty += prod;
+        }
+        if (meta.consumedBy.includes(econ.specialization)) {
+          const cons = Math.max(1, Math.round((meta.targetStock * 0.18 * econ.population) / 7));
+          qty = Math.max(0, qty - cons);
+        }
+        if (meta.category === 'food') {
+          qty = Math.max(0, qty - 1);
+        }
+        // Subtle inter-town caravan trickle scaled by road connectivity
+        const caravan = Math.round((meta.targetStock - qty) * 0.12 * econ.roadScore * weatherDisrupt);
+        qty = Math.max(0, Math.min(meta.targetStock * 3, qty + caravan));
+        econ.stock[id] = qty;
+      }
+
+      // Daily settlement treasury income from taxes + local output minus upkeep
+      const taxIncome = Math.round((14 + econ.population * 3.5) * econ.roadScore * weatherDisrupt) * 100;
+      econ.treasuryGold = Math.min(9500000, Math.max(4000, econ.treasuryGold + taxIncome));
+    }
+  }
+}
+
+export interface PriceQuote {
+  buyPrice: number;
+  sellPrice: number;
+  stock: number;
+  demandTag: 'Surplus' | 'Balanced' | 'Tight' | 'Shortage';
+  weatherNote: string | null;
+  transportPct: number;
+  lockedReason: string | null;
+}
+
+export function getTownDistanceTiles(a: TownInfo, b: TownInfo): number {
+  return Math.hypot(a.tx - b.tx, a.ty - b.ty);
+}
+
+export function quoteItemInSettlement(
+  itemId: string,
+  settlement: SettlementEconomy,
+  towns: TownInfo[],
+  currentTown: TownInfo,
+  weather: WeatherType,
+  character: CharacterSave,
+  factionId: FactionId
+): PriceQuote {
+  const meta = MARKET_ITEM_META[itemId] ?? {
+    id: itemId,
+    baseValue: 10,
+    targetStock: 8,
+    category: 'raw',
+    producedBy: [],
+    consumedBy: [],
+  };
+
+  const stock = settlement.stock[itemId] ?? 0;
+  const ratio = meta.targetStock / Math.max(1, stock);
+  const scarcityMult = Math.max(0.58, Math.min(2.15, Math.pow(ratio, 0.58)));
+
+  let demandTag: PriceQuote['demandTag'] = 'Balanced';
+  if (stock >= meta.targetStock * 1.4) demandTag = 'Surplus';
+  else if (stock <= Math.max(1, Math.floor(meta.targetStock * 0.35))) demandTag = 'Shortage';
+  else if (stock < meta.targetStock * 0.75) demandTag = 'Tight';
+
+  // Distance & transport cost from nearest specialization hub that produces this good
+  let transportMult = 1.0;
+  if (!meta.producedBy.includes(settlement.specialization) && meta.producedBy.length > 0) {
+    let minDist = 80;
+    for (const t of towns) {
+      if (meta.producedBy.includes(getTownSpecialization(t))) {
+        minDist = Math.min(minDist, getTownDistanceTiles(currentTown, t));
+      }
+    }
+    const routeMitigation = Math.max(0.45, 1.4 - settlement.roadScore * 0.45);
+    transportMult = 1 + Math.min(0.45, (minDist / 160) * routeMitigation);
+  }
+
+  let weatherMult = 1.0;
+  let weatherNote: string | null = null;
+  if (weather === 'blood_moon' && (meta.category === 'medical' || meta.category === 'tool' || meta.id === 'torch_post' || meta.id === 'stone_wall' || meta.id === 'brick_wall')) {
+    weatherMult = 1.3;
+    weatherNote = 'Blood Moon Demand';
+  } else if (weather === 'frost_gale' && (meta.category === 'food' || meta.id === 'wood' || meta.id === 'coal_ore' || meta.id === 'cured_leather' || meta.id === 'woven_cloth' || meta.id === 'healing_salve')) {
+    weatherMult = 1.25;
+    weatherNote = 'Frost Shortage';
+  } else if (weather === 'rain' && (meta.id === 'river_clay' || meta.id === 'mire_cap' || meta.id === 'reeds')) {
+    weatherMult = 0.84;
+    weatherNote = 'Rain Harvest';
+  } else if (weather === 'fog') {
+    if (meta.id === 'shadow_herb' || meta.id === 'glowcap_mushroom') {
+      weatherMult = 0.82;
+      weatherNote = 'Fog Bloom';
+    } else if (!meta.producedBy.includes(settlement.specialization)) {
+      weatherMult = 1.15;
+      weatherNote = 'Fog Route Delay';
+    }
+  }
+
+  const rep = character.factions[factionId] ?? 0;
+  const repDiscount = rep >= 150 ? 0.78 : rep >= 80 ? 0.86 : rep >= 30 ? 0.93 : 1.0;
+
+  // Convert legacy integer baseValue units to copper (1 legacy coin = 100c = 1s)
+  const baseCopper = meta.baseValue < 100 ? meta.baseValue * 100 : meta.baseValue;
+  const marketVal = baseCopper * scarcityMult * transportMult * weatherMult;
+  const buyPrice = Math.max(50, Math.round(marketVal * repDiscount));
+  const sellBonus = demandTag === 'Shortage' ? 0.78 : demandTag === 'Tight' ? 0.66 : demandTag === 'Surplus' ? 0.42 : 0.56;
+  const sellPrice = Math.max(25, Math.round(marketVal * sellBonus));
+
+  let lockedReason: string | null = null;
+  if (rep < 0) {
+    lockedReason = `Unfriendly (${getFactionStanding(rep)})`;
+  } else if (meta.requiredRep && rep < meta.requiredRep) {
+    lockedReason = `Requires ${meta.requiredRep} ${factionId} Rep`;
+  } else if (meta.requiredGuildPoints && character.guildPoints < meta.requiredGuildPoints) {
+    lockedReason = `Requires ${meta.requiredGuildPoints} Guild Pts`;
+  } else if (meta.requiredBlueprint && !(character.knownBlueprints || []).includes(meta.requiredBlueprint)) {
+    const bp = BLUEPRINT_DEFS[meta.requiredBlueprint];
+    lockedReason = `Blueprint: ${bp?.name || meta.requiredBlueprint}`;
+  }
+
+  return {
+    buyPrice,
+    sellPrice,
+    stock,
+    demandTag,
+    weatherNote,
+    transportPct: Math.round((transportMult - 1) * 100),
+    lockedReason,
+  };
+}
+
+export function computeCraftQuality(forgingSkill: number, bonus = 0): CraftQuality {
+  const score = forgingSkill + bonus;
+  if (score >= 9) return 'masterwork';
+  if (score >= 5) return 'fine';
+  if (score >= 2) return 'standard';
+  return 'crude';
+}
+
+export function getQualityLabel(q?: CraftQuality): { label: string; statMult: number; priceMult: number; color: string } {
+  switch (q) {
+    case 'masterwork':
+      return { label: 'Masterwork', statMult: 1.28, priceMult: 1.95, color: '#f7d66d' };
+    case 'fine':
+      return { label: 'Fine', statMult: 1.14, priceMult: 1.4, color: '#63e6be' };
+    case 'crude':
+      return { label: 'Crude', statMult: 0.88, priceMult: 0.72, color: '#9fa4b5' };
+    default:
+      return { label: 'Standard', statMult: 1.0, priceMult: 1.0, color: '#e5e1d8' };
+  }
+}
+
+export function appraiseEquipmentValue(
+  gear: Pick<WeaponDef | ShieldDef | ArmorDef, 'material' | 'quality' | 'temperLevel' | 'isUnique' | 'valueGold'>,
+  kind: 'weapon' | 'shield' | 'armor'
+): number {
+  if (gear.valueGold && gear.valueGold > 0) {
+    return gear.valueGold < 300 ? gear.valueGold * 100 : gear.valueGold;
+  }
+  const matBase =
+    gear.material === 'wood' ? 1600 : gear.material === 'iron' ? 3200 : gear.material === 'runesteel' ? 7800 : 9600;
+  const kindMult = kind === 'weapon' ? 1.15 : kind === 'armor' ? 1.05 : 0.95;
+  const qMult = getQualityLabel(gear.quality).priceMult;
+  const temperMult = 1 + (gear.temperLevel ?? 0) * 0.25;
+  const uniqMult = gear.isUnique ? 1.8 : 1;
+  return Math.max(800, Math.round(matBase * kindMult * qMult * temperMult * uniqMult));
+}
+
+export function getMountAccessGate(
+  mountId: Exclude<MountId, 'none'>,
+  character: CharacterSave
+): string | null {
+  if (mountId === 'warhorse') {
+    if ((character.factions.hearthwardens ?? 0) < 30 && character.guildPoints < 50) {
+      return 'Requires Hearthwardens Friendly (30 Rep) or D-Rank Guild (50 Pts)';
+    }
+  }
+  if (mountId === 'shadow_worg') {
+    if ((character.factions.ashen_order ?? 0) < 35 && (character.factions.guild ?? 0) < 60) {
+      return 'Requires Ashen Order Friendly (35 Rep) or Guild 60 Rep';
+    }
+  }
+  return null;
+}
+
+export function getBackpackAccessGate(packId: BackpackId, character: CharacterSave): string | null {
+  if (packId === 'traveler_rucksack') {
+    if (character.guildPoints < 35 && !(character.knownBlueprints || []).includes('bp_expedition_pack')) {
+      return 'Requires 35 Guild Pts or Expedition Saddlery Blueprint';
+    }
+  }
+  if (packId === 'ironbound_pack') {
+    if (character.guildPoints < 90 && (character.factions.hearthwardens ?? 0) < 60) {
+      return 'Requires 90 Guild Pts or 60 Hearthwardens Rep';
+    }
+  }
+  return null;
+}

@@ -50,10 +50,18 @@ const KILL_LABELS: Record<string, string> = {
 const GATHER_TARGETS: Record<string, string> = {
   wood: 'Timber Logs',
   stone: 'Granite Blocks',
+  copper_ore: 'Raw Copper Ore',
   iron_ore: 'Raw Iron Ore',
+  coal_ore: 'Black Coal Seams',
+  silver_ore: 'Raw Silver Ore',
   runestone: 'Runestone Shards',
+  river_clay: 'Riverbank Clay',
   berries: 'Wild Berries',
+  sunleaf_herb: 'Sunleaf Herbs',
   shadow_herb: 'Night-Moss Herbs',
+  mire_cap: 'Mire Cap Mushrooms',
+  glowcap_mushroom: 'Glowcap Shrooms',
+  flax_fiber: 'Flax Fibers',
   bone_shard: 'Bleached Bone Shards',
 };
 const BUILD_TARGETS: Record<string, string> = {
@@ -86,54 +94,87 @@ export function getProfessionTradeCatalog(npc: {
   const occ = npc.occupation;
   const role = (npc.roleTitle ?? '').toLowerCase();
 
+  if (role.includes('emissary') || role.includes('coven') || role.includes('necromancer')) {
+    return [
+      { id: 'bone_shard', label: 'Bleached Bone Shard', baseCost: 350, defaultCount: 3, maxCount: 6, summary: 'Necromantic focus shard' },
+      { id: 'shadow_herb', label: 'Night-Moss Herb', baseCost: 600, defaultCount: 2, maxCount: 5, summary: 'Dark alchemy reagent' },
+      { id: 'arcane_powder', label: 'Arcane Powder', baseCost: 1500, defaultCount: 2, maxCount: 4, summary: 'Spell reagent' },
+      { id: 'glowcap_mushroom', label: 'Glowcap Shroom', baseCost: 1200, defaultCount: 2, maxCount: 4, summary: 'Luminous mana fungus' },
+      { id: 'runestone', label: 'Runestone Shard', baseCost: 2600, defaultCount: 1, maxCount: 3, summary: 'Runic ward stone' },
+      { id: 'mana_vial', label: 'Aether Vial', baseCost: 2800, defaultCount: 1, maxCount: 3, summary: 'Restores +55 Mana' },
+      { id: 'glowcap_elixir', label: 'Glowcap Elixir', baseCost: 3200, defaultCount: 1, maxCount: 2, summary: 'Restores +75 Mana & +25 HP' },
+    ];
+  }
+
   if (occ === 'blacksmith' || role.includes('blacksmith') || role.includes('smith')) {
     return [
-      { id: 'iron_ore', label: 'Raw Iron Ore', baseCost: 8, defaultCount: 3, maxCount: 6, summary: 'Smelting ore' },
-      { id: 'iron_ingot', label: 'Iron Ingot', baseCost: 16, defaultCount: 2, maxCount: 4, summary: 'Forged iron bar' },
-      { id: 'runesteel_ingot', label: 'Runesteel Ingot', baseCost: 42, defaultCount: 1, maxCount: 2, summary: 'High-tier alloy' },
-      { id: 'arrow_bundle', label: 'Iron Arrows', baseCost: 4, defaultCount: 8, maxCount: 12, summary: 'Bow ammunition' },
-      { id: 'bolt_bundle', label: 'Steel Bolts', baseCost: 5, defaultCount: 6, maxCount: 10, summary: 'Crossbow bolts' },
-      { id: 'pickaxe', label: 'Iron Pickaxe', baseCost: 22, defaultCount: 1, maxCount: 1, summary: 'Ore mining tool' },
-      { id: 'axe', label: "Woodcutter's Axe", baseCost: 20, defaultCount: 1, maxCount: 1, summary: 'Logging tool' },
-      { id: 'repair_hammer', label: 'Mason Hammer', baseCost: 18, defaultCount: 1, maxCount: 1, summary: 'Repairs walls' },
+      { id: 'copper_ore', label: 'Raw Copper Ore', baseCost: 500, defaultCount: 3, maxCount: 6, summary: 'Early bronze/copper ore' },
+      { id: 'iron_ore', label: 'Raw Iron Ore', baseCost: 700, defaultCount: 3, maxCount: 6, summary: 'Smelting ore' },
+      { id: 'coal_ore', label: 'Black Coal Seam', baseCost: 600, defaultCount: 3, maxCount: 6, summary: 'High-heat smelter fuel' },
+      { id: 'iron_ingot', label: 'Iron Ingot', baseCost: 1600, defaultCount: 2, maxCount: 4, summary: 'Forged iron bar' },
+      { id: 'silver_ingot', label: 'Silver Ingot', baseCost: 3200, defaultCount: 1, maxCount: 2, summary: 'Warded silver alloy' },
+      { id: 'runesteel_ingot', label: 'Runesteel Ingot', baseCost: 4800, defaultCount: 1, maxCount: 2, summary: 'Blueprint + Rep alloy' },
+      { id: 'fired_brick', label: 'Kiln-Fired Brick', baseCost: 900, defaultCount: 4, maxCount: 8, summary: 'Brick wall masonry' },
+      { id: 'arrow_bundle', label: 'Iron Arrows', baseCost: 275, defaultCount: 8, maxCount: 12, summary: 'Bow ammunition' },
+      { id: 'bolt_bundle', label: 'Steel Bolts', baseCost: 400, defaultCount: 6, maxCount: 10, summary: 'Crossbow bolts' },
+      { id: 'pickaxe', label: 'Iron Pickaxe', baseCost: 2000, defaultCount: 1, maxCount: 1, summary: 'Ore mining tool' },
+      { id: 'axe', label: "Woodcutter's Axe", baseCost: 1600, defaultCount: 1, maxCount: 1, summary: 'Logging tool' },
+      { id: 'repair_hammer', label: 'Mason Hammer', baseCost: 1800, defaultCount: 1, maxCount: 1, summary: 'Repairs walls' },
     ];
   }
 
   if (occ === 'farmer' || role.includes('farmer') || role.includes('field tender')) {
     return [
-      { id: 'wheat_seed', label: 'Wheat Seeds', baseCost: 4, defaultCount: 4, maxCount: 8, summary: 'Tilled soil crop' },
-      { id: 'sunroot_seed', label: 'Sunroot Spores', baseCost: 6, defaultCount: 3, maxCount: 6, summary: 'Healing crop seed' },
-      { id: 'nightshade_seed', label: 'Nightshade Seeds', baseCost: 8, defaultCount: 2, maxCount: 5, summary: 'Alchemy herb seed' },
-      { id: 'berries', label: 'Wild Berries', baseCost: 4, defaultCount: 4, maxCount: 8, summary: 'Fresh rations' },
-      { id: 'bread', label: 'Hearth Rations', baseCost: 9, defaultCount: 2, maxCount: 5, summary: 'Restores Food & HP' },
-      { id: 'hoe', label: 'Farmer Hoe', baseCost: 14, defaultCount: 1, maxCount: 1, summary: 'Tills & tends crops' },
-      { id: 'shovel', label: 'Iron Spade', baseCost: 16, defaultCount: 1, maxCount: 1, summary: 'Digs trenches' },
+      { id: 'wheat_seed', label: 'Wheat Seeds', baseCost: 400, defaultCount: 4, maxCount: 8, summary: 'Tilled soil crop' },
+      { id: 'flax_seed', label: 'Flax Seeds', baseCost: 500, defaultCount: 3, maxCount: 6, summary: 'Fiber & cloth crop' },
+      { id: 'wheat_grain', label: 'Harvested Wheat', baseCost: 275, defaultCount: 4, maxCount: 8, summary: 'Mill into flour' },
+      { id: 'sunroot_seed', label: 'Sunroot Spores', baseCost: 600, defaultCount: 3, maxCount: 6, summary: 'Healing crop seed' },
+      { id: 'nightshade_seed', label: 'Nightshade Seeds', baseCost: 800, defaultCount: 2, maxCount: 5, summary: 'Alchemy herb seed' },
+      { id: 'milk', label: 'Fresh Milk', baseCost: 500, defaultCount: 2, maxCount: 5, summary: 'Drink or age into cheese' },
+      { id: 'cheese', label: 'Aged Cheese', baseCost: 1400, defaultCount: 1, maxCount: 4, summary: 'Rich farmstead food' },
+      { id: 'wool', label: 'Raw Fleece', baseCost: 600, defaultCount: 2, maxCount: 6, summary: 'Weave into cloth' },
+      { id: 'raw_hide', label: 'Raw Animal Hide', baseCost: 600, defaultCount: 2, maxCount: 5, summary: 'Cure with pine resin' },
+      { id: 'feathers', label: 'Pluck Feathers', baseCost: 250, defaultCount: 4, maxCount: 8, summary: 'Fletching plumes' },
+      { id: 'egg', label: 'Fresh Egg', baseCost: 350, defaultCount: 3, maxCount: 6, summary: 'Farm provision' },
+      { id: 'wood_fence', label: 'Split-Rail Fence', baseCost: 500, defaultCount: 4, maxCount: 8, summary: 'Livestock pen rail' },
+      { id: 'pen_gate', label: 'Paddock Pen Gate', baseCost: 900, defaultCount: 1, maxCount: 2, summary: 'Walkable livestock gate' },
+      { id: 'hoe', label: 'Farmer Hoe', baseCost: 1400, defaultCount: 1, maxCount: 1, summary: 'Tills & tends crops' },
+      { id: 'shovel', label: 'Iron Spade', baseCost: 1600, defaultCount: 1, maxCount: 1, summary: 'Digs trenches' },
     ];
   }
 
   if (occ === 'miller' || role.includes('miller')) {
     return [
-      { id: 'fine_flour', label: 'Fine Flour', baseCost: 7, defaultCount: 3, maxCount: 6, summary: 'Stone-milled grain' },
-      { id: 'bread', label: 'Loaf of Bread', baseCost: 8, defaultCount: 3, maxCount: 6, summary: 'Baked hearth loaf' },
-      { id: 'wheat_seed', label: 'Wheat Seeds', baseCost: 4, defaultCount: 4, maxCount: 8, summary: 'Planting seed' },
+      { id: 'wheat_grain', label: 'Harvested Wheat', baseCost: 275, defaultCount: 4, maxCount: 8, summary: 'Raw grain' },
+      { id: 'fine_flour', label: 'Milled Flour', baseCost: 700, defaultCount: 3, maxCount: 6, summary: 'Stone-milled grain' },
+      { id: 'bread', label: 'Hearth Ration', baseCost: 1300, defaultCount: 2, maxCount: 5, summary: 'Baked hearth loaf' },
+      { id: 'cheese', label: 'Aged Cheese', baseCost: 1400, defaultCount: 1, maxCount: 3, summary: 'Aged dairy wedge' },
+      { id: 'wheat_seed', label: 'Wheat Seeds', baseCost: 400, defaultCount: 4, maxCount: 8, summary: 'Planting seed' },
+      { id: 'flax_fiber', label: 'Flax Fiber', baseCost: 500, defaultCount: 3, maxCount: 6, summary: 'Spin into cloth' },
     ];
   }
 
   if (occ === 'scholar' || role.includes('scholar') || role.includes('hermit') || role.includes('archivist')) {
     return [
-      { id: 'runestone', label: 'Runestone Shard', baseCost: 24, defaultCount: 1, maxCount: 3, summary: 'Arcane catalyst' },
-      { id: 'arcane_powder', label: 'Arcane Powder', baseCost: 18, defaultCount: 2, maxCount: 4, summary: 'Spell reagent' },
-      { id: 'shadow_herb', label: 'Night-Moss Herb', baseCost: 11, defaultCount: 2, maxCount: 5, summary: 'Alchemical herb' },
-      { id: 'mana_vial', label: 'Aether Vial', baseCost: 18, defaultCount: 2, maxCount: 4, summary: 'Restores +55 Mana' },
+      { id: 'runestone', label: 'Runestone Shard', baseCost: 2600, defaultCount: 1, maxCount: 3, summary: 'Arcane catalyst' },
+      { id: 'raw_gem', label: 'Uncut Gem', baseCost: 3800, defaultCount: 1, maxCount: 2, summary: 'Rare crystalline focus' },
+      { id: 'arcane_powder', label: 'Arcane Powder', baseCost: 1500, defaultCount: 2, maxCount: 4, summary: 'Spell reagent' },
+      { id: 'shadow_herb', label: 'Night-Moss Herb', baseCost: 600, defaultCount: 2, maxCount: 5, summary: 'Alchemical herb' },
+      { id: 'mire_cap', label: 'Mire Cap Mushroom', baseCost: 600, defaultCount: 2, maxCount: 5, summary: 'Antidote & stew cap' },
+      { id: 'glowcap_mushroom', label: 'Glowcap Shroom', baseCost: 1200, defaultCount: 2, maxCount: 4, summary: 'Luminous mana fungus' },
+      { id: 'glowcap_elixir', label: 'Glowcap Elixir', baseCost: 3200, defaultCount: 1, maxCount: 2, summary: 'Restores +75 Mana & +25 HP' },
+      { id: 'mana_vial', label: 'Aether Vial', baseCost: 2800, defaultCount: 1, maxCount: 3, summary: 'Restores +55 Mana' },
     ];
   }
 
   if (occ === 'elder' || role.includes('elder') || role.includes('commander')) {
     return [
-      { id: 'stronghold_banner', label: 'Stronghold Banner', baseCost: 34, defaultCount: 1, maxCount: 1, summary: 'Claims stronghold zone' },
-      { id: 'deed_sign', label: 'Property Deed Sign', baseCost: 22, defaultCount: 1, maxCount: 2, summary: 'Sell/rent built homes' },
-      { id: 'stone_wall', label: 'Bastion Stone Wall', baseCost: 9, defaultCount: 4, maxCount: 8, summary: 'Heavy fortification' },
-      { id: 'torch_post', label: 'Brazier Torch', baseCost: 7, defaultCount: 3, maxCount: 6, summary: 'Lights night fog' },
+      { id: 'stronghold_banner', label: 'Stronghold Banner', baseCost: 3400, defaultCount: 1, maxCount: 1, summary: 'Claims stronghold zone' },
+      { id: 'deed_sign', label: 'Property Deed Sign', baseCost: 1800, defaultCount: 1, maxCount: 2, summary: 'Sell/rent built homes' },
+      { id: 'stone_wall', label: 'Bastion Stone Wall', baseCost: 1200, defaultCount: 4, maxCount: 8, summary: 'Heavy fortification' },
+      { id: 'brick_wall', label: 'Fired Brick Wall', baseCost: 1400, defaultCount: 4, maxCount: 8, summary: 'Kiln masonry wall' },
+      { id: 'stone_roof', label: 'Slate Stone Roof', baseCost: 1300, defaultCount: 4, maxCount: 8, summary: 'Blueprint roofing' },
+      { id: 'torch_post', label: 'Brazier Torch', baseCost: 800, defaultCount: 3, maxCount: 6, summary: 'Lights night fog' },
       {
         id: 'leather_pack',
         label: BACKPACK_DEFS.leather_pack.name,
@@ -179,20 +220,58 @@ export function getProfessionTradeCatalog(npc: {
         backpackId: 'ironbound_pack',
         summary: `${BACKPACK_DEFS.ironbound_pack.cols}x${BACKPACK_DEFS.ironbound_pack.rows} grid · +${BACKPACK_DEFS.ironbound_pack.carryBonus} lbs`,
       },
-      { id: 'stronghold_banner', label: 'Stronghold Banner', baseCost: 34, defaultCount: 1, maxCount: 1, summary: 'Claims stronghold zone' },
-      { id: 'healing_salve', label: 'Sunroot Salve', baseCost: 18, defaultCount: 1, maxCount: 3, summary: 'Restores +48 HP' },
-      { id: 'mana_vial', label: 'Aether Vial', baseCost: 16, defaultCount: 1, maxCount: 3, summary: 'Restores +55 MP' },
-      { id: 'bread', label: 'Hearth Rations', baseCost: 10, defaultCount: 2, maxCount: 4, summary: 'Travel food' },
-      { id: 'torch_post', label: 'Brazier Torch', baseCost: 7, defaultCount: 2, maxCount: 5, summary: 'Night illumination' },
-      { id: 'arrow_bundle', label: 'Iron Arrows', baseCost: 5, defaultCount: 6, maxCount: 10, summary: 'Bow ammo' },
+      { id: 'woven_cloth', label: 'Woven Cloth', baseCost: 1600, defaultCount: 1, maxCount: 4, summary: 'Tailored fabric bolt' },
+      { id: 'cured_leather', label: 'Cured Leather', baseCost: 1600, defaultCount: 1, maxCount: 4, summary: 'Treated saddle leather' },
+      { id: 'bed', label: 'Oak Canopy Bed', baseCost: 2600, defaultCount: 1, maxCount: 2, summary: 'Owned sleep bed' },
+      { id: 'wood_table', label: 'Oak Dining Table', baseCost: 1400, defaultCount: 1, maxCount: 2, summary: 'Home furnishing' },
+      { id: 'wood_roof', label: 'Shingle Roof Tile', baseCost: 800, defaultCount: 4, maxCount: 8, summary: 'Encloses wood homes' },
+      { id: 'healing_salve', label: 'Sunroot Salve', baseCost: 2200, defaultCount: 1, maxCount: 3, summary: 'Restores +60 HP' },
+      { id: 'antidote_tonic', label: 'Sunleaf Tonic', baseCost: 2600, defaultCount: 1, maxCount: 3, summary: 'Restores +78 HP' },
+      { id: 'bread', label: 'Hearth Rations', baseCost: 1300, defaultCount: 2, maxCount: 4, summary: 'Travel food' },
+      { id: 'roast_meat', label: 'Roast Haunch', baseCost: 1500, defaultCount: 1, maxCount: 3, summary: 'Hearty meal' },
+      { id: 'torch_post', label: 'Brazier Torch', baseCost: 800, defaultCount: 2, maxCount: 5, summary: 'Night illumination' },
+      { id: 'arrow_bundle', label: 'Iron Arrows', baseCost: 275, defaultCount: 6, maxCount: 10, summary: 'Bow ammo' },
     ];
   }
 
   if (occ === 'stablemaster' || npc.faction === 'stablemaster') {
     return [
-      { id: 'wood_bridge', label: 'Timber Bridge', baseCost: 14, defaultCount: 2, maxCount: 4, summary: 'Stream crossing' },
-      { id: 'cobble_path', label: 'Cobble Road', baseCost: 7, defaultCount: 4, maxCount: 8, summary: '+20% travel speed' },
-      { id: 'bread', label: 'Travel Rations', baseCost: 10, defaultCount: 2, maxCount: 4, summary: 'Rider provisions' },
+      { id: 'wood_bridge', label: 'Timber Bridge', baseCost: 1000, defaultCount: 2, maxCount: 4, summary: 'Stream crossing' },
+      { id: 'cobble_path', label: 'Cobble Road', baseCost: 600, defaultCount: 4, maxCount: 8, summary: '+20% travel speed' },
+      { id: 'wood_fence', label: 'Split-Rail Fence', baseCost: 500, defaultCount: 4, maxCount: 8, summary: 'Paddock fencing' },
+      { id: 'cured_leather', label: 'Cured Leather', baseCost: 1600, defaultCount: 1, maxCount: 3, summary: 'Tack & bridle leather' },
+      { id: 'roast_meat', label: 'Roast Haunch', baseCost: 1500, defaultCount: 1, maxCount: 3, summary: 'Rider provisions' },
+    ];
+  }
+
+  if (occ === 'lumberjack' || role.includes('lumber') || role.includes('woodcutter') || role.includes('logger')) {
+    return [
+      { id: 'wood', label: 'Timber Log', baseCost: 250, defaultCount: 6, maxCount: 14, summary: 'Seasoned lumber planks' },
+      { id: 'softwood_pine', label: 'Softwood Pine', baseCost: 375, defaultCount: 4, maxCount: 10, summary: 'Split-rail & arrow wood' },
+      { id: 'ironwood_log', label: 'Ironwood Log', baseCost: 900, defaultCount: 2, maxCount: 5, summary: 'Dense hardwood timber' },
+      { id: 'pine_resin', label: 'Pine Resin', baseCost: 600, defaultCount: 3, maxCount: 6, summary: 'Torch pitch & leather cure' },
+      { id: 'reeds', label: 'Marsh Reeds', baseCost: 250, defaultCount: 4, maxCount: 8, summary: 'Thatch & cordage' },
+      { id: 'wood_fence', label: 'Split-Rail Fence', baseCost: 500, defaultCount: 4, maxCount: 8, summary: 'Paddock fencing' },
+      { id: 'wood_bridge', label: 'Timber Bridge', baseCost: 1000, defaultCount: 2, maxCount: 4, summary: 'Stream crossing' },
+      { id: 'profession_sign', label: 'Workshop Sign', baseCost: 1200, defaultCount: 1, maxCount: 2, summary: 'Labels shops & camps' },
+      { id: 'axe', label: "Woodcutter's Axe", baseCost: 1600, defaultCount: 1, maxCount: 1, summary: 'Fells timber & ironwood' },
+    ];
+  }
+
+  if (occ === 'miner' || role.includes('miner') || role.includes('quarry') || role.includes('prospector')) {
+    return [
+      { id: 'stone', label: 'Granite Block', baseCost: 300, defaultCount: 6, maxCount: 14, summary: 'Quarried masonry stone' },
+      { id: 'slate_stone', label: 'Split Slate Slab', baseCost: 600, defaultCount: 4, maxCount: 8, summary: 'Roofing slate & flagstones' },
+      { id: 'river_clay', label: 'Riverbank Clay', baseCost: 400, defaultCount: 4, maxCount: 10, summary: 'Kiln clay for bricks' },
+      { id: 'coal_ore', label: 'Black Coal Seam', baseCost: 600, defaultCount: 4, maxCount: 8, summary: 'Smelter & kiln fuel' },
+      { id: 'copper_ore', label: 'Raw Copper Ore', baseCost: 500, defaultCount: 3, maxCount: 6, summary: 'Early bronze ore' },
+      { id: 'iron_ore', label: 'Raw Iron Ore', baseCost: 700, defaultCount: 3, maxCount: 6, summary: 'Crag iron seam' },
+      { id: 'silver_ore', label: 'Raw Silver Ore', baseCost: 1800, defaultCount: 1, maxCount: 3, summary: 'Deep vein silver' },
+      { id: 'runestone', label: 'Runestone Shard', baseCost: 2400, defaultCount: 1, maxCount: 2, summary: 'Arcane quarry crystal' },
+      { id: 'stone_wall', label: 'Bastion Stone Wall', baseCost: 1200, defaultCount: 3, maxCount: 6, summary: 'Quarried stone barricade' },
+      { id: 'torch_post', label: 'Brazier Torch', baseCost: 800, defaultCount: 2, maxCount: 5, summary: 'Mine shaft light' },
+      { id: 'smelter', label: 'Ore Smelter', baseCost: 2800, defaultCount: 1, maxCount: 1, summary: 'Smelts ore & clay' },
+      { id: 'pickaxe', label: 'Iron Pickaxe', baseCost: 2000, defaultCount: 1, maxCount: 1, summary: 'Quarry mining pick' },
     ];
   }
 
@@ -440,18 +519,107 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
     };
   }
 
-  // 2. Merchants, Quartermasters & Millhands -> ore/berries/wood supply runs & bridge logistics
-  if (role.includes('merchant') || role.includes('quartermaster') || role.includes('mill')) {
+  // 1b. Lumberjacks & Woodcutters -> timber, softwood pine, pine resin, wooden fences
+  if (ctx.occupation === 'lumberjack' || role.includes('lumber') || role.includes('woodcutter')) {
+    const lumberChoices: Array<[string, string, number]> = [
+      ['wood', 'Timber Logs', 12],
+      ['pine_resin', 'Pine Resin', 5],
+      ['wood_wall', 'Timber Palisades', 6],
+    ];
+    const [key, label, baseQty] = pick(lumberChoices);
+    const count = clampInt(baseQty * scale, 4, 24);
+    if (key === 'wood_wall') {
+      return {
+        title: `Shore Up the Timber Yard`,
+        description: `The logging perimeter needs ${count} Timber Palisade walls before wolves or undead slip through.`,
+        objectiveType: 'build',
+        targetKey: 'wood_wall',
+        targetCount: count,
+        rewardGold: clampInt(45 * scale, 18, 175),
+        rewardXp: clampInt(85 * scale, 35, 310),
+      };
+    }
+    return {
+      title: `Lumber Camp Tally: ${label}`,
+      description: `Chop pines and oaks around the ${biomeLabel} to stack ${count} ${label.toLowerCase()} for town carpenters.`,
+      objectiveType: 'gather',
+      targetKey: key,
+      targetCount: count,
+      rewardGold: clampInt(44 * scale, 18, 170),
+      rewardXp: clampInt(80 * scale, 35, 300),
+    };
+  }
+
+  // 1c. Miners & Quarrymasters -> stone, coal, iron, silver, stone fortifications
+  if (ctx.occupation === 'miner' || role.includes('miner') || role.includes('quarry') || role.includes('prospector')) {
+    const quarryChoices: Array<[string, string, number]> = [
+      ['stone', 'Granite Blocks', 10],
+      ['coal_ore', 'Black Coal Seams', 5],
+      ['iron_ore', 'Raw Iron Ore', 6],
+      ['silver_ore', 'Raw Silver Ore', 3],
+      ['stone_wall', 'Bastion Stone Walls', 4],
+    ];
+    const [key, label, baseQty] = pick(quarryChoices);
+    const count = clampInt(baseQty * scale, 3, 22);
+    if (key === 'stone_wall') {
+      return {
+        title: `Fortify the Mine Head`,
+        description: `Brace the quarry approaches with ${count} Bastion Stone walls before crawlers ambush the shift.`,
+        objectiveType: 'build',
+        targetKey: 'stone_wall',
+        targetCount: count,
+        rewardGold: clampInt(52 * scale, 22, 195),
+        rewardXp: clampInt(92 * scale, 38, 330),
+      };
+    }
+    return {
+      title: `Quarry Seam: ${label}`,
+      description: `Delve the crag veins of the ${biomeLabel} and haul ${count} ${label.toLowerCase()} to the mine yard.`,
+      objectiveType: 'gather',
+      targetKey: key,
+      targetCount: count,
+      rewardGold: clampInt((key === 'silver_ore' ? 68 : 48) * scale, 20, 210),
+      rewardXp: clampInt(90 * scale, 38, 325),
+    };
+  }
+
+  // 2. Merchants, Quartermasters, Blacksmiths & Millhands -> ore/coal/clay/herbs/wood supply runs & bridge logistics
+  if (role.includes('smith') || role.includes('blacksmith')) {
+    const smithChoices: Array<[string, string]> = [
+      ['copper_ore', 'Raw Copper Ore'],
+      ['iron_ore', 'Raw Iron Ore'],
+      ['coal_ore', 'Black Coal Seams'],
+      ['silver_ore', 'Raw Silver Ore'],
+      ['river_clay', 'Riverbank Clay'],
+    ];
+    const [key, label] = pick(smithChoices);
+    const count = clampInt((key === 'silver_ore' ? 3 : 6) * scale, 2, 16);
+    return {
+      title: `Smithy Requisition: ${label}`,
+      description: `The crucibles run low on ${label.toLowerCase()}. Mine and deliver ${count} from the frontier.`,
+      objectiveType: 'gather',
+      targetKey: key,
+      targetCount: count,
+      rewardGold: clampInt((key === 'silver_ore' ? 68 : 54) * scale, 24, 220),
+      rewardXp: clampInt(95 * scale, 40, 340),
+    };
+  }
+
+  if (role.includes('merchant') || role.includes('quartermaster') || role.includes('mill') || role.includes('farmer')) {
     const r = Math.random();
-    if (r < 0.7) {
+    if (r < 0.72) {
       const choices: Array<[string, string]> = [
+        ['copper_ore', 'Raw Copper Ore'],
         ['iron_ore', 'Raw Iron Ore'],
         ['wood', 'Timber Logs'],
         ['berries', 'Wild Berries'],
+        ['sunleaf_herb', 'Sunleaf Herbs'],
+        ['mire_cap', 'Mire Cap Mushrooms'],
+        ['river_clay', 'Riverbank Clay'],
         ['stone', 'Granite Blocks'],
       ];
       const [key, label] = pick(choices);
-      const count = clampInt((key === 'iron_ore' ? 5 : 8) * scale, 3, 20);
+      const count = clampInt((key === 'iron_ore' || key === 'copper_ore' ? 5 : 8) * scale, 3, 20);
       return {
         title: `Caravan Ledger: ${label}`,
         description: `Trade stockpiles are running thin. Supply ${count} ${label.toLowerCase()} for the village stores.`,
@@ -474,7 +642,28 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
     };
   }
 
-  // 3. Scholars, Hermits, Archivists & Acolytes -> runestones, shadow_herb, necromancers & wraiths
+  // 2b. Ashen Emissaries & Coven Contacts -> dark reagents, bone shards, runestones (no friendly fire quests)
+  if (role.includes('emissary') || role.includes('coven') || role.includes('necromancer')) {
+    const darkChoices = pick<[string, string, number]>([
+      ['bone_shard', 'Bones for the Keep', 6],
+      ['shadow_herb', 'Night-Moss Tithe', 5],
+      ['runestone', 'Resonating Runestones', 3],
+      ['glowcap_mushroom', 'Cavern Glowcaps', 4],
+    ]);
+    const [key, title, baseQty] = darkChoices;
+    const count = clampInt(baseQty * scale, 2, 16);
+    return {
+      title,
+      description: `Bring ${count} ${GATHER_TARGETS[key].toLowerCase()} to the Ashen Keep altar to strengthen the Coven before the next Blood Moon.`,
+      objectiveType: 'gather',
+      targetKey: key,
+      targetCount: count,
+      rewardGold: clampInt(6800 * scale, 2500, 26000),
+      rewardXp: clampInt(115 * scale, 45, 390),
+    };
+  }
+
+  // 3. Scholars, Hermits, Archivists & Acolytes -> runestones, shadow_herb, glowcaps, necromancers & wraiths
   if (role.includes('scholar') || role.includes('hermit') || role.includes('archivist') || role.includes('acolyte') || role.includes('patron')) {
     const r = Math.random();
     if (r < 0.5) {
@@ -490,11 +679,16 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
         rewardXp: clampInt(135 * scale, 55, 450),
       };
     }
-    const useRune = Math.random() < 0.55;
-    const key = useRune ? 'runestone' : 'shadow_herb';
-    const count = clampInt((useRune ? 3 : 5) * scale, 2, 14);
+    const scholarGather = pick<[string, string, number]>([
+      ['runestone', 'Resonating Runestones', 3],
+      ['shadow_herb', 'Miasma Reagent Harvest', 5],
+      ['glowcap_mushroom', 'Luminous Glowcaps', 4],
+      ['mire_cap', 'Marsh Fungus Samples', 5],
+    ]);
+    const [key, title, baseQty] = scholarGather;
+    const count = clampInt(baseQty * scale, 2, 14);
     return {
-      title: useRune ? `Resonating Runestones` : `Miasma Reagent Harvest`,
+      title,
       description: `Collect ${count} ${GATHER_TARGETS[key].toLowerCase()} so our wards hold against the Blood Moon.`,
       objectiveType: 'gather',
       targetKey: key,
@@ -611,7 +805,7 @@ function generateTrade(ctx: DialogueContext): DMDialogueResponse['tradeOffer'] {
   if (catalog.length === 0) return null;
   const item = pick(catalog);
   const count = 1 + Math.floor(Math.random() * item.maxCount);
-  const cost = clampInt(item.baseCost * count * (0.9 + Math.random() * 0.25), 1, 260);
+  const cost = clampInt(item.baseCost * count * (0.9 + Math.random() * 0.25), 100, 26000);
   return {
     giveItemId: item.id,
     giveCount: count,
@@ -690,11 +884,17 @@ export function generateDialogue(ctx: DialogueContext): DMDialogueResponse {
     replyText = replyText.slice(0, 277) + '...';
   }
 
+  const qOffer = shouldOfferQuest ? generateQuest(ctx) : null;
+  if (qOffer) {
+    const scaled = qOffer.rewardGold < 300 ? qOffer.rewardGold * 100 : qOffer.rewardGold;
+    qOffer.rewardGold = Math.max(800, Math.round(scaled * 0.48));
+  }
+
   return {
     reply: replyText,
     mood,
     willingToJoin,
-    questOffer: shouldOfferQuest ? generateQuest(ctx) : null,
+    questOffer: qOffer,
     tradeOffer: shouldOfferTrade ? generateTrade(ctx) : null,
   };
 }

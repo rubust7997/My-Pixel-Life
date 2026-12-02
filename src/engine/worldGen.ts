@@ -6,6 +6,7 @@ import {
   CropType,
   FactionId,
   ResourceNode,
+  ResourceQuality,
   TileOverride,
   TileType,
   TownInfo,
@@ -15,7 +16,7 @@ import {
 } from '../types/game';
 
 export const CHUNK_SIZE = 16;
-export const REGION_SIZE = 48;
+export const REGION_SIZE = 96;
 export const TILE_SIZE = 32;
 export const HEARTH_TX = 48;
 export const HEARTH_TY = 48;
@@ -94,19 +95,28 @@ export interface VillageBlueprint {
 }
 
 function getProceduralVillageForRegion(rx: number, ry: number, seed: number): VillageBlueprint | null {
-  // Starter sanctuary & towns occupy rx in [0..1], ry in [0..1]
-  if (rx >= 0 && rx <= 1 && ry >= 0 && ry <= 1) return null;
+  // Starter sanctuary & towns occupy rx=0,ry=0 and border of rx=1,ry=0/1
+  if (rx === 0 && ry === 0) return null;
 
   const h = hash2D(rx, ry, seed + 4242);
-  if (h > 0.72) return null; // ~72% of outer 48x48 regions contain a frontier village
+  if (h > 0.62) return null; // Frontier villages spaced widely across 96x96 regions
 
-  const offsetX = 12 + Math.floor(hash2D(rx, ry, seed + 111) * 24);
-  const offsetY = 12 + Math.floor(hash2D(rx, ry, seed + 222) * 24);
+  const offsetX = 22 + Math.floor(hash2D(rx, ry, seed + 111) * 52);
+  const offsetY = 22 + Math.floor(hash2D(rx, ry, seed + 222) * 52);
   const cx = rx * REGION_SIZE + offsetX;
   const cy = ry * REGION_SIZE + offsetY;
 
+  // Guarantee long adventurous wilderness stretches between starter hubs & procedural towns
+  if (
+    Math.hypot(cx - HEARTH_TX, cy - HEARTH_TY) < 88 ||
+    Math.hypot(cx - 12, cy - 20) < 76 ||
+    Math.hypot(cx - 104, cy - 84) < 76
+  ) {
+    return null;
+  }
+
   const nameIdx = Math.abs(Math.imul(rx, 31) + Math.imul(ry, 17) + seed) % VILLAGE_NAMES.length;
-  const suffix = Math.abs(rx) + Math.abs(ry) > 3 ? ` (${rx >= 0 ? 'E' : 'W'}${Math.abs(rx)})` : '';
+  const suffix = Math.abs(rx) + Math.abs(ry) > 2 ? ` (${rx >= 0 ? 'E' : 'W'}${Math.abs(rx)})` : '';
   const name = `${VILLAGE_NAMES[nameIdx]}${suffix}`;
 
   const kindRoll = hash2D(rx, ry, seed + 333);
@@ -178,6 +188,8 @@ export class InfiniteWorldStore {
   public seed: number;
   public overrides = new Map<string, TileOverride>();
   public harvestedNodeIds = new Set<string>();
+  public depletedNodes = new Map<string, number>();
+  public currentWorldDay = 1;
   public recruitedIds = new Set<string>();
 
   public chunkBiomes = new Map<string, BiomeType[]>();
@@ -194,18 +206,38 @@ export class InfiniteWorldStore {
   public mounts: WorldMount[] = [];
   public villageCrops = new Map<string, CropPlot>();
   public buildingKinds = new Map<string, 'hall' | 'smithy' | 'millhouse' | 'cottage'>();
+  public signLabels = new Map<string, { title: string; profession: string }>();
   private stampedTownCenters = new Set<string>();
+  private stampedQuarryCenters = new Set<string>();
+  private stampedKeepCenters = new Set<string>();
+  public quarryZones: Array<{
+    tx: number;
+    ty: number;
+    title: string;
+    isDeepMine: boolean;
+    entranceTx: number;
+    entranceTy: number;
+  }> = [];
+  public necroKeeps: Array<{ tx: number; ty: number; name: string }> = [];
 
   constructor(
     seed: number,
     overrides: TileOverride[] = [],
     harvestedNodeIds: string[] = [],
-    recruitedIds: Set<string> = new Set()
+    recruitedIds: Set<string> = new Set(),
+    depletedNodes: Record<string, number> = {},
+    initialWorldDay = 1
   ) {
     this.seed = seed;
+    this.currentWorldDay = initialWorldDay;
     this.recruitedIds = new Set(recruitedIds);
     for (const id of harvestedNodeIds) {
       this.harvestedNodeIds.add(id);
+    }
+    for (const [id, untilDay] of Object.entries(depletedNodes || {})) {
+      if (typeof untilDay === 'number' && untilDay > initialWorldDay) {
+        this.depletedNodes.set(id, untilDay);
+      }
     }
     for (const ov of overrides) {
       this.overrides.set(`${ov.tx},${ov.ty}`, ov);
@@ -220,13 +252,17 @@ export class InfiniteWorldStore {
       this.ensureChunkForTile(ov.tx, ov.ty);
       this.writeTileRaw(ov.tx, ov.ty, ov.tile, ov.hp, ov.maxHp);
     }
+    // Validate every NPC position against stamped buildings, trenches, and walls
+    for (const npc of this.npcs) {
+      this.ensureNpcWalkable(npc);
+    }
   }
 
   private initStarterSanctuary() {
-    const oakhavenTx = 36;
-    const oakhavenTy = 37;
-    const grimfordTx = 68;
-    const grimfordTy = 61;
+    const oakhavenTx = 12;
+    const oakhavenTy = 20;
+    const grimfordTx = 104;
+    const grimfordTy = 84;
 
     this.towns.push(
       { name: 'Oakhaven Guildhall', tx: oakhavenTx, ty: oakhavenTy, kind: 'guild_citadel' },
@@ -289,7 +325,7 @@ export class InfiniteWorldStore {
         id: 'npc_oak_smith',
         name: 'Master Smith Halvar',
         roleTitle: 'Oakhaven Blacksmith',
-        x: (oakhavenTx - 6) * TILE_SIZE + 16,
+        x: (oakhavenTx - 8) * TILE_SIZE + 16,
         y: (oakhavenTy - 1) * TILE_SIZE + 16,
         spriteKey: 'artisan',
         persona: 'Sweating over the Oakhaven Smithy forge, smelting iron and tempering blades.',
@@ -299,13 +335,13 @@ export class InfiniteWorldStore {
         faction: 'merchant',
         factionId: 'guild',
         occupation: 'blacksmith',
-        workTx: oakhavenTx - 6,
+        workTx: oakhavenTx - 8,
         workTy: oakhavenTy - 1,
-        workDoorTx: oakhavenTx - 6,
+        workDoorTx: oakhavenTx - 8,
         workDoorTy: oakhavenTy - 2,
-        homeTx: oakhavenTx - 10,
+        homeTx: oakhavenTx - 11,
         homeTy: oakhavenTy + 1,
-        homeDoorTx: oakhavenTx - 10,
+        homeDoorTx: oakhavenTx - 11,
         homeDoorTy: oakhavenTy + 2,
         homeBuildingId: 'oak_cottage_west',
       },
@@ -313,7 +349,7 @@ export class InfiniteWorldStore {
         id: 'npc_oak_miller',
         name: 'Aldous Millhand',
         roleTitle: 'Oakhaven Miller',
-        x: (oakhavenTx + 6) * TILE_SIZE + 16,
+        x: (oakhavenTx + 7) * TILE_SIZE + 16,
         y: (oakhavenTy - 1) * TILE_SIZE + 16,
         spriteKey: 'artisan',
         persona: 'Grain miller grinding fresh village wheat at Oakhaven Mill House.',
@@ -323,9 +359,9 @@ export class InfiniteWorldStore {
         faction: 'refugee',
         factionId: 'guild',
         occupation: 'miller',
-        workTx: oakhavenTx + 6,
+        workTx: oakhavenTx + 7,
         workTy: oakhavenTy - 1,
-        workDoorTx: oakhavenTx + 6,
+        workDoorTx: oakhavenTx + 7,
         workDoorTy: oakhavenTy - 2,
         homeTx: oakhavenTx - 5,
         homeTy: oakhavenTy + 2,
@@ -349,10 +385,10 @@ export class InfiniteWorldStore {
         occupation: 'farmer',
         workTx: oakhavenTx + 6,
         workTy: oakhavenTy + 6,
-        homeTx: oakhavenTx - 1,
-        homeTy: oakhavenTy + 6,
-        homeDoorTx: oakhavenTx - 1,
-        homeDoorTy: oakhavenTy + 7,
+        homeTx: oakhavenTx,
+        homeTy: oakhavenTy + 7,
+        homeDoorTx: oakhavenTx,
+        homeDoorTy: oakhavenTy + 8,
         homeBuildingId: 'oak_cottage_south',
       },
       {
@@ -458,7 +494,7 @@ export class InfiniteWorldStore {
         id: 'npc_grim_smith',
         name: 'Smith Orin',
         roleTitle: 'Grimford Blacksmith',
-        x: (grimfordTx - 6) * TILE_SIZE + 16,
+        x: (grimfordTx - 8) * TILE_SIZE + 16,
         y: (grimfordTy - 1) * TILE_SIZE + 16,
         spriteKey: 'artisan',
         persona: 'Forges iron spades, nails, and halberds in the Grimford Smithy.',
@@ -468,13 +504,13 @@ export class InfiniteWorldStore {
         faction: 'merchant',
         factionId: 'hearthwardens',
         occupation: 'blacksmith',
-        workTx: grimfordTx - 6,
+        workTx: grimfordTx - 8,
         workTy: grimfordTy - 1,
-        workDoorTx: grimfordTx - 6,
+        workDoorTx: grimfordTx - 8,
         workDoorTy: grimfordTy - 2,
-        homeTx: grimfordTx - 10,
+        homeTx: grimfordTx - 11,
         homeTy: grimfordTy + 1,
-        homeDoorTx: grimfordTx - 10,
+        homeDoorTx: grimfordTx - 11,
         homeDoorTy: grimfordTy + 2,
         homeBuildingId: 'grim_cottage_west',
       },
@@ -494,10 +530,10 @@ export class InfiniteWorldStore {
         occupation: 'farmer',
         workTx: grimfordTx + 6,
         workTy: grimfordTy + 6,
-        homeTx: grimfordTx - 1,
-        homeTy: grimfordTy + 6,
-        homeDoorTx: grimfordTx - 1,
-        homeDoorTy: grimfordTy + 7,
+        homeTx: grimfordTx,
+        homeTy: grimfordTy + 7,
+        homeDoorTx: grimfordTx,
+        homeDoorTy: grimfordTy + 8,
         homeBuildingId: 'grim_cottage_south',
       },
       {
@@ -521,7 +557,7 @@ export class InfiniteWorldStore {
         id: 'npc_grim_vill_1',
         name: 'Tomas Wainwright',
         roleTitle: 'Grimford Villager',
-        x: (grimfordTx - 3) * TILE_SIZE + 16,
+        x: (grimfordTx - 2) * TILE_SIZE + 16,
         y: (grimfordTy + 2) * TILE_SIZE + 16,
         spriteKey: 'artisan',
         persona: 'Wheelwright of Grimford Crossing looking for a sturdy home.',
@@ -531,16 +567,51 @@ export class InfiniteWorldStore {
         faction: 'refugee',
         factionId: 'hearthwardens',
         occupation: 'villager',
-        homeTx: grimfordTx - 3,
+        homeTx: grimfordTx - 2,
         homeTy: grimfordTy + 2,
+      },
+      {
+        id: 'npc_hearth_lumberjack',
+        name: 'Garret Timberwright',
+        roleTitle: 'Hearthwood Master Logger',
+        x: 41 * TILE_SIZE + 16,
+        y: 60 * TILE_SIZE + 16,
+        spriteKey: 'artisan',
+        persona: 'Fells towering pines and ironwoods at Hearthwood Lumber Camp to supply timber and pine resin.',
+        canTrade: true,
+        canRecruit: false,
+        recruited: false,
+        faction: 'merchant',
+        factionId: 'hearthwardens',
+        occupation: 'lumberjack',
+        workTx: 41,
+        workTy: 60,
+        homeTx: 41,
+        homeTy: 60,
+      },
+      {
+        id: 'npc_hearth_quarry',
+        name: 'Quarrymaster Durnan',
+        roleTitle: 'Ashcrag Quarry Foreman',
+        x: 66 * TILE_SIZE + 16,
+        y: 33 * TILE_SIZE + 16,
+        spriteKey: 'artisan',
+        persona: 'Oversees Ashcrag Quarry northeast of the Hearth, trading cut granite, coal seams, and iron ore.',
+        canTrade: true,
+        canRecruit: false,
+        recruited: false,
+        faction: 'merchant',
+        factionId: 'hearthwardens',
+        occupation: 'miner',
+        workTx: 66,
+        workTy: 33,
+        homeTx: 66,
+        homeTy: 33,
       }
     );
 
-    // Ensure starter regions are marked initialized
+    // Ensure starter region 0,0 is marked initialized
     this.generatedRegions.add('0,0');
-    this.generatedRegions.add('1,0');
-    this.generatedRegions.add('0,1');
-    this.generatedRegions.add('1,1');
   }
 
   private getChunkKey(cx: number, cy: number): string {
@@ -586,6 +657,53 @@ export class InfiniteWorldStore {
     if (tileArr) tileArr[idx] = tile;
     if (hp !== undefined && maxHp !== undefined) {
       this.tileHp.set(`${tx},${ty}`, { hp, maxHp });
+    }
+  }
+
+  public findNearestWalkableTile(
+    tx: number,
+    ty: number,
+    maxRadius = 4,
+    avoidWaterAndTrench = true
+  ): { tx: number; ty: number } {
+    const isOk = (cx: number, cy: number) => {
+      const t = this.getTile(cx, cy);
+      if (isTileSolid(t)) return false;
+      if (avoidWaterAndTrench && (t === 'trench' || t === 'irrigated_trench' || t === 'water')) return false;
+      return true;
+    };
+    if (isOk(tx, ty)) return { tx, ty };
+    for (let r = 1; r <= maxRadius; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          if (isOk(tx + dx, ty + dy)) return { tx: tx + dx, ty: ty + dy };
+        }
+      }
+    }
+    return { tx, ty };
+  }
+
+  public ensureNpcWalkable(npc: WorldNPC) {
+    if (!npc.insideZoneId) {
+      const curTx = Math.floor(npc.x / TILE_SIZE);
+      const curTy = Math.floor(npc.y / TILE_SIZE);
+      const curTile = this.getTile(curTx, curTy);
+      if (isTileSolid(curTile) || curTile === 'irrigated_trench' || curTile === 'trench') {
+        const safe = this.findNearestWalkableTile(curTx, curTy, 5, true);
+        npc.x = safe.tx * TILE_SIZE + 16;
+        npc.y = safe.ty * TILE_SIZE + 16;
+      }
+    }
+    if (npc.homeTx !== undefined && npc.homeTy !== undefined) {
+      const safeHome = this.findNearestWalkableTile(npc.homeTx, npc.homeTy, 4, true);
+      npc.homeTx = safeHome.tx;
+      npc.homeTy = safeHome.ty;
+    }
+    if (npc.workTx !== undefined && npc.workTy !== undefined) {
+      const safeWork = this.findNearestWalkableTile(npc.workTx, npc.workTy, 4, true);
+      npc.workTx = safeWork.tx;
+      npc.workTy = safeWork.ty;
     }
   }
 
@@ -708,25 +826,240 @@ export class InfiniteWorldStore {
     }
   }
 
+  private stampLumberCamp(lx: number, ly: number, campTitle = 'Lumber Camp'): boolean {
+    if (Math.hypot(lx - HEARTH_TX, ly - HEARTH_TY) <= 6) return false;
+    this.ensureChunkExistsBare(Math.floor((lx - 2) / CHUNK_SIZE), Math.floor((ly - 2) / CHUNK_SIZE));
+    this.ensureChunkExistsBare(Math.floor((lx + 2) / CHUNK_SIZE), Math.floor((ly + 2) / CHUNK_SIZE));
+    const centerTile = this.getTileRawUnsafe(lx, ly);
+    if (centerTile === 'water' || centerTile.includes('wall') || centerTile.includes('roof')) return false;
+
+    this.removeNodesInRadius(lx, ly, 3.2);
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        this.safeWriteTownTile(lx + dx, ly + dy, 'dirt_path', true);
+      }
+    }
+    this.safeWriteTownTile(lx, ly, 'wood_floor', true);
+    this.safeWriteTownTile(lx + 1, ly, 'wood_floor', true);
+    this.safeWriteTownTile(lx, ly - 1, 'wood_floor', true);
+    this.safeWriteTownTile(lx + 1, ly - 1, 'wood_floor', true);
+    this.safeWriteTownTile(lx + 1, ly - 1, 'wood_table', false, 80, 80);
+    this.safeWriteTownTile(lx - 1, ly - 1, 'torch_post', false, 55, 55);
+    this.safeWriteTownTile(lx - 1, ly, 'profession_sign', false, 75, 75);
+    this.signLabels.set(`${lx - 1},${ly}`, { title: campTitle, profession: 'Lumber Camp' });
+    return true;
+  }
+
+  public getQuarryAtEntrance(tx: number, ty: number) {
+    return this.quarryZones.find(
+      (q) => Math.abs(q.entranceTx - tx) <= 1 && Math.abs(q.entranceTy - ty) <= 1
+    );
+  }
+
+  private stampAshenKeep(
+    kx: number,
+    ky: number,
+    keepTitle = 'Ashen Keep',
+    idSuffix = `${kx}_${ky}`
+  ): WorldNPC[] {
+    if (Math.hypot(kx - HEARTH_TX, ky - HEARTH_TY) <= 22) return [];
+    const kKey = `${kx},${ky}`;
+    if (this.stampedKeepCenters.has(kKey)) return [];
+
+    this.ensureChunkExistsBare(Math.floor((kx - 5) / CHUNK_SIZE), Math.floor((ky - 5) / CHUNK_SIZE));
+    this.ensureChunkExistsBare(Math.floor((kx + 5) / CHUNK_SIZE), Math.floor((ky + 5) / CHUNK_SIZE));
+    const centerTile = this.getTileRawUnsafe(kx, ky);
+    if (centerTile === 'water' || centerTile.includes('wall') || centerTile.includes('roof')) return [];
+
+    this.stampedKeepCenters.add(kKey);
+    this.necroKeeps.push({ tx: kx, ty: ky, name: keepTitle });
+    this.removeNodesInRadius(kx, ky, 6.2);
+
+    for (let dy = -4; dy <= 4; dy++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const cur = this.getTileRawUnsafe(kx + dx, ky + dy);
+        if (cur === 'water') continue;
+        this.safeWriteTownTile(kx + dx, ky + dy, 'ruin_floor', true);
+      }
+    }
+
+    // Perimeter keep walls with a 2-tile south gateway so warbands & visitors walk cleanly
+    for (let dy = -4; dy <= 4; dy++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const isPerimeter = Math.abs(dx) === 4 || Math.abs(dy) === 4;
+        if (!isPerimeter) continue;
+        const isSouthGate = dy === 4 && (dx === 0 || dx === -1);
+        if (isSouthGate) continue;
+        this.safeWriteTownTile(kx + dx, ky + dy, 'stone_wall', false, 240, 240);
+      }
+    }
+
+    this.safeWriteTownTile(kx, ky - 2, 'alchemy_altar', false, 150, 150);
+    this.safeWriteTownTile(kx - 2, ky - 2, 'torch_post', false, 55, 55);
+    this.safeWriteTownTile(kx + 2, ky - 2, 'torch_post', false, 55, 55);
+    this.safeWriteTownTile(kx + 2, ky + 1, 'wood_table', false, 80, 80);
+    this.safeWriteTownTile(kx - 2, ky + 4, 'profession_sign', false, 75, 75);
+    this.signLabels.set(`${kx - 2},${ky + 4}`, { title: keepTitle, profession: 'Ashen Coven' });
+    this.safeWriteTownTile(kx + 1, ky + 5, 'torch_post', false, 55, 55);
+    this.safeWriteTownTile(kx - 2, ky + 5, 'torch_post', false, 55, 55);
+
+    const spawned: WorldNPC[] = [];
+    const emId = `npc_ashen_emissary_${idSuffix}`;
+    if (!this.npcs.some((n) => n.id === emId)) {
+      const emissary: WorldNPC = {
+        id: emId,
+        name: `Emissary Malakor`,
+        roleTitle: `${keepTitle} Ashen Emissary`,
+        x: kx * TILE_SIZE + 16,
+        y: ky * TILE_SIZE + 16,
+        spriteKey: 'acolyte',
+        persona: `Keeper of the Ashen Coven at ${keepTitle}. Trades dark reagents, honors Ashen Order pledges, and commands Blood Moon marches.`,
+        canTrade: true,
+        canRecruit: false,
+        recruited: false,
+        faction: 'hermit',
+        factionId: 'ashen_order',
+        occupation: 'scholar',
+        workTx: kx,
+        workTy: ky,
+        homeTx: kx,
+        homeTy: ky,
+      };
+      this.ensureNpcWalkable(emissary);
+      this.npcs.push(emissary);
+      spawned.push(emissary);
+    }
+
+    const acoId = `npc_ashen_acolyte_${idSuffix}`;
+    if (!this.npcs.some((n) => n.id === acoId)) {
+      const acolyte: WorldNPC = {
+        id: acoId,
+        name: `Initiate ${this.generateVillagerName(kx, ky, 4).split(' ')[0]}`,
+        roleTitle: 'Ashen Order Warlock',
+        x: (kx - 2) * TILE_SIZE + 16,
+        y: (ky + 1) * TILE_SIZE + 16,
+        spriteKey: 'acolyte',
+        persona: `Bound to ${keepTitle}; will march beside those who respect the Ashen Order.`,
+        canTrade: false,
+        canRecruit: true,
+        recruited: this.recruitedIds.has(acoId),
+        faction: 'hermit',
+        factionId: 'ashen_order',
+        occupation: 'scholar',
+        homeTx: kx - 2,
+        homeTy: ky + 1,
+      };
+      this.ensureNpcWalkable(acolyte);
+      this.npcs.push(acolyte);
+      spawned.push(acolyte);
+    }
+
+    return spawned;
+  }
+
+  private stampQuarryMine(qx: number, qy: number, quarryTitle = 'Stone Quarry', isDeepMine = false): boolean {
+    if (Math.hypot(qx - HEARTH_TX, qy - HEARTH_TY) <= 8) return false;
+    const qKey = `${qx},${qy}`;
+    if (this.stampedQuarryCenters.has(qKey)) return false;
+
+    this.ensureChunkExistsBare(Math.floor((qx - 3) / CHUNK_SIZE), Math.floor((qy - 3) / CHUNK_SIZE));
+    this.ensureChunkExistsBare(Math.floor((qx + 3) / CHUNK_SIZE), Math.floor((qy + 3) / CHUNK_SIZE));
+    const centerTile = this.getTileRawUnsafe(qx, qy);
+    if (centerTile === 'water' || centerTile.includes('wall') || centerTile.includes('roof')) return false;
+
+    this.stampedQuarryCenters.add(qKey);
+    const entranceTx = qx;
+    const entranceTy = qy - 1;
+    this.quarryZones.push({ tx: qx, ty: qy, title: quarryTitle, isDeepMine, entranceTx, entranceTy });
+    this.removeNodesInRadius(qx, qy, 3.8);
+
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const cur = this.getTileRawUnsafe(qx + dx, qy + dy);
+        if (cur === 'water') continue;
+        const inner = Math.abs(dx) <= 1 && Math.abs(dy) <= 1;
+        this.safeWriteTownTile(qx + dx, qy + dy, inner ? 'stone_floor' : 'stone_ground', true);
+      }
+    }
+    this.safeWriteTownTile(qx, qy, 'cobble_path', true);
+    this.safeWriteTownTile(entranceTx, entranceTy, 'dungeon_entrance', false, 9999, 9999);
+    this.safeWriteTownTile(qx + 1, qy - 1, 'smelter', false, 180, 180);
+    this.safeWriteTownTile(qx + 1, qy + 1, 'wood_table', false, 80, 80);
+    this.safeWriteTownTile(qx - 1, qy - 1, 'torch_post', false, 55, 55);
+    this.safeWriteTownTile(qx - 1, qy, 'profession_sign', false, 75, 75);
+    this.signLabels.set(`${qx - 1},${qy}`, {
+      title: quarryTitle,
+      profession: isDeepMine ? 'Deep Mine' : 'Quarry & Mine',
+    });
+
+    const veinSpots: Array<{ dx: number; dy: number; type: ResourceNode['type']; hp: number }> = isDeepMine
+      ? [
+          { dx: -2, dy: -2, type: 'iron_vein', hp: 78 },
+          { dx: 0, dy: -2, type: 'silver_vein', hp: 88 },
+          { dx: 2, dy: -2, type: 'copper_vein', hp: 62 },
+          { dx: 2, dy: 0, type: 'runestone_vein', hp: 92 },
+          { dx: -2, dy: 2, type: 'stone_outcrop', hp: 62 },
+          { dx: 2, dy: 2, type: 'iron_vein', hp: 78 },
+        ]
+      : [
+          { dx: -2, dy: -2, type: 'stone_outcrop', hp: 58 },
+          { dx: 0, dy: -2, type: 'copper_vein', hp: 60 },
+          { dx: 2, dy: -2, type: 'iron_vein', hp: 74 },
+          { dx: 2, dy: 0, type: 'stone_outcrop', hp: 58 },
+          { dx: -2, dy: 2, type: 'copper_vein', hp: 60 },
+          { dx: 2, dy: 2, type: 'stone_outcrop', hp: 58 },
+        ];
+
+    for (const v of veinSpots) {
+      const vx = qx + v.dx;
+      const vy = qy + v.dy;
+      const nodeId = `n_${vx}_${vy}`;
+      if (this.harvestedNodeIds.has(nodeId) || this.nodeMap.has(`${vx},${vy}`)) continue;
+      const depletedUntil = this.depletedNodes.get(nodeId);
+      if (depletedUntil !== undefined && depletedUntil > this.currentWorldDay) continue;
+      const tileHere = this.getTileRawUnsafe(vx, vy);
+      if (tileHere === 'water' || tileHere === 'cobble_path') continue;
+      const node: ResourceNode = {
+        id: nodeId,
+        type: v.type,
+        tx: vx,
+        ty: vy,
+        hp: v.hp,
+        maxHp: v.hp,
+        biome: 'shattered_crags',
+        hitFlash: 0,
+        quality: isDeepMine ? 'rich' : 'standard',
+      };
+      this.nodes.push(node);
+      this.nodeMap.set(`${vx},${vy}`, node);
+    }
+    return true;
+  }
+
   private stampTownIntoLoadedChunks(
     cx: number,
     cy: number,
-    isGuildTown: boolean
+    isGuildTown: boolean,
+    townKind: TownInfo['kind'] = isGuildTown ? 'guild_citadel' : 'outpost'
   ) {
     const tKey = `${cx},${cy}`;
     if (this.stampedTownCenters.has(tKey)) return;
     this.stampedTownCenters.add(tKey);
 
-    this.removeNodesInRadius(cx, cy, 14.5);
+    this.removeNodesInRadius(cx, cy, 19);
 
-    // 1. Clear central cobble plaza & main village roads
+    // 1. Clear central cobble plaza & main village roads leading out to 2-tile gates
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
         this.safeWriteTownTile(cx + dx, cy + dy, 'cobble_path', true);
       }
     }
-    this.carveRoad(cx - 13, cy, cx + 12, cy, 'cobble_path');
-    this.carveRoad(cx, cy - 10, cx, cy + 12, 'cobble_path');
+    this.carveRoad(cx - 14, cy, cx + 11, cy, 'cobble_path');
+    this.carveRoad(cx, cy - 9, cx, cy + 12, 'cobble_path');
+    this.safeWriteTownTile(cx - 14, cy + 1, 'cobble_path', true);
+    this.safeWriteTownTile(cx + 11, cy + 1, 'cobble_path', true);
+    this.safeWriteTownTile(cx - 1, cy - 9, 'cobble_path', true);
+    this.safeWriteTownTile(cx - 1, cy + 12, 'cobble_path', true);
 
     // Plaza lanterns & Guild Board
     for (const [dx, dy] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) {
@@ -738,7 +1071,7 @@ export class InfiniteWorldStore {
       this.safeWriteTownTile(cx, cy - 1, 'torch_post', false, 55, 55);
     }
 
-    // 2. Village Hall / Elder's Manor (North of Plaza)
+    // 2. Village Hall / Elder's Manor (North of Plaza, >= 1 tile clear around perimeter)
     this.stampBuilding(
       cx - 3,
       cy - 8,
@@ -756,51 +1089,51 @@ export class InfiniteWorldStore {
     );
     this.carveRoad(cx, cy - 3, cx, cy - 2, 'cobble_path');
 
-    // 3. Blacksmith Smithy (West of Plaza, North of West Road)
+    // 3. Blacksmith Smithy (West of Hall with 1-tile lane gap at cx-4)
     this.stampBuilding(
-      cx - 9,
+      cx - 11,
       cy - 6,
-      cx - 4,
+      cx - 5,
       cy - 2,
       'stone_wall',
       'stone_floor',
-      cx - 6,
+      cx - 8,
       cy - 2,
       'smithy',
-      [{ tx: cx - 7, ty: cy - 1, tile: 'torch_post', hp: 55 }]
+      [{ tx: cx - 9, ty: cy - 1, tile: 'torch_post', hp: 55 }]
     );
-    this.carveRoad(cx - 6, cy - 1, cx - 6, cy, 'cobble_path');
+    this.carveRoad(cx - 8, cy - 1, cx - 8, cy, 'cobble_path');
 
-    // 4. Mill House & Granary (East of Plaza, North of East Road)
+    // 4. Mill House & Granary (East of Hall with 1-tile lane gap at cx+4)
     this.stampBuilding(
-      cx + 4,
+      cx + 5,
       cy - 6,
-      cx + 9,
+      cx + 10,
       cy - 2,
       'wood_wall',
       'wood_floor',
-      cx + 6,
+      cx + 7,
       cy - 2,
       'millhouse',
-      [{ tx: cx + 5, ty: cy - 1, tile: 'torch_post', hp: 55 }]
+      [{ tx: cx + 6, ty: cy - 1, tile: 'torch_post', hp: 55 }]
     );
-    this.carveRoad(cx + 6, cy - 1, cx + 6, cy, 'cobble_path');
+    this.carveRoad(cx + 7, cy - 1, cx + 7, cy, 'cobble_path');
 
-    // 5. Small NPC House A (West Lane Cottage)
+    // 5. Small NPC House A (West Lane Cottage, 1-tile gap at cx-8 from Cottage B)
     this.stampBuilding(
-      cx - 12,
+      cx - 13,
       cy + 2,
-      cx - 8,
+      cx - 9,
       cy + 5,
       'wood_wall',
       'wood_floor',
-      cx - 10,
+      cx - 11,
       cy + 2,
       'cottage'
     );
-    this.carveRoad(cx - 10, cy + 1, cx - 10, cy, 'dirt_path');
+    this.carveRoad(cx - 11, cy + 1, cx - 11, cy, 'dirt_path');
 
-    // 6. Small NPC House B (South-West Cottage)
+    // 6. Small NPC House B (South-West Cottage, >=1 tile clear of Cottage A & Cottage C)
     this.stampBuilding(
       cx - 7,
       cy + 3,
@@ -812,51 +1145,84 @@ export class InfiniteWorldStore {
       cy + 3,
       'cottage'
     );
-    this.carveRoad(cx - 10, cy + 1, cx - 5, cy + 1, 'dirt_path');
+    this.carveRoad(cx - 11, cy + 1, cx - 5, cy + 1, 'dirt_path');
     this.carveRoad(cx - 5, cy + 1, cx - 5, cy + 2, 'dirt_path');
     this.carveRoad(cx - 5, cy + 2, cx, cy + 2, 'dirt_path');
 
-    // 7. Small NPC House C (Farmer's South Cottage)
+    // 7. Small NPC House C (Farmer's South Cottage, clear row gap at cy+7)
     this.stampBuilding(
-      cx - 3,
-      cy + 7,
-      cx + 1,
-      cy + 10,
+      cx - 2,
+      cy + 8,
+      cx + 2,
+      cy + 11,
       'wood_wall',
       'wood_floor',
-      cx - 1,
-      cy + 7,
+      cx,
+      cy + 8,
       'cottage'
     );
-    this.carveRoad(cx - 1, cy + 6, cx, cy + 6, 'dirt_path');
+    this.carveRoad(cx, cy + 7, cx + 3, cy + 7, 'dirt_path');
 
-    // 8. Stables Paddock & Beast Groomer Post (East-South of Main Road)
-    for (let dy = 1; dy <= 3; dy++) {
-      for (let dx = 4; dx <= 8; dx++) {
-        this.safeWriteTownTile(cx + dx, cy + dy, 'dirt_path', true);
+    // 8. Fenced Village Animal Pen (South-West pasture below Cottage A lane, clean >=1 tile spacing)
+    for (let py = 8; py <= 10; py++) {
+      for (let px = -12; px <= -9; px++) {
+        this.safeWriteTownTile(cx + px, cy + py, 'grass', true);
       }
     }
-    this.safeWriteTownTile(cx + 7, cy + 1, 'beast_groomer', false, 110, 110);
-    this.safeWriteTownTile(cx + 4, cy + 1, 'torch_post', false, 55, 55);
+    this.safeWriteTownTile(cx - 12, cy + 10, 'irrigated_trench', true);
+    for (let px = -13; px <= -8; px++) {
+      this.safeWriteTownTile(cx + px, cy + 7, px === -10 ? 'pen_gate' : 'wood_fence', false, px === -10 ? 85 : 75, px === -10 ? 85 : 75);
+      this.safeWriteTownTile(cx + px, cy + 11, 'wood_fence', false, 75, 75);
+    }
+    for (let py = 8; py <= 10; py++) {
+      this.safeWriteTownTile(cx - 13, cy + py, 'wood_fence', false, 75, 75);
+      this.safeWriteTownTile(cx - 8, cy + py, 'wood_fence', false, 75, 75);
+    }
+    this.carveRoad(cx - 12, cy + 6, cx - 8, cy + 6, 'dirt_path');
+    this.carveRoad(cx - 8, cy + 1, cx - 8, cy + 6, 'dirt_path');
+    this.carveRoad(cx - 7, cy + 7, cx, cy + 7, 'dirt_path');
+    this.safeWriteTownTile(cx - 9, cy + 6, 'torch_post', false, 55, 55);
 
-    // 9. Irrigated Village Farm Fields (South-East Quadrant, connected to Stables, Cottage C & South Road)
-    this.carveRoad(cx + 1, cy + 4, cx + 10, cy + 4, 'dirt_path');
-    this.carveRoad(cx + 3, cy + 4, cx + 3, cy + 9, 'dirt_path');
-    this.carveRoad(cx, cy + 6, cx + 3, cy + 6, 'dirt_path');
+    // 9. Roofed Village Stables & Paddock (East-South of Main Road)
+    for (let dy = 1; dy <= 3; dy++) {
+      for (let dx = 5; dx <= 8; dx++) {
+        this.safeWriteTownTile(cx + dx, cy + dy, dy <= 2 ? 'wood_floor' : 'dirt_path', true);
+      }
+    }
+    this.safeWriteTownTile(cx + 4, cy + 1, 'wood_wall', false, 110, 110);
+    this.safeWriteTownTile(cx + 9, cy + 1, 'wood_wall', false, 110, 110);
+    for (let dx = 5; dx <= 8; dx++) {
+      this.safeWriteTownTile(cx + dx, cy + 1, 'wood_roof', false, 110, 110);
+    }
+    for (let dy = 2; dy <= 4; dy++) {
+      this.safeWriteTownTile(cx + 9, cy + dy, 'wood_fence', false, 75, 75);
+    }
+    for (let dx = 4; dx <= 8; dx++) {
+      this.safeWriteTownTile(cx + dx, cy + 4, dx === 6 ? 'pen_gate' : 'wood_fence', false, dx === 6 ? 85 : 75, dx === 6 ? 85 : 75);
+    }
+    this.safeWriteTownTile(cx + 4, cy + 2, 'wood_fence', false, 75, 75);
+    this.safeWriteTownTile(cx + 4, cy + 3, 'pen_gate', false, 85, 85);
+    this.safeWriteTownTile(cx + 8, cy + 2, 'beast_groomer', false, 110, 110);
+    this.safeWriteTownTile(cx + 3, cy + 1, 'torch_post', false, 55, 55);
 
-    const cropTypes: CropType[] = ['wheat', 'wheat', 'sunroot', 'wheat', 'nightshade', 'wheat'];
+    // 10. Irrigated Village Farm Fields (South-East Quadrant, connected to Stables & South Road)
+    this.carveRoad(cx + 3, cy + 2, cx + 3, cy + 9, 'dirt_path');
+    this.carveRoad(cx + 3, cy + 5, cx + 10, cy + 5, 'dirt_path');
+    this.carveRoad(cx, cy + 7, cx + 3, cy + 7, 'dirt_path');
+
+    const cropTypes: CropType[] = ['wheat', 'wheat', 'sunroot', 'flax', 'nightshade', 'wheat'];
     for (let fx = 4; fx <= 9; fx++) {
       const tx = cx + fx;
       // Central irrigation canal across the field
-      this.safeWriteTownTile(tx, cy + 6, 'irrigated_trench', true);
+      this.safeWriteTownTile(tx, cy + 7, 'irrigated_trench', true);
 
       // Farm rows north & south of the irrigation canal
-      for (const fy of [5, 7, 8]) {
+      for (const fy of [6, 8, 9]) {
         const ty = cy + fy;
         this.safeWriteTownTile(tx, ty, 'tilled_soil', true);
         const key = `${tx},${ty}`;
         const h = hash2D(tx, ty, this.seed + 515);
-        // Leave ~25% tilled plots unplanted so village farmers visibly plant seeds
+        // Leave ~22% tilled plots unplanted so village farmers visibly plant seeds
         if (h < 0.78 && !this.villageCrops.has(key)) {
           const cType = cropTypes[(Math.abs(tx + ty)) % cropTypes.length];
           const stage = h < 0.25 ? 0 : h < 0.55 ? 1 : 2;
@@ -871,14 +1237,83 @@ export class InfiniteWorldStore {
         }
       }
     }
-    this.safeWriteTownTile(cx + 3, cy + 4, 'torch_post', false, 55, 55);
+    this.safeWriteTownTile(cx + 3, cy + 10, 'torch_post', false, 55, 55);
 
-    // 10. Road Watchtowers
-    this.safeWriteTownTile(cx - 2, cy - 9, 'watchtower', false, 200, 200);
-    this.safeWriteTownTile(cx + 2, cy + 11, 'watchtower', false, 200, 200);
+    // 11. Profession Signs marking village shops, workshops, stables & farmstead
+    const signs: Array<{ tx: number; ty: number; title: string; profession: string }> = [
+      { tx: cx - 7, ty: cy - 1, title: 'Blacksmith & Forge', profession: 'Smithy' },
+      { tx: cx + 8, ty: cy - 1, title: 'Mill House & Bakery', profession: 'Mill House' },
+      { tx: cx + 2, ty: cy - 3, title: 'Elder Hall', profession: 'Steward' },
+      { tx: cx - 3, ty: cy - 1, title: 'General Goods', profession: 'Trade Post' },
+      { tx: cx + 2, ty: cy + 3, title: 'Village Stables', profession: 'Stables' },
+      { tx: cx + 2, ty: cy + 6, title: 'Town Farmstead', profession: 'Farmstead' },
+    ];
+    for (const sg of signs) {
+      this.safeWriteTownTile(sg.tx, sg.ty, 'profession_sign', false, 75, 75);
+      this.signLabels.set(`${sg.tx},${sg.ty}`, { title: sg.title, profession: sg.profession });
+    }
+
+    // 12. Surrounding Perimeter Fortification Walls & 2-Tile Main Gates
+    const wallTile: TileType =
+      townKind === 'guild_citadel' ? 'stone_wall' : townKind === 'marsh_haven' ? 'brick_wall' : 'wood_wall';
+    const wallHp = wallTile === 'stone_wall' ? 240 : wallTile === 'brick_wall' ? 290 : 120;
+    const minWx = cx - 15;
+    const maxWx = cx + 12;
+    const minWy = cy - 10;
+    const maxWy = cy + 13;
+
+    for (let wy = minWy; wy <= maxWy; wy++) {
+      for (let wx = minWx; wx <= maxWx; wx++) {
+        const onPerimeter = wx === minWx || wx === maxWx || wy === minWy || wy === maxWy;
+        if (!onPerimeter) continue;
+        const isNorthGate = wy === minWy && (wx === cx - 1 || wx === cx);
+        const isSouthGate = wy === maxWy && (wx === cx - 1 || wx === cx);
+        const isWestGate = wx === minWx && (wy === cy || wy === cy + 1);
+        const isEastGate = wx === maxWx && (wy === cy || wy === cy + 1);
+        if (isNorthGate || isSouthGate || isWestGate || isEastGate) {
+          this.safeWriteTownTile(wx, wy, 'cobble_path', true);
+          this.safeWriteTownTile(wx, wy, 'town_gate', false, 220, 220);
+        } else {
+          this.safeWriteTownTile(wx, wy, wallTile, false, wallHp, wallHp);
+        }
+      }
+    }
+
+    // Exterior Gate Thresholds & Gatehouse Torches
+    const exteriorGatePads: Array<[number, number]> = [
+      [cx - 1, minWy - 1], [cx, minWy - 1],
+      [cx - 1, maxWy + 1], [cx, maxWy + 1],
+      [minWx - 1, cy], [minWx - 1, cy + 1],
+      [maxWx + 1, cy], [maxWx + 1, cy + 1],
+    ];
+    for (const [gx, gy] of exteriorGatePads) {
+      this.safeWriteTownTile(gx, gy, 'cobble_path', true);
+    }
+    for (const [txp, typ] of [
+      [cx - 2, minWy - 1], [cx + 1, minWy - 1],
+      [cx - 2, maxWy + 1], [cx + 1, maxWy + 1],
+      [minWx - 1, cy - 1], [minWx - 1, cy + 2],
+      [maxWx + 1, cy - 1], [maxWx + 1, cy + 2],
+    ]) {
+      this.safeWriteTownTile(txp, typ, 'torch_post', false, 55, 55);
+    }
+
+    // 13. Inner Corner Watchtowers (clear of roads & houses)
+    this.safeWriteTownTile(cx - 14, cy - 9, 'watchtower', false, 200, 200);
+    this.safeWriteTownTile(cx + 11, cy + 12, 'watchtower', false, 200, 200);
     if (isGuildTown) {
-      this.safeWriteTownTile(cx - 11, cy - 1, 'watchtower', false, 220, 220);
-      this.safeWriteTownTile(cx + 11, cy - 1, 'watchtower', false, 220, 220);
+      this.safeWriteTownTile(cx + 11, cy - 9, 'watchtower', false, 220, 220);
+      this.safeWriteTownTile(cx - 14, cy + 12, 'watchtower', false, 220, 220);
+    }
+
+    // 14. Exterior Lumber Camp outside the East Gate (when land permits)
+    if (this.stampLumberCamp(cx + 16, cy - 5, 'Lumber Camp')) {
+      this.carveRoad(cx + 13, cy, cx + 15, cy - 4, 'dirt_path');
+    }
+
+    // 15. Exterior Quarry / Mine outside the West Gate (when land permits)
+    if (this.stampQuarryMine(cx - 20, cy - 5, townKind === 'guild_citadel' ? 'Citadel Quarry' : 'Ironstone Quarry', townKind === 'guild_citadel')) {
+      this.carveRoad(cx - 19, cy - 2, cx - 16, cy, 'dirt_path');
     }
   }
 
@@ -913,6 +1348,167 @@ export class InfiniteWorldStore {
     this.chunkTiles.set(key, tiles);
   }
 
+  private rollNodeQuality(tx: number, ty: number): ResourceQuality {
+    const dist = Math.hypot(tx - HEARTH_TX, ty - HEARTH_TY);
+    const depthBonus = Math.min(0.14, dist / 900);
+    const qRoll = hash2D(tx, ty, this.seed + 3191);
+    if (qRoll < 0.04 + depthBonus * 0.45) return 'pristine';
+    if (qRoll < 0.18 + depthBonus) return 'rich';
+    if (qRoll > 0.84 - depthBonus * 0.35) return 'poor';
+    return 'standard';
+  }
+
+  private hasNearbyWater(tx: number, ty: number): boolean {
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const t = this.getTile(tx + dx, ty + dy);
+        if (t === 'water') return true;
+      }
+    }
+    return false;
+  }
+
+  private createNodeForTile(tx: number, ty: number, tile: TileType, biome: BiomeType): ResourceNode | null {
+    const distCenter = Math.hypot(tx - HEARTH_TX, ty - HEARTH_TY);
+    if (distCenter < 4.5) return null;
+    if (
+      this.towns.some(
+        (t) =>
+          (tx >= t.tx - 17 && tx <= t.tx + 14 && ty >= t.ty - 12 && ty <= t.ty + 15) ||
+          (tx >= t.tx + 14 && tx <= t.tx + 18 && ty >= t.ty - 7 && ty <= t.ty - 3) ||
+          (tx >= t.tx - 22 && tx <= t.tx - 18 && ty >= t.ty - 7 && ty <= t.ty - 3)
+      )
+    ) {
+      return null;
+    }
+    if (this.quarryZones.some((q) => Math.abs(tx - q.tx) <= 2 && Math.abs(ty - q.ty) <= 2)) {
+      return null;
+    }
+    if (this.necroKeeps.some((k) => Math.abs(tx - k.tx) <= 5 && Math.abs(ty - k.ty) <= 5)) {
+      return null;
+    }
+    if ((tx >= 39 && tx <= 43 && ty >= 58 && ty <= 62) || (tx >= 64 && tx <= 68 && ty >= 31 && ty <= 35)) {
+      return null;
+    }
+    if (
+      tile === 'water' ||
+      tile === 'stone_floor' ||
+      tile === 'wood_floor' ||
+      tile === 'cobble_path' ||
+      tile === 'dirt_path' ||
+      tile === 'wood_bridge' ||
+      tile === 'tilled_soil' ||
+      tile === 'irrigated_trench' ||
+      tile === 'trench' ||
+      tile.includes('wall') ||
+      tile.includes('roof') ||
+      tile.includes('gate') ||
+      tile.includes('fence') ||
+      tile === 'door' ||
+      tile === 'hearth' ||
+      tile === 'torch_post' ||
+      tile === 'forge' ||
+      tile === 'anvil' ||
+      tile === 'smelter' ||
+      tile === 'mill' ||
+      tile === 'guild_board' ||
+      tile === 'bedroll' ||
+      tile === 'bed' ||
+      tile === 'wood_table' ||
+      tile === 'deed_sign' ||
+      tile === 'profession_sign' ||
+      tile === 'mirror' ||
+      tile === 'beast_groomer' ||
+      tile === 'watchtower' ||
+      tile === 'chest' ||
+      tile === 'stronghold_banner' ||
+      tile === 'dungeon_entrance'
+    ) {
+      return null;
+    }
+
+    const nodeId = `n_${tx}_${ty}`;
+    if (this.harvestedNodeIds.has(nodeId) || this.nodeMap.has(`${tx},${ty}`)) return null;
+    const depletedUntil = this.depletedNodes.get(nodeId);
+    if (depletedUntil !== undefined && depletedUntil > this.currentWorldDay) return null;
+
+    const roll = hash2D(tx, ty, this.seed + 881);
+    const subRoll = hash2D(tx, ty, this.seed + 1429);
+    const nearWater = tile === 'marsh' || this.hasNearbyWater(tx, ty);
+    const quality = this.rollNodeQuality(tx, ty);
+    const hpMult = quality === 'pristine' ? 1.25 : quality === 'rich' ? 1.12 : quality === 'poor' ? 0.85 : 1;
+
+    const makeNode = (type: ResourceNode['type'], baseHp: number): ResourceNode => {
+      const hp = Math.round(baseHp * hpMult);
+      return { id: nodeId, type, tx, ty, hp, maxHp: hp, biome, hitFlash: 0, quality };
+    };
+
+    if (nearWater && roll < 0.042) {
+      return subRoll < 0.52 ? makeNode('clay_bank', 34) : makeNode('marsh_willow', 42);
+    }
+
+    if (biome === 'ashen_meadow') {
+      if (roll < 0.056) return makeNode('oak_tree', 45);
+      if (roll < 0.082) return makeNode('berry_bush', 18);
+      if (roll < 0.098) return makeNode('sunleaf_herb', 14);
+      if (roll < 0.116) return makeNode('stone_outcrop', 50);
+      if (roll < 0.128) return makeNode('copper_vein', 56);
+    } else if (biome === 'gloomwood') {
+      if (roll < 0.115) return subRoll < 0.18 && distCenter > 22 ? makeNode('ironwood_tree', 72) : makeNode('pine_tree', 55);
+      if (roll < 0.140) return makeNode('oak_tree', 45);
+      if (roll < 0.162) return makeNode('shadow_herb', 15);
+      if (roll < 0.178) return makeNode('mire_mushroom', 14);
+      if (roll < 0.188) return makeNode('copper_vein', 58);
+    } else if (biome === 'shattered_crags') {
+      if (roll < 0.088) return makeNode('stone_outcrop', 60);
+      if (roll < 0.128) return makeNode('copper_vein', 60);
+      if (roll < 0.162) return makeNode('iron_vein', 75);
+      if (roll < 0.178 && distCenter > 24) return makeNode('silver_vein', 85);
+      if (roll < 0.194) return makeNode('runestone_vein', 90);
+      if (roll < 0.204) return makeNode('pine_tree', 52);
+    } else if (biome === 'mire_marsh') {
+      if (roll < 0.045) return makeNode('marsh_willow', 42);
+      if (roll < 0.075) return makeNode('clay_bank', 34);
+      if (roll < 0.105) return makeNode('mire_mushroom', 14);
+      if (roll < 0.130) return makeNode('shadow_herb', 15);
+      if (roll < 0.142 && distCenter > 20) return makeNode('glowcap_shroom', 18);
+      if (roll < 0.160) return makeNode('pine_tree', 50);
+    } else if (biome === 'blighted_ruins') {
+      if (roll < 0.036) return makeNode('crypt_obelisk', 110);
+      if (roll < 0.068) return makeNode('runestone_vein', 90);
+      if (roll < 0.088) return makeNode('silver_vein', 88);
+      if (roll < 0.106) return makeNode('glowcap_shroom', 18);
+      if (roll < 0.122) return makeNode('shadow_herb', 15);
+      if (roll < 0.136) return makeNode('ironwood_tree', 74);
+    }
+    return null;
+  }
+
+  public tryRespawnDepletedNodes(worldDay: number): number {
+    this.currentWorldDay = worldDay;
+    let respawned = 0;
+    for (const [nodeId, readyDay] of Array.from(this.depletedNodes.entries())) {
+      if (worldDay < readyDay) continue;
+      this.depletedNodes.delete(nodeId);
+      this.harvestedNodeIds.delete(nodeId);
+      const match = nodeId.match(/^n_(-?\d+)_(-?\d+)$/);
+      if (!match) continue;
+      const tx = Number(match[1]);
+      const ty = Number(match[2]);
+      const cx = Math.floor(tx / CHUNK_SIZE);
+      const cy = Math.floor(ty / CHUNK_SIZE);
+      if (!this.generatedChunks.has(this.getChunkKey(cx, cy))) continue;
+      const node = this.createNodeForTile(tx, ty, this.getTile(tx, ty), this.getBiome(tx, ty));
+      if (node) {
+        this.nodes.push(node);
+        this.nodeMap.set(`${tx},${ty}`, node);
+        respawned += 1;
+      }
+    }
+    return respawned;
+  }
+
   private populateChunkNodes(cx: number, cy: number) {
     const key = this.getChunkKey(cx, cy);
     const biomes = this.chunkBiomes.get(key);
@@ -923,71 +1519,8 @@ export class InfiniteWorldStore {
       for (let lx = 0; lx < CHUNK_SIZE; lx++) {
         const tx = cx * CHUNK_SIZE + lx;
         const ty = cy * CHUNK_SIZE + ly;
-        const distCenter = Math.hypot(tx - HEARTH_TX, ty - HEARTH_TY);
-        if (distCenter < 4.5) continue;
-        if (this.towns.some((t) => Math.abs(tx - t.tx) <= 13 && Math.abs(ty - t.ty) <= 12)) {
-          continue;
-        }
-
         const idx = ly * CHUNK_SIZE + lx;
-        const tile = tiles[idx];
-        const biome = biomes[idx];
-        if (
-          tile === 'water' ||
-          tile === 'stone_floor' ||
-          tile === 'wood_floor' ||
-          tile === 'cobble_path' ||
-          tile === 'dirt_path' ||
-          tile === 'wood_bridge' ||
-          tile === 'tilled_soil' ||
-          tile === 'irrigated_trench' ||
-          tile === 'trench' ||
-          tile.includes('wall') ||
-          tile.includes('roof') ||
-          tile.includes('gate') ||
-          tile === 'door' ||
-          tile === 'hearth' ||
-          tile === 'torch_post' ||
-          tile === 'forge' ||
-          tile === 'anvil' ||
-          tile === 'smelter' ||
-          tile === 'mill' ||
-          tile === 'guild_board' ||
-          tile === 'bedroll' ||
-          tile === 'mirror' ||
-          tile === 'beast_groomer' ||
-          tile === 'watchtower' ||
-          tile === 'chest' ||
-          tile === 'stronghold_banner'
-        ) {
-          continue;
-        }
-
-        const nodeId = `n_${tx}_${ty}`;
-        if (this.harvestedNodeIds.has(nodeId) || this.nodeMap.has(`${tx},${ty}`)) continue;
-
-        const roll = hash2D(tx, ty, this.seed + 881);
-        let node: ResourceNode | null = null;
-
-        if (biome === 'ashen_meadow') {
-          if (roll < 0.062) node = { id: nodeId, type: 'oak_tree', tx, ty, hp: 45, maxHp: 45, biome, hitFlash: 0 };
-          else if (roll < 0.092) node = { id: nodeId, type: 'berry_bush', tx, ty, hp: 18, maxHp: 18, biome, hitFlash: 0 };
-          else if (roll < 0.112) node = { id: nodeId, type: 'stone_outcrop', tx, ty, hp: 50, maxHp: 50, biome, hitFlash: 0 };
-        } else if (biome === 'gloomwood') {
-          if (roll < 0.135) node = { id: nodeId, type: 'pine_tree', tx, ty, hp: 55, maxHp: 55, biome, hitFlash: 0 };
-          else if (roll < 0.165) node = { id: nodeId, type: 'shadow_herb', tx, ty, hp: 15, maxHp: 15, biome, hitFlash: 0 };
-        } else if (biome === 'shattered_crags') {
-          if (roll < 0.095) node = { id: nodeId, type: 'stone_outcrop', tx, ty, hp: 60, maxHp: 60, biome, hitFlash: 0 };
-          else if (roll < 0.15) node = { id: nodeId, type: 'iron_vein', tx, ty, hp: 75, maxHp: 75, biome, hitFlash: 0 };
-          else if (roll < 0.172) node = { id: nodeId, type: 'runestone_vein', tx, ty, hp: 90, maxHp: 90, biome, hitFlash: 0 };
-        } else if (biome === 'mire_marsh') {
-          if (roll < 0.06) node = { id: nodeId, type: 'shadow_herb', tx, ty, hp: 15, maxHp: 15, biome, hitFlash: 0 };
-          else if (roll < 0.09) node = { id: nodeId, type: 'pine_tree', tx, ty, hp: 50, maxHp: 50, biome, hitFlash: 0 };
-        } else if (biome === 'blighted_ruins') {
-          if (roll < 0.042) node = { id: nodeId, type: 'crypt_obelisk', tx, ty, hp: 110, maxHp: 110, biome, hitFlash: 0 };
-          else if (roll < 0.078) node = { id: nodeId, type: 'runestone_vein', tx, ty, hp: 90, maxHp: 90, biome, hitFlash: 0 };
-        }
-
+        const node = this.createNodeForTile(tx, ty, tiles[idx], biomes[idx]);
         if (node) {
           this.nodes.push(node);
           this.nodeMap.set(`${tx},${ty}`, node);
@@ -1014,7 +1547,7 @@ export class InfiniteWorldStore {
     if (!bp) return [];
 
     this.towns.push({ name: bp.name, tx: bp.cx, ty: bp.cy, kind: bp.kind });
-    this.stampTownIntoLoadedChunks(bp.cx, bp.cy, bp.kind === 'guild_citadel');
+    this.stampTownIntoLoadedChunks(bp.cx, bp.cy, bp.kind === 'guild_citadel', bp.kind);
 
     const createdNpcs: WorldNPC[] = [];
     const suffix = `${rx}_${ry}`;
@@ -1052,7 +1585,7 @@ export class InfiniteWorldStore {
       id: `npc_v_smith_${suffix}`,
       name: `Smith ${this.generateVillagerName(rx, ry, 5).split(' ')[0]}`,
       roleTitle: `${bp.name} Blacksmith`,
-      x: (bp.cx - 6) * TILE_SIZE + 16,
+      x: (bp.cx - 8) * TILE_SIZE + 16,
       y: (bp.cy - 1) * TILE_SIZE + 16,
       spriteKey: 'artisan',
       persona: `Blacksmith of ${bp.name}, working the smelter, forge, and anvil.`,
@@ -1062,13 +1595,13 @@ export class InfiniteWorldStore {
       faction: 'merchant',
       factionId: bp.factionId,
       occupation: 'blacksmith',
-      workTx: bp.cx - 6,
+      workTx: bp.cx - 8,
       workTy: bp.cy - 1,
-      workDoorTx: bp.cx - 6,
+      workDoorTx: bp.cx - 8,
       workDoorTy: bp.cy - 2,
-      homeTx: bp.cx - 10,
+      homeTx: bp.cx - 11,
       homeTy: bp.cy + 1,
-      homeDoorTx: bp.cx - 10,
+      homeDoorTx: bp.cx - 11,
       homeDoorTy: bp.cy + 2,
       homeBuildingId: `v_cottage_a_${suffix}`,
     };
@@ -1079,7 +1612,7 @@ export class InfiniteWorldStore {
       id: `npc_v_miller_${suffix}`,
       name: `Miller ${this.generateVillagerName(rx, ry, 6).split(' ')[0]}`,
       roleTitle: `${bp.name} Miller`,
-      x: (bp.cx + 6) * TILE_SIZE + 16,
+      x: (bp.cx + 7) * TILE_SIZE + 16,
       y: (bp.cy - 1) * TILE_SIZE + 16,
       spriteKey: 'artisan',
       persona: `Tends the Mill House and grinds grain brought from the ${bp.name} fields.`,
@@ -1089,9 +1622,9 @@ export class InfiniteWorldStore {
       faction: 'refugee',
       factionId: bp.factionId,
       occupation: 'miller',
-      workTx: bp.cx + 6,
+      workTx: bp.cx + 7,
       workTy: bp.cy - 1,
-      workDoorTx: bp.cx + 6,
+      workDoorTx: bp.cx + 7,
       workDoorTy: bp.cy - 2,
       homeTx: bp.cx - 5,
       homeTy: bp.cy + 2,
@@ -1118,10 +1651,10 @@ export class InfiniteWorldStore {
       occupation: 'farmer',
       workTx: bp.cx + 6,
       workTy: bp.cy + 6,
-      homeTx: bp.cx - 1,
-      homeTy: bp.cy + 6,
-      homeDoorTx: bp.cx - 1,
-      homeDoorTy: bp.cy + 7,
+      homeTx: bp.cx,
+      homeTy: bp.cy + 7,
+      homeDoorTx: bp.cx,
+      homeDoorTy: bp.cy + 8,
       homeBuildingId: `v_cottage_c_${suffix}`,
     };
     this.npcs.push(farmerNpc);
@@ -1190,11 +1723,66 @@ export class InfiniteWorldStore {
     this.npcs.push(villager);
     createdNpcs.push(villager);
 
-    // Connect outward frontier roads from village gates toward neighboring regions
-    this.carveRoad(bp.cx - 28, bp.cy, bp.cx - 13, bp.cy, 'dirt_path');
-    this.carveRoad(bp.cx + 12, bp.cy, bp.cx + 28, bp.cy, 'dirt_path');
-    this.carveRoad(bp.cx, bp.cy - 24, bp.cx, bp.cy - 10, 'dirt_path');
-    this.carveRoad(bp.cx, bp.cy + 12, bp.cx, bp.cy + 26, 'dirt_path');
+    // Add lumberjack for the town's exterior Lumber Camp
+    if (this.getTileRawUnsafe(bp.cx + 16, bp.cy - 5) !== 'water') {
+      const lumberNpc: WorldNPC = {
+        id: `npc_v_lumber_${suffix}`,
+        name: `Logger ${this.generateVillagerName(rx, ry, 8).split(' ')[0]}`,
+        roleTitle: `${bp.name} Lumberjack`,
+        x: (bp.cx + 16) * TILE_SIZE + 16,
+        y: (bp.cy - 5) * TILE_SIZE + 16,
+        spriteKey: 'artisan',
+        persona: `Works the ${bp.name} Lumber Camp outside the east gate, trading timber, pine resin, and fencing.`,
+        canTrade: true,
+        canRecruit: false,
+        recruited: false,
+        faction: 'merchant',
+        factionId: bp.factionId,
+        occupation: 'lumberjack',
+        workTx: bp.cx + 16,
+        workTy: bp.cy - 5,
+        homeTx: bp.cx + 16,
+        homeTy: bp.cy - 5,
+      };
+      this.npcs.push(lumberNpc);
+      createdNpcs.push(lumberNpc);
+    }
+
+    // Add miner/quarryman for the town's exterior Quarry / Mine
+    if (this.getTileRawUnsafe(bp.cx - 20, bp.cy - 5) !== 'water') {
+      const minerNpc: WorldNPC = {
+        id: `npc_v_miner_${suffix}`,
+        name: `Quarryman ${this.generateVillagerName(rx, ry, 9).split(' ')[0]}`,
+        roleTitle: `${bp.name} Quarryman`,
+        x: (bp.cx - 20) * TILE_SIZE + 16,
+        y: (bp.cy - 5) * TILE_SIZE + 16,
+        spriteKey: 'artisan',
+        persona: `Works ${bp.name}'s exterior quarry & mine shafts, smelting ore and cutting granite blocks.`,
+        canTrade: true,
+        canRecruit: false,
+        recruited: false,
+        faction: 'merchant',
+        factionId: bp.factionId,
+        occupation: 'miner',
+        workTx: bp.cx - 20,
+        workTy: bp.cy - 5,
+        homeTx: bp.cx - 20,
+        homeTy: bp.cy - 5,
+      };
+      this.npcs.push(minerNpc);
+      createdNpcs.push(minerNpc);
+    }
+
+    // Validate all created village NPC positions against stamped roads/buildings/trenches
+    for (const cNpc of createdNpcs) {
+      this.ensureNpcWalkable(cNpc);
+    }
+
+    // Connect outward frontier roads from main gates toward neighboring regions
+    this.carveRoad(bp.cx - 34, bp.cy, bp.cx - 16, bp.cy, 'dirt_path');
+    this.carveRoad(bp.cx + 13, bp.cy, bp.cx + 34, bp.cy, 'dirt_path');
+    this.carveRoad(bp.cx, bp.cy - 30, bp.cx, bp.cy - 11, 'dirt_path');
+    this.carveRoad(bp.cx, bp.cy + 14, bp.cx, bp.cy + 30, 'dirt_path');
 
     return createdNpcs;
   }
@@ -1213,43 +1801,67 @@ export class InfiniteWorldStore {
     const maxTx = minTx + CHUNK_SIZE - 1;
     const maxTy = minTy + CHUNK_SIZE - 1;
 
-    // Starter region features (stamped safely whenever touching chunks intersect)
-    const touchesStarter = cx >= 1 && cx <= 5 && cy >= 1 && cy <= 5;
-    if (touchesStarter) {
-      if (minTx <= 48 && maxTx >= 22 && minTy <= 50 && maxTy >= 26) {
-        this.stampTownIntoLoadedChunks(36, 37, true);
-      }
-      if (minTx <= 80 && maxTx >= 54 && minTy <= 74 && maxTy >= 50) {
-        this.stampTownIntoLoadedChunks(68, 61, false);
-      }
-      // Hearth + connecting roads to Oakhaven, Grimford, and Sunken Crypt
-      if (minTx <= HEARTH_TX + 3 && maxTx >= HEARTH_TX - 3 && minTy <= HEARTH_TY + 3 && maxTy >= HEARTH_TY - 3) {
-        this.removeNodesInRadius(HEARTH_TX, HEARTH_TY, 4.5);
-        this.writeTileRaw(HEARTH_TX, HEARTH_TY, 'hearth', 9999, 9999);
-        for (let dy = -2; dy <= 2; dy++) {
-          for (let dx = -2; dx <= 2; dx++) {
-            if (dx === 0 && dy === 0) continue;
-            if (Math.abs(dx) + Math.abs(dy) <= 3) {
-              this.writeBaseAndTileRaw(HEARTH_TX + dx, HEARTH_TY + dy, 'stone_floor');
-            }
+    // Starter settlements & frontier landmarks (widely separated across the starting kingdom)
+    const touchesOakhaven = minTx <= 32 && maxTx >= -6 && minTy <= 38 && maxTy >= 4;
+    const touchesGrimford = minTx <= 122 && maxTx >= 80 && minTy <= 102 && maxTy >= 66;
+    const touchesHearth =
+      minTx <= HEARTH_TX + 6 && maxTx >= HEARTH_TX - 6 && minTy <= HEARTH_TY + 6 && maxTy >= HEARTH_TY - 6;
+
+    if (touchesOakhaven) {
+      this.stampTownIntoLoadedChunks(12, 20, true, 'guild_citadel');
+    }
+    if (touchesGrimford) {
+      this.stampTownIntoLoadedChunks(104, 84, false, 'outpost');
+    }
+    if (touchesHearth) {
+      this.removeNodesInRadius(HEARTH_TX, HEARTH_TY, 4.5);
+      this.writeTileRaw(HEARTH_TX, HEARTH_TY, 'hearth', 9999, 9999);
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          if (Math.abs(dx) + Math.abs(dy) <= 3) {
+            this.writeBaseAndTileRaw(HEARTH_TX + dx, HEARTH_TY + dy, 'stone_floor');
           }
         }
-        this.writeTileRaw(HEARTH_TX - 2, HEARTH_TY - 2, 'torch_post', 55, 55);
-        this.writeTileRaw(HEARTH_TX + 2, HEARTH_TY - 2, 'torch_post', 55, 55);
-        this.carveRoad(HEARTH_TX - 2, HEARTH_TY - 2, 36, 37 + 12, 'cobble_path');
-        this.carveRoad(HEARTH_TX + 2, HEARTH_TY + 2, 68 - 13, 61, 'cobble_path');
-        this.carveRoad(36, 37 + 12, 30, 58, 'dirt_path');
       }
-      // Guaranteed starter Sunken Crypt entrance southwest of Hearth
-      const cryptTx = 30;
-      const cryptTy = 59;
-      if (cryptTx >= minTx && cryptTx <= maxTx && cryptTy >= minTy && cryptTy <= maxTy) {
-        this.removeNodesInRadius(cryptTx, cryptTy, 2.5);
-        this.writeTileRaw(cryptTx, cryptTy, 'dungeon_entrance', 9999, 9999);
-        this.writeTileRaw(cryptTx - 1, cryptTy, 'ruin_floor');
-        this.writeTileRaw(cryptTx + 1, cryptTy, 'ruin_floor');
-        this.writeTileRaw(cryptTx, cryptTy + 1, 'torch_post', 55, 55);
+      this.writeTileRaw(HEARTH_TX - 2, HEARTH_TY - 2, 'torch_post', 55, 55);
+      this.writeTileRaw(HEARTH_TX + 2, HEARTH_TY - 2, 'torch_post', 55, 55);
+      // Long king's highways linking Hearth Sanctuary to distant Oakhaven & Grimford Crossing
+      this.carveRoad(HEARTH_TX - 2, HEARTH_TY - 2, 28, 34, 'cobble_path');
+      this.carveRoad(28, 34, 25, 20, 'cobble_path');
+      this.carveRoad(HEARTH_TX + 2, HEARTH_TY + 2, 74, 66, 'cobble_path');
+      this.carveRoad(74, 66, 88, 84, 'cobble_path');
+      this.carveRoad(HEARTH_TX - 2, HEARTH_TY + 2, 28, 65, 'dirt_path');
+      this.carveRoad(HEARTH_TX + 2, HEARTH_TY - 2, 64, 34, 'dirt_path');
+    }
+
+    if (minTx <= 44 && maxTx >= 38 && minTy <= 63 && maxTy >= 57) {
+      if (this.stampLumberCamp(41, 60, 'Hearthwood Lumber Camp')) {
+        this.carveRoad(41, 58, 46, 52, 'dirt_path');
       }
+    }
+    if (minTx <= 69 && maxTx >= 63 && minTy <= 36 && maxTy >= 30) {
+      if (this.stampQuarryMine(66, 33, 'Ashcrag Quarry', false)) {
+        this.carveRoad(64, 34, 51, 46, 'dirt_path');
+      }
+    }
+
+    // Guaranteed starter Sunken Crypt entrance southwest of Hearth
+    const cryptTx = 28;
+    const cryptTy = 66;
+    if (cryptTx >= minTx && cryptTx <= maxTx && cryptTy >= minTy && cryptTy <= maxTy) {
+      this.removeNodesInRadius(cryptTx, cryptTy, 2.5);
+      this.writeTileRaw(cryptTx, cryptTy, 'dungeon_entrance', 9999, 9999);
+      this.writeTileRaw(cryptTx - 1, cryptTy, 'ruin_floor');
+      this.writeTileRaw(cryptTx + 1, cryptTy, 'ruin_floor');
+      this.writeTileRaw(cryptTx, cryptTy + 1, 'torch_post', 55, 55);
+    }
+
+    // Starter Ashen Order Coven Keep (Cinderbarrow Keep) northeast of Hearth
+    if (minTx <= 89 && maxTx >= 79 && minTy <= 23 && maxTy >= 13) {
+      const keepNpcs = this.stampAshenKeep(84, 18, 'Cinderbarrow Keep', 'cinderbarrow');
+      newNpcs.push(...keepNpcs);
+      this.carveRoad(83, 24, 68, 33, 'dirt_path');
     }
 
     // Outer macro-region procedural villages
@@ -1262,10 +1874,61 @@ export class InfiniteWorldStore {
       }
     }
 
+    // Occasional Wilderness Quarry / Deep Mine OR Ashen Coven Keep in outer frontier
+    const isStarterCore = Math.hypot(minTx + 8 - HEARTH_TX, minTy + 8 - HEARTH_TY) < 28;
+    if (!isStarterCore && !touchesOakhaven && !touchesGrimford) {
+      const mRoll = hash2D(cx, cy, this.seed + 5393);
+      const centerBiome = this.getBiome(minTx + 8, minTy + 8);
+      const mineChance = centerBiome === 'shattered_crags' ? 0.14 : 0.035;
+      if (mRoll < mineChance) {
+        const qx = minTx + 8;
+        const qy = minTy + 8;
+        const clearOfTowns = !this.towns.some((t) => Math.hypot(t.tx - qx, t.ty - qy) < 26);
+        if (clearOfTowns && this.stampQuarryMine(qx, qy, centerBiome === 'shattered_crags' ? 'Deepvein Mine' : 'Frontier Quarry', centerBiome === 'shattered_crags')) {
+          const minerId = `npc_wild_miner_${cx}_${cy}`;
+          if (!this.npcs.some((n) => n.id === minerId)) {
+            const wildMiner: WorldNPC = {
+              id: minerId,
+              name: `Prospector ${this.generateVillagerName(cx, cy, 3).split(' ')[0]}`,
+              roleTitle: centerBiome === 'shattered_crags' ? 'Deepvein Prospector' : 'Frontier Quarryman',
+              x: qx * TILE_SIZE + 16,
+              y: qy * TILE_SIZE + 16,
+              spriteKey: 'artisan',
+              persona: 'Breaks deep iron and silver seams out in the frontier wilds.',
+              canTrade: true,
+              canRecruit: false,
+              recruited: false,
+              faction: 'merchant',
+              factionId: 'hearthwardens',
+              occupation: 'miner',
+              workTx: qx,
+              workTy: qy,
+              homeTx: qx,
+              homeTy: qy,
+            };
+            this.ensureNpcWalkable(wildMiner);
+            this.npcs.push(wildMiner);
+            newNpcs.push(wildMiner);
+          }
+        }
+      } else if (centerBiome === 'blighted_ruins' && hash2D(cx, cy, this.seed + 6421) < 0.14) {
+        const kx = minTx + 8;
+        const ky = minTy + 8;
+        const clearOfTowns = !this.towns.some((t) => Math.hypot(t.tx - kx, t.ty - ky) < 28);
+        const clearOfKeeps = !this.necroKeeps.some((k) => Math.hypot(k.tx - kx, k.ty - ky) < 42);
+        if (clearOfTowns && clearOfKeeps) {
+          const keepTitles = ['Blightspire Keep', 'Obsidian Barrow', 'Duskwatch Coven', 'Morgrave Hold'];
+          const kTitle = keepTitles[Math.abs(cx * 7 + cy * 13) % keepTitles.length];
+          const kNpcs = this.stampAshenKeep(kx, ky, kTitle, `${cx}_${cy}`);
+          newNpcs.push(...kNpcs);
+        }
+      }
+    }
+
     this.populateChunkNodes(cx, cy);
 
     // Occasional frontier Dungeon Entrance portals in outer chunks
-    if (!touchesStarter) {
+    if (!touchesOakhaven && !touchesGrimford && !touchesHearth) {
       const dRoll = hash2D(cx, cy, this.seed + 7177);
       if (dRoll < 0.09) {
         const dtx = minTx + 4 + Math.floor(hash2D(cx, cy, this.seed + 19) * 8);
@@ -1374,6 +2037,8 @@ export function isTileSolid(tile: TileType): boolean {
   return (
     tile === 'wood_wall' ||
     tile === 'stone_wall' ||
+    tile === 'brick_wall' ||
+    tile === 'wood_fence' ||
     tile === 'wood_roof' ||
     tile === 'stone_roof' ||
     tile === 'door' ||
@@ -1388,6 +2053,9 @@ export function isTileSolid(tile: TileType): boolean {
     tile === 'mirror' ||
     tile === 'beast_groomer' ||
     tile === 'deed_sign' ||
+    tile === 'profession_sign' ||
+    tile === 'bed' ||
+    tile === 'wood_table' ||
     tile === 'chest' ||
     tile === 'dungeon_chest' ||
     tile === 'hearth' ||

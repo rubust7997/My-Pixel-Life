@@ -1,7 +1,6 @@
 import { X, Users } from 'lucide-react';
 import { Colonist, ColonistRole } from '../types/game';
-import { NAMED_SPRITES } from '../engine/pixelArt';
-import { PixelCanvasIcon } from './PixelCanvasIcon';
+import { PaperDollPortrait } from './PixelCanvasIcon';
 
 interface ColonistModalProps {
   colonists: Colonist[];
@@ -42,7 +41,13 @@ export function ColonistModal({ colonists, onChangeRole, onClose }: ColonistModa
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
                     <div className="w-11 h-11 rounded bg-[#141822] border border-[#2c3345] flex items-center justify-center">
-                      <PixelCanvasIcon grid={NAMED_SPRITES[col.spriteKey] || NAMED_SPRITES.vanguard} size={32} />
+                      <PaperDollPortrait
+                        id={col.id}
+                        name={col.name}
+                        spriteKey={col.spriteKey}
+                        occupation={col.role}
+                        size={36}
+                      />
                     </div>
                     <div>
                       <div className="text-sm font-semibold text-[#f5efe4]">{col.name}</div>

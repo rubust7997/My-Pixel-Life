@@ -24,10 +24,15 @@ export type TileType =
   | 'stone_floor'
   | 'wood_wall'
   | 'stone_wall'
+  | 'brick_wall'
   | 'wood_roof'
   | 'stone_roof'
+  | 'wood_fence'
+  | 'pen_gate'
+  | 'town_gate'
   | 'gate_closed'
   | 'gate_open'
+  | 'profession_sign'
   | 'torch_post'
   | 'hearth'
   | 'forge'
@@ -38,6 +43,8 @@ export type TileType =
   | 'alchemy_altar'
   | 'watchtower'
   | 'bedroll'
+  | 'bed'
+  | 'wood_table'
   | 'chest'
   | 'mirror'
   | 'beast_groomer'
@@ -62,12 +69,22 @@ export type WorkstationKind =
 export type ResourceNodeType =
   | 'oak_tree'
   | 'pine_tree'
+  | 'ironwood_tree'
+  | 'marsh_willow'
   | 'stone_outcrop'
+  | 'clay_bank'
+  | 'copper_vein'
   | 'iron_vein'
+  | 'silver_vein'
   | 'runestone_vein'
   | 'berry_bush'
   | 'shadow_herb'
+  | 'sunleaf_herb'
+  | 'mire_mushroom'
+  | 'glowcap_shroom'
   | 'crypt_obelisk';
+
+export type ResourceQuality = 'poor' | 'standard' | 'rich' | 'pristine';
 
 export interface ResourceNode {
   id: string;
@@ -78,9 +95,10 @@ export interface ResourceNode {
   maxHp: number;
   biome: BiomeType;
   hitFlash: number;
+  quality?: ResourceQuality;
 }
 
-export type CropType = 'wheat' | 'sunroot' | 'nightshade' | 'ironbark';
+export type CropType = 'wheat' | 'sunroot' | 'nightshade' | 'ironbark' | 'flax';
 
 export interface CropPlot {
   tx: number;
@@ -135,6 +153,8 @@ export type WeaponKind =
   | 'staff';
 export type WeaponMaterial = 'wood' | 'iron' | 'runesteel' | 'blightbone';
 
+export type CraftQuality = 'crude' | 'standard' | 'fine' | 'masterwork';
+
 export interface WeaponDef {
   id: string;
   name: string;
@@ -147,8 +167,11 @@ export interface WeaponDef {
   critMultiplier: number;
   sprite: PixelGrid16;
   crafted: boolean;
+  quality?: CraftQuality;
+  valueGold?: number;
   temperLevel?: number;
   weight?: number;
+  twoHanded?: boolean;
   isUnique?: boolean;
   uniqueEffect?: string;
 }
@@ -162,12 +185,14 @@ export interface ShieldDef {
   armorBonus: number;
   sprite: PixelGrid16;
   crafted: boolean;
+  quality?: CraftQuality;
+  valueGold?: number;
   temperLevel?: number;
   weight?: number;
   isUnique?: boolean;
 }
 
-export type ArmorSlot = 'helm' | 'chest' | 'legs';
+export type ArmorSlot = 'helm' | 'chest' | 'legs' | 'boots' | 'belt' | 'ring';
 
 export interface ArmorDef {
   id: string;
@@ -178,8 +203,14 @@ export interface ArmorDef {
   hpBonus: number;
   arcanaBonus: number;
   stealthBonus: number;
+  speedBonus?: number;
+  carryBonus?: number;
+  mightBonus?: number;
+  agilityBonus?: number;
   sprite: PixelGrid16;
   crafted: boolean;
+  quality?: CraftQuality;
+  valueGold?: number;
   temperLevel?: number;
   weight?: number;
   isUnique?: boolean;
@@ -244,6 +275,7 @@ export interface PlayerStats {
   stealth: number;
   defense: number;
   forging: number;
+  gathering: number;
 }
 
 export interface CombatStyleUsage {
@@ -270,6 +302,8 @@ export interface BestiaryEntry {
   highestLevel: number;
 }
 
+export type PaperDollView = 'left' | 'center' | 'right';
+
 export interface CharacterSave {
   id: string;
   name: string;
@@ -278,6 +312,11 @@ export interface CharacterSave {
   specializedClass: string | null;
   combatStyle: CombatStyleUsage;
   sprite: PixelGrid16;
+  paperDollViews?: {
+    left?: PixelGrid16;
+    center?: PixelGrid16;
+    right?: PixelGrid16;
+  };
   stats: PlayerStats;
   weapons: WeaponDef[];
   shields: ShieldDef[];
@@ -289,11 +328,16 @@ export interface CharacterSave {
   mountSprites?: Partial<Record<Exclude<MountId, 'none'>, PixelGrid16>>;
   equippedWeaponId: string;
   equippedShieldId: string | null;
+  equippedOffhandWeaponId?: string | null;
   equippedSpellId: string;
   equippedArmor: {
     helm: string | null;
     chest: string | null;
     legs: string | null;
+    boots?: string | null;
+    belt?: string | null;
+    ring?: string | null;
+    ring2?: string | null;
   };
   inventory: InventoryItem[];
   backpackGrid?: Record<string, { x: number; y: number }>;
@@ -301,10 +345,13 @@ export interface CharacterSave {
   ownedBackpacks?: BackpackId[];
   hotbar: HotbarSlot[];
   bestiary?: Partial<Record<EnemyKind, BestiaryEntry>>;
+  knownBlueprints?: string[];
   gold: number;
+  currencyVersion?: number;
   soulShards: number;
   guildPoints: number;
   factions: Record<FactionId, number>;
+  allegianceFaction?: FactionId | null;
   createdAt: number;
 }
 
@@ -376,6 +423,10 @@ export interface Enemy {
   lastKnownX?: number;
   lastKnownY?: number;
   alertTimer?: number;
+  raidTargetTx?: number;
+  raidTargetTy?: number;
+  raidTownName?: string;
+  aggroedByPlayer?: boolean;
 }
 
 export interface WorldDrop {
@@ -395,6 +446,7 @@ export interface WorldDrop {
 export interface Projectile {
   id: string;
   owner: 'player' | 'colonist' | 'enemy';
+  killSource?: 'player' | 'colonist' | 'player_tower' | 'village_tower';
   x: number;
   y: number;
   vx: number;
@@ -409,8 +461,36 @@ export interface Projectile {
   sprite?: PixelGrid16;
   piercedIds: string[];
   bouncesLeft: number;
+  elevated?: boolean;
   orbitAngle?: number;
   orbitRadius?: number;
+}
+
+export type AnimalKind = 'pig' | 'chicken' | 'sheep' | 'cow' | 'cat' | 'rat' | 'bird';
+
+export interface WorldAnimal {
+  id: string;
+  kind: AnimalKind;
+  name: string;
+  x: number;
+  y: number;
+  z?: number;
+  vx: number;
+  vy: number;
+  facing: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  homeTx: number;
+  homeTy: number;
+  penBounds?: { minTx: number; maxTx: number; minTy: number; maxTy: number };
+  townName?: string;
+  townOwned?: boolean;
+  produceCooldown?: number;
+  tendedCooldown?: number;
+  wanderTimer: number;
+  flying?: boolean;
+  dead?: boolean;
 }
 
 export interface WorldMount {
@@ -439,7 +519,11 @@ export interface WorldNPC {
   recruited: boolean;
   faction: 'patron' | 'refugee' | 'merchant' | 'hermit' | 'guild' | 'stablemaster';
   factionId: FactionId;
-  occupation?: 'farmer' | 'blacksmith' | 'miller' | 'guard' | 'elder' | 'merchant' | 'stablemaster' | 'scholar' | 'villager';
+  occupation?: 'farmer' | 'blacksmith' | 'miller' | 'guard' | 'elder' | 'merchant' | 'stablemaster' | 'scholar' | 'villager' | 'lumberjack' | 'miner';
+  guardKind?: 'spearman' | 'archer';
+  townName?: string;
+  attackCooldown?: number;
+  swingTimer?: number;
   isElder?: boolean;
   homeTx?: number;
   homeTy?: number;
@@ -549,6 +633,10 @@ export interface FloorMapData {
   width: number;
   height: number;
   tiles: TileType[];
+  wallTile?: TileType;
+  floorTile?: TileType;
+  zoneTheme?: 'crypt' | 'mine' | 'quarry';
+  nodes?: ResourceNode[];
   openedChests?: string[];
   cleared?: boolean;
 }
@@ -590,6 +678,20 @@ export interface StrongholdMarker {
   ty: number;
 }
 
+export type TownSpecialization = 'hearth_trade' | 'mining_forge' | 'agrarian_mill' | 'marsh_apothecary';
+
+export interface SettlementEconomy {
+  townName: string;
+  kind: TownInfo['kind'];
+  specialization: TownSpecialization;
+  treasuryGold: number;
+  population: number;
+  housingDemand: number;
+  roadScore: number;
+  stock: Record<string, number>;
+  lastTickDay: number;
+}
+
 export interface WorldSave {
   id: string;
   name: string;
@@ -600,9 +702,11 @@ export interface WorldSave {
   weatherTimer: number;
   tileOverrides: TileOverride[];
   harvestedNodeIds?: string[];
+  depletedNodes?: Record<string, number>;
   crops: CropPlot[];
   colonists: Colonist[];
   mounts?: WorldMount[];
+  animals?: WorldAnimal[];
   quests: Quest[];
   guildContracts: Quest[];
   buildings?: VillageBuilding[];
@@ -611,6 +715,9 @@ export interface WorldSave {
   dungeonMaps?: Record<string, FloorMapData>;
   openedChests?: string[];
   villageFarmsSeeded?: boolean;
+  economyState?: Record<string, SettlementEconomy>;
+  signLabels?: Record<string, { title: string; profession: string }>;
+  currencyVersion?: number;
   killsTotal: number;
   updatedAt: number;
 }

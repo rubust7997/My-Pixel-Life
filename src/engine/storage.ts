@@ -1,7 +1,7 @@
 import { CharacterSave, WorldSave } from '../types/game';
 import { createDefaultCharacter } from './catalog';
 import { getDefaultWeaponSprite } from './customDefaults';
-import { SPRITE_KNUCKLES } from './pixelArt';
+import { isValidDollViewGrid, isValidSpriteGrid, SPRITE_KNUCKLES } from './pixelArt';
 import { generateOfflineQuests } from './questGen';
 
 const CHAR_STORAGE_KEY = 'mypixellife_characters_v1';
@@ -12,12 +12,20 @@ function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
   return {
     ...base,
     ...raw,
-    sprite: Array.isArray(raw.sprite) && raw.sprite.length === 256 ? [...raw.sprite] : [...base.sprite],
+    sprite: isValidSpriteGrid(raw.sprite) ? [...raw.sprite] : [...base.sprite],
+    paperDollViews: raw.paperDollViews
+      ? {
+          ...(isValidDollViewGrid(raw.paperDollViews.left) ? { left: [...raw.paperDollViews.left] } : {}),
+          ...(isValidDollViewGrid(raw.paperDollViews.center) ? { center: [...raw.paperDollViews.center] } : {}),
+          ...(isValidDollViewGrid(raw.paperDollViews.right) ? { right: [...raw.paperDollViews.right] } : {}),
+        }
+      : undefined,
     stats: {
       ...base.stats,
       ...(raw.stats || {}),
       skillPoints: raw.stats?.skillPoints ?? 3,
       forging: raw.stats?.forging ?? base.stats.forging,
+      gathering: raw.stats?.gathering ?? base.stats.gathering,
     },
     combatStyle: {
       ...base.combatStyle,
@@ -26,11 +34,14 @@ function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
     weapons: (() => {
       const list = Array.isArray(raw.weapons) && raw.weapons.length > 0 ? raw.weapons : base.weapons;
       const defaultKnuckles = getDefaultWeaponSprite('knuckles');
-      const hasCustomDefault = defaultKnuckles.some((px, i) => px !== SPRITE_KNUCKLES[i]);
+      const hasCustomDefault =
+        defaultKnuckles.length !== SPRITE_KNUCKLES.length ||
+        defaultKnuckles.some((px, i) => px !== SPRITE_KNUCKLES[i]);
       if (!hasCustomDefault) return list;
       return list.map((w) =>
         w.id === 'w_brass_knuckles' &&
         w.kind === 'knuckles' &&
+        w.sprite.length === SPRITE_KNUCKLES.length &&
         w.sprite.every((px, i) => px === SPRITE_KNUCKLES[i])
           ? { ...w, sprite: [...defaultKnuckles] }
           : w
@@ -45,16 +56,29 @@ function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
         : base.unlockedMounts,
     activeMount: raw.activeMount ?? 'none',
     mountSprites: raw.mountSprites ? { ...raw.mountSprites } : {},
+    equippedOffhandWeaponId: raw.equippedOffhandWeaponId ?? null,
     equippedArmor: {
-      ...base.equippedArmor,
-      ...(raw.equippedArmor || {}),
+      helm: raw.equippedArmor?.helm ?? base.equippedArmor.helm,
+      chest: raw.equippedArmor?.chest ?? base.equippedArmor.chest,
+      legs: raw.equippedArmor?.legs ?? base.equippedArmor.legs,
+      boots: raw.equippedArmor?.boots !== undefined ? raw.equippedArmor.boots : null,
+      belt: raw.equippedArmor?.belt !== undefined ? raw.equippedArmor.belt : null,
+      ring: raw.equippedArmor?.ring !== undefined ? raw.equippedArmor.ring : null,
+      ring2: raw.equippedArmor?.ring2 !== undefined ? raw.equippedArmor.ring2 : null,
     },
     factions: {
       ...base.factions,
       ...(raw.factions || {}),
     },
     bestiary: raw.bestiary ?? {},
-    guildPoints: raw.guildPoints ?? 15,
+    knownBlueprints: Array.isArray(raw.knownBlueprints) ? raw.knownBlueprints : base.knownBlueprints,
+    guildPoints: raw.guildPoints ?? 10,
+    allegianceFaction: raw.allegianceFaction ?? null,
+    gold:
+      (raw.currencyVersion ?? 0) < 2
+        ? Math.max(0, Math.round((raw.gold ?? 18) * 100))
+        : (raw.gold ?? base.gold),
+    currencyVersion: 2,
   };
 }
 
@@ -113,17 +137,63 @@ export function loadWorlds(): WorldSave[] {
     if (raw) {
       const parsed = JSON.parse(raw) as WorldSave[];
       if (Array.isArray(parsed)) {
-        return parsed.map((w) => ({
-          ...w,
-          mounts: Array.isArray(w.mounts) ? w.mounts : [],
-          harvestedNodeIds: Array.isArray(w.harvestedNodeIds) ? w.harvestedNodeIds : [],
-          buildings: Array.isArray(w.buildings) ? w.buildings : [],
-          interiorMaps: w.interiorMaps ?? {},
-          dungeonMaps: w.dungeonMaps ?? {},
-          guildContracts: Array.isArray(w.guildContracts) && w.guildContracts.length > 0
-            ? w.guildContracts
-            : generateOfflineQuests(w.day || 1, 1, 3),
-        }));
+        return parsed.map((w) => {
+          const needsCurrencyMigration = (w.currencyVersion ?? 0) < 2;
+          const economyState = { ...(w.economyState ?? {}) };
+          if (needsCurrencyMigration) {
+            for (const key of Object.keys(economyState)) {
+              const econ = economyState[key];
+              if (econ) {
+                economyState[key] = {
+                  ...econ,
+                  treasuryGold: Math.round((econ.treasuryGold ?? 225) * 100),
+                };
+              }
+            }
+          }
+          const buildings = Array.isArray(w.buildings)
+            ? w.buildings.map((b) =>
+                needsCurrencyMigration
+                  ? {
+                      ...b,
+                      priceGold: Math.round((b.priceGold ?? 100) * 100),
+                      rentPerDay: Math.round((b.rentPerDay ?? 14) * 100),
+                    }
+                  : b
+              )
+            : [];
+          const quests = Array.isArray(w.quests)
+            ? w.quests.map((q) =>
+                needsCurrencyMigration
+                  ? { ...q, rewardGold: Math.round((q.rewardGold ?? 15) * 100) }
+                  : q
+              )
+            : [];
+          const guildContracts =
+            Array.isArray(w.guildContracts) && w.guildContracts.length > 0
+              ? w.guildContracts.map((q) =>
+                  needsCurrencyMigration
+                    ? { ...q, rewardGold: Math.round((q.rewardGold ?? 20) * 100) }
+                    : q
+                )
+              : generateOfflineQuests(w.day || 1, 1, 3);
+
+          return {
+            ...w,
+            currencyVersion: 2,
+            mounts: Array.isArray(w.mounts) ? w.mounts : [],
+            animals: Array.isArray(w.animals) ? w.animals : [],
+            harvestedNodeIds: Array.isArray(w.harvestedNodeIds) ? w.harvestedNodeIds : [],
+            depletedNodes: w.depletedNodes && typeof w.depletedNodes === 'object' ? w.depletedNodes : {},
+            buildings,
+            quests,
+            signLabels: w.signLabels && typeof w.signLabels === 'object' ? w.signLabels : {},
+            interiorMaps: w.interiorMaps ?? {},
+            dungeonMaps: w.dungeonMaps ?? {},
+            economyState,
+            guildContracts,
+          };
+        });
       }
     }
   } catch {
@@ -152,6 +222,12 @@ export function upsertWorld(world: WorldSave): WorldSave[] {
   return list;
 }
 
+export function deleteWorld(worldId: string): WorldSave[] {
+  const list = loadWorlds().filter((w) => w.id !== worldId);
+  saveWorlds(list);
+  return list;
+}
+
 export function createNewWorldSave(name: string, seed?: number): WorldSave {
   return {
     id: `world_${Date.now().toString(36)}`,
@@ -163,9 +239,12 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
     weatherTimer: 95,
     tileOverrides: [],
     harvestedNodeIds: [],
+    depletedNodes: {},
     crops: [],
     colonists: [],
     mounts: [],
+    animals: [],
+    signLabels: {},
     quests: [
       {
         id: 'q_starter_hearth',
@@ -176,7 +255,7 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
         targetKey: 'wood_wall',
         targetCount: 6,
         progress: 0,
-        rewardGold: 45,
+        rewardGold: 1800,
         rewardXp: 85,
         rewardRep: { faction: 'hearthwardens', amount: 20 },
         completed: false,
@@ -191,7 +270,7 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
         targetKey: 'any_undead',
         targetCount: 5,
         progress: 0,
-        rewardGold: 60,
+        rewardGold: 2400,
         rewardXp: 120,
         rewardRep: { faction: 'guild', amount: 25 },
         completed: false,
@@ -202,6 +281,8 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
     buildings: [],
     interiorMaps: {},
     dungeonMaps: {},
+    economyState: {},
+    currencyVersion: 2,
     killsTotal: 0,
     updatedAt: Date.now(),
   };

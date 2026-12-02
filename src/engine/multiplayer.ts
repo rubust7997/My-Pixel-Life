@@ -11,6 +11,7 @@ export interface MultiplayerHandlers {
     weather: WeatherType;
     tileOverrides: TileOverride[];
     crops: CropPlot[];
+    depletedNodes?: Record<string, number>;
     players: RemotePlayer[];
   }) => void;
   onBecomeHost: () => void;
@@ -19,6 +20,7 @@ export interface MultiplayerHandlers {
   onPlayerSync: (player: RemotePlayer) => void;
   onTileSet: (ov: TileOverride) => void;
   onCropUpdate: (crop: CropPlot, remove?: boolean) => void;
+  onNodeDeplete?: (data: { nodeId: string; tx: number; ty: number; readyDay: number }) => void;
   onClockSync: (day: number, timeOfDay: number, weather: WeatherType) => void;
   onChatMsg: (sender: string, text: string) => void;
   onStatusChange: (connected: boolean, roomCode: string | null) => void;
@@ -129,6 +131,13 @@ export class MultiplayerClient {
             },
             Boolean(msg.remove)
           );
+        } else if (msg.type === 'node:deplete') {
+          this.handlers.onNodeDeplete?.({
+            nodeId: String(msg.nodeId),
+            tx: Number(msg.tx),
+            ty: Number(msg.ty),
+            readyDay: Number(msg.readyDay),
+          });
         } else if (msg.type === 'world:clock') {
           this.handlers.onClockSync(msg.day, msg.timeOfDay, msg.weather);
         } else if (msg.type === 'chat:msg') {

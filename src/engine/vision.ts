@@ -5,6 +5,7 @@ export function isTileOpaque(tile: TileType): boolean {
   return (
     tile === 'wood_wall' ||
     tile === 'stone_wall' ||
+    tile === 'brick_wall' ||
     tile === 'wood_roof' ||
     tile === 'stone_roof' ||
     tile === 'door' ||

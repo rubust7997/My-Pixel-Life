@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { X, Hammer, Backpack } from 'lucide-react';
+import { X, Hammer, Backpack, Lock } from 'lucide-react';
 import { CharacterSave, HotbarSlot } from '../types/game';
 import { CRAFTING_RECIPES, ITEM_CATALOG } from '../engine/catalog';
+import { BLUEPRINT_DEFS } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
 
@@ -97,7 +98,11 @@ export function CraftingBuildModal({
             <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
               {filteredRecipes.map((rec) => {
                 const out = ITEM_CATALOG[rec.outputId];
-                const canCraft = rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
+                const hasBlueprint =
+                  !rec.requiredBlueprint ||
+                  (character.knownBlueprints ?? []).includes(rec.requiredBlueprint);
+                const canCraft =
+                  hasBlueprint && rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
                 return (
                   <div
                     key={rec.id}
@@ -110,11 +115,19 @@ export function CraftingBuildModal({
                         </div>
                       )}
                       <div className="min-w-0">
-                        <div className="text-sm font-semibold text-[#f5efe4]">
-                          {out?.name} <span className="text-amber-300 font-mono-tabular">x{rec.outputCount}</span>
+                        <div className="text-sm font-semibold text-[#f5efe4] flex flex-wrap items-center gap-1.5">
+                          <span>
+                            {out?.name} <span className="text-amber-300 font-mono-tabular">x{rec.outputCount}</span>
+                          </span>
                           {rec.station && (
-                            <span className="ml-2 text-[11px] font-normal text-[#8d93a6] capitalize">
+                            <span className="text-[11px] font-normal text-[#8d93a6] capitalize">
                               ({rec.station})
+                            </span>
+                          )}
+                          {!hasBlueprint && rec.requiredBlueprint && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-300 bg-amber-950/50 border border-amber-700/50 px-1.5 py-0.5 rounded">
+                              <Lock className="w-3 h-3" />
+                              Blueprint: {BLUEPRINT_DEFS[rec.requiredBlueprint]?.name ?? rec.requiredBlueprint}
                             </span>
                           )}
                         </div>
@@ -137,13 +150,13 @@ export function CraftingBuildModal({
                       onClick={() => {
                         if (onCraft(rec.id)) setMsg(`Crafted ${out?.name} x${rec.outputCount}`);
                       }}
-                      className={`px-3.5 py-2 rounded text-xs font-semibold shrink-0 cursor-pointer ${
+                      className={`px-3.5 py-2 rounded text-xs font-semibold shrink-0 ${
                         canCraft
-                          ? 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14]'
+                          ? 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14] cursor-pointer'
                           : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
                       }`}
                     >
-                      Craft
+                      {!hasBlueprint ? 'Locked' : 'Craft'}
                     </button>
                   </div>
                 );

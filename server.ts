@@ -34,6 +34,7 @@ interface RoomState {
   hostId: string | null;
   tileOverrides: Map<string, { tx: number; ty: number; tile: string; hp?: number; maxHp?: number }>;
   crops: Map<string, { tx: number; ty: number; type: string; stage: number; growthProgress: number; watered: boolean }>;
+  depletedNodes: Map<string, number>;
   players: Map<string, RoomPlayer>;
 }
 
@@ -52,6 +53,7 @@ function getOrCreateRoom(code: string, seed?: number): RoomState {
       hostId: null,
       tileOverrides: new Map(),
       crops: new Map(),
+      depletedNodes: new Map(),
       players: new Map(),
     };
     rooms.set(normalized, room);
@@ -138,6 +140,7 @@ async function startServer() {
               weather: room.weather,
               tileOverrides: Array.from(room.tileOverrides.values()),
               crops: Array.from(room.crops.values()),
+              depletedNodes: Object.fromEntries(room.depletedNodes),
               players: otherPlayers,
             })
           );
@@ -240,6 +243,18 @@ async function startServer() {
               currentPlayerId
             );
           }
+        } else if (type === 'node:deplete') {
+          const nodeId = String(msg.nodeId || '');
+          const tx = Math.floor(Number(msg.tx));
+          const ty = Math.floor(Number(msg.ty));
+          const readyDay = Number(msg.readyDay);
+          if (!nodeId || !Number.isFinite(readyDay)) return;
+          currentRoom.depletedNodes.set(nodeId, readyDay);
+          broadcastRoom(
+            currentRoom,
+            { type: 'node:deplete', nodeId, tx, ty, readyDay },
+            currentPlayerId
+          );
         } else if (type === 'chat:send') {
           const text = String(msg.text || '').trim().slice(0, 200);
           if (!text) return;

@@ -29,6 +29,8 @@ import {
   NAMED_SPRITES,
   SPRITE_ASHBORN_HERO,
   SPRITE_BATTLEAXE,
+  SPRITE_BELT,
+  SPRITE_BOOTS,
   SPRITE_BOW,
   SPRITE_CHESTPLATE,
   SPRITE_CROSSBOW,
@@ -41,6 +43,7 @@ import {
   SPRITE_HELM,
   SPRITE_KNUCKLES,
   SPRITE_MACE,
+  SPRITE_RING,
   SPRITE_SHADOWBOLT,
   SPRITE_SHIELD,
   SPRITE_SPEAR,
@@ -121,7 +124,7 @@ export const MOUNTS: Record<MountId, MountDef> = {
     speedBonus: 72,
     armorBonus: 1,
     stealthBonus: 0,
-    costGold: 60,
+    costGold: 6000,
     spriteKey: 'ashwood_steed',
   },
   warhorse: {
@@ -130,7 +133,7 @@ export const MOUNTS: Record<MountId, MountDef> = {
     speedBonus: 82,
     armorBonus: 6,
     stealthBonus: 0,
-    costGold: 160,
+    costGold: 16000,
     spriteKey: 'warhorse',
   },
   shadow_worg: {
@@ -139,7 +142,7 @@ export const MOUNTS: Record<MountId, MountDef> = {
     speedBonus: 95,
     armorBonus: 2,
     stealthBonus: 5,
-    costGold: 220,
+    costGold: 22000,
     spriteKey: 'shadow_worg',
   },
 };
@@ -187,11 +190,29 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     category: 'resource',
     description: 'Thrives in thick fog & marshes. Milled into Arcane Powder or brewed.',
   },
+  wheat_grain: {
+    id: 'wheat_grain',
+    name: 'Harvested Wheat',
+    category: 'resource',
+    description: 'Raw grain stalks. Grind at a Granite Millstone into Milled Flour.',
+  },
   fine_flour: {
     id: 'fine_flour',
     name: 'Milled Flour',
     category: 'resource',
-    description: 'Ground at a Grain Mill. Bakes rich Hearth Rations.',
+    description: 'Ground at a Grain Mill. Bakes rich Hearth Rations worth far more than raw grain.',
+  },
+  wool: {
+    id: 'wool',
+    name: 'Raw Fleece',
+    category: 'resource',
+    description: 'Sheared from sheep. Weave into bolts of cloth for bedding, packs, and banners.',
+  },
+  woven_cloth: {
+    id: 'woven_cloth',
+    name: 'Woven Cloth',
+    category: 'resource',
+    description: 'Loomed woolen bolt used for beds, bedrolls, stronghold banners, and field packs.',
   },
   arcane_powder: {
     id: 'arcane_powder',
@@ -205,27 +226,192 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     category: 'resource',
     description: 'Splintered undead bone dropped in combat. Fletched into arrows or ground at a mill.',
   },
+  copper_ore: {
+    id: 'copper_ore',
+    name: 'Raw Copper Ore',
+    category: 'resource',
+    weight: 1.0,
+    description: 'Oxidized green-orange ore mined in meadows & crags. Smelt into Copper Ingots.',
+  },
+  copper_ingot: {
+    id: 'copper_ingot',
+    name: 'Copper Ingot',
+    category: 'resource',
+    weight: 0.9,
+    description: 'Malleable bronze-toned metal for tools, fittings, and early armor.',
+  },
+  coal_ore: {
+    id: 'coal_ore',
+    name: 'Black Coal Seam',
+    category: 'resource',
+    weight: 0.8,
+    description: 'Dense coking coal mined alongside iron veins. Fires high-heat smelting & brick kilns.',
+  },
+  silver_ore: {
+    id: 'silver_ore',
+    name: 'Raw Silver Ore',
+    category: 'resource',
+    weight: 1.1,
+    description: 'Rare luminous ore prized by smiths & scholars for warded alloys.',
+  },
+  silver_ingot: {
+    id: 'silver_ingot',
+    name: 'Silver Ingot',
+    category: 'resource',
+    weight: 1.0,
+    description: 'Refined silver bar prized by the Ashen Order and high-tier smiths.',
+  },
+  raw_gem: {
+    id: 'raw_gem',
+    name: 'Uncut Frontier Gem',
+    category: 'resource',
+    weight: 0.3,
+    description: 'Crystalline mineral occasionally uncovered in deep silver & runestone veins.',
+  },
+  softwood_pine: {
+    id: 'softwood_pine',
+    name: 'Gloomwood Pine Log',
+    category: 'resource',
+    weight: 0.7,
+    description: 'Resinous straight timber from Gloomwood forests. Ideal for fletching, roofs, and fences.',
+  },
+  ironwood_log: {
+    id: 'ironwood_log',
+    name: 'Ironwood Heartlog',
+    category: 'resource',
+    weight: 1.1,
+    description: 'Dense ancient hardwood yielding twice the structural strength of standard timber.',
+  },
+  pine_resin: {
+    id: 'pine_resin',
+    name: 'Amber Pine Resin',
+    category: 'resource',
+    weight: 0.3,
+    description: 'Sticky tree sap tapped from pines. Cures hides into leather and seals torches.',
+  },
+  reeds: {
+    id: 'reeds',
+    name: 'Marsh Reeds',
+    category: 'resource',
+    weight: 0.35,
+    description: 'Hollow river rushes harvested along marshes. Useful for thatch, paper, and wicks.',
+  },
+  slate_stone: {
+    id: 'slate_stone',
+    name: 'Split Slate Slab',
+    category: 'resource',
+    weight: 1.1,
+    description: 'Layered crag stone that splits cleanly into fortified slate roofing.',
+  },
+  river_clay: {
+    id: 'river_clay',
+    name: 'Riverbank Clay',
+    category: 'resource',
+    weight: 0.9,
+    description: 'Dense wet clay dug from marshy banks. Fire in a smelter to produce Fired Bricks.',
+  },
+  fired_brick: {
+    id: 'fired_brick',
+    name: 'Kiln-Fired Brick',
+    category: 'resource',
+    weight: 0.85,
+    description: 'Hardened masonry brick forged from River Clay & Coal for sturdy Brick Walls.',
+  },
+  sunleaf_herb: {
+    id: 'sunleaf_herb',
+    name: 'Sunleaf Herb',
+    category: 'resource',
+    weight: 0.25,
+    description: 'Warm golden meadow herb that strengthens healing poultices and tonics.',
+  },
+  mire_cap: {
+    id: 'mire_cap',
+    name: 'Mire Cap Mushroom',
+    category: 'resource',
+    weight: 0.3,
+    description: 'Earthy marsh fungus cooked into hearty stews or distilled into antidote tonics.',
+  },
+  glowcap_mushroom: {
+    id: 'glowcap_mushroom',
+    name: 'Glowcap Shroom',
+    category: 'resource',
+    weight: 0.3,
+    description: 'Bioluminescent fungus thriving near blighted ruins & marshes. Fuels arcane elixirs.',
+  },
+  flax_fiber: {
+    id: 'flax_fiber',
+    name: 'Flax Fiber',
+    category: 'resource',
+    weight: 0.3,
+    description: 'Strong golden plant fibers spun into woven cloth and taut bowstrings.',
+  },
+  raw_hide: {
+    id: 'raw_hide',
+    name: 'Raw Animal Hide',
+    category: 'resource',
+    weight: 0.8,
+    description: 'Untreated pelt from livestock or hounds. Cure with Pine Resin into Cured Leather.',
+  },
+  cured_leather: {
+    id: 'cured_leather',
+    name: 'Cured Leather',
+    category: 'resource',
+    weight: 0.7,
+    description: 'Supple treated hide essential for packs, armor straps, and saddles.',
+  },
+  feathers: {
+    id: 'feathers',
+    name: 'Pluck Feathers',
+    category: 'resource',
+    weight: 0.1,
+    description: 'Light fletching plumes from hens and wild birds for true-flying arrows & bolts.',
+  },
   berries: {
     id: 'berries',
     name: 'Wild Berries',
     category: 'consumable',
-    description: 'Foraged sustenance. Restores 12 HP and 20 Food.',
+    description: 'Foraged sustenance. Restores 12 HP and 18 Food.',
     healHp: 12,
-    restoreFood: 20,
+    restoreFood: 18,
   },
   raw_fish: {
     id: 'raw_fish',
     name: 'Mire Trout',
     category: 'consumable',
-    description: 'Caught from dark waters. Restores 22 HP and 35 Food.',
-    healHp: 22,
-    restoreFood: 35,
+    description: 'Caught from dark waters. Restores 18 HP and 28 Food.',
+    healHp: 18,
+    restoreFood: 28,
+  },
+  raw_meat: {
+    id: 'raw_meat',
+    name: 'Raw Cuts',
+    category: 'consumable',
+    description: 'Uncooked meat from livestock. Cook at a Hearth or Forge for hearty Roast Meat.',
+    healHp: 8,
+    restoreFood: 15,
+  },
+  roast_meat: {
+    id: 'roast_meat',
+    name: 'Roast Haunch',
+    category: 'consumable',
+    description: 'Seared over hearth coals. Restores 48 HP, 65 Food, and 30 Warmth.',
+    healHp: 48,
+    restoreFood: 65,
+    restoreWarmth: 30,
+  },
+  egg: {
+    id: 'egg',
+    name: 'Fresh Egg',
+    category: 'consumable',
+    description: 'Laid by village hens. Restores 14 HP and 22 Food, or sells well to towns.',
+    healHp: 14,
+    restoreFood: 22,
   },
   bread: {
     id: 'bread',
     name: 'Hearth Ration',
     category: 'consumable',
-    description: 'Hearty provision. Restores 35 HP, 50 Food, and 25 Warmth.',
+    description: 'Baked from milled flour. Restores 35 HP, 50 Food, and 25 Warmth.',
     healHp: 35,
     restoreFood: 50,
     restoreWarmth: 25,
@@ -243,6 +429,52 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     category: 'consumable',
     description: 'Distilled arcane elixir. Restores 55 Mana.',
     restoreMana: 55,
+  },
+  milk: {
+    id: 'milk',
+    name: 'Fresh Milk',
+    category: 'consumable',
+    weight: 0.5,
+    description: 'Rich milk from village cows. Restores 16 HP & 20 Food, or age into Cheese.',
+    healHp: 16,
+    restoreFood: 20,
+  },
+  cheese: {
+    id: 'cheese',
+    name: 'Aged Village Cheese',
+    category: 'consumable',
+    weight: 0.45,
+    description: 'Cured farmstead wheel. Restores 36 HP, 48 Food, and 15 Warmth.',
+    healHp: 36,
+    restoreFood: 48,
+    restoreWarmth: 15,
+  },
+  mushroom_stew: {
+    id: 'mushroom_stew',
+    name: 'Forager Mushroom Stew',
+    category: 'consumable',
+    weight: 0.55,
+    description: 'Savory broth of Mire Caps and wild cuts. Restores 45 HP, 58 Food, and 32 Warmth.',
+    healHp: 45,
+    restoreFood: 58,
+    restoreWarmth: 32,
+  },
+  antidote_tonic: {
+    id: 'antidote_tonic',
+    name: 'Sunleaf Tonic',
+    category: 'consumable',
+    weight: 0.35,
+    description: 'Potent herbal draught restoring 78 HP and 20 Stamina.',
+    healHp: 78,
+  },
+  glowcap_elixir: {
+    id: 'glowcap_elixir',
+    name: 'Glowcap Elixir',
+    category: 'consumable',
+    weight: 0.35,
+    description: 'Luminous mushroom draught restoring 75 Mana and 25 HP.',
+    healHp: 25,
+    restoreMana: 75,
   },
   arrow_bundle: {
     id: 'arrow_bundle',
@@ -313,6 +545,13 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     description: 'Arcane flora harvested for Mana Vials and shadow reagents.',
     cropToPlant: 'nightshade',
   },
+  flax_seed: {
+    id: 'flax_seed',
+    name: 'Frontier Flax Seeds',
+    category: 'seed',
+    description: 'Grows tall blue-flowering flax for spinning Woven Cloth and bowstrings.',
+    cropToPlant: 'flax',
+  },
   dirt_path: {
     id: 'dirt_path',
     name: 'Packed Dirt Path',
@@ -338,15 +577,53 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     id: 'wood_wall',
     name: 'Timber Palisade',
     category: 'structure',
-    description: 'Defensive wooden wall that blocks undead hordes.',
+    description: 'Defensive wooden wall that blocks undead hordes and encloses timber homes.',
     tileToPlace: 'wood_wall',
   },
   stone_wall: {
     id: 'stone_wall',
     name: 'Bastion Stone Wall',
     category: 'structure',
-    description: 'Heavy fortified masonry capable of withstanding siege.',
+    description: 'Heavy fortified masonry capable of withstanding siege and enclosing stone homes.',
     tileToPlace: 'stone_wall',
+  },
+  wood_roof: {
+    id: 'wood_roof',
+    name: 'Shingle Roof Tile',
+    category: 'structure',
+    description: 'Timber roofing tiles. Attach with Timber Palisades & a Door to enclose a home.',
+    tileToPlace: 'wood_roof',
+  },
+  stone_roof: {
+    id: 'stone_roof',
+    name: 'Slate Stone Roof',
+    category: 'structure',
+    description: 'Heavy slate roofing. Pair with Stone Walls & a Door to enclose a stone hall.',
+    tileToPlace: 'stone_roof',
+  },
+  brick_wall: {
+    id: 'brick_wall',
+    name: 'Fired Brick Wall',
+    category: 'structure',
+    weight: 2.2,
+    description: 'Kiln-hardened masonry wall stronger than timber and sleek in village builds.',
+    tileToPlace: 'brick_wall',
+  },
+  wood_fence: {
+    id: 'wood_fence',
+    name: 'Split-Rail Fence',
+    category: 'structure',
+    weight: 1.2,
+    description: 'Sturdy timber enclosure rail for livestock pens, paddocks, and gardens.',
+    tileToPlace: 'wood_fence',
+  },
+  pen_gate: {
+    id: 'pen_gate',
+    name: 'Paddock Pen Gate',
+    category: 'structure',
+    weight: 1.4,
+    description: 'Walkable livestock gate that lets keepers pass while keeping penned beasts inside.',
+    tileToPlace: 'pen_gate',
   },
   gate_closed: {
     id: 'gate_closed',
@@ -354,6 +631,14 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     category: 'structure',
     description: 'Press E to open/close; blocks undead when shut.',
     tileToPlace: 'gate_closed',
+  },
+  town_gate: {
+    id: 'town_gate',
+    name: 'Main Settlement Gate',
+    category: 'structure',
+    weight: 2.2,
+    description: 'Walkable fortified town archway that lets citizens and allies pass while barring undead outside.',
+    tileToPlace: 'town_gate',
   },
   wood_floor: {
     id: 'wood_floor',
@@ -380,8 +665,22 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     id: 'bedroll',
     name: 'Colonist Bedroll',
     category: 'structure',
-    description: 'Allows recruited colonists to recover stamina and morale.',
+    description: 'Camp bedding for colonists or resting in your stronghold until dawn.',
     tileToPlace: 'bedroll',
+  },
+  bed: {
+    id: 'bed',
+    name: 'Oak Canopy Bed',
+    category: 'structure',
+    description: 'Furnish a home interior. Press E on your own bed to sleep until Dawn.',
+    tileToPlace: 'bed',
+  },
+  wood_table: {
+    id: 'wood_table',
+    name: 'Oak Dining Table',
+    category: 'structure',
+    description: 'Home furnishing that raises a house’s comfort and appraised deed value.',
+    tileToPlace: 'wood_table',
   },
   smelter: {
     id: 'smelter',
@@ -439,6 +738,14 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     description: 'Place beside a village home you built to Sell, Rent to villagers, or Donate to the town.',
     tileToPlace: 'deed_sign',
   },
+  profession_sign: {
+    id: 'profession_sign',
+    name: 'Profession Workshop Sign',
+    category: 'structure',
+    weight: 0.8,
+    description: 'Marks a shop, workshop, farmstead, or lumber camp. Press E to read or cycle shop trade badge.',
+    tileToPlace: 'profession_sign',
+  },
   door: {
     id: 'door',
     name: 'Timber Door',
@@ -476,6 +783,7 @@ export interface CraftingRecipe {
   outputCount: number;
   category: 'defense' | 'survival' | 'farming' | 'alchemy' | 'stations' | 'tools';
   station?: 'smelter' | 'forge' | 'mill' | 'anvil';
+  requiredBlueprint?: string;
   ingredients: { id: string; count: number }[];
 }
 
@@ -487,61 +795,99 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_mill', outputId: 'mill', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 8 }, { id: 'stone', count: 6 }] },
   { id: 'r_mirror', outputId: 'mirror', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 3 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_groomer', outputId: 'beast_groomer', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 2 }] },
-  { id: 'r_altar', outputId: 'alchemy_altar', outputCount: 1, category: 'stations', ingredients: [{ id: 'stone', count: 5 }, { id: 'runestone', count: 2 }] },
+  { id: 'r_altar', outputId: 'alchemy_altar', outputCount: 1, category: 'stations', requiredBlueprint: 'bp_arcane_alchemy', ingredients: [{ id: 'stone', count: 5 }, { id: 'runestone', count: 2 }] },
   { id: 'r_deed_sign', outputId: 'deed_sign', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 3 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_profession_sign', outputId: 'profession_sign', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 2 }, { id: 'copper_ingot', count: 1 }] },
   // Smelter Recipes
-  { id: 'r_smelt_iron', outputId: 'iron_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ore', count: 2 }, { id: 'wood', count: 1 }] },
-  { id: 'r_smelt_rune', outputId: 'runesteel_ingot', outputCount: 1, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ingot', count: 2 }, { id: 'runestone', count: 2 }] },
-  // Mill Recipes
-  { id: 'r_mill_flour', outputId: 'fine_flour', outputCount: 3, category: 'farming', station: 'mill', ingredients: [{ id: 'berries', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_smelt_copper', outputId: 'copper_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'copper_ore', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_smelt_iron', outputId: 'iron_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ore', count: 2 }, { id: 'wood', count: 2 }] },
+  { id: 'r_smelt_iron_coal', outputId: 'iron_ingot', outputCount: 3, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ore', count: 2 }, { id: 'coal_ore', count: 1 }] },
+  { id: 'r_smelt_silver', outputId: 'silver_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'silver_ore', count: 2 }, { id: 'coal_ore', count: 1 }] },
+  { id: 'r_fire_brick', outputId: 'fired_brick', outputCount: 4, category: 'defense', station: 'smelter', ingredients: [{ id: 'river_clay', count: 3 }, { id: 'coal_ore', count: 1 }] },
+  { id: 'r_smelt_rune', outputId: 'runesteel_ingot', outputCount: 1, category: 'survival', station: 'smelter', requiredBlueprint: 'bp_runesteel', ingredients: [{ id: 'iron_ingot', count: 2 }, { id: 'runestone', count: 2 }, { id: 'wood', count: 2 }] },
+  { id: 'r_smelt_rune_silver', outputId: 'runesteel_ingot', outputCount: 2, category: 'survival', station: 'smelter', requiredBlueprint: 'bp_runesteel', ingredients: [{ id: 'iron_ingot', count: 2 }, { id: 'silver_ingot', count: 1 }, { id: 'runestone', count: 2 }, { id: 'coal_ore', count: 1 }] },
+  // Mill & Material Processing Recipes
+  { id: 'r_mill_grain', outputId: 'fine_flour', outputCount: 3, category: 'farming', station: 'mill', ingredients: [{ id: 'wheat_grain', count: 2 }] },
   { id: 'r_mill_powder', outputId: 'arcane_powder', outputCount: 2, category: 'alchemy', station: 'mill', ingredients: [{ id: 'shadow_herb', count: 2 }] },
+  { id: 'r_weave_cloth', outputId: 'woven_cloth', outputCount: 1, category: 'survival', ingredients: [{ id: 'wool', count: 2 }] },
+  { id: 'r_spin_flax', outputId: 'woven_cloth', outputCount: 1, category: 'survival', ingredients: [{ id: 'flax_fiber', count: 3 }] },
+  { id: 'r_cure_leather', outputId: 'cured_leather', outputCount: 2, category: 'survival', ingredients: [{ id: 'raw_hide', count: 2 }, { id: 'pine_resin', count: 1 }] },
+  { id: 'r_split_pine', outputId: 'wood', outputCount: 2, category: 'survival', ingredients: [{ id: 'softwood_pine', count: 1 }] },
+  { id: 'r_split_ironwood', outputId: 'wood', outputCount: 3, category: 'survival', ingredients: [{ id: 'ironwood_log', count: 1 }] },
   // Forge & Tools
   { id: 'r_axe', outputId: 'axe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_copper_axe', outputId: 'axe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'copper_ingot', count: 2 }] },
   { id: 'r_pickaxe', outputId: 'pickaxe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 2 }] },
+  { id: 'r_copper_pick', outputId: 'pickaxe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'copper_ingot', count: 2 }] },
   { id: 'r_shovel', outputId: 'shovel', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_hammer', outputId: 'repair_hammer', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_hoe', outputId: 'hoe', outputCount: 1, category: 'tools', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ore', count: 1 }] },
   { id: 'r_rod', outputId: 'fishing_rod', outputCount: 1, category: 'tools', ingredients: [{ id: 'wood', count: 3 }] },
-  // Infrastructure & Defense
+  // Infrastructure, Roofing & Home Furnishings
   { id: 'r_dirt_path', outputId: 'dirt_path', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 1 }, { id: 'stone', count: 1 }] },
   { id: 'r_cobble_path', outputId: 'cobble_path', outputCount: 4, category: 'defense', ingredients: [{ id: 'stone', count: 3 }] },
   { id: 'r_wood_bridge', outputId: 'wood_bridge', outputCount: 2, category: 'defense', ingredients: [{ id: 'wood', count: 4 }] },
+  { id: 'r_wood_fence', outputId: 'wood_fence', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 3 }] },
+  { id: 'r_pen_gate', outputId: 'pen_gate', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 3 }, { id: 'copper_ingot', count: 1 }] },
   { id: 'r_wood_wall', outputId: 'wood_wall', outputCount: 2, category: 'defense', ingredients: [{ id: 'wood', count: 3 }] },
+  { id: 'r_wood_roof', outputId: 'wood_roof', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 4 }] },
   { id: 'r_stone_wall', outputId: 'stone_wall', outputCount: 2, category: 'defense', ingredients: [{ id: 'stone', count: 4 }] },
+  { id: 'r_brick_wall', outputId: 'brick_wall', outputCount: 3, category: 'defense', ingredients: [{ id: 'fired_brick', count: 4 }] },
+  { id: 'r_stone_roof', outputId: 'stone_roof', outputCount: 4, category: 'defense', requiredBlueprint: 'bp_siege_masonry', ingredients: [{ id: 'stone', count: 5 }] },
+  { id: 'r_slate_roof', outputId: 'stone_roof', outputCount: 6, category: 'defense', ingredients: [{ id: 'slate_stone', count: 4 }] },
   { id: 'r_gate', outputId: 'gate_closed', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_town_gate', outputId: 'town_gate', outputCount: 1, category: 'defense', ingredients: [{ id: 'stone', count: 4 }, { id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_floor', outputId: 'wood_floor', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 2 }] },
   { id: 'r_door', outputId: 'door', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 1 }] },
   { id: 'r_stairs', outputId: 'stairs_up', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 6 }] },
   { id: 'r_torch', outputId: 'torch_post', outputCount: 2, category: 'defense', ingredients: [{ id: 'wood', count: 2 }, { id: 'stone', count: 1 }] },
-  { id: 'r_tower', outputId: 'watchtower', outputCount: 1, category: 'defense', ingredients: [{ id: 'stone', count: 6 }, { id: 'iron_ingot', count: 2 }, { id: 'runestone', count: 1 }] },
-  { id: 'r_bedroll', outputId: 'bedroll', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 3 }, { id: 'berries', count: 2 }] },
+  { id: 'r_resin_torch', outputId: 'torch_post', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 2 }, { id: 'pine_resin', count: 1 }] },
+  { id: 'r_tower', outputId: 'watchtower', outputCount: 1, category: 'defense', requiredBlueprint: 'bp_siege_masonry', ingredients: [{ id: 'stone', count: 6 }, { id: 'iron_ingot', count: 2 }, { id: 'runestone', count: 1 }] },
+  { id: 'r_bedroll', outputId: 'bedroll', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 3 }, { id: 'woven_cloth', count: 1 }] },
+  { id: 'r_bed', outputId: 'bed', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 6 }, { id: 'woven_cloth', count: 2 }] },
+  { id: 'r_wood_table', outputId: 'wood_table', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }] },
   { id: 'r_chest', outputId: 'chest', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 6 }, { id: 'iron_ore', count: 1 }] },
-  { id: 'r_stronghold_banner', outputId: 'stronghold_banner', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }, { id: 'berries', count: 2 }] },
-  // Survival & Alchemy
-  { id: 'r_arrows', outputId: 'arrow_bundle', outputCount: 14, category: 'survival', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ore', count: 1 }] },
-  { id: 'r_bone_arrows', outputId: 'arrow_bundle', outputCount: 10, category: 'survival', ingredients: [{ id: 'wood', count: 2 }, { id: 'bone_shard', count: 2 }] },
-  { id: 'r_bolts', outputId: 'bolt_bundle', outputCount: 12, category: 'survival', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_bread', outputId: 'bread', outputCount: 2, category: 'survival', ingredients: [{ id: 'berries', count: 3 }, { id: 'wood', count: 1 }] },
-  { id: 'r_bread_flour', outputId: 'bread', outputCount: 4, category: 'survival', station: 'forge', ingredients: [{ id: 'fine_flour', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_stronghold_banner', outputId: 'stronghold_banner', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }, { id: 'woven_cloth', count: 1 }] },
+  // Survival, Cooking & Alchemy Production Chains
+  { id: 'r_arrows', outputId: 'arrow_bundle', outputCount: 12, category: 'survival', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_fletched_arrows', outputId: 'arrow_bundle', outputCount: 16, category: 'survival', ingredients: [{ id: 'softwood_pine', count: 1 }, { id: 'feathers', count: 2 }, { id: 'copper_ingot', count: 1 }] },
+  { id: 'r_bone_arrows', outputId: 'arrow_bundle', outputCount: 8, category: 'survival', ingredients: [{ id: 'wood', count: 2 }, { id: 'bone_shard', count: 2 }] },
+  { id: 'r_bolts', outputId: 'bolt_bundle', outputCount: 10, category: 'survival', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_bread_flour', outputId: 'bread', outputCount: 3, category: 'survival', station: 'forge', ingredients: [{ id: 'fine_flour', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_roast_meat', outputId: 'roast_meat', outputCount: 1, category: 'survival', station: 'forge', ingredients: [{ id: 'raw_meat', count: 1 }, { id: 'wood', count: 1 }] },
+  { id: 'r_trail_bread', outputId: 'bread', outputCount: 1, category: 'survival', ingredients: [{ id: 'fine_flour', count: 1 }, { id: 'egg', count: 1 }] },
+  { id: 'r_cheese', outputId: 'cheese', outputCount: 1, category: 'survival', ingredients: [{ id: 'milk', count: 2 }] },
+  { id: 'r_mushroom_stew', outputId: 'mushroom_stew', outputCount: 1, category: 'survival', ingredients: [{ id: 'mire_cap', count: 2 }, { id: 'raw_meat', count: 1 }] },
   { id: 'r_salve', outputId: 'healing_salve', outputCount: 1, category: 'alchemy', ingredients: [{ id: 'berries', count: 2 }, { id: 'shadow_herb', count: 1 }] },
-  { id: 'r_mana', outputId: 'mana_vial', outputCount: 1, category: 'alchemy', ingredients: [{ id: 'arcane_powder', count: 1 }, { id: 'runestone', count: 1 }] },
+  { id: 'r_antidote_tonic', outputId: 'antidote_tonic', outputCount: 1, category: 'alchemy', ingredients: [{ id: 'sunleaf_herb', count: 2 }, { id: 'mire_cap', count: 1 }] },
+  { id: 'r_mana', outputId: 'mana_vial', outputCount: 1, category: 'alchemy', requiredBlueprint: 'bp_arcane_alchemy', ingredients: [{ id: 'arcane_powder', count: 1 }, { id: 'runestone', count: 1 }] },
+  { id: 'r_glowcap_elixir', outputId: 'glowcap_elixir', outputCount: 1, category: 'alchemy', ingredients: [{ id: 'glowcap_mushroom', count: 2 }, { id: 'arcane_powder', count: 1 }] },
   // Seeds
-  { id: 'r_wheat', outputId: 'wheat_seed', outputCount: 3, category: 'farming', ingredients: [{ id: 'berries', count: 2 }] },
+  { id: 'r_wheat', outputId: 'wheat_seed', outputCount: 3, category: 'farming', ingredients: [{ id: 'wheat_grain', count: 1 }] },
   { id: 'r_sunroot', outputId: 'sunroot_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'berries', count: 2 }, { id: 'shadow_herb', count: 1 }] },
   { id: 'r_nightshade', outputId: 'nightshade_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'shadow_herb', count: 2 }] },
+  { id: 'r_flax_seed', outputId: 'flax_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'flax_fiber', count: 2 }] },
 ];
 
 export const STRUCTURE_HP: Partial<Record<TileType, number>> = {
   dirt_path: 120,
   cobble_path: 200,
   wood_bridge: 140,
+  wood_fence: 75,
+  pen_gate: 85,
   wood_wall: 95,
   stone_wall: 240,
+  brick_wall: 290,
+  wood_roof: 85,
+  stone_roof: 190,
   gate_closed: 130,
   gate_open: 130,
+  town_gate: 220,
   torch_post: 55,
   watchtower: 190,
   bedroll: 50,
+  bed: 90,
+  wood_table: 80,
   chest: 120,
   forge: 160,
   anvil: 180,
@@ -552,6 +898,7 @@ export const STRUCTURE_HP: Partial<Record<TileType, number>> = {
   mirror: 90,
   beast_groomer: 110,
   deed_sign: 90,
+  profession_sign: 75,
   door: 140,
   stairs_up: 140,
   stairs_down: 140,
@@ -559,15 +906,67 @@ export const STRUCTURE_HP: Partial<Record<TileType, number>> = {
   hearth: 9999,
 };
 
-export function getForgingPixelBudget(forgingSkill: number): number {
-  return Math.min(256, 48 + Math.max(1, forgingSkill) * 10);
+export function getForgingPixelBudget(forgingSkill: number, gridSize: 16 | 32 = 32): number {
+  const base16 = Math.min(256, 48 + Math.max(1, forgingSkill) * 10);
+  return gridSize === 32 ? Math.min(1024, base16 * 4) : base16;
+}
+
+export function isTwoHandedWeapon(w?: Pick<WeaponDef, 'kind' | 'twoHanded'> | null): boolean {
+  if (!w) return false;
+  if (w.twoHanded !== undefined) return w.twoHanded;
+  return w.kind === 'bow' || w.kind === 'crossbow' || w.kind === 'spear' || w.kind === 'staff';
+}
+
+export function canDualWieldWeapon(w?: Pick<WeaponDef, 'kind' | 'twoHanded'> | null): boolean {
+  if (!w || isTwoHandedWeapon(w)) return false;
+  return (
+    w.kind === 'knuckles' ||
+    w.kind === 'dagger' ||
+    w.kind === 'sword' ||
+    w.kind === 'axe' ||
+    w.kind === 'mace'
+  );
+}
+
+export function isWeaponEquipped(character: CharacterSave, weaponId: string): boolean {
+  return (
+    character.equippedWeaponId === weaponId ||
+    character.equippedOffhandWeaponId === weaponId
+  );
+}
+
+export function isArmorEquipped(character: CharacterSave, armorId: string): boolean {
+  const ea = character.equippedArmor;
+  return (
+    ea.helm === armorId ||
+    ea.chest === armorId ||
+    ea.legs === armorId ||
+    ea.boots === armorId ||
+    ea.belt === armorId ||
+    ea.ring === armorId ||
+    ea.ring2 === armorId
+  );
+}
+
+export function getEquippedArmorList(character: CharacterSave): ArmorDef[] {
+  const ea = character.equippedArmor;
+  const ids = [ea.helm, ea.chest, ea.legs, ea.boots, ea.belt, ea.ring, ea.ring2].filter(
+    (id): id is string => Boolean(id)
+  );
+  const out: ArmorDef[] = [];
+  for (const id of ids) {
+    const found = character.armors.find((a) => a.id === id);
+    if (found) out.push(found);
+  }
+  return out;
 }
 
 export function computeWeaponStats(
   kind: WeaponKind,
   material: WeaponMaterial,
   playerLevel = 1,
-  forgingSkill = 1
+  forgingSkill = 1,
+  twoHanded = false
 ) {
   const matMult: Record<WeaponMaterial, number> = {
     wood: 0.85,
@@ -576,85 +975,97 @@ export function computeWeaponStats(
     blightbone: 1.9,
   };
   const scale = matMult[material] * (1 + (playerLevel - 1) * 0.06 + (forgingSkill - 1) * 0.035);
+  let stats: {
+    damage: number;
+    speed: number;
+    range: number;
+    staminaCost: number;
+    critMultiplier: number;
+  };
   if (kind === 'knuckles') {
-    return {
+    stats = {
       damage: Math.round(11 * scale),
       speed: 4.1,
       range: 36,
       staminaCost: 4,
       critMultiplier: 2.2,
     };
-  }
-  if (kind === 'dagger') {
-    return {
+  } else if (kind === 'dagger') {
+    stats = {
       damage: Math.round(13 * scale),
       speed: 3.3,
       range: 42,
       staminaCost: 6,
       critMultiplier: 2.8,
     };
-  }
-  if (kind === 'axe') {
-    return {
+  } else if (kind === 'axe') {
+    stats = {
       damage: Math.round(26 * scale),
       speed: 1.45,
       range: 54,
       staminaCost: 13,
       critMultiplier: 1.85,
     };
-  }
-  if (kind === 'sword') {
-    return {
+  } else if (kind === 'sword') {
+    stats = {
       damage: Math.round(22 * scale),
       speed: 1.9,
       range: 56,
       staminaCost: 11,
       critMultiplier: 1.7,
     };
-  }
-  if (kind === 'mace') {
-    return {
+  } else if (kind === 'mace') {
+    stats = {
       damage: Math.round(25 * scale),
       speed: 1.35,
       range: 52,
       staminaCost: 13,
       critMultiplier: 1.6,
     };
-  }
-  if (kind === 'spear') {
-    return {
+  } else if (kind === 'spear') {
+    stats = {
       damage: Math.round(20 * scale),
       speed: 1.7,
       range: 84,
       staminaCost: 10,
       critMultiplier: 1.85,
     };
-  }
-  if (kind === 'bow') {
-    return {
+  } else if (kind === 'bow') {
+    stats = {
       damage: Math.round(19 * scale),
       speed: 1.6,
       range: 360,
       staminaCost: 9,
       critMultiplier: 2.0,
     };
-  }
-  if (kind === 'crossbow') {
-    return {
+  } else if (kind === 'crossbow') {
+    stats = {
       damage: Math.round(30 * scale),
       speed: 1.05,
       range: 410,
       staminaCost: 11,
       critMultiplier: 2.35,
     };
+  } else {
+    stats = {
+      damage: Math.round(15 * scale),
+      speed: 1.5,
+      range: 52,
+      staminaCost: 8,
+      critMultiplier: 1.5,
+    };
   }
-  return {
-    damage: Math.round(15 * scale),
-    speed: 1.5,
-    range: 52,
-    staminaCost: 8,
-    critMultiplier: 1.5,
-  };
+
+  if (twoHanded && (kind === 'sword' || kind === 'axe' || kind === 'mace')) {
+    stats = {
+      damage: Math.round(stats.damage * 1.35),
+      speed: Number((stats.speed * 0.84).toFixed(2)),
+      range: stats.range + 12,
+      staminaCost: stats.staminaCost + 3,
+      critMultiplier: Number((stats.critMultiplier + 0.15).toFixed(2)),
+    };
+  }
+  return stats;
 }
 
 export function computeArmorStats(
@@ -669,13 +1080,77 @@ export function computeArmorStats(
     runesteel: 7,
     blightbone: 9,
   };
-  const slotMult = slot === 'chest' ? 1.5 : slot === 'legs' ? 1.15 : 1;
+  const slotMult =
+    slot === 'chest'
+      ? 1.5
+      : slot === 'legs'
+        ? 1.15
+        : slot === 'helm'
+          ? 1.0
+          : slot === 'boots'
+            ? 0.72
+            : slot === 'belt'
+              ? 0.45
+              : 0.25;
   const lvlScale = 1 + (playerLevel - 1) * 0.07 + (forgingSkill - 1) * 0.04;
+  const matTier = material === 'wood' ? 1 : material === 'iron' ? 2 : material === 'runesteel' ? 3 : 4;
+
+  const speedBonus =
+    slot === 'boots'
+      ? material === 'wood'
+        ? 12
+        : material === 'iron'
+          ? 6
+          : material === 'runesteel'
+            ? 16
+            : 20
+      : slot === 'ring'
+        ? matTier * 2
+        : 0;
+
+  const carryBonus =
+    slot === 'belt'
+      ? Math.round((material === 'wood' ? 15 : material === 'iron' ? 24 : material === 'runesteel' ? 34 : 40) * (1 + (forgingSkill - 1) * 0.03))
+      : 0;
+
+  const mightBonus =
+    slot === 'belt'
+      ? material === 'runesteel' || material === 'blightbone'
+        ? 2
+        : 1
+      : slot === 'ring'
+        ? matTier >= 3
+          ? 2
+          : 1
+        : 0;
+
+  const agilityBonus =
+    slot === 'boots'
+      ? material === 'wood'
+        ? 2
+        : material === 'runesteel' || material === 'blightbone'
+          ? 3
+          : 1
+      : slot === 'ring'
+        ? matTier >= 2
+          ? 2
+          : 1
+        : 0;
+
   return {
-    defense: Math.max(1, Math.round(matBase[material] * slotMult * lvlScale)),
+    defense: slot === 'ring' ? (matTier >= 3 ? 2 : 1) : Math.max(1, Math.round(matBase[material] * slotMult * lvlScale)),
     hpBonus: Math.round((material === 'wood' ? 6 : material === 'iron' ? 14 : 24) * slotMult * lvlScale),
-    arcanaBonus: material === 'runesteel' ? 3 : material === 'blightbone' ? 4 : 0,
-    stealthBonus: material === 'wood' ? 2 : material === 'blightbone' ? 3 : 0,
+    arcanaBonus:
+      (material === 'runesteel' ? 3 : material === 'blightbone' ? 4 : 0) +
+      (slot === 'ring' ? matTier + 1 : 0),
+    stealthBonus:
+      (material === 'wood' ? 2 : material === 'blightbone' ? 3 : 0) +
+      (slot === 'boots' && material === 'wood' ? 2 : 0) +
+      (slot === 'ring' && material === 'blightbone' ? 2 : 0),
+    speedBonus,
+    carryBonus,
+    mightBonus,
+    agilityBonus,
   };
 }
 
@@ -776,7 +1251,7 @@ export const FACTION_META: Record<
     id: 'ashen_order',
     name: 'The Ashen Order',
     shortName: 'Ashen Order',
-    desc: 'Scholars of runestones and banes of the necromancer covens.',
+    desc: 'Occult scholars & necromantic covens of the Ashen Keeps. Pledge allegiance to walk unharmed among the risen.',
   },
 };
 
@@ -916,15 +1391,18 @@ export const UNIQUE_ITEMS: { weapons: WeaponDef[]; armors: ArmorDef[] } = {
   ],
 };
 
-export function getWeaponGridSize(kind: WeaponKind): { w: number; h: number } {
+export function getWeaponGridSize(kind: WeaponKind, twoHanded = false): { w: number; h: number } {
   if (kind === 'knuckles') return { w: 1, h: 1 };
   if (kind === 'dagger') return { w: 1, h: 2 };
   if (kind === 'bow' || kind === 'crossbow') return { w: 2, h: 2 };
   if (kind === 'axe' || kind === 'mace') return { w: 2, h: 3 };
+  if (twoHanded) return { w: 2, h: 3 };
   return { w: 1, h: 3 };
 }
 
 export function getArmorGridSize(slot: ArmorSlot): { w: number; h: number } {
+  if (slot === 'ring') return { w: 1, h: 1 };
+  if (slot === 'boots' || slot === 'belt') return { w: 2, h: 1 };
   if (slot === 'legs') return { w: 1, h: 2 };
   return { w: 2, h: 2 };
 }
@@ -955,7 +1433,8 @@ export function getWeaponWeight(w: WeaponDef): number {
                   ? 5.8
                   : 4.6;
   const mat = w.material === 'wood' ? 0.75 : w.material === 'iron' ? 1.15 : 1.0;
-  return Number((base * mat).toFixed(1));
+  const grip = w.twoHanded && (w.kind === 'sword' || w.kind === 'axe' || w.kind === 'mace') ? 1.35 : 1.0;
+  return Number((base * mat * grip).toFixed(1));
 }
 
 export function getShieldWeight(s: ShieldDef): number {
@@ -966,7 +1445,18 @@ export function getShieldWeight(s: ShieldDef): number {
 
 export function getArmorWeight(a: ArmorDef): number {
   if (a.weight !== undefined) return a.weight;
-  const slotBase = a.slot === 'chest' ? 12.0 : a.slot === 'legs' ? 7.5 : 5.2;
+  const slotBase =
+    a.slot === 'chest'
+      ? 12.0
+      : a.slot === 'legs'
+        ? 7.5
+        : a.slot === 'helm'
+          ? 5.2
+          : a.slot === 'boots'
+            ? 3.8
+            : a.slot === 'belt'
+              ? 2.2
+              : 0.2;
   const mat = a.material === 'wood' ? 0.55 : a.material === 'iron' ? 1.15 : 0.9;
   return Number((slotBase * mat).toFixed(1));
 }
@@ -1021,7 +1511,7 @@ export const BACKPACK_DEFS: Record<BackpackId, BackpackDef> = {
     cols: 11,
     rows: 8,
     carryBonus: 65,
-    costGold: 65,
+    costGold: 6500,
     description: 'Stitched saddle-leather pack with side straps (11x8 grid, +65 lbs capacity).',
   },
   traveler_rucksack: {
@@ -1030,7 +1520,7 @@ export const BACKPACK_DEFS: Record<BackpackId, BackpackDef> = {
     cols: 12,
     rows: 9,
     carryBonus: 105,
-    costGold: 135,
+    costGold: 13500,
     description: 'Reinforced expedition rucksack built for long raids (12x9 grid, +105 lbs capacity).',
   },
   ironbound_pack: {
@@ -1039,7 +1529,7 @@ export const BACKPACK_DEFS: Record<BackpackId, BackpackDef> = {
     cols: 14,
     rows: 10,
     carryBonus: 165,
-    costGold: 245,
+    costGold: 24500,
     description: 'Iron-framed quartermaster haul pack (14x10 grid, +165 lbs capacity).',
   },
 };
@@ -1048,9 +1538,9 @@ export function getBackpackDef(id?: BackpackId): BackpackDef {
   return (id && BACKPACK_DEFS[id]) ? BACKPACK_DEFS[id] : BACKPACK_DEFS.satchel;
 }
 
-export function getCarryCapacity(might: number, backpackId?: BackpackId): number {
+export function getCarryCapacity(might: number, backpackId?: BackpackId, extraCarryBonus = 0): number {
   const pack = getBackpackDef(backpackId);
-  return 110 + might * 5 + pack.carryBonus;
+  return 110 + might * 5 + pack.carryBonus + extraCarryBonus;
 }
 
 export function getTotalCarriedWeight(character: CharacterSave): number {
@@ -1086,8 +1576,8 @@ export interface PackLayoutEntry {
 function collectPackEntries(character: CharacterSave): Omit<PackLayoutEntry, 'gx' | 'gy'>[] {
   const list: Omit<PackLayoutEntry, 'gx' | 'gy'>[] = [];
   for (const w of character.weapons) {
-    if (w.id === character.equippedWeaponId) continue;
-    const sz = getWeaponGridSize(w.kind);
+    if (isWeaponEquipped(character, w.id)) continue;
+    const sz = getWeaponGridSize(w.kind, isTwoHandedWeapon(w));
     list.push({
       key: `weapon:${w.id}`,
       kind: 'weapon',
@@ -1097,7 +1587,7 @@ function collectPackEntries(character: CharacterSave): Omit<PackLayoutEntry, 'gx
       h: sz.h,
       weight: getWeaponWeight(w),
       sprite: w.sprite,
-      subtitle: `${w.material} ${w.kind} · ${w.damage} DMG`,
+      subtitle: `${w.material} ${isTwoHandedWeapon(w) ? '2H ' : ''}${w.kind} · ${w.damage} DMG`,
       weapon: w,
     });
   }
@@ -1117,11 +1607,7 @@ function collectPackEntries(character: CharacterSave): Omit<PackLayoutEntry, 'gx
     });
   }
   for (const a of character.armors) {
-    if (
-      a.id === character.equippedArmor.helm ||
-      a.id === character.equippedArmor.chest ||
-      a.id === character.equippedArmor.legs
-    ) {
+    if (isArmorEquipped(character, a.id)) {
       continue;
     }
     const sz = getArmorGridSize(a.slot);
@@ -1451,6 +1937,36 @@ export function createDefaultCharacter(
     crafted: false,
   };
 
+  const starterBoots: ArmorDef = {
+    id: 'a_traveler_boots',
+    name: 'Trailblazer Boots',
+    slot: 'boots',
+    material: 'wood',
+    defense: 1,
+    hpBonus: 4,
+    arcanaBonus: 0,
+    stealthBonus: 1,
+    speedBonus: 12,
+    agilityBonus: 1,
+    sprite: [...SPRITE_BOOTS],
+    crafted: false,
+  };
+
+  const starterBelt: ArmorDef = {
+    id: 'a_traveler_belt',
+    name: 'Saddle-Leather Belt',
+    slot: 'belt',
+    material: 'wood',
+    defense: 1,
+    hpBonus: 3,
+    arcanaBonus: 0,
+    stealthBonus: 0,
+    carryBonus: 15,
+    mightBonus: 1,
+    sprite: [...SPRITE_BELT],
+    crafted: false,
+  };
+
   const starterSpell: SpellDef = {
     id: 'sp_ember_bolt',
     name: 'Ember Bolt',
@@ -1516,72 +2032,84 @@ export function createDefaultCharacter(
       stealth: 10 + rDef.stealthBonus,
       defense: 6 + rDef.defenseBonus,
       forging: 2 + rDef.forgingBonus,
+      gathering: 2 + (race === 'elf' ? 1 : race === 'dwarf' ? 1 : 0),
     },
     weapons: [
       starterSword,
-      starterDagger,
-      starterAxe,
       starterKnuckles,
-      starterMace,
-      starterSpear,
-      starterBow,
-      starterCrossbow,
-      starterStaff,
+      starterDagger,
     ],
     shields: [starterShield],
-    armors: [starterHelm, starterChest, starterLegs],
-    spells: [starterSpell, secondSpell],
+    armors: [
+      {
+        ...starterChest,
+        name: 'Traveler Jerkin',
+        material: 'wood',
+        defense: 3,
+        hpBonus: 10,
+        stealthBonus: 1,
+        quality: 'standard',
+      },
+      starterLegs,
+      starterBoots,
+      starterBelt,
+    ],
+    spells: [starterSpell],
     unlockedMounts: [],
     activeMount: 'none',
     activeMountEntityId: null,
     equippedWeaponId: starterSword.id,
     equippedShieldId: starterShield.id,
+    equippedOffhandWeaponId: null,
     equippedSpellId: starterSpell.id,
     equippedArmor: {
-      helm: starterHelm.id,
+      helm: null,
       chest: starterChest.id,
       legs: starterLegs.id,
+      boots: starterBoots.id,
+      belt: starterBelt.id,
+      ring: null,
+      ring2: null,
     },
     inventory: [
-      makeItem('wood', 20),
-      makeItem('stone', 14),
-      makeItem('iron_ore', 6),
-      makeItem('iron_ingot', 2),
-      makeItem('wood_wall', 6),
-      makeItem('dirt_path', 6),
-      makeItem('wood_bridge', 2),
-      makeItem('torch_post', 3),
-      makeItem('gate_closed', 1),
-      makeItem('arrow_bundle', 24),
-      makeItem('bolt_bundle', 16),
-      makeItem('bread', 3),
-      makeItem('healing_salve', 2),
+      makeItem('wood', 12),
+      makeItem('stone', 6),
+      makeItem('iron_ore', 2),
+      makeItem('wood_wall', 4),
+      makeItem('dirt_path', 4),
+      makeItem('torch_post', 2),
+      makeItem('bread', 2),
+      makeItem('berries', 3),
+      makeItem('healing_salve', 1),
       makeItem('axe', 1),
       makeItem('pickaxe', 1),
       makeItem('shovel', 1),
       makeItem('hoe', 1),
       makeItem('fishing_rod', 1),
       makeItem('repair_hammer', 1),
-      makeItem('wheat_seed', 4),
+      makeItem('wheat_seed', 3),
     ],
     equippedBackpackId: 'satchel',
     ownedBackpacks: ['satchel'],
     hotbar: [
       { kind: 'weapon', refId: starterSword.id },
-      { kind: 'weapon', refId: starterAxe.id },
-      { kind: 'weapon', refId: starterCrossbow.id },
+      { kind: 'weapon', refId: starterKnuckles.id },
       { kind: 'spell', refId: starterSpell.id },
       { kind: 'item', itemId: 'axe' },
       { kind: 'item', itemId: 'pickaxe' },
       { kind: 'item', itemId: 'shovel' },
       { kind: 'item', itemId: 'wood_wall' },
       { kind: 'item', itemId: 'bread' },
+      null,
     ],
     bestiary: {},
-    gold: 65,
-    soulShards: 2,
-    guildPoints: 15,
+    knownBlueprints: [],
+    gold: 1800,
+    currencyVersion: 2,
+    soulShards: 1,
+    guildPoints: 10,
     factions,
+    allegianceFaction: null,
     createdAt: Date.now(),
   };
 }

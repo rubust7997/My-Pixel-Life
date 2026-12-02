@@ -10,6 +10,7 @@ import {
   SPRITE_SPEAR,
   SPRITE_STAFF,
   SPRITE_SWORD,
+  isValidSpriteGrid,
 } from './pixelArt';
 
 const CUSTOM_WEAPON_DEFAULTS_KEY = 'mypixellife_custom_weapon_defaults_v1';
@@ -73,8 +74,7 @@ export function loadCustomWeaponDefaults(): Partial<Record<WeaponKind, PixelGrid
             .find(
               (w) =>
                 w.kind === 'knuckles' &&
-                Array.isArray(w.sprite) &&
-                w.sprite.length === 256 &&
+                isValidSpriteGrid(w.sprite) &&
                 !gridsEqual(w.sprite, SPRITE_KNUCKLES)
             );
           if (customForged) {
@@ -98,7 +98,7 @@ export function loadCustomWeaponDefaults(): Partial<Record<WeaponKind, PixelGrid
 
   // Keep NAMED_SPRITES in sync for UI icons
   for (const [k, grid] of Object.entries(map)) {
-    if (Array.isArray(grid) && grid.length === 256) {
+    if (isValidSpriteGrid(grid)) {
       NAMED_SPRITES[k] = [...grid];
     }
   }
@@ -108,14 +108,14 @@ export function loadCustomWeaponDefaults(): Partial<Record<WeaponKind, PixelGrid
 
 export function getDefaultWeaponSprite(kind: WeaponKind): PixelGrid16 {
   const custom = loadCustomWeaponDefaults()[kind];
-  if (Array.isArray(custom) && custom.length === 256) {
+  if (isValidSpriteGrid(custom)) {
     return [...custom];
   }
   return getBuiltInWeaponSprite(kind);
 }
 
 export function setDefaultWeaponSprite(kind: WeaponKind, sprite: PixelGrid16): void {
-  if (!Array.isArray(sprite) || sprite.length !== 256) return;
+  if (!isValidSpriteGrid(sprite)) return;
   const copy = [...sprite];
   const map = loadCustomWeaponDefaults();
   map[kind] = copy;

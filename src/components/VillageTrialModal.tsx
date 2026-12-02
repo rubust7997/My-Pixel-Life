@@ -1,8 +1,7 @@
 import { Scale, Swords, Footprints, Award, Coins } from 'lucide-react';
 import { ScriptedEventState } from '../types/game';
 import { FACTION_META } from '../engine/catalog';
-import { NAMED_SPRITES } from '../engine/pixelArt';
-import { PixelCanvasIcon } from './PixelCanvasIcon';
+import { PaperDollPortrait } from './PixelCanvasIcon';
 
 interface VillageTrialModalProps {
   event: ScriptedEventState;
@@ -18,7 +17,6 @@ export function VillageTrialModal({
   onDismissDecree,
 }: VillageTrialModalProps) {
   const factionName = FACTION_META[event.factionId]?.name ?? event.townName;
-  const elderGrid = NAMED_SPRITES[event.elderSpriteKey] ?? NAMED_SPRITES.guildmaster;
   const fine = event.fineGold ?? 80;
   const canPayFine = playerGold >= fine;
 
@@ -31,7 +29,14 @@ export function VillageTrialModal({
       >
         <div className="flex items-center gap-3.5 border-b border-[#252b3a] pb-3.5">
           <div className="w-12 h-12 rounded-lg bg-[#0b0d12] border border-[#323a50] flex items-center justify-center shrink-0">
-            <PixelCanvasIcon grid={elderGrid} size={36} />
+            <PaperDollPortrait
+              id={`elder_${event.townName}`}
+              name={event.elderName}
+              spriteKey={event.elderSpriteKey || 'guildmaster'}
+              occupation="elder"
+              isElder
+              size={40}
+            />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">

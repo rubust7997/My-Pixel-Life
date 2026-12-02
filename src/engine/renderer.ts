@@ -1,21 +1,26 @@
 import {
+  ArmorDef,
   Colonist,
   CropPlot,
   Enemy,
   FloatingText,
+  PaperDollView,
   Particle,
   Projectile,
+  RaceId,
   RemotePlayer,
   ResourceNode,
   StrongholdMarker,
   TileType,
   WeaponKind,
   WeatherType,
+  WorldAnimal,
   WorldDrop,
   WorldMount,
   WorldNPC,
 } from '../types/game';
-import { drawHeroWithArmor, getSpriteCanvas, NAMED_SPRITES } from './pixelArt';
+import { buildHeroPaperDollSpec, buildNpcPaperDollSpec, drawPaperDoll } from './paperDoll';
+import { getSpriteCanvas, isValidSpriteGrid, NAMED_SPRITES } from './pixelArt';
 import {
   castVisionRay,
   getEnemyVisionParams,
@@ -40,10 +45,12 @@ export interface RenderState {
   floatingTexts: FloatingText[];
   remotePlayers: Map<string, RemotePlayer>;
   strongholds?: StrongholdMarker[];
+  signLabels?: Map<string, { title: string; profession: string }>;
   player: {
     x: number;
     y: number;
     facing: number;
+    facingView?: PaperDollView;
     aimAngle: number;
     hp: number;
     maxHp: number;
@@ -55,22 +62,42 @@ export interface RenderState {
     swingDuration: number;
     hitFlash: number;
     sprite: string[];
+    paperDollViews?: {
+      left?: string[];
+      center?: string[];
+      right?: string[];
+    };
+    race?: RaceId;
     armorSprites?: {
       helm?: string[];
       chest?: string[];
       legs?: string[];
+      boots?: string[];
+      belt?: string[];
+    };
+    armorDefs?: {
+      helm?: ArmorDef;
+      chest?: ArmorDef;
+      legs?: ArmorDef;
+      boots?: ArmorDef;
+      belt?: ArmorDef;
     };
     weaponSprite: string[];
     weaponKind?: WeaponKind;
+    offhandWeaponSprite?: string[];
+    offhandWeaponKind?: WeaponKind;
     shieldSprite: string[];
     activeMount: string;
     walkPhase: number;
+    isMoving?: boolean;
   };
   camera: { x: number; y: number; shake: number };
   hoverTile: { tx: number; ty: number; valid: boolean; showBuildGhost: boolean; ghostTile?: TileType };
   nearestNpcId: string | null;
   mounts: WorldMount[];
   nearestMountId: string | null;
+  animals?: WorldAnimal[];
+  nearestAnimalId?: string | null;
   nearestStation: { label: string; x: number; y: number } | null;
   zoneKind?: 'overworld' | 'interior' | 'dungeon';
   zoneBounds?: { width: number; height: number } | null;
@@ -95,9 +122,1105 @@ function ensureLightCanvas(w: number, h: number) {
   return { lightCanvas, lightCtx };
 }
 
-function tileHash(tx: number, ty: number): number {
-  const n = (tx * 73856093) ^ (ty * 19349663);
-  return ((n >>> 0) % 100) / 100;
+function tileHash(tx: number, ty: number, salt = 0): number {
+  let n = Math.imul(tx + 374761393, 668265263) ^ Math.imul(ty + 1274126177, 2246822519) ^ Math.imul(salt + 1, 3266489917);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function makeSeededRng(seed: number) {
+  let s = (seed >>> 0) || 1;
+  return () => {
+    s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function createPixelCanvas(w: number, h: number, draw: (px: (x: number, y: number, color: string) => void, ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const cctx = c.getContext('2d');
+  if (cctx) {
+    cctx.imageSmoothingEnabled = false;
+    const px = (x: number, y: number, color: string) => {
+      if (x < 0 || y < 0 || x >= w || y >= h) return;
+      cctx.fillStyle = color;
+      cctx.fillRect(x, y, 1, 1);
+    };
+    draw(px, cctx);
+  }
+  return c;
+}
+
+const tileArtCache = new Map<string, HTMLCanvasElement>();
+const nodeArtCache = new Map<string, HTMLCanvasElement>();
+
+function getCachedTileVariant(
+  key: string,
+  draw: (px: (x: number, y: number, color: string) => void, ctx: CanvasRenderingContext2D) => void
+): HTMLCanvasElement {
+  let c = tileArtCache.get(key);
+  if (!c) {
+    c = createPixelCanvas(TILE_SIZE, TILE_SIZE, draw);
+    tileArtCache.set(key, c);
+  }
+  return c;
+}
+
+function getCachedNodeArt(
+  key: string,
+  w: number,
+  h: number,
+  draw: (px: (x: number, y: number, color: string) => void, ctx: CanvasRenderingContext2D) => void
+): HTMLCanvasElement {
+  let c = nodeArtCache.get(key);
+  if (!c) {
+    c = createPixelCanvas(w, h, draw);
+    nodeArtCache.set(key, c);
+  }
+  return c;
+}
+
+function drawGroundBase(px: (x: number, y: number, color: string) => void, ctx: CanvasRenderingContext2D, kind: 'grass' | 'dirt' | 'stone' | 'wood_floor' | 'stone_floor' | 'ruin', variant: number) {
+  const rng = makeSeededRng(kind.length * 9187 + variant * 131071 + 42);
+  if (kind === 'grass') {
+    const tones = ['#1d2b20', '#213224', '#263a29', '#2b422d'];
+    ctx.fillStyle = '#213224';
+    ctx.fillRect(0, 0, 32, 32);
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 32; x++) {
+        const r = rng();
+        if (r < 0.22) px(x, y, tones[0]);
+        else if (r > 0.82) px(x, y, tones[2]);
+        else if (r > 0.96) px(x, y, tones[3]);
+      }
+    }
+    // Crisp 1px grass tufts & clover
+    const tufts = 5 + Math.floor(rng() * 5);
+    for (let t = 0; t < tufts; t++) {
+      const gx = 2 + Math.floor(rng() * 27);
+      const gy = 3 + Math.floor(rng() * 26);
+      px(gx, gy, '#355437');
+      px(gx, gy - 1, '#476e47');
+      px(gx + 1, gy, '#2b422d');
+      if (rng() > 0.45) {
+        px(gx + 2, gy - 1, '#476e47');
+        px(gx + 2, gy, '#355437');
+      }
+      if (rng() > 0.78) {
+        px(gx + 1, gy - 2, '#629457');
+      }
+    }
+    if (variant % 3 === 0) {
+      const fx = 5 + Math.floor(rng() * 22);
+      const fy = 5 + Math.floor(rng() * 22);
+      px(fx, fy, rng() > 0.5 ? '#f7d66d' : '#e8e6e1');
+      px(fx + 1, fy, rng() > 0.5 ? '#f29d38' : '#b4e1f5');
+      px(fx, fy + 1, '#355437');
+    }
+  } else if (kind === 'dirt') {
+    ctx.fillStyle = '#523c29';
+    ctx.fillRect(0, 0, 32, 32);
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 32; x++) {
+        const r = rng();
+        if (r < 0.18) px(x, y, '#473322');
+        else if (r > 0.82) px(x, y, '#614832');
+        else if (r > 0.97) px(x, y, '#7a5c40');
+      }
+    }
+    // Cart ruts & pebbles
+    for (let x = 0; x < 32; x++) {
+      if (rng() > 0.35) px(x, 10 + (x % 2), '#422f1f');
+      if (rng() > 0.35) px(x, 21 - (x % 2), '#422f1f');
+    }
+    for (let p = 0; p < 6; p++) {
+      const rx = 2 + Math.floor(rng() * 28);
+      const ry = 2 + Math.floor(rng() * 28);
+      px(rx, ry, '#7a5c40');
+      px(rx + 1, ry, '#694e36');
+      px(rx, ry + 1, '#382719');
+    }
+  } else if (kind === 'stone') {
+    ctx.fillStyle = '#252730';
+    ctx.fillRect(0, 0, 32, 32);
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 32; x++) {
+        const r = rng();
+        if (r < 0.16) px(x, y, '#1d1f26');
+        else if (r > 0.85) px(x, y, '#323542');
+      }
+    }
+    // Fractured slate pavers & flecks
+    for (let s = 0; s < 5; s++) {
+      const sx = 2 + Math.floor(rng() * 23);
+      const sy = 2 + Math.floor(rng() * 23);
+      const sw = 4 + Math.floor(rng() * 4);
+      const sh = 3 + Math.floor(rng() * 3);
+      for (let yy = 0; yy < sh; yy++) {
+        for (let xx = 0; xx < sw; xx++) {
+          px(sx + xx, sy + yy, yy === 0 || xx === 0 ? '#424657' : yy === sh - 1 ? '#1a1c24' : '#313440');
+        }
+      }
+    }
+  } else if (kind === 'wood_floor') {
+    ctx.fillStyle = '#54341e';
+    ctx.fillRect(0, 0, 32, 32);
+    const plankColors = ['#5b3922', '#52321d', '#633f26', '#4d2f1b'];
+    for (let row = 0; row < 4; row++) {
+      const y0 = row * 8;
+      const baseC = plankColors[(row + variant) % plankColors.length];
+      ctx.fillStyle = baseC;
+      ctx.fillRect(0, y0, 32, 7);
+      // 1px woodgrain + highlight edge
+      for (let x = 0; x < 32; x++) {
+        px(x, y0, '#6e472b');
+        px(x, y0 + 7, '#341e10');
+        if (rng() > 0.72) px(x, y0 + 2 + Math.floor(rng() * 4), '#482b17');
+        if (rng() > 0.85) px(x, y0 + 1 + Math.floor(rng() * 4), '#6b452a');
+      }
+      const jointX = ((row * 11 + variant * 7) % 24) + 4;
+      for (let y = y0; y < y0 + 8; y++) px(jointX, y, '#341e10');
+      // Floor nails
+      px((jointX + 2) % 32, y0 + 2, '#24140c');
+      px((jointX + 2) % 32, y0 + 5, '#24140c');
+      px((jointX + 30) % 32, y0 + 2, '#24140c');
+      px((jointX + 30) % 32, y0 + 5, '#24140c');
+    }
+  } else if (kind === 'stone_floor') {
+    ctx.fillStyle = '#383b47';
+    ctx.fillRect(0, 0, 32, 32);
+    const tiles = [
+      [0, 0, 16, 16],
+      [16, 0, 16, 16],
+      [0, 16, 8, 16],
+      [8, 16, 16, 16],
+      [24, 16, 8, 16],
+    ];
+    for (const [bx, by, bw, bh] of tiles) {
+      for (let y = by; y < by + bh; y++) {
+        for (let x = bx; x < bx + bw; x++) {
+          const edgeDark = x === bx + bw - 1 || y === by + bh - 1;
+          const edgeLight = x === bx || y === by;
+          if (edgeDark) px(x, y, '#24262e');
+          else if (edgeLight) px(x, y, '#4e5263');
+          else if (rng() > 0.88) px(x, y, '#444857');
+          else if (rng() < 0.1) px(x, y, '#30333d');
+        }
+      }
+    }
+  } else if (kind === 'ruin') {
+    ctx.fillStyle = '#201b26';
+    ctx.fillRect(0, 0, 32, 32);
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 32; x++) {
+        if (x === 0 || y === 0) px(x, y, '#2d2636');
+        else if (x === 31 || y === 31 || x === 15 || y === 15) px(x, y, '#141018');
+        else if (rng() > 0.88) px(x, y, '#292230');
+      }
+    }
+    if (variant % 2 === 0) {
+      // 1px moss creeping in cracks
+      px(14, 7, '#2f523a');
+      px(15, 8, '#3f6e4b');
+      px(16, 8, '#2f523a');
+    }
+    if (variant % 4 === 1) {
+      // Subtle arcane glyph carving
+      px(7, 7, '#5c3d75');
+      px(8, 7, '#754e94');
+      px(7, 8, '#754e94');
+      px(9, 8, '#5c3d75');
+      px(8, 9, '#754e94');
+    }
+  }
+}
+
+function getStaticTileCanvas(tile: TileType, tx: number, ty: number): HTMLCanvasElement | null {
+  const v = Math.floor(tileHash(tx, ty, 3) * 8);
+  const v4 = v % 4;
+  const v6 = v % 6;
+
+  switch (tile) {
+    case 'grass':
+      return getCachedTileVariant(`grass_${v}`, (px, ctx) => drawGroundBase(px, ctx, 'grass', v));
+
+    case 'forest_floor':
+      return getCachedTileVariant(`forest_${v}`, (px, ctx) => {
+        const rng = makeSeededRng(7001 + v * 997);
+        ctx.fillStyle = '#15211a';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let y = 0; y < 32; y++) {
+          for (let x = 0; x < 32; x++) {
+            const r = rng();
+            if (r < 0.24) px(x, y, '#111a15');
+            else if (r > 0.84) px(x, y, '#1d2e23');
+          }
+        }
+        // Fallen pine needles, bark bits, & moss
+        for (let i = 0; i < 8; i++) {
+          const nx = 2 + Math.floor(rng() * 27);
+          const ny = 2 + Math.floor(rng() * 27);
+          px(nx, ny, '#284231');
+          px(nx + 1, ny + (rng() > 0.5 ? 1 : 0), '#35573e');
+          if (rng() > 0.6) {
+            px(nx + 3, ny + 1, '#5e4229');
+            px(nx + 4, ny + 1, '#47301e');
+          }
+        }
+        if (v % 3 === 1) {
+          px(10, 22, '#8c4b2d');
+          px(11, 22, '#a85e39');
+        }
+      });
+
+    case 'stone_ground':
+      return getCachedTileVariant(`stone_ground_${v}`, (px, ctx) => drawGroundBase(px, ctx, 'stone', v));
+
+    case 'marsh':
+      return getCachedTileVariant(`marsh_${v}`, (px, ctx) => {
+        const rng = makeSeededRng(4201 + v * 613);
+        ctx.fillStyle = '#182623';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let y = 0; y < 32; y++) {
+          for (let x = 0; x < 32; x++) {
+            const r = rng();
+            if (r < 0.2) px(x, y, '#121d1b');
+            else if (r > 0.85) px(x, y, '#213631');
+          }
+        }
+        // Shallow bog puddle + duckweed specks
+        const px0 = 5 + Math.floor(rng() * 14);
+        const py0 = 6 + Math.floor(rng() * 14);
+        for (let y = 0; y < 6; y++) {
+          for (let x = 0; x < 10; x++) {
+            if ((x === 0 || x === 9) && (y === 0 || y === 5)) continue;
+            px(px0 + x, py0 + y, y === 1 && x > 1 && x < 7 ? '#2c4f57' : '#1b353b');
+          }
+        }
+        px(px0 + 3, py0 + 2, '#457557');
+        px(px0 + 6, py0 + 3, '#528761');
+        // Sedge reeds
+        px(4, 24, '#395c44');
+        px(4, 23, '#4c7856');
+        px(6, 25, '#395c44');
+      });
+
+    case 'ruin_floor':
+      return getCachedTileVariant(`ruin_${v}`, (px, ctx) => drawGroundBase(px, ctx, 'ruin', v));
+
+    case 'trench':
+      return getCachedTileVariant(`trench_${v4}`, (px, ctx) => {
+        const rng = makeSeededRng(3311 + v4 * 419);
+        ctx.fillStyle = '#2e2017';
+        ctx.fillRect(0, 0, 32, 32);
+        // Sloped earthen banks & dark inner ditch
+        for (let x = 0; x < 32; x++) {
+          px(x, 0, '#422e21');
+          px(x, 1, '#3b281c');
+          px(x, 3, '#21160f');
+          px(x, 28, '#21160f');
+          px(x, 30, '#422e21');
+          px(x, 31, '#38261b');
+        }
+        ctx.fillStyle = '#140e0a';
+        ctx.fillRect(0, 4, 32, 24);
+        for (let y = 5; y < 27; y++) {
+          for (let x = 0; x < 32; x++) {
+            const r = rng();
+            if (r > 0.91) px(x, y, '#241912');
+            else if (r < 0.06) px(x, y, '#0d0906');
+          }
+        }
+        px(7 + v4 * 4, 14, '#54453a');
+        px(8 + v4 * 4, 14, '#6b594b');
+      });
+
+    case 'dirt_path':
+      return getCachedTileVariant(`dirt_path_${v}`, (px, ctx) => drawGroundBase(px, ctx, 'dirt', v));
+
+    case 'cobble_path':
+      return getCachedTileVariant(`cobble_${v}`, (px, ctx) => {
+        const rng = makeSeededRng(8801 + v * 331);
+        ctx.fillStyle = '#242730';
+        ctx.fillRect(0, 0, 32, 32);
+        const stones = [
+          [1, 1, 9, 8],
+          [11, 1, 10, 7],
+          [22, 1, 9, 9],
+          [1, 10, 7, 10],
+          [9, 9, 12, 10],
+          [22, 11, 9, 9],
+          [1, 21, 11, 10],
+          [13, 20, 9, 11],
+          [23, 21, 8, 10],
+        ];
+        for (const [sx, sy, sw, sh] of stones) {
+          const jitter = Math.floor(rng() * 2);
+          const cMid = jitter ? '#4b5061' : '#444959';
+          const cHi = jitter ? '#6e758c' : '#636a80';
+          const cLo = '#323642';
+          for (let y = 0; y < sh; y++) {
+            for (let x = 0; x < sw; x++) {
+              if ((x === 0 || x === sw - 1) && (y === 0 || y === sh - 1)) continue;
+              let col = cMid;
+              if (y === 0 || (x === 0 && y < sh - 1)) col = cHi;
+              else if (y === sh - 1 || x === sw - 1) col = cLo;
+              else if (rng() > 0.88) col = cHi;
+              px(sx + x, sy + y, col);
+            }
+          }
+        }
+        if (v % 3 === 0) {
+          px(10, 9, '#395c44');
+          px(11, 19, '#395c44');
+        }
+      });
+
+    case 'wood_bridge':
+      return getCachedTileVariant(`bridge_${v4}`, (px, ctx) => {
+        const rng = makeSeededRng(5101 + v4 * 211);
+        ctx.fillStyle = '#132738';
+        ctx.fillRect(0, 0, 32, 32);
+        ctx.fillStyle = '#26170e';
+        ctx.fillRect(0, 2, 32, 28);
+        for (let pxOff = 0; pxOff < 32; pxOff += 5) {
+          const pw = 4;
+          for (let y = 4; y < 28; y++) {
+            for (let x = 0; x < pw; x++) {
+              const c =
+                x === 0 ? '#8c552f' : x === pw - 1 ? '#57331a' : rng() > 0.8 ? '#693f22' : '#754627';
+              px(pxOff + x, y, c);
+            }
+          }
+          // Iron nail heads
+          px(pxOff + 1, 6, '#262129');
+          px(pxOff + 1, 25, '#262129');
+        }
+        // Side timber guardrails
+        for (let x = 0; x < 32; x++) {
+          px(x, 1, '#b57647');
+          px(x, 2, '#965c32');
+          px(x, 3, '#57331a');
+          px(x, 28, '#965c32');
+          px(x, 29, '#6e4122');
+          px(x, 30, '#361e10');
+        }
+      });
+
+    case 'tilled_soil':
+      return getCachedTileVariant(`tilled_${v4}`, (px, ctx) => {
+        const rng = makeSeededRng(2029 + v4 * 173);
+        ctx.fillStyle = '#2e1e14';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let r = 2; r < 31; r += 6) {
+          for (let x = 1; x < 31; x++) {
+            px(x, r, '#473021');
+            px(x, r + 1, '#3b271a');
+            px(x, r + 2, '#24170f');
+            px(x, r + 3, '#1a100a');
+            if (rng() > 0.85) px(x, r, '#593d2b');
+          }
+        }
+      });
+
+    case 'wood_floor':
+      return getCachedTileVariant(`wood_floor_${v6}`, (px, ctx) => drawGroundBase(px, ctx, 'wood_floor', v6));
+
+    case 'stone_floor':
+      return getCachedTileVariant(`stone_floor_${v6}`, (px, ctx) => drawGroundBase(px, ctx, 'stone_floor', v6));
+
+    case 'wood_roof':
+      return getCachedTileVariant(`wood_roof_${v4}`, (px, ctx) => {
+        const rng = makeSeededRng(6677 + v4 * 257);
+        ctx.fillStyle = '#3b2011';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let row = 0; row < 4; row++) {
+          const ry = row * 8;
+          const xShift = (row % 2) * 4;
+          for (let sx = -4; sx < 32; sx += 8) {
+            const bx = sx + xShift;
+            const warm = rng() > 0.5;
+            for (let y = 0; y < 7; y++) {
+              for (let x = 0; x < 7; x++) {
+                if (y === 6 && (x === 0 || x === 6)) continue;
+                let col = warm ? '#63371e' : '#593019';
+                if (y === 0) col = '#824b2b';
+                else if (y === 5 || y === 6) col = '#3d2010';
+                else if (x === 0) col = '#734124';
+                px(bx + x, ry + y, col);
+              }
+            }
+          }
+          for (let x = 0; x < 32; x++) px(x, ry + 7, '#24130a');
+        }
+        if (v4 === 2) {
+          px(12, 11, '#3d6342');
+          px(13, 11, '#4c784e');
+        }
+      });
+
+    case 'stone_roof':
+      return getCachedTileVariant(`stone_roof_${v4}`, (px, ctx) => {
+        const rng = makeSeededRng(7741 + v4 * 313);
+        ctx.fillStyle = '#20242e';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let row = 0; row < 4; row++) {
+          const ry = row * 8;
+          const xShift = (row % 2) * 5;
+          for (let sx = -5; sx < 32; sx += 10) {
+            const bx = sx + xShift;
+            const shade = rng() > 0.5;
+            for (let y = 0; y < 7; y++) {
+              for (let x = 0; x < 9; x++) {
+                let col = shade ? '#3a4052' : '#333847';
+                if (y === 0) col = '#535b73';
+                else if (y === 6) col = '#252936';
+                else if (x === 0) col = '#474e63';
+                px(bx + x, ry + y, col);
+              }
+            }
+          }
+          for (let x = 0; x < 32; x++) px(x, ry + 7, '#161821');
+        }
+      });
+
+    case 'wood_wall':
+      return getCachedTileVariant('wood_wall', (px, ctx) => {
+        ctx.fillStyle = '#29170d';
+        ctx.fillRect(0, 0, 32, 32);
+        // Top timber wall cap with beveled wood highlights
+        for (let x = 1; x < 31; x++) {
+          px(x, 1, '#9c6137');
+          px(x, 2, '#824e2b');
+          px(x, 3, '#693c21');
+          px(x, 4, '#24140c');
+        }
+        // Horizontal stacked log planks with woodgrain
+        for (let row = 0; row < 4; row++) {
+          const y0 = 5 + row * 6;
+          for (let x = 2; x < 30; x++) {
+            px(x, y0, '#7d4a29');
+            px(x, y0 + 1, (x + row * 3) % 7 === 0 ? '#5c341b' : '#693c21');
+            px(x, y0 + 2, '#5e351c');
+            px(x, y0 + 3, '#4f2c16');
+            px(x, y0 + 4, '#24140c');
+          }
+        }
+        // Vertical corner timber beams & iron brackets
+        for (let y = 1; y < 30; y++) {
+          px(1, y, '#4f2c16');
+          px(2, y, '#8a522e');
+          px(3, y, '#5e351c');
+          px(28, y, '#5e351c');
+          px(29, y, '#8a522e');
+          px(30, y, '#4f2c16');
+          px(15, y, '#3b2112');
+          px(16, y, '#59331e');
+        }
+        // Stone foundation sill
+        for (let x = 0; x < 32; x++) {
+          px(x, 29, '#454857');
+          px(x, 30, '#313440');
+          px(x, 31, '#1c1e26');
+        }
+      });
+
+    case 'stone_wall':
+      return getCachedTileVariant('stone_wall', (px, ctx) => {
+        ctx.fillStyle = '#1b1d24';
+        ctx.fillRect(0, 0, 32, 32);
+        // Battlement capstone top edge
+        for (let x = 1; x < 31; x++) {
+          px(x, 1, '#858ba3');
+          px(x, 2, '#686d80');
+          px(x, 3, '#4b4f5e');
+          px(x, 4, '#22242e');
+        }
+        // Ashlar courses
+        const courses = [
+          [1, 5, 14, 7],
+          [16, 5, 15, 7],
+          [1, 13, 8, 7],
+          [10, 13, 13, 7],
+          [24, 13, 7, 7],
+          [1, 21, 15, 8],
+          [17, 21, 14, 8],
+        ];
+        for (const [bx, by, bw, bh] of courses) {
+          for (let y = 0; y < bh; y++) {
+            for (let x = 0; x < bw; x++) {
+              let col = '#4b4f5e';
+              if (y === 0 || x === 0) col = '#6d7387';
+              else if (y === bh - 1 || x === bw - 1) col = '#333642';
+              px(bx + x, by + y, col);
+            }
+          }
+        }
+        // Weathering crack & mossy base pixels
+        px(7, 8, '#22242e');
+        px(8, 9, '#22242e');
+        px(20, 16, '#22242e');
+        px(21, 17, '#22242e');
+        for (let x = 0; x < 32; x++) {
+          px(x, 30, '#2a2d38');
+          px(x, 31, '#14151c');
+        }
+        px(4, 29, '#395c44');
+        px(5, 29, '#4c7856');
+        px(25, 29, '#395c44');
+      });
+
+    case 'brick_wall':
+      return getCachedTileVariant('brick_wall', (px, ctx) => {
+        ctx.fillStyle = '#3b1e16';
+        ctx.fillRect(0, 0, 32, 32);
+        // Stone coping cap
+        for (let x = 0; x < 32; x++) {
+          px(x, 0, '#787d8f');
+          px(x, 1, '#585c6b');
+          px(x, 2, '#2d2f38');
+        }
+        // Fired terracotta courses with cream mortar
+        const mortar = '#c9b297';
+        ctx.fillStyle = mortar;
+        ctx.fillRect(1, 3, 30, 26);
+        for (let row = 0; row < 4; row++) {
+          const y0 = 3 + row * 6;
+          const xOff = (row % 2) * 5;
+          for (let sx = -5; sx < 31; sx += 10) {
+            const bx = Math.max(1, sx + xOff);
+            const ex = Math.min(31, sx + xOff + 9);
+            for (let y = y0; y < y0 + 5; y++) {
+              for (let x = bx; x < ex; x++) {
+                let col = (sx + row) % 3 === 0 ? '#9c452d' : '#8a3a25';
+                if (y === y0) col = '#ba5b3f';
+                else if (y === y0 + 4) col = '#692a1a';
+                px(x, y, col);
+              }
+            }
+          }
+        }
+        for (let x = 0; x < 32; x++) {
+          px(x, 29, '#454857');
+          px(x, 30, '#2e303b');
+          px(x, 31, '#1b1d24');
+        }
+      });
+
+    case 'pen_gate':
+      return getCachedTileVariant('pen_gate', (px, ctx) => {
+        drawGroundBase(px, ctx, 'dirt', 1);
+        // Gate side posts
+        for (let y = 5; y < 27; y++) {
+          for (let x = 1; x <= 5; x++) px(x, y, x === 2 ? '#6e4527' : '#472c18');
+          for (let x = 26; x <= 30; x++) px(x, y, x === 27 ? '#6e4527' : '#472c18');
+        }
+        for (let x = 1; x <= 5; x++) px(x, 5, '#9c6137');
+        for (let x = 26; x <= 30; x++) px(x, 5, '#9c6137');
+        // Slatted timber gate frame + diagonal brace + iron latch
+        for (let x = 6; x < 26; x++) {
+          px(x, 10, '#ab6d3f');
+          px(x, 11, '#8a522e');
+          px(x, 12, '#59331e');
+          px(x, 18, '#ab6d3f');
+          px(x, 19, '#8a522e');
+          px(x, 20, '#59331e');
+        }
+        for (let d = 0; d < 10; d++) {
+          px(8 + d * 1.5 | 0, 11 + d, '#754627');
+        }
+        // Iron hinges & latch
+        px(6, 11, '#8e93a6');
+        px(6, 19, '#8e93a6');
+        px(15, 10, '#cfa16b');
+        px(16, 10, '#f7d66d');
+        px(15, 11, '#cfa16b');
+        px(15, 19, '#cfa16b');
+      });
+
+    case 'gate_closed':
+      return getCachedTileVariant('gate_closed', (px, ctx) => {
+        drawGroundBase(px, ctx, 'stone_floor', 0);
+        for (let y = 6; y < 26; y++) {
+          for (let x = 1; x < 31; x++) {
+            const plankEdge = x % 4 === 0;
+            px(x, y, y === 6 ? '#7d4b2a' : plankEdge ? '#3b2112' : '#5e351c');
+          }
+        }
+        for (let x = 2; x < 30; x++) {
+          px(x, 10, '#858aa1');
+          px(x, 11, '#585c6b');
+          px(x, 20, '#858aa1');
+          px(x, 21, '#585c6b');
+        }
+        px(15, 15, '#cfa16b');
+        px(16, 15, '#f7d66d');
+        px(15, 16, '#8c6239');
+      });
+
+    case 'gate_open':
+      return getCachedTileVariant('gate_open', (px, ctx) => {
+        drawGroundBase(px, ctx, 'stone_floor', 0);
+        for (let y = 2; y < 30; y++) {
+          for (let x = 1; x < 6; x++) px(x, y, x === 2 ? '#7d4b2a' : '#4f2c16');
+          for (let x = 26; x < 31; x++) px(x, y, x === 29 ? '#7d4b2a' : '#4f2c16');
+        }
+        px(3, 8, '#858aa1');
+        px(3, 22, '#858aa1');
+        px(28, 8, '#858aa1');
+        px(28, 22, '#858aa1');
+      });
+
+    case 'watchtower':
+      return getCachedTileVariant('watchtower', (px, ctx) => {
+        drawGroundBase(px, ctx, 'stone', 0);
+        ctx.fillStyle = '#24262e';
+        ctx.fillRect(2, 2, 28, 28);
+        for (let y = 3; y < 29; y++) {
+          for (let x = 3; x < 29; x++) {
+            const border = x < 6 || x > 25 || y < 6 || y > 25;
+            if (border) {
+              px(x, y, (x + y) % 5 === 0 ? '#686d80' : '#4e5263');
+            } else {
+              px(x, y, (x % 3 === 0) ? '#54321c' : '#6e4226');
+            }
+          }
+        }
+        // Battlement corners
+        for (const [cx, cy] of [[2, 2], [25, 2], [2, 25], [25, 25]]) {
+          for (let dy = 0; dy < 5; dy++) {
+            for (let dx = 0; dx < 5; dx++) {
+              px(cx + dx, cy + dy, dy === 0 || dx === 0 ? '#8c92a6' : '#585c6b');
+            }
+          }
+        }
+        // Central brazier ring + glowing embers
+        ctx.fillStyle = '#262129';
+        ctx.fillRect(11, 11, 10, 10);
+        ctx.fillStyle = '#e05545';
+        ctx.fillRect(12, 12, 8, 8);
+        ctx.fillStyle = '#f29d38';
+        ctx.fillRect(13, 13, 6, 6);
+        ctx.fillStyle = '#fff3a1';
+        ctx.fillRect(14, 14, 4, 4);
+      });
+
+    case 'forge':
+      return getCachedTileVariant('forge_ovl', (px, ctx) => {
+        // Stone hood & hearth box
+        ctx.fillStyle = '#262830';
+        ctx.fillRect(3, 4, 26, 22);
+        for (let y = 5; y < 25; y++) {
+          for (let x = 4; x < 28; x++) {
+            px(x, y, y < 8 ? '#585c6b' : '#424554');
+          }
+        }
+        // Glowing coal firebed
+        ctx.fillStyle = '#141013';
+        ctx.fillRect(6, 12, 13, 10);
+        for (let y = 13; y < 21; y++) {
+          for (let x = 7; x < 18; x++) {
+            const dist = Math.hypot(x - 12, y - 17);
+            px(x, y, dist < 2.2 ? '#fff099' : dist < 4 ? '#f29d38' : '#c93b2b');
+          }
+        }
+        // Quench trough & tongs
+        ctx.fillStyle = '#334d63';
+        ctx.fillRect(21, 12, 5, 10);
+        px(22, 13, '#63a6c9');
+        px(23, 14, '#8ec5fc');
+      });
+
+    case 'anvil':
+      return getCachedTileVariant('anvil_ovl', (px) => {
+        // Stump block
+        for (let y = 16; y < 29; y++) {
+          for (let x = 10; x < 22; x++) {
+            px(x, y, x === 11 || x === 12 ? '#784828' : '#4f2e18');
+          }
+        }
+        // Horned wrought-iron anvil
+        for (let x = 4; x < 27; x++) {
+          if (x < 8 && x % 2 === 0) px(x, 12, '#8e94a8');
+          px(x, 11, x > 7 && x < 24 ? '#c2c7d6' : '#7b8094');
+          px(x, 12, '#5a5f70');
+          if (x > 6 && x < 25) px(x, 13, '#3b3e4a');
+        }
+        for (let y = 14; y < 18; y++) {
+          for (let x = 11; x < 21; x++) px(x, y, '#2c2e38');
+        }
+        // Resting hammer handle
+        px(12, 9, '#8a522e');
+        px(13, 9, '#8a522e');
+        px(14, 9, '#b4b7c4');
+        px(15, 9, '#b4b7c4');
+      });
+
+    case 'guild_board':
+      return getCachedTileVariant('guild_board_ovl', (px, ctx) => {
+        ctx.fillStyle = '#362114';
+        ctx.fillRect(3, 4, 26, 23);
+        ctx.fillStyle = '#693c21';
+        ctx.fillRect(4, 5, 24, 21);
+        ctx.fillStyle = '#4f2c16';
+        ctx.fillRect(6, 7, 20, 17);
+        // Pinned parchment notices & crimson wax seals
+        ctx.fillStyle = '#e8dec6';
+        ctx.fillRect(7, 8, 8, 10);
+        ctx.fillRect(17, 9, 8, 9);
+        ctx.fillRect(11, 15, 9, 8);
+        for (let x = 8; x < 14; x++) {
+          px(x, 11, '#5e4c3c');
+          px(x, 13, '#5e4c3c');
+        }
+        for (let x = 18; x < 24; x++) {
+          px(x, 12, '#5e4c3c');
+          px(x, 14, '#5e4c3c');
+        }
+        px(10, 8, '#c92a2a');
+        px(20, 9, '#c92a2a');
+        px(15, 15, '#2b6cb0');
+      });
+
+    case 'bedroll':
+      return getCachedTileVariant('bedroll_ovl', (px, ctx) => {
+        ctx.fillStyle = '#472c18';
+        ctx.fillRect(5, 3, 22, 26);
+        ctx.fillStyle = '#8c6239';
+        ctx.fillRect(6, 4, 20, 24);
+        // Pillow
+        ctx.fillStyle = '#ded7c8';
+        ctx.fillRect(8, 5, 16, 5);
+        px(9, 6, '#ffffff');
+        // Rolled blanket
+        ctx.fillStyle = '#992828';
+        ctx.fillRect(7, 10, 18, 16);
+        for (let x = 7; x < 25; x++) {
+          px(x, 11, '#c94040');
+          px(x, 19, '#731b1b');
+        }
+      });
+
+    case 'bed':
+      return getCachedTileVariant('bed_ovl', (px, ctx) => {
+        // Four-post timber frame
+        ctx.fillStyle = '#2e1b10';
+        ctx.fillRect(4, 2, 24, 28);
+        ctx.fillStyle = '#754627';
+        ctx.fillRect(5, 3, 22, 4);
+        ctx.fillRect(5, 25, 22, 4);
+        px(5, 2, '#cfa16b');
+        px(26, 2, '#cfa16b');
+        px(5, 28, '#cfa16b');
+        px(26, 28, '#cfa16b');
+        // Pillows
+        ctx.fillStyle = '#ede7da';
+        ctx.fillRect(7, 7, 8, 5);
+        ctx.fillRect(17, 7, 8, 5);
+        // Quilted blanket with gold trim
+        ctx.fillStyle = '#a62b2b';
+        ctx.fillRect(6, 13, 20, 12);
+        for (let x = 6; x < 26; x++) {
+          px(x, 13, '#e0b05c');
+          px(x, 14, '#cfa16b');
+          if (x % 3 === 0) px(x, 19, '#7d1e1e');
+        }
+      });
+
+    case 'wood_table':
+      return getCachedTileVariant('wood_table_ovl', (px, ctx) => {
+        // Table legs & apron
+        ctx.fillStyle = '#3d2415';
+        ctx.fillRect(6, 22, 4, 6);
+        ctx.fillRect(22, 22, 4, 6);
+        ctx.fillRect(4, 7, 24, 16);
+        // Planked tabletop
+        ctx.fillStyle = '#8a522e';
+        ctx.fillRect(5, 8, 22, 13);
+        for (let x = 5; x < 27; x++) {
+          px(x, 8, '#b06f43');
+          px(x, 12, '#693c21');
+          px(x, 16, '#693c21');
+        }
+        // Pewter plate, mug, candle
+        ctx.fillStyle = '#d4d8e0';
+        ctx.fillRect(8, 11, 6, 5);
+        ctx.fillStyle = '#a3a8b5';
+        ctx.fillRect(9, 12, 4, 3);
+        ctx.fillStyle = '#cfa16b';
+        ctx.fillRect(19, 10, 4, 5);
+        px(23, 12, '#cfa16b');
+        px(16, 9, '#f7d66d');
+        px(16, 10, '#e8e6e1');
+      });
+
+    case 'chest':
+      return getCachedTileVariant('chest_ovl', (px, ctx) => {
+        ctx.fillStyle = '#2e1b10';
+        ctx.fillRect(5, 7, 22, 18);
+        ctx.fillStyle = '#8a522e';
+        ctx.fillRect(6, 8, 20, 16);
+        for (let x = 6; x < 26; x++) {
+          px(x, 9, '#b06f43');
+          px(x, 14, '#362013');
+        }
+        // Brass bands & lock
+        for (let y = 8; y < 24; y++) {
+          px(8, y, '#cfa16b');
+          px(23, y, '#cfa16b');
+        }
+        ctx.fillStyle = '#f7d66d';
+        ctx.fillRect(14, 13, 4, 4);
+        px(15, 15, '#141013');
+      });
+
+    case 'dungeon_chest':
+      return getCachedTileVariant('dungeon_chest_ovl', (px, ctx) => {
+        ctx.fillStyle = '#141013';
+        ctx.fillRect(4, 7, 24, 18);
+        ctx.fillStyle = '#473023';
+        ctx.fillRect(5, 8, 22, 16);
+        for (let x = 5; x < 27; x++) {
+          px(x, 8, '#9095a8');
+          px(x, 9, '#b4b7c4');
+          px(x, 14, '#1b1d24');
+        }
+        for (let y = 8; y < 24; y++) {
+          px(7, y, '#9095a8');
+          px(24, y, '#9095a8');
+        }
+        ctx.fillStyle = '#f29d38';
+        ctx.fillRect(14, 13, 4, 5);
+        px(15, 14, '#fff099');
+      });
+
+    case 'alchemy_altar':
+      return getCachedTileVariant('alchemy_altar_ovl', (px, ctx) => {
+        ctx.fillStyle = '#261836';
+        ctx.fillRect(5, 7, 22, 19);
+        ctx.fillStyle = '#4d2b66';
+        ctx.fillRect(6, 8, 20, 16);
+        for (let x = 6; x < 26; x++) px(x, 8, '#754699');
+        // Glowing alembic & arcane runes
+        px(11, 10, '#8ec5fc');
+        px(12, 10, '#b4e1f5');
+        px(11, 11, '#b678db');
+        px(12, 11, '#e5b8ff');
+        px(11, 12, '#7c3aed');
+        px(12, 12, '#7c3aed');
+        px(18, 12, '#38d9a9');
+        px(19, 12, '#80ffdb');
+        px(9, 19, '#b678db');
+        px(15, 19, '#b678db');
+        px(21, 19, '#b678db');
+      });
+
+    case 'mirror':
+      return getCachedTileVariant('mirror_ovl', (px, ctx) => {
+        ctx.fillStyle = '#3d2415';
+        ctx.fillRect(7, 3, 18, 26);
+        ctx.fillStyle = '#cfa16b';
+        ctx.fillRect(8, 4, 16, 21);
+        ctx.fillStyle = '#5394b8';
+        ctx.fillRect(10, 6, 12, 17);
+        // Specular diagonal glass gleam
+        for (let i = 0; i < 9; i++) {
+          px(11 + i, 15 - i, '#c4eeff');
+          if (i < 6) px(11 + i, 12 - i, '#8ecbe6');
+        }
+      });
+
+    case 'beast_groomer':
+      return getCachedTileVariant('beast_groomer_ovl', (px, ctx) => {
+        ctx.fillStyle = '#472c18';
+        ctx.fillRect(5, 5, 4, 23);
+        ctx.fillRect(23, 5, 4, 23);
+        ctx.fillStyle = '#8a522e';
+        ctx.fillRect(4, 8, 24, 4);
+        for (let x = 4; x < 28; x++) px(x, 8, '#ab6d3f');
+        // Saddlebag & brush
+        ctx.fillStyle = '#cfa16b';
+        ctx.fillRect(11, 14, 8, 6);
+        ctx.fillStyle = '#b84235';
+        ctx.fillRect(19, 15, 4, 7);
+        px(16, 10, '#b4b7c4');
+      });
+
+    case 'deed_sign':
+      return getCachedTileVariant('deed_sign_ovl', (px, ctx) => {
+        ctx.fillStyle = '#3b2415';
+        ctx.fillRect(14, 15, 4, 14);
+        ctx.fillStyle = '#754627';
+        ctx.fillRect(5, 5, 22, 13);
+        ctx.fillStyle = '#ebe4d3';
+        ctx.fillRect(7, 7, 18, 9);
+        for (let x = 9; x < 22; x++) {
+          px(x, 9, '#59331e');
+          if (x < 19) px(x, 12, '#59331e');
+        }
+        px(21, 13, '#c92a2a');
+        px(22, 13, '#e05545');
+      });
+
+    case 'door':
+      return getCachedTileVariant('door', (px, ctx) => {
+        ctx.fillStyle = '#362216';
+        ctx.fillRect(0, 0, 32, 32);
+        ctx.fillStyle = '#24140c';
+        ctx.fillRect(3, 1, 26, 28);
+        ctx.fillStyle = '#754627';
+        ctx.fillRect(5, 3, 22, 24);
+        // Beveled door panels & iron strap hinges
+        ctx.fillStyle = '#5c351c';
+        ctx.fillRect(7, 5, 8, 9);
+        ctx.fillRect(17, 5, 8, 9);
+        ctx.fillRect(7, 16, 8, 9);
+        ctx.fillRect(17, 16, 8, 9);
+        for (let x = 6; x < 14; x++) {
+          px(x, 6, '#3b3e4a');
+          px(x, 22, '#3b3e4a');
+        }
+        // Brass knob & stone threshold step
+        px(22, 14, '#f7d66d');
+        px(23, 14, '#cfa16b');
+        px(22, 15, '#cfa16b');
+        ctx.fillStyle = '#686d80';
+        ctx.fillRect(2, 28, 28, 4);
+        for (let x = 2; x < 30; x++) px(x, 28, '#858aa1');
+      });
+
+    case 'stairs_up':
+    case 'stairs_down':
+      return getCachedTileVariant(`${tile}_ovl`, (px, ctx) => {
+        const up = tile === 'stairs_up';
+        for (let s = 0; s < 5; s++) {
+          const yStep = up ? 24 - s * 5 : 4 + s * 5;
+          const stepCol = up ? (s % 2 === 0 ? '#8a522e' : '#734222') : (s % 2 === 0 ? '#4d5263' : '#3d414f');
+          const hiCol = up ? '#b06f43' : '#6c7287';
+          ctx.fillStyle = stepCol;
+          ctx.fillRect(4, yStep, 24, 4);
+          for (let x = 4; x < 28; x++) {
+            px(x, yStep, hiCol);
+            px(x, yStep + 4, '#1a171c');
+          }
+        }
+        px(15, up ? 2 : 27, '#f7d66d');
+        px(16, up ? 2 : 27, '#f7d66d');
+      });
+
+    default:
+      return null;
+  }
+}
+
+const FURNITURE_FLOOR_DEFAULT: Partial<Record<TileType, TileType>> = {
+  forge: 'stone_floor',
+  anvil: 'stone_floor',
+  guild_board: 'stone_floor',
+  bedroll: 'grass',
+  bed: 'wood_floor',
+  wood_table: 'wood_floor',
+  chest: 'wood_floor',
+  dungeon_chest: 'ruin_floor',
+  alchemy_altar: 'stone_floor',
+  mirror: 'wood_floor',
+  beast_groomer: 'dirt_path',
+  deed_sign: 'grass',
+  stairs_up: 'wood_floor',
+  stairs_down: 'stone_floor',
+  torch_post: 'grass',
+  hearth: 'stone_floor',
+  smelter: 'stone_floor',
+  mill: 'stone_floor',
+  stronghold_banner: 'grass',
+};
+
+function resolveUnderlyingFloor(
+  tx: number,
+  ty: number,
+  getTile: (tx: number, ty: number) => TileType,
+  zoneKind: 'overworld' | 'interior' | 'dungeon' | undefined,
+  fallback: TileType
+): TileType {
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+    [1, 1],
+    [-1, 1],
+    [1, -1],
+    [-1, -1],
+  ];
+  const floorCounts = new Map<TileType, number>();
+  let hasWoodWall = false;
+  let hasStoneWall = false;
+  for (let i = 0; i < dirs.length; i++) {
+    const nt = getTile(tx + dirs[i][0], ty + dirs[i][1]);
+    const weight = i < 4 ? 2 : 1;
+    if (nt === 'wood_wall') hasWoodWall = true;
+    else if (nt === 'stone_wall' || nt === 'brick_wall') hasStoneWall = true;
+    if (
+      nt === 'wood_floor' ||
+      nt === 'stone_floor' ||
+      nt === 'ruin_floor' ||
+      nt === 'cobble_path' ||
+      nt === 'dirt_path' ||
+      nt === 'forest_floor' ||
+      nt === 'stone_ground' ||
+      nt === 'marsh' ||
+      nt === 'grass'
+    ) {
+      floorCounts.set(nt, (floorCounts.get(nt) ?? 0) + weight);
+    }
+  }
+
+  if (zoneKind === 'dungeon') {
+    const stoneScore = floorCounts.get('stone_floor') ?? 0;
+    const ruinScore = floorCounts.get('ruin_floor') ?? 0;
+    if (stoneScore > ruinScore) return 'stone_floor';
+    return 'ruin_floor';
+  }
+
+  if (zoneKind === 'interior') {
+    const woodScore = floorCounts.get('wood_floor') ?? 0;
+    const stoneScore = floorCounts.get('stone_floor') ?? 0;
+    if (stoneScore > woodScore || (stoneScore > 0 && hasStoneWall && woodScore === 0)) {
+      return 'stone_floor';
+    }
+    if (woodScore > 0) return 'wood_floor';
+    if (hasStoneWall && !hasWoodWall) return 'stone_floor';
+    return fallback === 'stone_floor' ? 'stone_floor' : 'wood_floor';
+  }
+
+  // Overworld: respect nearby interior/building floors (e.g., player-built wood_floor/stone_floor houses!)
+  const interiorFloors: TileType[] = ['wood_floor', 'stone_floor', 'ruin_floor'];
+  let bestFloor: TileType | null = null;
+  let bestScore = 0;
+  for (const ft of interiorFloors) {
+    const sc = floorCounts.get(ft) ?? 0;
+    if (sc > bestScore) {
+      bestScore = sc;
+      bestFloor = ft;
+    }
+  }
+  if (bestFloor && bestScore >= 2) return bestFloor;
+
+  const groundTypes: TileType[] = ['cobble_path', 'dirt_path', 'stone_ground', 'forest_floor', 'marsh'];
+  let bestGround: TileType | null = null;
+  let bestGroundScore = 0;
+  for (const gt of groundTypes) {
+    const sc = floorCounts.get(gt) ?? 0;
+    if (sc > bestGroundScore) {
+      bestGroundScore = sc;
+      bestGround = gt;
+    }
+  }
+  if (bestGround && bestGroundScore >= 4 && fallback === 'grass') return bestGround;
+  if (bestFloor && bestScore >= 1) return bestFloor;
+  return fallback;
 }
 
 function drawTile(
@@ -108,284 +1231,190 @@ function drawTile(
   px: number,
   py: number,
   time: number,
-  getTile: (tx: number, ty: number) => TileType
+  getTile: (tx: number, ty: number) => TileType,
+  zoneKind?: 'overworld' | 'interior' | 'dungeon'
 ) {
-  const h = tileHash(tx, ty);
-
-  if (tile === 'grass') {
-    ctx.fillStyle = h > 0.65 ? '#263829' : h > 0.3 ? '#213224' : '#1d2b20';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    if (h > 0.55) {
-      ctx.fillStyle = '#364f38';
-      ctx.fillRect(px + Math.floor(h * 20), py + 8, 2, 4);
-      ctx.fillRect(px + Math.floor(h * 14) + 6, py + 18, 2, 3);
+  const staticCanvas = getStaticTileCanvas(tile, tx, ty);
+  if (staticCanvas) {
+    const furnitureFloor = FURNITURE_FLOOR_DEFAULT[tile];
+    if (furnitureFloor) {
+      const underTile = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, furnitureFloor);
+      const bg = getStaticTileCanvas(underTile, tx, ty);
+      if (bg) ctx.drawImage(bg, px, py);
     }
-  } else if (tile === 'forest_floor') {
-    ctx.fillStyle = h > 0.5 ? '#18241d' : '#141e18';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    if (h > 0.4) {
-      ctx.fillStyle = '#25382c';
-      ctx.fillRect(px + 6, py + 12, 3, 2);
-      ctx.fillRect(px + 20, py + 22, 4, 2);
-    }
-  } else if (tile === 'stone_ground') {
-    ctx.fillStyle = h > 0.5 ? '#2b2d36' : '#24262e';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    if (h > 0.45) {
-      ctx.fillStyle = '#393c47';
-      ctx.fillRect(px + 4, py + 6, 6, 4);
-      ctx.fillStyle = '#1b1d24';
-      ctx.fillRect(px + 18, py + 20, 5, 3);
-    }
-  } else if (tile === 'marsh') {
-    ctx.fillStyle = h > 0.5 ? '#1c2b28' : '#172421';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    if (h > 0.6) {
-      ctx.fillStyle = '#263d38';
-      ctx.fillRect(px + 8, py + 10, 8, 2);
-    }
-  } else if (tile === 'ruin_floor') {
-    ctx.fillStyle = h > 0.5 ? '#241f29' : '#1e1a22';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.strokeStyle = '#151218';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(px + 1, py + 1, TILE_SIZE - 2, TILE_SIZE - 2);
-    if (h > 0.7) {
-      ctx.fillStyle = '#3a2d45';
-      ctx.fillRect(px + 10, py + 10, 4, 4);
-    }
-  } else if (tile === 'water') {
-    ctx.fillStyle = '#132738';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    const wave = Math.sin(time * 2.2 + tx * 0.8 + ty * 0.6);
-    ctx.fillStyle = wave > 0.2 ? '#234763' : '#19344a';
-    ctx.fillRect(px + 4, py + 8 + Math.round(wave * 2), 10, 2);
-    ctx.fillRect(px + 16, py + 22 - Math.round(wave * 2), 8, 2);
-  } else if (tile === 'trench') {
-    ctx.fillStyle = '#1c140f';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#2e2017';
-    ctx.fillRect(px, py, TILE_SIZE, 3);
-    ctx.fillRect(px, py + TILE_SIZE - 3, TILE_SIZE, 3);
-    ctx.fillStyle = '#140e0a';
-    ctx.fillRect(px + 4, py + 6, TILE_SIZE - 8, TILE_SIZE - 12);
-    if (h > 0.5) {
-      ctx.fillStyle = '#3d2c20';
-      ctx.fillRect(px + 8, py + 13, 5, 3);
-      ctx.fillRect(px + 19, py + 18, 4, 2);
-    }
-  } else if (tile === 'irrigated_trench') {
-    ctx.fillStyle = '#2e2017';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#173852';
-    ctx.fillRect(px + 3, py + 3, TILE_SIZE - 6, TILE_SIZE - 6);
-    const ripple = Math.sin(time * 3.1 + tx + ty);
-    ctx.fillStyle = ripple > 0 ? '#3a7ca5' : '#26587a';
-    ctx.fillRect(px + 6, py + 10 + Math.round(ripple * 1.5), 11, 2);
-    ctx.fillRect(px + 15, py + 20 - Math.round(ripple * 1.5), 9, 2);
-  } else if (tile === 'dirt_path') {
-    ctx.fillStyle = h > 0.5 ? '#59422e' : '#523c29';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#705339';
-    ctx.fillRect(px + 5, py + 7, 4, 3);
-    ctx.fillRect(px + 19, py + 19, 5, 3);
-    ctx.fillStyle = '#3d2c1e';
-    ctx.fillRect(px + 13, py + 12, 3, 2);
-  } else if (tile === 'cobble_path') {
-    ctx.fillStyle = '#333642';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#4e5263';
-    ctx.fillRect(px + 2, py + 2, 12, 12);
-    ctx.fillRect(px + 17, py + 3, 12, 11);
-    ctx.fillRect(px + 3, py + 17, 13, 12);
-    ctx.fillRect(px + 19, py + 17, 11, 12);
-    ctx.fillStyle = '#686e82';
-    ctx.fillRect(px + 4, py + 3, 8, 2);
-    ctx.fillRect(px + 18, py + 4, 8, 2);
-  } else if (tile === 'wood_bridge') {
-    ctx.fillStyle = '#132738';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#2e1b10';
-    ctx.fillRect(px + 1, py + 2, TILE_SIZE - 2, TILE_SIZE - 4);
-    ctx.fillStyle = '#754627';
-    for (let xOff = 3; xOff < TILE_SIZE - 4; xOff += 6) {
-      ctx.fillRect(px + xOff, py + 4, 4, TILE_SIZE - 8);
-    }
-    ctx.fillStyle = '#9c6137';
-    ctx.fillRect(px + 1, py + 2, TILE_SIZE - 2, 3);
-    ctx.fillRect(px + 1, py + TILE_SIZE - 5, TILE_SIZE - 2, 3);
-  } else if (tile === 'tilled_soil') {
-    ctx.fillStyle = '#2d1e15';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#21150e';
-    for (let r = 4; r < TILE_SIZE; r += 7) {
-      ctx.fillRect(px + 2, py + r, TILE_SIZE - 4, 2);
-    }
-  } else if (tile === 'wood_floor') {
-    ctx.fillStyle = '#573620';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#3e2515';
-    ctx.fillRect(px, py + 7, TILE_SIZE, 1);
-    ctx.fillRect(px, py + 15, TILE_SIZE, 1);
-    ctx.fillRect(px, py + 23, TILE_SIZE, 1);
-    ctx.fillRect(px + 15, py, 1, 16);
-    ctx.fillRect(px + 8, py + 16, 1, 16);
-  } else if (tile === 'stone_floor') {
-    ctx.fillStyle = '#3e414d';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#292b33';
-    ctx.fillRect(px, py + 15, TILE_SIZE, 1);
-    ctx.fillRect(px + 15, py, 1, 16);
-    ctx.fillRect(px + 7, py + 16, 1, 16);
-    ctx.fillStyle = '#4c505e';
-    ctx.fillRect(px + 2, py + 2, 11, 2);
-  } else if (tile === 'wood_wall') {
-    ctx.fillStyle = '#3b2316';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#693c21';
-    ctx.fillRect(px + 2, py + 2, TILE_SIZE - 4, TILE_SIZE - 10);
-    ctx.fillStyle = '#8a522e';
-    ctx.fillRect(px + 4, py + 4, TILE_SIZE - 8, 6);
-    ctx.fillStyle = '#24140c';
-    ctx.fillRect(px + 10, py + 2, 2, TILE_SIZE - 4);
-    ctx.fillRect(px + 21, py + 2, 2, TILE_SIZE - 4);
-    if (getTile(tx, ty + 1) !== 'wood_wall') {
-      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.drawImage(staticCanvas, px, py);
+    if ((tile === 'wood_wall' || tile === 'stone_wall' || tile === 'brick_wall') && getTile(tx, ty + 1) !== tile) {
+      ctx.fillStyle = tile === 'wood_wall' ? 'rgba(0,0,0,0.34)' : 'rgba(0,0,0,0.42)';
       ctx.fillRect(px, py + TILE_SIZE, TILE_SIZE, 5);
     }
-  } else if (tile === 'stone_wall') {
-    ctx.fillStyle = '#262830';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#4b4f5e';
-    ctx.fillRect(px + 2, py + 2, TILE_SIZE - 4, TILE_SIZE - 10);
-    ctx.fillStyle = '#6a6f82';
-    ctx.fillRect(px + 3, py + 3, 12, 6);
-    ctx.fillRect(px + 17, py + 3, 12, 6);
-    ctx.fillStyle = '#1b1d24';
-    ctx.fillRect(px + 15, py + 2, 2, 16);
-    if (getTile(tx, ty + 1) !== 'stone_wall') {
-      ctx.fillStyle = 'rgba(0,0,0,0.4)';
-      ctx.fillRect(px, py + TILE_SIZE, TILE_SIZE, 6);
+    return;
+  }
+
+  // Dynamic / Neighbor-Aware / Animated 1px Detail Tiles
+  if (tile === 'water') {
+    const base = getCachedTileVariant('water_base', (p, cctx) => {
+      cctx.fillStyle = '#132738';
+      cctx.fillRect(0, 0, 32, 32);
+      for (let y = 0; y < 32; y += 2) {
+        for (let x = 0; x < 32; x += 3) {
+          if ((x + y) % 5 === 0) p(x, y, '#173147');
+        }
+      }
+    });
+    ctx.drawImage(base, px, py);
+    const wave = Math.sin(time * 2.4 + tx * 0.8 + ty * 0.6);
+    const wShift = Math.round(wave * 2);
+    ctx.fillStyle = wave > 0.15 ? '#2b587a' : '#1b3b54';
+    ctx.fillRect(px + 4, py + 7 + wShift, 9, 1);
+    ctx.fillRect(px + 17, py + 21 - wShift, 8, 1);
+    ctx.fillStyle = '#4888b3';
+    ctx.fillRect(px + 6 + (wShift > 0 ? 2 : 0), py + 7 + wShift, 3, 1);
+    ctx.fillRect(px + 19, py + 21 - wShift, 2, 1);
+  } else if (tile === 'irrigated_trench') {
+    const base = getCachedTileVariant('irrigated_base', (p, cctx) => {
+      cctx.fillStyle = '#2e2017';
+      cctx.fillRect(0, 0, 32, 32);
+      for (let x = 0; x < 32; x++) {
+        p(x, 1, '#473123');
+        p(x, 30, '#473123');
+      }
+      cctx.fillStyle = '#173852';
+      cctx.fillRect(2, 3, 28, 26);
+    });
+    ctx.drawImage(base, px, py);
+    const ripple = Math.sin(time * 3.1 + tx + ty);
+    ctx.fillStyle = ripple > 0 ? '#4d92bd' : '#26587a';
+    ctx.fillRect(px + 6, py + 10 + Math.round(ripple * 1.5), 10, 1);
+    ctx.fillRect(px + 15, py + 20 - Math.round(ripple * 1.5), 8, 1);
+    ctx.fillStyle = '#85c7ed';
+    ctx.fillRect(px + 9, py + 10 + Math.round(ripple * 1.5), 3, 1);
+  } else if (tile === 'wood_fence') {
+    const bg = getStaticTileCanvas('grass', tx, ty);
+    if (bg) ctx.drawImage(bg, px, py);
+    const conn = (nt: TileType) => nt === 'wood_fence' || nt === 'pen_gate' || nt === 'wood_wall';
+    const hasL = conn(getTile(tx - 1, ty));
+    const hasR = conn(getTile(tx + 1, ty));
+    const hasU = conn(getTile(tx, ty - 1));
+    const hasD = conn(getTile(tx, ty + 1));
+
+    const drawHBar = (sx: number, w: number) => {
+      ctx.fillStyle = '#8a522e';
+      ctx.fillRect(sx, py + 10, w, 3);
+      ctx.fillRect(sx, py + 19, w, 3);
+      ctx.fillStyle = '#ab6d3f';
+      ctx.fillRect(sx, py + 10, w, 1);
+      ctx.fillRect(sx, py + 19, w, 1);
+      ctx.fillStyle = '#3b2112';
+      ctx.fillRect(sx, py + 13, w, 1);
+      ctx.fillRect(sx, py + 22, w, 1);
+    };
+    if (hasL) drawHBar(px, 16);
+    if (hasR) drawHBar(px + 16, 16);
+    if (!hasL && !hasR && !hasU && !hasD) drawHBar(px + 3, TILE_SIZE - 6);
+    if (hasU) {
+      ctx.fillStyle = '#693c21';
+      ctx.fillRect(px + 14, py, 4, 16);
+      ctx.fillStyle = '#9c6137';
+      ctx.fillRect(px + 15, py, 1, 16);
     }
-  } else if (tile === 'wood_roof') {
-    ctx.fillStyle = '#4a2917';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#5e351e';
-    ctx.fillRect(px, py + 2, TILE_SIZE, 12);
-    ctx.fillRect(px, py + 17, TILE_SIZE, 12);
-    ctx.fillStyle = '#754428';
-    ctx.fillRect(px + 2, py + 3, 12, 4);
-    ctx.fillRect(px + 17, py + 3, 12, 4);
-    ctx.fillRect(px + 6, py + 18, 12, 4);
-    ctx.fillRect(px + 21, py + 18, 9, 4);
-    ctx.fillStyle = '#24140c';
-    ctx.fillRect(px, py + 14, TILE_SIZE, 2);
-    ctx.fillRect(px, py + 29, TILE_SIZE, 3);
-  } else if (tile === 'stone_roof') {
-    ctx.fillStyle = '#2c303d';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#3b4052';
-    ctx.fillRect(px, py + 2, TILE_SIZE, 12);
-    ctx.fillRect(px, py + 17, TILE_SIZE, 12);
-    ctx.fillStyle = '#4e556b';
-    ctx.fillRect(px + 2, py + 3, 11, 5);
-    ctx.fillRect(px + 17, py + 3, 11, 5);
-    ctx.fillRect(px + 7, py + 18, 11, 5);
-    ctx.fillStyle = '#1b1d26';
-    ctx.fillRect(px, py + 14, TILE_SIZE, 2);
-    ctx.fillRect(px, py + 29, TILE_SIZE, 3);
-  } else if (tile === 'gate_closed' || tile === 'gate_open') {
-    ctx.fillStyle = '#3e414d';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    if (tile === 'gate_closed') {
-      ctx.fillStyle = '#59331e';
-      ctx.fillRect(px + 1, py + 8, TILE_SIZE - 2, 16);
-      ctx.fillStyle = '#767185';
-      ctx.fillRect(px + 2, py + 11, TILE_SIZE - 4, 3);
-      ctx.fillRect(px + 2, py + 19, TILE_SIZE - 4, 3);
-    } else {
-      ctx.fillStyle = '#59331e';
-      ctx.fillRect(px + 1, py + 2, 6, TILE_SIZE - 4);
-      ctx.fillRect(px + TILE_SIZE - 7, py + 2, 6, TILE_SIZE - 4);
+    if (hasD) {
+      ctx.fillStyle = '#693c21';
+      ctx.fillRect(px + 14, py + 16, 4, 16);
+      ctx.fillStyle = '#9c6137';
+      ctx.fillRect(px + 15, py + 16, 1, 16);
     }
+    // Mortised oak center post + cap highlight
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(px + 11, py + 25, 10, 3);
+    ctx.fillStyle = '#3b2112';
+    ctx.fillRect(px + 12, py + 5, 8, 22);
+    ctx.fillStyle = '#754627';
+    ctx.fillRect(px + 13, py + 6, 6, 19);
+    ctx.fillStyle = '#b06f43';
+    ctx.fillRect(px + 13, py + 6, 6, 3);
+    ctx.fillStyle = '#5e351c';
+    ctx.fillRect(px + 17, py + 9, 2, 16);
   } else if (tile === 'torch_post') {
-    ctx.fillStyle = '#213224';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#473023';
+    const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'grass');
+    const bg = getStaticTileCanvas(under, tx, ty);
+    if (bg) ctx.drawImage(bg, px, py);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(px + 11, py + 26, 10, 3);
+    ctx.fillStyle = '#3b2112';
     ctx.fillRect(px + 13, py + 12, 6, 16);
-    const flicker = Math.sin(time * 12 + tx * 3) * 1.5;
+    ctx.fillStyle = '#754627';
+    ctx.fillRect(px + 14, py + 13, 3, 14);
+    ctx.fillStyle = '#585c6b';
+    ctx.fillRect(px + 12, py + 11, 8, 3);
+    const flicker = Math.sin(time * 12 + tx * 3) * 1.4;
     ctx.fillStyle = '#e05545';
-    ctx.fillRect(px + 12, py + 6 + flicker * 0.4, 8, 8);
-    ctx.fillStyle = '#f7d66d';
-    ctx.fillRect(px + 14, py + 7, 4, 5);
+    ctx.fillRect(px + 12, py + 5 + flicker * 0.4, 8, 7);
+    ctx.fillStyle = '#f29d38';
+    ctx.fillRect(px + 13, py + 6 + flicker * 0.2, 6, 5);
+    ctx.fillStyle = '#fff3a1';
+    ctx.fillRect(px + 14, py + 7, 4, 4);
   } else if (tile === 'hearth') {
-    ctx.fillStyle = '#3e414d';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#5c6070';
-    ctx.fillRect(px + 4, py + 6, 24, 20);
-    ctx.fillStyle = '#24140c';
-    ctx.fillRect(px + 8, py + 10, 16, 12);
+    const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'stone_floor');
+    const bg = getStaticTileCanvas(under, tx, ty);
+    if (bg) ctx.drawImage(bg, px, py);
+    const base = getCachedTileVariant('hearth_ovl', (p, cctx) => {
+      cctx.fillStyle = '#262830';
+      cctx.fillRect(4, 6, 24, 20);
+      cctx.fillStyle = '#686d80';
+      cctx.fillRect(5, 7, 22, 18);
+      cctx.fillStyle = '#1b1410';
+      cctx.fillRect(8, 10, 16, 12);
+      p(6, 8, '#8c92a6');
+      p(25, 8, '#8c92a6');
+      p(6, 23, '#454857');
+    });
+    ctx.drawImage(base, px, py);
     const f = Math.sin(time * 10) * 1.5;
     ctx.fillStyle = '#e05545';
-    ctx.fillRect(px + 9, py + 8 + f * 0.5, 14, 11);
+    ctx.fillRect(px + 9, py + 9 + f * 0.4, 14, 10);
     ctx.fillStyle = '#f29d38';
-    ctx.fillRect(px + 11, py + 7 - f * 0.4, 10, 9);
-    ctx.fillStyle = '#f7d66d';
-    ctx.fillRect(px + 13, py + 9, 6, 6);
-  } else if (tile === 'watchtower') {
-    ctx.fillStyle = '#3a3d47';
-    ctx.fillRect(px + 2, py + 2, TILE_SIZE - 4, TILE_SIZE - 4);
-    ctx.fillStyle = '#59331e';
-    ctx.fillRect(px + 5, py + 5, TILE_SIZE - 10, TILE_SIZE - 10);
-    ctx.fillStyle = '#f29d38';
-    ctx.fillRect(px + 12, py + 10, 8, 8);
-    ctx.fillStyle = '#f7d66d';
-    ctx.fillRect(px + 14, py + 12, 4, 4);
-  } else if (tile === 'forge') {
-    ctx.fillStyle = '#3e414d';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#262129';
-    ctx.fillRect(px + 4, py + 8, 24, 18);
-    ctx.fillStyle = '#e05545';
-    ctx.fillRect(px + 8, py + 12, 10, 8);
-    ctx.fillStyle = '#f7d66d';
-    ctx.fillRect(px + 10, py + 14, 6, 4);
-    ctx.fillStyle = '#767185';
-    ctx.fillRect(px + 20, py + 11, 6, 10);
+    ctx.fillRect(px + 11, py + 8 - f * 0.4, 10, 8);
+    ctx.fillStyle = '#fff3a1';
+    ctx.fillRect(px + 13, py + 10, 6, 5);
   } else if (tile === 'smelter') {
-    ctx.fillStyle = '#3e414d';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#4b4f5e';
-    ctx.fillRect(px + 4, py + 3, 24, 25);
-    ctx.fillStyle = '#141013';
-    ctx.fillRect(px + 10, py + 15, 12, 11);
+    const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'stone_floor');
+    const bg = getStaticTileCanvas(under, tx, ty);
+    if (bg) ctx.drawImage(bg, px, py);
+    const base = getCachedTileVariant('smelter_ovl', (p, cctx) => {
+      cctx.fillStyle = '#262830';
+      cctx.fillRect(4, 3, 24, 25);
+      cctx.fillStyle = '#4e5263';
+      cctx.fillRect(5, 4, 22, 23);
+      for (let x = 5; x < 27; x++) p(x, 4, '#72788f');
+      cctx.fillStyle = '#262830';
+      cctx.fillRect(10, 1, 12, 4);
+      cctx.fillStyle = '#141013';
+      cctx.fillRect(10, 15, 12, 11);
+    });
+    ctx.drawImage(base, px, py);
     const glow = Math.sin(time * 9) * 0.15 + 0.85;
     ctx.fillStyle = `rgba(242, 157, 56, ${glow})`;
     ctx.fillRect(px + 12, py + 18, 8, 7);
-    ctx.fillStyle = '#262830';
-    ctx.fillRect(px + 10, py + 1, 12, 5);
-  } else if (tile === 'anvil') {
-    ctx.fillStyle = '#3e414d';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#59331e';
-    ctx.fillRect(px + 9, py + 16, 14, 12);
-    ctx.fillStyle = '#262129';
-    ctx.fillRect(px + 5, py + 10, 22, 7);
-    ctx.fillStyle = '#b4b7c4';
-    ctx.fillRect(px + 7, py + 11, 16, 3);
+    ctx.fillStyle = '#fff3a1';
+    ctx.fillRect(px + 14, py + 20, 4, 3);
   } else if (tile === 'mill') {
-    ctx.fillStyle = '#3e414d';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#59331e';
-    ctx.fillRect(px + 3, py + 4, 26, 24);
-    ctx.fillStyle = '#d6cfb8';
-    ctx.beginPath();
-    ctx.arc(px + 16, py + 16, 12.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#454857';
-    ctx.beginPath();
-    ctx.arc(px + 16, py + 16, 11, 0, Math.PI * 2);
-    ctx.fill();
+    const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'stone_floor');
+    const bg = getStaticTileCanvas(under, tx, ty);
+    if (bg) ctx.drawImage(bg, px, py);
+    const base = getCachedTileVariant('mill_ovl', (p, cctx) => {
+      cctx.fillStyle = '#472c18';
+      cctx.fillRect(3, 4, 26, 24);
+      cctx.fillStyle = '#d6cfb8';
+      cctx.beginPath();
+      cctx.arc(16, 16, 12.5, 0, Math.PI * 2);
+      cctx.fill();
+      cctx.fillStyle = '#454857';
+      cctx.beginPath();
+      cctx.arc(16, 16, 11, 0, Math.PI * 2);
+      cctx.fill();
+      p(16, 4, '#ffffff');
+    });
+    ctx.drawImage(base, px, py);
     ctx.save();
     ctx.translate(px + 16, py + 16);
     ctx.rotate(time * 0.95);
@@ -408,142 +1437,137 @@ function drawTile(
     ctx.fillStyle = '#cfa16b';
     ctx.fillRect(-1, -1, 2, 2);
     ctx.restore();
-  } else if (tile === 'guild_board') {
-    ctx.fillStyle = '#3e414d';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#473023';
-    ctx.fillRect(px + 4, py + 5, 24, 22);
-    ctx.fillStyle = '#cfa16b';
-    ctx.fillRect(px + 6, py + 7, 9, 10);
-    ctx.fillStyle = '#e8e6e1';
-    ctx.fillRect(px + 17, py + 8, 9, 9);
-    ctx.fillStyle = '#c92a2a';
-    ctx.fillRect(px + 9, py + 7, 3, 3);
-  } else if (tile === 'bedroll') {
-    ctx.fillStyle = '#573620';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#693c21';
-    ctx.fillRect(px + 5, py + 4, 22, 24);
-    ctx.fillStyle = '#a62b2b';
-    ctx.fillRect(px + 7, py + 10, 18, 16);
-    ctx.fillStyle = '#e8e6e1';
-    ctx.fillRect(px + 8, py + 5, 16, 5);
-  } else if (tile === 'alchemy_altar' || tile === 'chest') {
-    ctx.fillStyle = '#3e414d';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = tile === 'chest' ? '#8a522e' : '#4d2b66';
-    ctx.fillRect(px + 6, py + 8, 20, 16);
-    ctx.fillStyle = '#cfa16b';
-    ctx.fillRect(px + 14, py + 14, 4, 4);
-  } else if (tile === 'mirror') {
-    ctx.fillStyle = '#573620';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#473023';
-    ctx.fillRect(px + 7, py + 3, 18, 25);
-    ctx.fillStyle = '#cfa16b';
-    ctx.fillRect(px + 8, py + 4, 16, 20);
-    ctx.fillStyle = '#63a6c9';
-    ctx.fillRect(px + 10, py + 6, 12, 16);
-    ctx.fillStyle = '#b4e1f5';
-    ctx.fillRect(px + 11, py + 7, 4, 9);
-  } else if (tile === 'beast_groomer') {
-    ctx.fillStyle = '#59422e';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#473023';
-    ctx.fillRect(px + 5, py + 5, 4, 23);
-    ctx.fillRect(px + 23, py + 5, 4, 23);
-    ctx.fillStyle = '#8a522e';
-    ctx.fillRect(px + 4, py + 8, 24, 4);
-    ctx.fillStyle = '#cfa16b';
-    ctx.fillRect(px + 12, py + 14, 8, 6);
-    ctx.fillStyle = '#e05545';
-    ctx.fillRect(px + 19, py + 16, 4, 6);
-  } else if (tile === 'deed_sign') {
-    ctx.fillStyle = '#263829';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#473023';
-    ctx.fillRect(px + 14, py + 14, 4, 15);
-    ctx.fillStyle = '#8a522e';
-    ctx.fillRect(px + 5, py + 6, 22, 12);
-    ctx.fillStyle = '#e8e6e1';
-    ctx.fillRect(px + 7, py + 8, 18, 8);
-    ctx.fillStyle = '#59331e';
-    ctx.fillRect(px + 9, py + 10, 12, 1.5);
-    ctx.fillRect(px + 9, py + 13, 9, 1.5);
-  } else if (tile === 'door') {
-    ctx.fillStyle = '#362216';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#24140c';
-    ctx.fillRect(px + 3, py + 1, 26, 29);
-    ctx.fillStyle = '#754627';
-    ctx.fillRect(px + 6, py + 3, 20, 24);
-    ctx.fillStyle = '#5c351c';
-    ctx.fillRect(px + 8, py + 5, 7, 9);
-    ctx.fillRect(px + 17, py + 5, 7, 9);
-    ctx.fillRect(px + 8, py + 16, 7, 9);
-    ctx.fillRect(px + 17, py + 16, 7, 9);
-    ctx.fillStyle = '#f7d66d';
-    ctx.fillRect(px + 21, py + 14, 3, 3);
-    // Stone threshold step
-    ctx.fillStyle = '#5c6070';
-    ctx.fillRect(px + 2, py + 28, 28, 4);
-  } else if (tile === 'stairs_up' || tile === 'stairs_down') {
-    ctx.fillStyle = tile === 'stairs_down' ? '#1c1824' : '#573620';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    for (let s = 0; s < 4; s++) {
-      ctx.fillStyle = tile === 'stairs_up'
-        ? (s % 2 === 0 ? '#8a522e' : '#693c21')
-        : (s % 2 === 0 ? '#454857' : '#313440');
-      const yStep = tile === 'stairs_up' ? 22 - s * 5 : 5 + s * 5;
-      ctx.fillRect(px + 4, py + yStep, 24, 5);
-    }
-    ctx.fillStyle = '#f7d66d';
-    ctx.fillRect(px + 14, tile === 'stairs_up' ? py + 3 : py + 25, 4, 3);
   } else if (tile === 'dungeon_entrance') {
-    ctx.fillStyle = '#241f29';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#4b4f5e';
-    ctx.fillRect(px + 2, py + 2, 28, 26);
-    ctx.fillStyle = '#09070d';
-    ctx.fillRect(px + 7, py + 8, 18, 20);
-    const pulse = 0.45 + Math.sin(time * 3.5 + tx) * 0.2;
-    ctx.fillStyle = `rgba(182, 120, 219, ${pulse})`;
-    ctx.fillRect(px + 10, py + 12, 12, 12);
-    ctx.fillStyle = '#6b3e82';
-    ctx.fillRect(px + 6, py + 4, 20, 4);
-  } else if (tile === 'dungeon_chest') {
-    ctx.fillStyle = '#241f29';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = '#473023';
-    ctx.fillRect(px + 5, py + 8, 22, 16);
-    ctx.fillStyle = '#b4b7c4';
-    ctx.fillRect(px + 5, py + 8, 22, 3);
-    ctx.fillStyle = '#f29d38';
-    ctx.fillRect(px + 14, py + 14, 4, 5);
+    const southTile = getTile(tx, ty + 1);
+    const westTile = getTile(tx - 1, ty);
+    const eastTile = getTile(tx + 1, ty);
+    const isMineShaft =
+      southTile !== 'ruin_floor' &&
+      (southTile === 'cobble_path' ||
+        southTile === 'stone_floor' ||
+        westTile === 'stone_floor' ||
+        eastTile === 'stone_floor');
+    if (isMineShaft) {
+      const mineBase = getCachedTileVariant('mine_shaft_ent_base', (p, cctx) => {
+        drawGroundBase(p, cctx, 'stone', 1);
+        cctx.fillStyle = '#474b59';
+        cctx.fillRect(2, 2, 28, 28);
+        cctx.fillStyle = '#313440';
+        cctx.fillRect(4, 5, 24, 24);
+        // Timber shoring frame
+        cctx.fillStyle = '#59331e';
+        cctx.fillRect(5, 4, 22, 5);
+        cctx.fillRect(5, 8, 4, 22);
+        cctx.fillRect(23, 8, 4, 22);
+        cctx.fillStyle = '#8a522e';
+        cctx.fillRect(6, 5, 20, 3);
+        // Dark shaft interior + iron rails
+        cctx.fillStyle = '#0c0b10';
+        cctx.fillRect(9, 9, 14, 21);
+        cctx.fillStyle = '#686d80';
+        cctx.fillRect(11, 20, 2, 12);
+        cctx.fillRect(19, 20, 2, 12);
+        cctx.fillStyle = '#472c18';
+        for (let ry = 21; ry < 31; ry += 3) {
+          cctx.fillRect(10, ry, 12, 1);
+        }
+      });
+      ctx.drawImage(mineBase, px, py);
+      const glow = 0.55 + Math.sin(time * 6 + tx) * 0.18;
+      ctx.fillStyle = `rgba(247, 214, 109, ${glow})`;
+      ctx.fillRect(px + 6, py + 7, 3, 4);
+    } else {
+      const base = getCachedTileVariant('dungeon_ent_base', (p, cctx) => {
+        drawGroundBase(p, cctx, 'ruin', 1);
+        cctx.fillStyle = '#3b3e4a';
+        cctx.fillRect(2, 2, 28, 26);
+        for (let x = 2; x < 30; x++) p(x, 2, '#686d80');
+        cctx.fillStyle = '#6b3e82';
+        cctx.fillRect(6, 4, 20, 4);
+        cctx.fillStyle = '#09070d';
+        cctx.fillRect(7, 8, 18, 20);
+        p(4, 12, '#3d6342');
+        p(27, 15, '#3d6342');
+      });
+      ctx.drawImage(base, px, py);
+      const pulse = 0.45 + Math.sin(time * 3.5 + tx) * 0.2;
+      ctx.fillStyle = `rgba(182, 120, 219, ${pulse})`;
+      ctx.fillRect(px + 10, py + 12, 12, 12);
+      ctx.fillStyle = '#e5b8ff';
+      ctx.fillRect(px + 15, py + 16 + Math.round(Math.sin(time * 4) * 2), 2, 2);
+    }
   } else if (tile === 'stronghold_banner') {
-    ctx.fillStyle = '#263829';
-    ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    // Carved stone base plinth
-    ctx.fillStyle = '#454857';
+    const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'grass');
+    const bg = getStaticTileCanvas(under, tx, ty);
+    if (bg) ctx.drawImage(bg, px, py);
+    // Stone plinth & iron-banded pole
+    ctx.fillStyle = '#313440';
     ctx.fillRect(px + 7, py + 23, 18, 7);
     ctx.fillStyle = '#686d80';
     ctx.fillRect(px + 9, py + 21, 14, 4);
-    // Iron-banded timber staff & golden spear finial
+    ctx.fillStyle = '#8e94a8';
+    ctx.fillRect(px + 9, py + 21, 14, 1);
     ctx.fillStyle = '#59331e';
     ctx.fillRect(px + 14, py + 4, 3, 20);
     ctx.fillStyle = '#f7d66d';
     ctx.fillRect(px + 14, py + 1, 3, 3);
-    // Billowing crimson & gold heraldic cloth
+    ctx.fillRect(px + 15, py, 1, 2);
+    // Billowing crimson heraldic cloth with 1px fold highlight
     const sway = Math.sin(time * 4.2 + tx * 0.9 + ty * 0.5) * 1.2;
-    ctx.fillStyle = '#8c1d1d';
+    const sy = Math.round(sway * 0.4);
+    ctx.fillStyle = '#731616';
     ctx.fillRect(px + 17, py + 5, 11, 12);
     ctx.fillStyle = '#c92a2a';
-    ctx.fillRect(px + 17, py + 5 + Math.round(sway * 0.4), 10, 10);
+    ctx.fillRect(px + 17, py + 5 + sy, 10, 10);
+    ctx.fillStyle = '#e85858';
+    ctx.fillRect(px + 17, py + 5 + sy, 9, 1);
     ctx.fillStyle = '#f7d66d';
-    ctx.fillRect(px + 20, py + 7 + Math.round(sway * 0.4), 4, 4);
-    ctx.fillStyle = '#8c1d1d';
+    ctx.fillRect(px + 20, py + 7 + sy, 4, 4);
+    ctx.fillStyle = '#731616';
     ctx.fillRect(px + 17, py + 16, 4, 3);
     ctx.fillRect(px + 23, py + 16, 4, 3);
+  } else if (tile === 'town_gate') {
+    const bg = getStaticTileCanvas('cobble_path', tx, ty);
+    if (bg) ctx.drawImage(bg, px, py);
+    // Flanking stone pillars & timber gate lintel
+    ctx.fillStyle = '#24262e';
+    ctx.fillRect(px, py, 6, TILE_SIZE);
+    ctx.fillRect(px + TILE_SIZE - 6, py, 6, TILE_SIZE);
+    ctx.fillStyle = '#5c6070';
+    ctx.fillRect(px + 1, py + 2, 4, TILE_SIZE - 4);
+    ctx.fillRect(px + TILE_SIZE - 5, py + 2, 4, TILE_SIZE - 4);
+    ctx.fillStyle = '#473023';
+    ctx.fillRect(px, py + 1, TILE_SIZE, 7);
+    ctx.fillStyle = '#8a522e';
+    ctx.fillRect(px + 2, py + 2, TILE_SIZE - 4, 4);
+    ctx.fillStyle = '#858aa1';
+    for (let sx = 7; sx <= 23; sx += 4) {
+      ctx.fillRect(px + sx, py + 7, 2, 3);
+    }
+    const gateFlicker = 0.78 + Math.sin(time * 9 + tx * 2 + ty) * 0.18;
+    ctx.fillStyle = `rgba(247, 214, 109, ${gateFlicker})`;
+    ctx.fillRect(px + 14, py + 4, 4, 4);
+  } else if (tile === 'profession_sign') {
+    const under = getTile(tx, ty + 1);
+    const bgKey: TileType =
+      under === 'cobble_path' ? 'cobble_path' : under === 'dirt_path' ? 'dirt_path' : 'grass';
+    const bg = getStaticTileCanvas(bgKey, tx, ty);
+    if (bg) ctx.drawImage(bg, px, py);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(px + 9, py + 25, 14, 4);
+    ctx.fillStyle = '#473023';
+    ctx.fillRect(px + 14, py + 16, 4, 13);
+    ctx.fillStyle = '#59331e';
+    ctx.fillRect(px + 4, py + 4, 24, 14);
+    ctx.fillStyle = '#cfa16b';
+    ctx.fillRect(px + 5, py + 5, 22, 12);
+    const hash = Math.abs(tx * 7 + ty * 13) % 4;
+    ctx.fillStyle =
+      hash === 0 ? '#c92a2a' : hash === 1 ? '#2b6cb0' : hash === 2 ? '#d97706' : '#2f855a';
+    ctx.fillRect(px + 6, py + 6, 20, 3);
+    ctx.fillStyle = '#24140c';
+    ctx.fillRect(px + 8, py + 11, 16, 1.5);
+    ctx.fillRect(px + 9, py + 14, 12, 1.5);
   }
 }
 
@@ -552,11 +1576,10 @@ function drawCrop(ctx: CanvasRenderingContext2D, crop: CropPlot, px: number, py:
     ctx.fillStyle = 'rgba(42, 76, 98, 0.35)';
     ctx.fillRect(px + 2, py + 2, 28, 28);
     ctx.fillStyle = 'rgba(99, 166, 201, 0.45)';
-    ctx.fillRect(px + 4, py + 27, 24, 2);
+    ctx.fillRect(px + 4, py + 27, 24, 1);
   }
 
   if (crop.stage <= 0) {
-    // Stage 0: Freshly sown seeds nestled in dark soil furrows
     const seedColor =
       crop.type === 'wheat'
         ? '#d9b56a'
@@ -564,63 +1587,229 @@ function drawCrop(ctx: CanvasRenderingContext2D, crop: CropPlot, px: number, py:
           ? '#f0a64d'
           : crop.type === 'nightshade'
             ? '#9a6bc7'
-            : '#8c6239';
-    ctx.fillStyle = '#331b0e';
-    ctx.fillRect(px + 5, py + 11, 6, 4);
-    ctx.fillRect(px + 19, py + 11, 6, 4);
-    ctx.fillRect(px + 12, py + 20, 6, 4);
+            : crop.type === 'flax'
+              ? '#78b4db'
+              : '#8c6239';
+    ctx.fillStyle = '#29150a';
+    ctx.fillRect(px + 6, py + 11, 5, 3);
+    ctx.fillRect(px + 20, py + 11, 5, 3);
+    ctx.fillRect(px + 13, py + 20, 5, 3);
     ctx.fillStyle = seedColor;
-    ctx.fillRect(px + 7, py + 11, 3, 2);
-    ctx.fillRect(px + 21, py + 11, 3, 2);
-    ctx.fillRect(px + 14, py + 20, 3, 2);
+    ctx.fillRect(px + 7, py + 11, 2, 2);
+    ctx.fillRect(px + 21, py + 11, 2, 2);
+    ctx.fillRect(px + 14, py + 20, 2, 2);
     return;
   }
 
-  const stalkColors = {
+  const stalkColors: Record<string, string[]> = {
     wheat: ['#6b8e3e', '#99b84f', '#cfa16b', '#f2cf66'],
     sunroot: ['#567d46', '#7ba644', '#d99a26', '#f7d66d'],
     nightshade: ['#384f3a', '#4a3d66', '#6b3e82', '#b678db'],
+    flax: ['#4f7842', '#649451', '#78ab64', '#63a6c9'],
     ironbark: ['#4a3423', '#5c4128', '#3c613f', '#58825a'],
   };
   const stageIdx = Math.min(3, crop.stage);
-  const stemColor = stageIdx === 1 ? '#7ba644' : stalkColors[crop.type][stageIdx];
+  const palette = stalkColors[crop.type] ?? stalkColors.wheat;
+  const stemColor = stageIdx === 1 ? '#7ba644' : palette[stageIdx];
 
-  if (stageIdx === 1) {
-    // Stage 1: Tender green sprouts
-    ctx.fillStyle = '#5c8a3c';
-    ctx.fillRect(px + 7, py + 15, 2, 7);
-    ctx.fillRect(px + 20, py + 14, 2, 7);
-    ctx.fillRect(px + 14, py + 19, 2, 6);
+  const stalks = [7, 15, 23];
+  for (let i = 0; i < stalks.length; i++) {
+    const sx = px + stalks[i];
+    const syBase = py + (i === 1 ? 24 : 23);
+    const height = stageIdx === 1 ? 6 : stageIdx === 2 ? 12 : 17;
+    ctx.fillStyle = stageIdx === 3 && crop.type === 'wheat' ? '#9e7933' : '#4a6b35';
+    ctx.fillRect(sx, syBase - height, 2, height);
+    // Articulated 1px leaves
     ctx.fillStyle = stemColor;
-    ctx.fillRect(px + 5, py + 13, 6, 3);
-    ctx.fillRect(px + 18, py + 12, 6, 3);
-    ctx.fillRect(px + 12, py + 17, 6, 3);
-  } else if (stageIdx === 2) {
-    // Stage 2: Growing stalks & leaves
-    ctx.fillStyle = '#4e7335';
-    ctx.fillRect(px + 7, py + 10, 3, 14);
-    ctx.fillRect(px + 15, py + 9, 3, 15);
-    ctx.fillRect(px + 22, py + 11, 3, 13);
-    ctx.fillStyle = stemColor;
-    ctx.fillRect(px + 5, py + 9, 6, 5);
-    ctx.fillRect(px + 13, py + 8, 6, 5);
-    ctx.fillRect(px + 20, py + 10, 6, 5);
-  } else {
-    // Stage 3: Lush ripe crop ready for harvest
-    ctx.fillStyle = crop.type === 'wheat' ? '#a67f37' : '#4a6b35';
-    ctx.fillRect(px + 6, py + 8, 3, 17);
-    ctx.fillRect(px + 14, py + 6, 3, 19);
-    ctx.fillRect(px + 22, py + 8, 3, 17);
-    ctx.fillStyle = stemColor;
-    ctx.fillRect(px + 4, py + 5, 6, 7);
-    ctx.fillRect(px + 12, py + 3, 7, 8);
-    ctx.fillRect(px + 20, py + 5, 6, 7);
-    // Ripe highlight pips
-    ctx.fillStyle = crop.type === 'nightshade' ? '#e5b8ff' : '#fff2a6';
-    ctx.fillRect(px + 6, py + 6, 2, 2);
-    ctx.fillRect(px + 14, py + 4, 3, 2);
-    ctx.fillRect(px + 22, py + 6, 2, 2);
+    ctx.fillRect(sx - 2, syBase - Math.floor(height * 0.6), 2, 2);
+    ctx.fillRect(sx + 2, syBase - Math.floor(height * 0.45), 2, 2);
+    if (stageIdx >= 2) {
+      ctx.fillRect(sx - 1, syBase - height - 2, 4, 4);
+    }
+    if (stageIdx === 3) {
+      ctx.fillStyle = crop.type === 'nightshade' ? '#e5b8ff' : crop.type === 'flax' ? '#b8e8ff' : '#fff2a6';
+      ctx.fillRect(sx, syBase - height - 3, 2, 2);
+      ctx.fillRect(sx - 1, syBase - height - 1, 1, 1);
+      ctx.fillRect(sx + 2, syBase - height - 1, 1, 1);
+    }
   }
+}
+
+function getCachedResourceNodeCanvas(type: ResourceNode['type']): HTMLCanvasElement {
+  return getCachedNodeArt(`node_${type}`, 32, 38, (px, ctx) => {
+    const rng = makeSeededRng(type.split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 7));
+    const paintTreeCanopy = (cx: number, cy: number, rx: number, ry: number, cDark: string, cMid: string, cHi: string, cOutline: string) => {
+      for (let y = cy - ry - 1; y <= cy + ry + 1; y++) {
+        for (let x = cx - rx - 1; x <= cx + rx + 1; x++) {
+          const d = Math.hypot((x - cx) / rx, (y - cy) / ry) + (rng() - 0.5) * 0.14;
+          if (d <= 1.0) {
+            if (d > 0.87) px(x, y, cOutline);
+            else if (x < cx - 1 && y < cy && d < 0.72) px(x, y, cHi);
+            else if (y > cy + ry * 0.35) px(x, y, cDark);
+            else px(x, y, rng() > 0.75 ? cHi : cMid);
+          }
+        }
+      }
+    };
+
+    if (type === 'oak_tree' || type === 'pine_tree' || type === 'ironwood_tree' || type === 'marsh_willow') {
+      // Soft ellipse ground shadow
+      for (let y = 30; y <= 36; y++) {
+        for (let x = 5; x <= 26; x++) {
+          if (Math.hypot((x - 15.5) / 10.5, (y - 33) / 3) <= 1) px(x, y, 'rgba(0,0,0,0.34)');
+        }
+      }
+      // Flared trunk with 1px bark grain
+      const barkDark = type === 'ironwood_tree' ? '#1f191d' : '#331d12';
+      const barkMid = type === 'ironwood_tree' ? '#3d3136' : '#5e351e';
+      const barkHi = type === 'ironwood_tree' ? '#57464c' : '#854e2e';
+      for (let y = 18; y <= 33; y++) {
+        const w = y >= 30 ? 5 : 3;
+        for (let x = 16 - w; x < 16 + w; x++) {
+          px(x, y, x === 16 - w || x === 15 + w ? barkDark : x < 15 ? barkHi : barkMid);
+        }
+      }
+      if (type === 'oak_tree') {
+        paintTreeCanopy(11, 14, 8, 7, '#193622', '#265231', '#3e7d47', '#111a14');
+        paintTreeCanopy(21, 14, 8, 7, '#193622', '#265231', '#3e7d47', '#111a14');
+        paintTreeCanopy(16, 9, 10, 8, '#1d3d27', '#2f663a', '#4fa156', '#111a14');
+      } else if (type === 'ironwood_tree') {
+        paintTreeCanopy(11, 13, 8, 7, '#162928', '#224542', '#39736b', '#0d1414');
+        paintTreeCanopy(21, 13, 8, 7, '#162928', '#224542', '#39736b', '#0d1414');
+        paintTreeCanopy(16, 8, 10, 8, '#1a302e', '#2a5752', '#4c8f83', '#0d1414');
+      } else if (type === 'marsh_willow') {
+        paintTreeCanopy(16, 10, 11, 8, '#203d2e', '#325e46', '#56946b', '#111c16');
+        // Hanging willow vines
+        for (const vx of [7, 9, 12, 20, 22, 24]) {
+          for (let y = 14; y < 27 + (vx % 3); y++) {
+            px(vx, y, y % 2 === 0 ? '#4d875e' : '#31593f');
+          }
+        }
+      } else {
+        // Tiered evergreen pine boughs
+        for (let tier = 0; tier < 3; tier++) {
+          const topY = 2 + tier * 6;
+          const halfW = 4 + tier * 3;
+          for (let dy = 0; dy < 9; dy++) {
+            const span = Math.max(1, Math.round((dy / 8) * halfW));
+            for (let dx = -span; dx <= span; dx++) {
+              const edge = Math.abs(dx) === span || dy === 8;
+              px(16 + dx, topY + dy, edge ? '#0f1c16' : dx < 0 ? '#2f5e48' : '#1b3b2d');
+            }
+          }
+        }
+      }
+      return;
+    }
+
+    if (
+      type === 'stone_outcrop' ||
+      type === 'copper_vein' ||
+      type === 'iron_vein' ||
+      type === 'silver_vein' ||
+      type === 'runestone_vein' ||
+      type === 'clay_bank'
+    ) {
+      const baseC = type === 'clay_bank' ? '#8c4e35' : type === 'silver_vein' ? '#3d4354' : '#4a4e5e';
+      const hiC = type === 'clay_bank' ? '#ba6d4e' : type === 'silver_vein' ? '#636c85' : '#6f758c';
+      const loC = type === 'clay_bank' ? '#572f1f' : '#2d303b';
+      for (let y = 15; y <= 33; y++) {
+        for (let x = 4; x <= 27; x++) {
+          const d = Math.hypot((x - 15.5) / 11.5, (y - 25) / 8.5) + (rng() - 0.5) * 0.12;
+          if (d <= 1.0) {
+            if (d > 0.88) px(x, y, '#141013');
+            else if (y < 23 && x < 19) px(x, y, hiC);
+            else if (y > 29) px(x, y, loC);
+            else px(x, y, baseC);
+          }
+        }
+      }
+      // 1px ore crystals & seams
+      const drawCluster = (cx: number, cy: number, c1: string, c2: string) => {
+        px(cx, cy, c2);
+        px(cx + 1, cy, c1);
+        px(cx, cy + 1, c1);
+        px(cx + 1, cy + 1, c1);
+        px(cx + 2, cy + 1, c2);
+        px(cx + 1, cy + 2, '#141013');
+      };
+      if (type === 'copper_vein') {
+        drawCluster(9, 22, '#d97a3e', '#ffb070');
+        drawCluster(18, 20, '#d97a3e', '#ffb070');
+        drawCluster(14, 27, '#c2612b', '#f29557');
+      } else if (type === 'iron_vein') {
+        drawCluster(9, 22, '#9e6c4b', '#d19873');
+        drawCluster(18, 20, '#9e6c4b', '#d19873');
+        drawCluster(14, 27, '#82563a', '#ba825f');
+      } else if (type === 'silver_vein') {
+        drawCluster(10, 21, '#b8cbe0', '#ffffff');
+        drawCluster(18, 23, '#b8cbe0', '#ffffff');
+        drawCluster(13, 27, '#8da4bf', '#e6f2ff');
+      } else if (type === 'runestone_vein') {
+        drawCluster(10, 20, '#4fa3d1', '#b8f2ff');
+        drawCluster(18, 23, '#4fa3d1', '#b8f2ff');
+        drawCluster(13, 27, '#347da8', '#8ce8ff');
+      } else if (type === 'clay_bank') {
+        for (let x = 9; x < 21; x++) px(x, 25, '#693b28');
+      }
+      return;
+    }
+
+    if (type === 'berry_bush') {
+      paintTreeCanopy(16, 23, 10, 8, '#1c3b23', '#2e5c37', '#4a8a52', '#111813');
+      for (const [bx, by] of [[10, 21], [15, 19], [20, 22], [13, 25], [18, 26]]) {
+        px(bx, by, '#f56e5d');
+        px(bx + 1, by, '#d93829');
+        px(bx, by + 1, '#a62117');
+      }
+    } else if (type === 'sunleaf_herb') {
+      paintTreeCanopy(16, 25, 7, 5, '#254527', '#3f7340', '#79b856', '#142115');
+      for (const [bx, by] of [[12, 18], [16, 16], [19, 19]]) {
+        px(bx, by, '#fff3a1');
+        px(bx + 1, by, '#f7d66d');
+        px(bx, by + 1, '#f29d38');
+      }
+    } else if (type === 'shadow_herb') {
+      paintTreeCanopy(16, 25, 7, 5, '#1d2b24', '#2e4539', '#496e5a', '#111714');
+      for (const [bx, by] of [[12, 18], [16, 17], [20, 19]]) {
+        px(bx, by, '#e5b8ff');
+        px(bx, by + 1, '#9b59b6');
+        px(bx + 1, by + 1, '#753991');
+      }
+    } else if (type === 'mire_mushroom' || type === 'glowcap_shroom') {
+      const glow = type === 'glowcap_shroom';
+      const capMain = glow ? '#38d9a9' : '#8c5d3b';
+      const capHi = glow ? '#b8fff0' : '#b8835a';
+      const stem = glow ? '#b4e1f5' : '#ded0b8';
+      ctx.fillStyle = stem;
+      ctx.fillRect(11, 22, 3, 8);
+      ctx.fillRect(18, 24, 3, 6);
+      for (let x = 8; x <= 16; x++) {
+        px(x, 19, capHi);
+        px(x, 20, capMain);
+        px(x, 21, capMain);
+      }
+      for (let x = 16; x <= 23; x++) {
+        px(x, 22, capHi);
+        px(x, 23, capMain);
+      }
+      px(10, 19, glow ? '#ffffff' : '#ede6d8');
+      px(14, 20, glow ? '#ffffff' : '#ede6d8');
+      px(19, 22, glow ? '#ffffff' : '#ede6d8');
+    } else if (type === 'crypt_obelisk') {
+      for (let y = 5; y <= 33; y++) {
+        const inset = y < 10 ? 10 - y : 0;
+        for (let x = 9 + Math.floor(inset / 2); x <= 22 - Math.floor(inset / 2); x++) {
+          px(x, y, x === 9 || x === 22 || y === 33 ? '#141013' : x < 14 ? '#3c344a' : '#2a2436');
+        }
+      }
+      // Carved purple rune slot
+      for (let y = 13; y <= 23; y++) {
+        px(15, y, '#b678db');
+        px(16, y, y % 3 === 0 ? '#f0d6ff' : '#8e4eb8');
+      }
+    }
+  });
 }
 
 function drawResourceNode(ctx: CanvasRenderingContext2D, node: ResourceNode, time: number) {
@@ -630,70 +1819,21 @@ function drawResourceNode(ctx: CanvasRenderingContext2D, node: ResourceNode, tim
   ctx.save();
   ctx.translate(px + shake, py);
 
-  if (node.type === 'oak_tree' || node.type === 'pine_tree') {
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.fillRect(4, 24, 24, 6);
-    ctx.fillStyle = '#3b2316';
-    ctx.fillRect(12, 14, 8, 14);
-    ctx.fillStyle = '#693c21';
-    ctx.fillRect(14, 15, 3, 12);
-    if (node.type === 'oak_tree') {
-      ctx.fillStyle = '#141013';
-      ctx.fillRect(3, -4, 26, 20);
-      ctx.fillStyle = '#25472f';
-      ctx.fillRect(5, -2, 22, 16);
-      ctx.fillStyle = '#3b6b42';
-      ctx.fillRect(7, 0, 14, 9);
-    } else {
-      ctx.fillStyle = '#141013';
-      ctx.fillRect(6, -8, 20, 24);
-      ctx.fillStyle = '#173026';
-      ctx.fillRect(8, -5, 16, 19);
-      ctx.fillStyle = '#264d3c';
-      ctx.fillRect(11, -3, 10, 10);
+  const spriteCanvas = getCachedResourceNodeCanvas(node.type);
+  ctx.drawImage(spriteCanvas, 0, -6);
+
+  if (node.quality === 'pristine' || node.quality === 'rich') {
+    const twinkle = Math.sin(time * 5 + node.tx * 2 + node.ty) > 0.25;
+    if (twinkle) {
+      ctx.fillStyle = node.quality === 'pristine' ? '#7df9ff' : '#f7d66d';
+      ctx.fillRect(23, 6, 2, 2);
+      ctx.fillRect(22, 7, 4, 1);
+      ctx.fillRect(23, 5, 1, 4);
     }
-  } else if (node.type === 'stone_outcrop' || node.type === 'iron_vein' || node.type === 'runestone_vein') {
-    ctx.fillStyle = '#141013';
-    ctx.fillRect(4, 10, 24, 18);
-    ctx.fillStyle = '#454857';
-    ctx.fillRect(6, 12, 20, 14);
-    ctx.fillStyle = '#686d80';
-    ctx.fillRect(8, 13, 12, 6);
-    if (node.type === 'iron_vein') {
-      ctx.fillStyle = '#b8764b';
-      ctx.fillRect(9, 17, 5, 4);
-      ctx.fillRect(18, 14, 4, 4);
-    } else if (node.type === 'runestone_vein') {
-      ctx.fillStyle = '#63a6c9';
-      ctx.fillRect(10, 14, 5, 6);
-      ctx.fillRect(18, 17, 4, 5);
-    }
-  } else if (node.type === 'berry_bush') {
-    ctx.fillStyle = '#141013';
-    ctx.fillRect(6, 10, 20, 16);
-    ctx.fillStyle = '#2d5735';
-    ctx.fillRect(8, 12, 16, 12);
-    ctx.fillStyle = '#e05545';
-    ctx.fillRect(10, 15, 3, 3);
-    ctx.fillRect(18, 14, 3, 3);
-    ctx.fillRect(14, 19, 3, 3);
-  } else if (node.type === 'shadow_herb') {
-    ctx.fillStyle = '#2a3d33';
-    ctx.fillRect(10, 16, 12, 10);
-    ctx.fillStyle = '#b678db';
-    ctx.fillRect(12, 12, 3, 5);
-    ctx.fillRect(17, 14, 3, 5);
-  } else if (node.type === 'crypt_obelisk') {
-    ctx.fillStyle = '#141013';
-    ctx.fillRect(8, 0, 16, 28);
-    ctx.fillStyle = '#2c2538';
-    ctx.fillRect(10, 2, 12, 24);
-    ctx.fillStyle = '#b678db';
-    ctx.fillRect(14, 8, 4, 8);
   }
 
   if (node.hitFlash > 0) {
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillStyle = 'rgba(255,255,255,0.4)';
     ctx.fillRect(4, 2, 24, 26);
   }
   ctx.restore();
@@ -734,7 +1874,7 @@ export function renderGameWorld(
       const tile = state.getTile(tx, ty);
       const px = tx * TILE_SIZE;
       const py = ty * TILE_SIZE;
-      drawTile(ctx, tile, tx, ty, px, py, state.time, state.getTile);
+      drawTile(ctx, tile, tx, ty, px, py, state.time, state.getTile, state.zoneKind);
 
       if (!state.zoneKind || state.zoneKind === 'overworld') {
         const crop = state.crops.get(`${tx},${ty}`);
@@ -767,7 +1907,8 @@ export function renderGameWorld(
         gx,
         gy,
         state.time,
-        state.getTile
+        state.getTile,
+        state.zoneKind
       );
       ctx.globalAlpha = 1;
     }
@@ -905,41 +2046,53 @@ export function renderGameWorld(
     actors.push({
       y: npc.y,
       draw: () => {
-        const sprite = getSpriteCanvas(NAMED_SPRITES[npc.spriteKey] || NAMED_SPRITES.merchant);
+        const spec = buildNpcPaperDollSpec(npc);
+        const moving = Math.hypot(npc.vx ?? 0, npc.vy ?? 0) > 2;
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
         ctx.fillRect(npc.x - 10, npc.y + 10, 20, 5);
-        ctx.drawImage(sprite, Math.round(npc.x - 16), Math.round(npc.y - 18), 32, 32);
-
-        if (npc.isElder) {
-          ctx.fillStyle = '#f7d66d';
-          ctx.fillRect(Math.round(npc.x - 5), Math.round(npc.y - 21), 10, 2);
-          ctx.fillRect(Math.round(npc.x - 5), Math.round(npc.y - 23), 2, 2);
-          ctx.fillRect(Math.round(npc.x - 1), Math.round(npc.y - 24), 2, 3);
-          ctx.fillRect(Math.round(npc.x + 3), Math.round(npc.y - 23), 2, 2);
-        }
+        ctx.save();
+        ctx.translate(Math.round(npc.x), Math.round(npc.y));
+        ctx.scale(npc.facing ?? 1, 1);
+        drawPaperDoll(ctx, spec, {
+          walkPhase: npc.walkPhase ?? 0,
+          isMoving: moving,
+          swingTimer: npc.swingTimer ?? 0,
+          swingDuration: 0.35,
+        });
+        ctx.restore();
 
         if (npc.hitFlash && npc.hitFlash > 0) {
           ctx.fillStyle = 'rgba(224, 85, 69, 0.5)';
-          ctx.fillRect(npc.x - 12, npc.y - 16, 24, 24);
+          ctx.fillRect(npc.x - 12, npc.y - 26, 24, 38);
         }
 
         if (npc.hp !== undefined && npc.maxHp && npc.hp < npc.maxHp) {
           ctx.fillStyle = '#141013';
-          ctx.fillRect(npc.x - 14, npc.y - 26, 28, 4);
+          ctx.fillRect(npc.x - 14, npc.y - 34, 28, 4);
           ctx.fillStyle = '#e05545';
-          ctx.fillRect(npc.x - 13, npc.y - 25, Math.round(26 * Math.max(0, npc.hp / npc.maxHp)), 2);
+          ctx.fillRect(npc.x - 13, npc.y - 33, Math.round(26 * Math.max(0, npc.hp / npc.maxHp)), 2);
         }
 
         if (state.nearestNpcId === npc.id) {
           ctx.strokeStyle = '#f7d66d';
           ctx.lineWidth = 1.5;
-          ctx.strokeRect(npc.x - 16, npc.y - 18, 32, 32);
-          ctx.fillStyle = '#0d0f14';
-          ctx.fillRect(npc.x - 46, npc.y - 36, 92, 13);
-          ctx.fillStyle = '#f7d66d';
+          ctx.strokeRect(npc.x - 16, npc.y - 28, 32, 42);
+          const roleTag =
+            npc.isElder
+              ? 'Elder '
+              : npc.guardKind === 'archer'
+                ? 'Archer '
+                : npc.guardKind === 'spearman'
+                  ? 'Spear '
+                  : '';
+          const tagLabel = `[E] ${roleTag}${npc.name.split(' ')[0]}`;
           ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
+          const tagW = Math.max(82, ctx.measureText(tagLabel).width + 12);
+          ctx.fillStyle = '#0d0f14';
+          ctx.fillRect(Math.round(npc.x - tagW / 2), npc.y - 44, Math.round(tagW), 13);
+          ctx.fillStyle = '#f7d66d';
           ctx.textAlign = 'center';
-          ctx.fillText(`[E] ${npc.isElder ? 'Elder ' : ''}${npc.name.split(' ')[0]}`, npc.x, npc.y - 26);
+          ctx.fillText(tagLabel, npc.x, npc.y - 34);
         }
       },
     });
@@ -951,7 +2104,7 @@ export function renderGameWorld(
       draw: () => {
         const customMount = state.mountSprites?.[m.mountId];
         const mSprite = getSpriteCanvas(
-          customMount && customMount.length === 256 ? customMount : NAMED_SPRITES[m.mountId] || NAMED_SPRITES.ashwood_steed
+          isValidSpriteGrid(customMount) ? customMount : NAMED_SPRITES[m.mountId] || NAMED_SPRITES.ashwood_steed
         );
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
         ctx.fillRect(m.x - 13, m.y + 10, 26, 6);
@@ -976,27 +2129,97 @@ export function renderGameWorld(
     });
   }
 
+  for (const an of state.animals ?? []) {
+    if (an.dead) continue;
+    actors.push({
+      y: an.y,
+      draw: () => {
+        const sprite = getSpriteCanvas(NAMED_SPRITES[an.kind] || NAMED_SPRITES.sheep);
+        const zOff = an.z ?? 0;
+        const moving = !an.flying && (Math.abs(an.vx) > 2 || Math.abs(an.vy) > 2);
+        const trotBob = moving ? Math.abs(Math.sin(state.time * 9 + an.x * 0.05)) * 1.6 : 0;
+        ctx.fillStyle = 'rgba(0,0,0,0.34)';
+        ctx.beginPath();
+        ctx.ellipse(an.x, an.y + 8, 9, 3.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.translate(Math.round(an.x), Math.round(an.y - zOff - trotBob));
+        ctx.scale(an.facing, 1);
+        const anSize = an.kind === 'cow' ? 32 : 28;
+        ctx.drawImage(sprite, -anSize / 2, -anSize / 2 - 2, anSize, anSize);
+        ctx.restore();
+
+        if (an.hitFlash > 0) {
+          ctx.fillStyle = 'rgba(255,90,80,0.45)';
+          ctx.fillRect(an.x - 10, an.y - 13 - zOff, 20, 20);
+        }
+
+        if (an.hp < an.maxHp) {
+          ctx.fillStyle = '#141013';
+          ctx.fillRect(an.x - 11, an.y - 20 - zOff, 22, 3);
+          ctx.fillStyle = '#63e6be';
+          ctx.fillRect(an.x - 10, an.y - 19 - zOff, Math.round(20 * Math.max(0, an.hp / an.maxHp)), 1.5);
+        }
+
+        if (state.nearestAnimalId === an.id) {
+          const prompt =
+            an.kind === 'cow'
+              ? '[E] Milk Cow'
+              : an.kind === 'sheep'
+                ? '[E] Shear Wool'
+                : an.kind === 'chicken'
+                  ? '[E] Gather Egg'
+                  : an.kind === 'cat'
+                    ? '[E] Pet Cat'
+                    : an.kind === 'pig'
+                      ? '[E] Nudge Pig'
+                      : '';
+          if (prompt) {
+            ctx.fillStyle = '#0d0f14';
+            ctx.fillRect(an.x - 42, an.y - 32 - zOff, 84, 13);
+            ctx.fillStyle = '#f7d66d';
+            ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(prompt, an.x, an.y - 22 - zOff);
+          }
+        }
+      },
+    });
+  }
+
   for (const col of state.colonists) {
     actors.push({
       y: col.y,
       draw: () => {
-        const sprite = getSpriteCanvas(NAMED_SPRITES[col.spriteKey] || NAMED_SPRITES.vanguard);
+        const spec = buildNpcPaperDollSpec({
+          id: col.id,
+          name: col.name,
+          spriteKey: col.spriteKey,
+          occupation: col.role,
+        });
+        const moving = Math.hypot(col.vx ?? 0, col.vy ?? 0) > 2;
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
         ctx.fillRect(col.x - 10, col.y + 10, 20, 5);
         ctx.save();
         ctx.translate(Math.round(col.x), Math.round(col.y));
-        ctx.scale(col.facing, 1);
-        ctx.drawImage(sprite, -16, -18, 32, 32);
+        ctx.scale(col.facing || 1, 1);
+        drawPaperDoll(ctx, spec, {
+          walkPhase: state.time * 0.9,
+          isMoving: moving,
+          swingTimer: col.attackCooldown > 0.7 ? Math.min(0.3, col.attackCooldown - 0.7) : 0,
+          swingDuration: 0.3,
+        });
         ctx.restore();
         if (col.hitFlash > 0) {
           ctx.fillStyle = 'rgba(255,80,80,0.45)';
-          ctx.fillRect(col.x - 12, col.y - 14, 24, 24);
+          ctx.fillRect(col.x - 12, col.y - 26, 24, 38);
         }
         if (col.hp < col.maxHp) {
           ctx.fillStyle = '#141013';
-          ctx.fillRect(col.x - 14, col.y - 24, 28, 4);
+          ctx.fillRect(col.x - 14, col.y - 33, 28, 4);
           ctx.fillStyle = '#598c4e';
-          ctx.fillRect(col.x - 13, col.y - 23, Math.round(26 * (col.hp / col.maxHp)), 2);
+          ctx.fillRect(col.x - 13, col.y - 32, Math.round(26 * (col.hp / col.maxHp)), 2);
         }
       },
     });
@@ -1055,17 +2278,25 @@ export function renderGameWorld(
     actors.push({
       y: rp.y,
       draw: () => {
-        const sprite = getSpriteCanvas(rp.sprite.length === 256 ? rp.sprite : NAMED_SPRITES.hero);
+        const spec = buildHeroPaperDollSpec({
+          heroGrid: isValidSpriteGrid(rp.sprite) ? rp.sprite : NAMED_SPRITES.hero,
+        });
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.fillRect(rp.x - 10, rp.y + 10, 20, 5);
         ctx.save();
         if (rp.stealthing) ctx.globalAlpha = 0.55;
         ctx.translate(Math.round(rp.x), Math.round(rp.y));
-        ctx.scale(rp.facing, 1);
-        ctx.drawImage(sprite, -16, -18, 32, 32);
+        ctx.scale(1, rp.stealthing ? 0.88 : 1);
+        drawPaperDoll(ctx, spec, {
+          view: rp.facing < 0 ? 'left' : 'right',
+          swingTimer: rp.swingTimer,
+          blocking: rp.blocking,
+        });
         ctx.restore();
         ctx.fillStyle = '#f7d66d';
         ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(rp.name, rp.x, rp.y - 22);
+        ctx.fillText(rp.name, rp.x, rp.y - 32);
       },
     });
   }
@@ -1075,38 +2306,78 @@ export function renderGameWorld(
     y: state.player.y,
     draw: () => {
       const p = state.player;
-      const baseGrid = p.sprite.length === 256 ? p.sprite : NAMED_SPRITES.hero;
-      const bob = Math.sin(p.walkPhase * 10) * 1.5;
+      const baseGrid = isValidSpriteGrid(p.sprite) ? p.sprite : NAMED_SPRITES.hero;
+      const spec = buildHeroPaperDollSpec({
+        heroGrid: baseGrid,
+        race: p.race,
+        armorSprites: p.armorSprites,
+        armorDefs: p.armorDefs,
+      });
+      const isMounted = Boolean(p.activeMount && p.activeMount !== 'none' && NAMED_SPRITES[p.activeMount]);
+      const view: PaperDollView = p.facingView ?? (p.facing < 0 ? 'left' : 'right');
 
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       ctx.fillRect(p.x - 10, p.y + 10, 20, 5);
 
       ctx.save();
       if (p.stealthing) ctx.globalAlpha = 0.55;
-      ctx.translate(Math.round(p.x), Math.round(p.y + bob));
-      ctx.scale(p.facing, p.stealthing ? 0.88 : 1);
-      if (p.activeMount && p.activeMount !== 'none' && NAMED_SPRITES[p.activeMount]) {
+      ctx.translate(Math.round(p.x), Math.round(p.y));
+      ctx.scale(1, p.stealthing ? 0.88 : 1);
+      if (isMounted) {
         const customMount = state.mountSprites?.[p.activeMount];
         const mSprite = getSpriteCanvas(
-          customMount && customMount.length === 256 ? customMount : NAMED_SPRITES[p.activeMount]
+          isValidSpriteGrid(customMount) ? customMount : NAMED_SPRITES[p.activeMount]
         );
+        ctx.save();
+        ctx.scale(p.facing, 1);
         ctx.drawImage(mSprite, -18, -10, 36, 36);
-        drawHeroWithArmor(ctx, baseGrid, p.armorSprites ?? {}, -15, -24, 30, 30);
+        ctx.restore();
+        ctx.translate(0, -10);
+        drawPaperDoll(ctx, spec, {
+          view,
+          baseViewGrids: p.paperDollViews,
+          armorSprites: p.armorSprites,
+          armorDefs: p.armorDefs,
+          mounted: true,
+          weaponSprite: p.weaponSprite,
+          weaponKind: p.weaponKind,
+          offhandWeaponSprite: p.offhandWeaponSprite,
+          offhandWeaponKind: p.offhandWeaponKind,
+          shieldSprite: !p.blocking ? p.shieldSprite : null,
+          blocking: p.blocking,
+          swingTimer: p.swingTimer,
+          swingDuration: p.swingDuration,
+        });
       } else {
-        drawHeroWithArmor(ctx, baseGrid, p.armorSprites ?? {}, -16, -18, 32, 32);
+        drawPaperDoll(ctx, spec, {
+          view,
+          baseViewGrids: p.paperDollViews,
+          armorSprites: p.armorSprites,
+          armorDefs: p.armorDefs,
+          walkPhase: p.walkPhase,
+          isMoving: p.isMoving,
+          weaponSprite: p.weaponSprite,
+          weaponKind: p.weaponKind,
+          offhandWeaponSprite: p.offhandWeaponSprite,
+          offhandWeaponKind: p.offhandWeaponKind,
+          shieldSprite: !p.blocking ? p.shieldSprite : null,
+          blocking: p.blocking,
+          swingTimer: p.swingTimer,
+          swingDuration: p.swingDuration,
+        });
       }
       ctx.restore();
 
       if (p.hitFlash > 0) {
         ctx.fillStyle = 'rgba(224, 85, 69, 0.55)';
-        ctx.fillRect(p.x - 12, p.y - 14, 24, 24);
+        ctx.fillRect(p.x - 12, p.y - 26, 24, 38);
       }
 
-      // Weapon swing visual (thrust for spear/knuckles/dagger, wide arc for sword/axe/mace)
+      // Weapon swing visual (thrust for spear/knuckles/dagger, wide arc for sword/axe/mace, plus dual-wield offhand)
       if (p.swingTimer > 0) {
         const progress = 1 - p.swingTimer / Math.max(0.05, p.swingDuration);
         const wKind = p.weaponKind ?? 'sword';
-        const wSprite = getSpriteCanvas(p.weaponSprite.length === 256 ? p.weaponSprite : NAMED_SPRITES.sword);
+        const wSprite = getSpriteCanvas(isValidSpriteGrid(p.weaponSprite) ? p.weaponSprite : NAMED_SPRITES.sword);
 
         if (wKind === 'spear' || wKind === 'knuckles' || wKind === 'dagger') {
           const reachDist = wKind === 'spear' ? 16 + Math.sin(progress * Math.PI) * 26 : 14 + Math.sin(progress * Math.PI) * 14;
@@ -1130,13 +2401,47 @@ export function renderGameWorld(
           ctx.arc(p.x, p.y, 26, p.aimAngle - 0.9, p.aimAngle + 0.9);
           ctx.stroke();
         }
+
+        // Dual-wield offhand counter-slash
+        if (isValidSpriteGrid(p.offhandWeaponSprite)) {
+          const owSprite = getSpriteCanvas(p.offhandWeaponSprite);
+          const oKind = p.offhandWeaponKind ?? 'dagger';
+          const oOffset = (0.5 - progress) * (oKind === 'axe' || oKind === 'mace' ? 1.7 : 1.45);
+          const oAngle = p.aimAngle + oOffset;
+          ctx.save();
+          ctx.translate(p.x + Math.cos(oAngle) * 16, p.y + Math.sin(oAngle) * 16);
+          ctx.rotate(oAngle + Math.PI / 4);
+          ctx.drawImage(owSprite, -10, -10, 20, 20);
+          ctx.restore();
+          ctx.strokeStyle = 'rgba(130, 224, 245, 0.48)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 21, p.aimAngle - 0.7, p.aimAngle + 0.7);
+          ctx.stroke();
+        }
       }
 
       if (p.blocking) {
-        const sSprite = getSpriteCanvas(p.shieldSprite.length === 256 ? p.shieldSprite : NAMED_SPRITES.shield);
         const bx = p.x + Math.cos(p.aimAngle) * 14;
         const by = p.y + Math.sin(p.aimAngle) * 14;
-        ctx.drawImage(sSprite, Math.round(bx - 9), Math.round(by - 9), 18, 18);
+        if (isValidSpriteGrid(p.shieldSprite)) {
+          const sSprite = getSpriteCanvas(p.shieldSprite);
+          ctx.drawImage(sSprite, Math.round(bx - 9), Math.round(by - 9), 18, 18);
+        } else {
+          // Weapon/dual-wield parry guard
+          const guardSprite = getSpriteCanvas(
+            isValidSpriteGrid(p.offhandWeaponSprite)
+              ? p.offhandWeaponSprite
+              : isValidSpriteGrid(p.weaponSprite)
+                ? p.weaponSprite
+                : NAMED_SPRITES.sword
+          );
+          ctx.save();
+          ctx.translate(bx, by);
+          ctx.rotate(p.aimAngle - Math.PI / 3);
+          ctx.drawImage(guardSprite, -9, -9, 18, 18);
+          ctx.restore();
+        }
         if (p.parryWindow > 0) {
           ctx.strokeStyle = '#f7d66d';
           ctx.lineWidth = 2;
@@ -1166,7 +2471,7 @@ export function renderGameWorld(
 
   // 4. Projectiles
   for (const proj of state.projectiles) {
-    if (proj.sprite && proj.sprite.length === 256) {
+    if (isValidSpriteGrid(proj.sprite)) {
       const s = getSpriteCanvas(proj.sprite);
       ctx.drawImage(s, Math.round(proj.x - 10), Math.round(proj.y - 10), 20, 20);
     } else {
@@ -1264,6 +2569,8 @@ export function renderGameWorld(
           t === 'stronghold_banner'
         ) {
           cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 165 + Math.sin(state.time * 8 + tx) * 6);
+        } else if (t === 'town_gate') {
+          cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 120 + Math.sin(state.time * 7 + tx) * 4);
         }
       }
     }
@@ -1345,6 +2652,34 @@ export function renderGameWorld(
       ctx.fillStyle = '#f7d66d';
       ctx.textAlign = 'center';
       ctx.fillText(label, sx, sy - 1);
+    }
+  }
+
+  // 8c. Profession Sign Plaques (Overworld nearby or hovered)
+  if (!state.zoneKind || state.zoneKind === 'overworld') {
+    for (let ty = startTy - 1; ty <= endTy + 1; ty++) {
+      for (let tx = startTx - 1; tx <= endTx + 1; tx++) {
+        if (state.getTile(tx, ty) !== 'profession_sign') continue;
+        const sx = tx * TILE_SIZE + 16;
+        const sy = ty * TILE_SIZE - 6;
+        const isHovered = state.hoverTile.tx === tx && state.hoverTile.ty === ty;
+        const nearPlayer = Math.hypot(sx - state.player.x, sy + 22 - state.player.y) <= 185;
+        if (!nearPlayer && !isHovered) continue;
+        const info = state.signLabels?.get(`${tx},${ty}`);
+        const title = info?.title ?? 'Guild Workshop';
+        const prof = info?.profession ?? 'Craft';
+        const text = `${title} · ${prof}`;
+        ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
+        const tw = Math.max(76, ctx.measureText(text).width + 14);
+        ctx.fillStyle = 'rgba(13, 15, 20, 0.9)';
+        ctx.fillRect(Math.round(sx - tw / 2), Math.round(sy - 13), Math.round(tw), 15);
+        ctx.strokeStyle = isHovered ? '#f7d66d' : '#9c6137';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(Math.round(sx - tw / 2), Math.round(sy - 13), Math.round(tw), 15);
+        ctx.fillStyle = '#f5efe4';
+        ctx.textAlign = 'center';
+        ctx.fillText(text, sx, sy - 2);
+      }
     }
   }
 

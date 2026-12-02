@@ -33,6 +33,7 @@ import {
 } from '../types/game';
 import {
   BACKPACK_DEFS,
+  canDualWieldWeapon,
   canPlaceRectInGrid,
   detectFightingStyle,
   getArmorGridSize,
@@ -46,6 +47,9 @@ import {
   getTotalCarriedWeight,
   getWeaponGridSize,
   getWeaponWeight,
+  isArmorEquipped,
+  isTwoHandedWeapon,
+  isWeaponEquipped,
   LEVEL10_SPECIALIZATIONS,
   MOUNTS,
   PackLayoutEntry,
@@ -56,9 +60,9 @@ import { ITEM_SPRITES } from '../engine/pixelArt';
 import { LayeredHeroIcon, PixelCanvasIcon } from './PixelCanvasIcon';
 
 type InspectedTarget =
-  | { type: 'weapon'; weapon: WeaponDef; equipped: boolean }
+  | { type: 'weapon'; weapon: WeaponDef; equipped: boolean; equippedOffhand: boolean }
   | { type: 'shield'; shield: ShieldDef; equipped: boolean }
-  | { type: 'armor'; armor: ArmorDef; equipped: boolean }
+  | { type: 'armor'; armor: ArmorDef; equipped: boolean; equippedRingSlot: 'ring' | 'ring2' | null }
   | { type: 'spell'; spell: SpellDef; equipped: boolean }
   | { type: 'item'; item: InventoryItem };
 
@@ -70,14 +74,21 @@ interface CharacterEquipModalProps {
     arcana: number;
     stealth: number;
     mountSpeed: number;
+    might?: number;
+    agility?: number;
+    speedBonus?: number;
+    carryBonus?: number;
+    twoHanded?: boolean;
+    dualWielding?: boolean;
   };
   onAllocateSkill: (
-    stat: keyof Pick<PlayerStats, 'might' | 'agility' | 'arcana' | 'stealth' | 'defense' | 'forging'>
+    stat: keyof Pick<PlayerStats, 'might' | 'agility' | 'arcana' | 'stealth' | 'defense' | 'forging' | 'gathering'>
   ) => void;
   onChooseSpecialization: (specTitle: string, chosenClass: DetectedClass) => void;
   onEquipWeapon: (id: string) => void;
   onEquipShield: (id: string | null) => void;
-  onEquipArmor: (slot: ArmorSlot, id: string | null) => void;
+  onEquipOffhandWeapon?: (id: string | null) => void;
+  onEquipArmor: (slot: ArmorSlot | 'ring2', id: string | null) => void;
   onEquipSpell: (id: string) => void;
   onEquipBackpack?: (backpackId: BackpackId) => void;
   onDropPackEntry?: (kind: 'weapon' | 'shield' | 'armor' | 'item', id: string) => void;
@@ -114,6 +125,7 @@ export function CharacterEquipModal({
   onChooseSpecialization,
   onEquipWeapon,
   onEquipShield,
+  onEquipOffhandWeapon,
   onEquipArmor,
   onEquipSpell,
   onEquipBackpack,
@@ -136,10 +148,21 @@ export function CharacterEquipModal({
   const pixelBudget = getForgingPixelBudget(character.stats.forging);
 
   const equippedWeapon = character.weapons.find((w) => w.id === character.equippedWeaponId) ?? null;
-  const equippedShield = character.shields.find((s) => s.id === character.equippedShieldId) ?? null;
+  const mainIsTwoHanded = isTwoHandedWeapon(equippedWeapon);
+  const equippedOffhandWeapon =
+    !mainIsTwoHanded && !character.equippedShieldId && character.equippedOffhandWeaponId
+      ? character.weapons.find((w) => w.id === character.equippedOffhandWeaponId) ?? null
+      : null;
+  const equippedShield = !mainIsTwoHanded
+    ? character.shields.find((s) => s.id === character.equippedShieldId) ?? null
+    : null;
   const equippedHelm = character.armors.find((a) => a.id === character.equippedArmor.helm) ?? null;
   const equippedChest = character.armors.find((a) => a.id === character.equippedArmor.chest) ?? null;
   const equippedLegs = character.armors.find((a) => a.id === character.equippedArmor.legs) ?? null;
+  const equippedBoots = character.armors.find((a) => a.id === character.equippedArmor.boots) ?? null;
+  const equippedBelt = character.armors.find((a) => a.id === character.equippedArmor.belt) ?? null;
+  const equippedRing1 = character.armors.find((a) => a.id === character.equippedArmor.ring) ?? null;
+  const equippedRing2 = character.armors.find((a) => a.id === character.equippedArmor.ring2) ?? null;
   const equippedSpell = character.spells.find((sp) => sp.id === character.equippedSpellId) ?? null;
 
   const activePack = getBackpackDef(character.equippedBackpackId);
@@ -155,7 +178,11 @@ export function CharacterEquipModal({
   const allPackEntries = useMemo(() => [...placed, ...overflow], [placed, overflow]);
 
   const totalWeight = useMemo(() => getTotalCarriedWeight(character), [character]);
-  const carryCapacity = getCarryCapacity(character.stats.might, character.equippedBackpackId);
+  const carryCapacity = getCarryCapacity(
+    effectiveStats.might ?? character.stats.might,
+    character.equippedBackpackId,
+    effectiveStats.carryBonus ?? 0
+  );
   const overEncumbered = totalWeight > carryCapacity;
 
   const heldEntry = heldKey ? allPackEntries.find((e) => e.key === heldKey) ?? null : null;
@@ -210,7 +237,7 @@ export function CharacterEquipModal({
     setHeldKey(null);
   };
 
-  const handleClickPaperDollSlot = (slotType: 'weapon' | 'shield' | ArmorSlot) => {
+  const handleClickPaperDollSlot = (slotType: 'weapon' | 'offhand' | ArmorSlot | 'ring2') => {
     if (heldEntry) {
       if (slotType === 'weapon' && heldEntry.kind === 'weapon' && heldEntry.weapon) {
         onEquipWeapon(heldEntry.weapon.id);
@@ -218,30 +245,52 @@ export function CharacterEquipModal({
         setHeldKey(null);
         return;
       }
-      if (slotType === 'shield' && heldEntry.kind === 'shield' && heldEntry.shield) {
-        onEquipShield(heldEntry.shield.id);
-        setInspectedKey(heldEntry.key);
-        setHeldKey(null);
-        return;
+      if (slotType === 'offhand') {
+        if (mainIsTwoHanded) return;
+        if (heldEntry.kind === 'shield' && heldEntry.shield) {
+          onEquipShield(heldEntry.shield.id);
+          setInspectedKey(heldEntry.key);
+          setHeldKey(null);
+          return;
+        }
+        if (heldEntry.kind === 'weapon' && heldEntry.weapon && canDualWieldWeapon(heldEntry.weapon)) {
+          onEquipOffhandWeapon?.(heldEntry.weapon.id);
+          setInspectedKey(heldEntry.key);
+          setHeldKey(null);
+          return;
+        }
       }
-      if (
-        (slotType === 'helm' || slotType === 'chest' || slotType === 'legs') &&
-        heldEntry.kind === 'armor' &&
-        heldEntry.armor &&
-        heldEntry.armor.slot === slotType
-      ) {
-        onEquipArmor(slotType, heldEntry.armor.id);
-        setInspectedKey(heldEntry.key);
-        setHeldKey(null);
-        return;
+      if (heldEntry.kind === 'armor' && heldEntry.armor) {
+        const expectedSlot: ArmorSlot = slotType === 'ring2' ? 'ring' : (slotType as ArmorSlot);
+        if (
+          (slotType === 'helm' ||
+            slotType === 'chest' ||
+            slotType === 'legs' ||
+            slotType === 'boots' ||
+            slotType === 'belt' ||
+            slotType === 'ring' ||
+            slotType === 'ring2') &&
+          heldEntry.armor.slot === expectedSlot
+        ) {
+          onEquipArmor(slotType, heldEntry.armor.id);
+          setInspectedKey(heldEntry.key);
+          setHeldKey(null);
+          return;
+        }
       }
     }
 
     if (slotType === 'weapon' && equippedWeapon) setInspectedKey(`weapon:${equippedWeapon.id}`);
-    else if (slotType === 'shield' && equippedShield) setInspectedKey(`shield:${equippedShield.id}`);
-    else if (slotType === 'helm' && equippedHelm) setInspectedKey(`armor:${equippedHelm.id}`);
+    else if (slotType === 'offhand') {
+      if (equippedShield) setInspectedKey(`shield:${equippedShield.id}`);
+      else if (equippedOffhandWeapon) setInspectedKey(`weapon:${equippedOffhandWeapon.id}`);
+    } else if (slotType === 'helm' && equippedHelm) setInspectedKey(`armor:${equippedHelm.id}`);
     else if (slotType === 'chest' && equippedChest) setInspectedKey(`armor:${equippedChest.id}`);
     else if (slotType === 'legs' && equippedLegs) setInspectedKey(`armor:${equippedLegs.id}`);
+    else if (slotType === 'boots' && equippedBoots) setInspectedKey(`armor:${equippedBoots.id}`);
+    else if (slotType === 'belt' && equippedBelt) setInspectedKey(`armor:${equippedBelt.id}`);
+    else if (slotType === 'ring' && equippedRing1) setInspectedKey(`armor:${equippedRing1.id}`);
+    else if (slotType === 'ring2' && equippedRing2) setInspectedKey(`armor:${equippedRing2.id}`);
   };
 
   // Resolve inspected target
@@ -250,7 +299,14 @@ export function CharacterEquipModal({
     if (inspectedKey.startsWith('weapon:')) {
       const id = inspectedKey.slice(7);
       const w = character.weapons.find((x) => x.id === id);
-      if (w) return { type: 'weapon', weapon: w, equipped: character.equippedWeaponId === w.id };
+      if (w) {
+        return {
+          type: 'weapon',
+          weapon: w,
+          equipped: character.equippedWeaponId === w.id,
+          equippedOffhand: character.equippedOffhandWeaponId === w.id,
+        };
+      }
     }
     if (inspectedKey.startsWith('shield:')) {
       const id = inspectedKey.slice(7);
@@ -261,10 +317,17 @@ export function CharacterEquipModal({
       const id = inspectedKey.slice(6);
       const a = character.armors.find((x) => x.id === id);
       if (a) {
+        const ringSlot =
+          character.equippedArmor.ring === a.id
+            ? 'ring'
+            : character.equippedArmor.ring2 === a.id
+              ? 'ring2'
+              : null;
         return {
           type: 'armor',
           armor: a,
-          equipped: character.equippedArmor[a.slot] === a.id,
+          equipped: isArmorEquipped(character, a.id),
+          equippedRingSlot: ringSlot,
         };
       }
     }
@@ -282,13 +345,13 @@ export function CharacterEquipModal({
   }, [inspectedKey, character]);
 
   const skillRows: {
-    key: keyof Pick<PlayerStats, 'might' | 'agility' | 'arcana' | 'stealth' | 'defense' | 'forging'>;
+    key: keyof Pick<PlayerStats, 'might' | 'agility' | 'arcana' | 'stealth' | 'defense' | 'forging' | 'gathering'>;
     label: string;
     desc: string;
     value: number;
   }[] = [
-    { key: 'might', label: 'Might', desc: 'Melee & bow damage · +5 lbs Carry Cap', value: character.stats.might },
-    { key: 'agility', label: 'Agility', desc: 'Move speed & attack swiftness', value: character.stats.agility },
+    { key: 'might', label: 'Might', desc: 'Melee & bow damage · +5 lbs Carry Cap', value: effectiveStats.might ?? character.stats.might },
+    { key: 'agility', label: 'Agility', desc: 'Move speed & attack swiftness', value: effectiveStats.agility ?? character.stats.agility },
     { key: 'arcana', label: 'Arcana', desc: 'Spell damage & mana regen', value: effectiveStats.arcana },
     { key: 'stealth', label: 'Stealth', desc: 'Ambush crit & lower detection', value: effectiveStats.stealth },
     { key: 'defense', label: 'Defense', desc: 'Damage mitigation & poise', value: effectiveStats.defense },
@@ -297,6 +360,12 @@ export function CharacterEquipModal({
       label: 'Forging',
       desc: `Pixel budget (${pixelBudget}px) & crafted stats`,
       value: character.stats.forging,
+    },
+    {
+      key: 'gathering',
+      label: 'Gathering',
+      desc: 'Harvest speed, resource yields & rare finds',
+      value: character.stats.gathering ?? 2,
     },
   ];
 
@@ -315,38 +384,52 @@ export function CharacterEquipModal({
 
   const renderPaperSlot = (
     label: string,
-    slotType: 'weapon' | 'shield' | ArmorSlot,
+    slotType: 'weapon' | 'offhand' | ArmorSlot | 'ring2',
     sprite: string[] | null,
     itemName: string | null,
     subtext: string,
     sizeClass = 'w-16 h-16',
-    isCompatibleTarget = false
+    isCompatibleTarget = false,
+    lockedReason?: string | null
   ) => {
     const isInspected =
       (slotType === 'weapon' && equippedWeapon && inspectedKey === `weapon:${equippedWeapon.id}`) ||
-      (slotType === 'shield' && equippedShield && inspectedKey === `shield:${equippedShield.id}`) ||
+      (slotType === 'offhand' &&
+        ((equippedShield && inspectedKey === `shield:${equippedShield.id}`) ||
+          (equippedOffhandWeapon && inspectedKey === `weapon:${equippedOffhandWeapon.id}`))) ||
       (slotType === 'helm' && equippedHelm && inspectedKey === `armor:${equippedHelm.id}`) ||
       (slotType === 'chest' && equippedChest && inspectedKey === `armor:${equippedChest.id}`) ||
-      (slotType === 'legs' && equippedLegs && inspectedKey === `armor:${equippedLegs.id}`);
+      (slotType === 'legs' && equippedLegs && inspectedKey === `armor:${equippedLegs.id}`) ||
+      (slotType === 'boots' && equippedBoots && inspectedKey === `armor:${equippedBoots.id}`) ||
+      (slotType === 'belt' && equippedBelt && inspectedKey === `armor:${equippedBelt.id}`) ||
+      (slotType === 'ring' && equippedRing1 && inspectedKey === `armor:${equippedRing1.id}`) ||
+      (slotType === 'ring2' && equippedRing2 && inspectedKey === `armor:${equippedRing2.id}`);
 
     return (
       <button
         type="button"
         onClick={() => handleClickPaperDollSlot(slotType)}
-        title={itemName ? `${itemName} (${subtext})` : `${label} — Empty`}
+        title={lockedReason || (itemName ? `${itemName} (${subtext})` : `${label} — Empty`)}
         className={`relative rounded-lg border flex flex-col items-center justify-center p-1 transition-colors cursor-pointer ${sizeClass} ${
-          isCompatibleTarget
-            ? 'bg-emerald-500/20 border-emerald-400 animate-pulse'
-            : isInspected
-              ? 'bg-amber-500/15 border-amber-400'
-              : 'bg-[#0b0d12] border-[#2c3345] hover:border-amber-400/70'
+          lockedReason
+            ? 'bg-[#0a0b10] border-amber-500/30 opacity-75'
+            : isCompatibleTarget
+              ? 'bg-emerald-500/20 border-emerald-400 animate-pulse'
+              : isInspected
+                ? 'bg-amber-500/15 border-amber-400'
+                : 'bg-[#0b0d12] border-[#2c3345] hover:border-amber-400/70'
         }`}
       >
-        <span className="absolute -top-2 left-1.5 px-1 bg-[#12151e] text-[9px] uppercase tracking-wider text-[#9fa4b5]">
+        <span className="absolute -top-2 left-1.5 px-1 bg-[#12151e] text-[9px] uppercase tracking-wider text-[#9fa4b5] whitespace-nowrap">
           {label}
         </span>
-        {sprite ? (
-          <PixelCanvasIcon grid={sprite} size={34} />
+        {lockedReason ? (
+          <div className="flex flex-col items-center gap-0.5 text-center">
+            <Lock className="w-3.5 h-3.5 text-amber-400/80" />
+            <span className="text-[9px] text-amber-300/90 leading-tight">2H Grip</span>
+          </div>
+        ) : sprite ? (
+          <PixelCanvasIcon grid={sprite} size={30} />
         ) : (
           <span className="text-[10px] text-[#4b5263]">Empty</span>
         )}
@@ -460,9 +543,9 @@ export function CharacterEquipModal({
                   </span>
                 </div>
 
-                {/* Classic RPG Silhouette Grid + Live Armored Sprite Preview */}
-                <div className="relative bg-[#090b10] border border-[#222838] rounded-lg p-4 flex flex-col items-center gap-3">
-                  {/* Top: Helm + Armored Hero Preview */}
+                {/* Classic RPG Silhouette Grid + Live Armored Paper-Doll Preview */}
+                <div className="relative bg-[#090b10] border border-[#222838] rounded-lg p-3.5 flex flex-col items-center gap-2.5">
+                  {/* Top: Helm + Armored Hero Paper-Doll Preview */}
                   <div className="flex items-center justify-center gap-3">
                     {renderPaperSlot(
                       'Helm',
@@ -470,64 +553,117 @@ export function CharacterEquipModal({
                       equippedHelm?.sprite ?? null,
                       equippedHelm?.name ?? null,
                       equippedHelm ? `+${equippedHelm.defense} Def` : 'None',
-                      'w-16 h-16',
+                      'w-14 h-14',
                       heldEntry?.kind === 'armor' && heldEntry.armor?.slot === 'helm'
                     )}
                     <div
-                      title="Live Equipped Sprite Preview"
-                      className="w-14 h-14 rounded-lg bg-[#0d1018] border border-[#2a3142] flex items-center justify-center"
+                      title="Live Equipped Paper-Doll Preview"
+                      className="w-16 h-16 rounded-lg bg-[#0d1018] border border-[#2a3142] flex items-center justify-center"
                     >
-                      <LayeredHeroIcon character={character} size={42} />
+                      <LayeredHeroIcon character={character} size={52} />
                     </div>
                   </div>
 
-                  {/* Middle Row: Main Hand Weapon | Chestplate | Off-Hand Shield */}
-                  <div className="flex items-center justify-center gap-3">
+                  {/* Middle Row: Main Hand | Chest | Offhand (Shield or Dual-Wield) */}
+                  <div className="flex items-center justify-center gap-2.5">
                     {renderPaperSlot(
-                      'Weapon',
+                      'Main Hand',
                       'weapon',
                       equippedWeapon?.sprite ?? null,
                       equippedWeapon?.name ?? null,
-                      equippedWeapon ? `${equippedWeapon.damage} DMG` : 'None',
-                      'w-16 h-20',
+                      equippedWeapon ? `${equippedWeapon.damage} DMG${mainIsTwoHanded ? ' · 2H' : ''}` : 'None',
+                      'w-16 h-16',
                       heldEntry?.kind === 'weapon'
                     )}
 
-                    <div className="flex flex-col items-center gap-2">
-                      {renderPaperSlot(
-                        'Chest',
-                        'chest',
-                        equippedChest?.sprite ?? null,
-                        equippedChest?.name ?? null,
-                        equippedChest ? `+${equippedChest.defense} Def` : 'None',
-                        'w-20 h-20',
-                        heldEntry?.kind === 'armor' && heldEntry.armor?.slot === 'chest'
-                      )}
-                    </div>
+                    {renderPaperSlot(
+                      'Chest',
+                      'chest',
+                      equippedChest?.sprite ?? null,
+                      equippedChest?.name ?? null,
+                      equippedChest ? `+${equippedChest.defense} Def` : 'None',
+                      'w-16 h-16',
+                      heldEntry?.kind === 'armor' && heldEntry.armor?.slot === 'chest'
+                    )}
 
                     {renderPaperSlot(
-                      'Shield',
-                      'shield',
-                      equippedShield?.sprite ?? null,
-                      equippedShield?.name ?? null,
-                      equippedShield ? `${Math.round(equippedShield.blockMitigation * 100)}% Block` : 'None',
-                      'w-16 h-20',
-                      heldEntry?.kind === 'shield'
+                      equippedOffhandWeapon ? 'Dual Offhand' : 'Offhand',
+                      'offhand',
+                      equippedShield?.sprite ?? equippedOffhandWeapon?.sprite ?? null,
+                      equippedShield?.name ?? equippedOffhandWeapon?.name ?? null,
+                      equippedShield
+                        ? `${Math.round(equippedShield.blockMitigation * 100)}% Block`
+                        : equippedOffhandWeapon
+                          ? `${equippedOffhandWeapon.damage} DMG Dual`
+                          : 'Shield / 1H Weapon',
+                      'w-16 h-16',
+                      !mainIsTwoHanded &&
+                        (heldEntry?.kind === 'shield' ||
+                          (heldEntry?.kind === 'weapon' && canDualWieldWeapon(heldEntry.weapon))),
+                      mainIsTwoHanded ? 'Blocked: 2-Handed weapon equipped' : null
                     )}
                   </div>
 
-                  {/* Bottom: Greaves */}
-                  <div className="flex justify-center">
+                  {/* Waist & Hands Row: Ring I | Belt | Ring II */}
+                  <div className="flex items-center justify-center gap-2.5">
+                    {renderPaperSlot(
+                      'Ring I',
+                      'ring',
+                      equippedRing1?.sprite ?? null,
+                      equippedRing1?.name ?? null,
+                      equippedRing1 ? `+${equippedRing1.defense} Def` : 'None',
+                      'w-14 h-12',
+                      heldEntry?.kind === 'armor' && heldEntry.armor?.slot === 'ring'
+                    )}
+                    {renderPaperSlot(
+                      'Belt',
+                      'belt',
+                      equippedBelt?.sprite ?? null,
+                      equippedBelt?.name ?? null,
+                      equippedBelt ? `+${equippedBelt.carryBonus ?? 0} lbs` : 'None',
+                      'w-16 h-12',
+                      heldEntry?.kind === 'armor' && heldEntry.armor?.slot === 'belt'
+                    )}
+                    {renderPaperSlot(
+                      'Ring II',
+                      'ring2',
+                      equippedRing2?.sprite ?? null,
+                      equippedRing2?.name ?? null,
+                      equippedRing2 ? `+${equippedRing2.defense} Def` : 'None',
+                      'w-14 h-12',
+                      heldEntry?.kind === 'armor' && heldEntry.armor?.slot === 'ring'
+                    )}
+                  </div>
+
+                  {/* Lower Body Row: Greaves | Boots */}
+                  <div className="flex items-center justify-center gap-2.5">
                     {renderPaperSlot(
                       'Greaves',
                       'legs',
                       equippedLegs?.sprite ?? null,
                       equippedLegs?.name ?? null,
                       equippedLegs ? `+${equippedLegs.defense} Def` : 'None',
-                      'w-16 h-16',
+                      'w-16 h-14',
                       heldEntry?.kind === 'armor' && heldEntry.armor?.slot === 'legs'
                     )}
+                    {renderPaperSlot(
+                      'Boots',
+                      'boots',
+                      equippedBoots?.sprite ?? null,
+                      equippedBoots?.name ?? null,
+                      equippedBoots ? `+${equippedBoots.speedBonus ?? 0} Spd` : 'None',
+                      'w-16 h-14',
+                      heldEntry?.kind === 'armor' && heldEntry.armor?.slot === 'boots'
+                    )}
                   </div>
+
+                  {(equippedOffhandWeapon || mainIsTwoHanded) && (
+                    <div className="text-[10px] font-mono-tabular text-amber-300/90 text-center">
+                      {equippedOffhandWeapon
+                        ? 'Dual Wield Active: +25% Attack Speed · +45% Offhand Strike'
+                        : 'Two-Handed Grip Active: Heavy Strike (Shield/Offhand locked)'}
+                    </div>
+                  )}
                 </div>
 
                 {/* Encumbrance / Weight Bar */}
@@ -886,7 +1022,11 @@ export function CharacterEquipModal({
                       </div>
                       <div className="text-[11px] font-mono-tabular text-amber-300 mt-0.5">
                         {inspectedTarget.type === 'weapon' &&
-                          `${inspectedTarget.weapon.material} ${inspectedTarget.weapon.kind}${
+                          `${inspectedTarget.weapon.material} ${inspectedTarget.weapon.kind} · ${
+                            isTwoHandedWeapon(inspectedTarget.weapon) ? '2-Handed' : '1-Handed'
+                          }${
+                            inspectedTarget.equippedOffhand ? ' (Offhand)' : ''
+                          }${
                             (inspectedTarget.weapon.temperLevel ?? 0) > 0
                               ? ` · +${inspectedTarget.weapon.temperLevel} Hardened`
                               : ''
@@ -899,6 +1039,10 @@ export function CharacterEquipModal({
                           }`}
                         {inspectedTarget.type === 'armor' &&
                           `${inspectedTarget.armor.material} ${inspectedTarget.armor.slot}${
+                            inspectedTarget.equippedRingSlot
+                              ? ` (${inspectedTarget.equippedRingSlot === 'ring' ? 'Ring I' : 'Ring II'})`
+                              : ''
+                          }${
                             (inspectedTarget.armor.temperLevel ?? 0) > 0
                               ? ` · +${inspectedTarget.armor.temperLevel} Hardened`
                               : ''
@@ -932,11 +1076,16 @@ export function CharacterEquipModal({
                         <div className="flex justify-between">
                           <span className="text-[#9fa4b5]">Size · Weight</span>
                           <span className="text-[#d4cfc4]">
-                            {getWeaponGridSize(inspectedTarget.weapon.kind).w}×
-                            {getWeaponGridSize(inspectedTarget.weapon.kind).h} ·{' '}
+                            {getWeaponGridSize(inspectedTarget.weapon.kind, isTwoHandedWeapon(inspectedTarget.weapon)).w}×
+                            {getWeaponGridSize(inspectedTarget.weapon.kind, isTwoHandedWeapon(inspectedTarget.weapon)).h} ·{' '}
                             {getWeaponWeight(inspectedTarget.weapon)} lbs
                           </span>
                         </div>
+                        {isTwoHandedWeapon(inspectedTarget.weapon) && (
+                          <div className="pt-1 border-t border-[#1e2433] text-amber-300/90 text-[11px] font-sans">
+                            Two-Handed: Cannot equip shields or dual-wield offhand weapons.
+                          </div>
+                        )}
                         {inspectedTarget.weapon.uniqueEffect && (
                           <div className="pt-1 border-t border-[#1e2433] text-amber-300 text-[11px] font-sans">
                             {inspectedTarget.weapon.uniqueEffect}
@@ -976,17 +1125,25 @@ export function CharacterEquipModal({
                           <span className="text-[#9fa4b5]">Max HP Bonus</span>
                           <span className="text-emerald-300">+{inspectedTarget.armor.hpBonus}</span>
                         </div>
-                        {(inspectedTarget.armor.arcanaBonus > 0 ||
+                        {((inspectedTarget.armor.speedBonus ?? 0) > 0 ||
+                          (inspectedTarget.armor.carryBonus ?? 0) > 0 ||
+                          (inspectedTarget.armor.mightBonus ?? 0) > 0 ||
+                          (inspectedTarget.armor.agilityBonus ?? 0) > 0 ||
+                          inspectedTarget.armor.arcanaBonus > 0 ||
                           inspectedTarget.armor.stealthBonus > 0) && (
-                          <div className="flex justify-between">
-                            <span className="text-[#9fa4b5]">Special</span>
-                            <span className="text-amber-300">
-                              {inspectedTarget.armor.arcanaBonus > 0
-                                ? `+${inspectedTarget.armor.arcanaBonus} Arcana `
-                                : ''}
-                              {inspectedTarget.armor.stealthBonus > 0
-                                ? `+${inspectedTarget.armor.stealthBonus} Stealth`
-                                : ''}
+                          <div className="flex justify-between gap-2">
+                            <span className="text-[#9fa4b5] shrink-0">Bonuses</span>
+                            <span className="text-amber-300 text-right">
+                              {[
+                                (inspectedTarget.armor.speedBonus ?? 0) > 0 ? `+${inspectedTarget.armor.speedBonus} Spd` : '',
+                                (inspectedTarget.armor.carryBonus ?? 0) > 0 ? `+${inspectedTarget.armor.carryBonus} lbs` : '',
+                                (inspectedTarget.armor.mightBonus ?? 0) > 0 ? `+${inspectedTarget.armor.mightBonus} Might` : '',
+                                (inspectedTarget.armor.agilityBonus ?? 0) > 0 ? `+${inspectedTarget.armor.agilityBonus} Agi` : '',
+                                inspectedTarget.armor.arcanaBonus > 0 ? `+${inspectedTarget.armor.arcanaBonus} Arcana` : '',
+                                inspectedTarget.armor.stealthBonus > 0 ? `+${inspectedTarget.armor.stealthBonus} Stealth` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </span>
                           </div>
                         )}
@@ -1046,57 +1203,133 @@ export function CharacterEquipModal({
                   </div>
 
                   {/* Primary Action Buttons */}
-                  {inspectedTarget.type === 'weapon' && !inspectedTarget.equipped && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onEquipWeapon(inspectedTarget.weapon.id);
-                        setHeldKey(null);
-                      }}
-                      className="w-full py-2 px-3 rounded bg-amber-500 hover:bg-amber-400 text-[#0d0f14] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Sword className="w-3.5 h-3.5" />
-                      Equip Primary Weapon
-                    </button>
+                  {inspectedTarget.type === 'weapon' && (
+                    <div className="space-y-1.5">
+                      {!inspectedTarget.equipped && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onEquipWeapon(inspectedTarget.weapon.id);
+                            setHeldKey(null);
+                          }}
+                          className="w-full py-2 px-3 rounded bg-amber-500 hover:bg-amber-400 text-[#0d0f14] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Sword className="w-3.5 h-3.5" />
+                          Equip Main Hand
+                        </button>
+                      )}
+                      {onEquipOffhandWeapon && canDualWieldWeapon(inspectedTarget.weapon) && !inspectedTarget.equipped && (
+                        <button
+                          type="button"
+                          disabled={!inspectedTarget.equippedOffhand && mainIsTwoHanded}
+                          onClick={() => {
+                            onEquipOffhandWeapon(
+                              inspectedTarget.equippedOffhand ? null : inspectedTarget.weapon.id
+                            );
+                            setHeldKey(null);
+                          }}
+                          className={`w-full py-2 px-3 rounded font-semibold text-xs inline-flex items-center justify-center gap-1.5 ${
+                            inspectedTarget.equippedOffhand
+                              ? 'bg-[#1d2333] hover:bg-[#272f45] text-[#e5e1d8] cursor-pointer'
+                              : mainIsTwoHanded
+                                ? 'bg-[#141720] text-[#5c6378] border border-[#242a3a] cursor-not-allowed'
+                                : 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer'
+                          }`}
+                        >
+                          <Sword className="w-3.5 h-3.5" />
+                          {inspectedTarget.equippedOffhand
+                            ? 'Unequip Offhand to Pack'
+                            : mainIsTwoHanded
+                              ? 'Offhand Locked (2H Main Weapon)'
+                              : 'Equip Offhand (Dual Wield)'}
+                        </button>
+                      )}
+                    </div>
                   )}
 
                   {inspectedTarget.type === 'shield' && (
                     <button
                       type="button"
+                      disabled={!inspectedTarget.equipped && mainIsTwoHanded}
                       onClick={() => {
                         onEquipShield(inspectedTarget.equipped ? null : inspectedTarget.shield.id);
                         setHeldKey(null);
                       }}
-                      className={`w-full py-2 px-3 rounded font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                      className={`w-full py-2 px-3 rounded font-semibold text-xs inline-flex items-center justify-center gap-1.5 ${
                         inspectedTarget.equipped
-                          ? 'bg-[#1d2333] hover:bg-[#272f45] text-[#e5e1d8]'
-                          : 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14]'
+                          ? 'bg-[#1d2333] hover:bg-[#272f45] text-[#e5e1d8] cursor-pointer'
+                          : mainIsTwoHanded
+                            ? 'bg-[#141720] text-[#5c6378] border border-[#242a3a] cursor-not-allowed'
+                            : 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14] cursor-pointer'
                       }`}
                     >
                       <Shield className="w-3.5 h-3.5" />
-                      {inspectedTarget.equipped ? 'Unequip Shield to Pack' : 'Equip Shield'}
+                      {inspectedTarget.equipped
+                        ? 'Unequip Shield to Pack'
+                        : mainIsTwoHanded
+                          ? 'Blocked by 2-Handed Weapon'
+                          : 'Equip Shield'}
                     </button>
                   )}
 
                   {inspectedTarget.type === 'armor' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onEquipArmor(
-                          inspectedTarget.armor.slot,
-                          inspectedTarget.equipped ? null : inspectedTarget.armor.id
-                        );
-                        setHeldKey(null);
-                      }}
-                      className={`w-full py-2 px-3 rounded font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                        inspectedTarget.equipped
-                          ? 'bg-[#1d2333] hover:bg-[#272f45] text-[#e5e1d8]'
-                          : 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14]'
-                      }`}
-                    >
-                      <Shield className="w-3.5 h-3.5" />
-                      {inspectedTarget.equipped ? 'Unequip to Pack' : `Equip ${inspectedTarget.armor.slot}`}
-                    </button>
+                    inspectedTarget.armor.slot === 'ring' ? (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onEquipArmor(
+                              'ring',
+                              inspectedTarget.equippedRingSlot === 'ring' ? null : inspectedTarget.armor.id
+                            );
+                            setHeldKey(null);
+                          }}
+                          className={`py-2 px-2 rounded font-semibold text-xs cursor-pointer ${
+                            inspectedTarget.equippedRingSlot === 'ring'
+                              ? 'bg-[#1d2333] hover:bg-[#272f45] text-[#e5e1d8]'
+                              : 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14]'
+                          }`}
+                        >
+                          {inspectedTarget.equippedRingSlot === 'ring' ? 'Remove Ring I' : 'Equip Ring I'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onEquipArmor(
+                              'ring2',
+                              inspectedTarget.equippedRingSlot === 'ring2' ? null : inspectedTarget.armor.id
+                            );
+                            setHeldKey(null);
+                          }}
+                          className={`py-2 px-2 rounded font-semibold text-xs cursor-pointer ${
+                            inspectedTarget.equippedRingSlot === 'ring2'
+                              ? 'bg-[#1d2333] hover:bg-[#272f45] text-[#e5e1d8]'
+                              : 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14]'
+                          }`}
+                        >
+                          {inspectedTarget.equippedRingSlot === 'ring2' ? 'Remove Ring II' : 'Equip Ring II'}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onEquipArmor(
+                            inspectedTarget.armor.slot,
+                            inspectedTarget.equipped ? null : inspectedTarget.armor.id
+                          );
+                          setHeldKey(null);
+                        }}
+                        className={`w-full py-2 px-3 rounded font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                          inspectedTarget.equipped
+                            ? 'bg-[#1d2333] hover:bg-[#272f45] text-[#e5e1d8]'
+                            : 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14]'
+                        }`}
+                      >
+                        <Shield className="w-3.5 h-3.5" />
+                        {inspectedTarget.equipped ? 'Unequip to Pack' : `Equip ${inspectedTarget.armor.slot}`}
+                      </button>
+                    )
                   )}
 
                   {inspectedTarget.type === 'item' &&
@@ -1116,9 +1349,11 @@ export function CharacterEquipModal({
                   {/* Drop / Salvage Action */}
                   {onDropPackEntry &&
                     (inspectedTarget.type === 'item' ||
-                      (inspectedTarget.type === 'weapon' && !inspectedTarget.equipped) ||
+                      (inspectedTarget.type === 'weapon' &&
+                        !isWeaponEquipped(character, inspectedTarget.weapon.id)) ||
                       (inspectedTarget.type === 'shield' && !inspectedTarget.equipped) ||
-                      (inspectedTarget.type === 'armor' && !inspectedTarget.equipped)) && (
+                      (inspectedTarget.type === 'armor' &&
+                        !isArmorEquipped(character, inspectedTarget.armor.id))) && (
                       <button
                         type="button"
                         onClick={() => {

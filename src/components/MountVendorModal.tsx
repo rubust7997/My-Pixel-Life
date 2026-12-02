@@ -1,8 +1,9 @@
-import { X, MessageSquare, MapPin } from 'lucide-react';
+import { X, MessageSquare, MapPin, Lock } from 'lucide-react';
 import { CharacterSave, MountId, WorldMount, WorldNPC } from '../types/game';
 import { FACTION_META, getFactionDiscount, getFactionStanding, MOUNTS } from '../engine/catalog';
+import { getMountAccessGate } from '../engine/economy';
 import { NAMED_SPRITES } from '../engine/pixelArt';
-import { PixelCanvasIcon } from './PixelCanvasIcon';
+import { PaperDollPortrait, PixelCanvasIcon } from './PixelCanvasIcon';
 import { TILE_SIZE } from '../engine/worldGen';
 
 interface MountVendorModalProps {
@@ -53,7 +54,15 @@ export function MountVendorModal({
         <div className="flex items-center justify-between border-b border-[#252b3a] pb-3">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-lg bg-[#090b10] border border-[#32384a] flex items-center justify-center">
-              <PixelCanvasIcon grid={NAMED_SPRITES[vendor.spriteKey] || NAMED_SPRITES.artisan} size={36} />
+              <PaperDollPortrait
+                id={vendor.id}
+                name={vendor.name}
+                spriteKey={vendor.spriteKey}
+                occupation={vendor.occupation}
+                guardKind={vendor.guardKind}
+                isElder={vendor.isElder}
+                size={40}
+              />
             </div>
             <div>
               <h2 className="font-display text-xl font-bold text-[#f5efe4]">{vendor.name}</h2>
@@ -101,8 +110,9 @@ export function MountVendorModal({
         <div className="space-y-2.5">
           {MOUNT_STOCK.map((item) => {
             const def = MOUNTS[item.id];
+            const accessLock = getMountAccessGate(item.id, character);
             const finalCost = discount.hostile ? def.costGold : Math.round(def.costGold * discount.mult);
-            const canAfford = !discount.hostile && character.gold >= finalCost;
+            const canAfford = !discount.hostile && !accessLock && character.gold >= finalCost;
             return (
               <div
                 key={item.id}
@@ -113,7 +123,15 @@ export function MountVendorModal({
                     <PixelCanvasIcon grid={NAMED_SPRITES[def.spriteKey] || NAMED_SPRITES.ashwood_steed} size={36} />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-sm font-bold text-[#f5efe4]">{def.name}</div>
+                    <div className="text-sm font-bold text-[#f5efe4] flex flex-wrap items-center gap-2">
+                      <span>{def.name}</span>
+                      {accessLock && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-300 bg-amber-950/50 border border-amber-700/50 px-1.5 py-0.5 rounded">
+                          <Lock className="w-3 h-3" />
+                          {accessLock}
+                        </span>
+                      )}
+                    </div>
                     <div className="text-[11px] font-mono-tabular text-amber-300 mt-0.5">
                       +{def.speedBonus} Speed · +{def.armorBonus} Rider Def · No Stealth While Mounted
                     </div>
@@ -130,7 +148,7 @@ export function MountVendorModal({
                       : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
                   }`}
                 >
-                  {discount.hostile ? 'Refused' : `Buy (${finalCost}g)`}
+                  {discount.hostile ? 'Refused' : accessLock ? 'Locked' : `Buy (${finalCost}g)`}
                 </button>
               </div>
             );
