@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { X, Home, Coins, HeartHandshake } from 'lucide-react';
 import { FactionId, VillageBuilding } from '../types/game';
 import { FACTION_META } from '../engine/catalog';
+import { formatCurrency } from '../engine/currency';
+import { CoinAmount } from './CoinAmount';
 
 interface DeedSignModalProps {
   building: VillageBuilding;
@@ -27,21 +29,24 @@ export function DeedSignModal({
   onUpdateListing,
   onClose,
 }: DeedSignModalProps) {
-  const [priceGold, setPriceGold] = useState(building.priceGold);
-  const [rentPerDay, setRentPerDay] = useState(building.rentPerDay);
+  const [priceSilver, setPriceSilver] = useState(Math.max(15, Math.round(building.priceGold / 100)));
+  const [rentSilver, setRentSilver] = useState(Math.max(5, Math.round(building.rentPerDay / 100)));
+  const priceGold = priceSilver * 100;
+  const rentPerDay = rentSilver * 100;
+  const fairAppraisal = Math.max(4000, Math.round((building.tileCount * 500 + building.floors * 2800) * housingDemand));
   const factionName = FACTION_META[factionId]?.name ?? townName;
 
   const statusLabel =
     building.mode === 'sold'
       ? `Sold to ${building.buyerOrTenantName ?? 'a villager'}`
       : building.mode === 'rented'
-        ? `Rented to ${building.buyerOrTenantName ?? 'a tenant'} (${building.rentPerDay}g/day)`
+        ? `Rented to ${building.buyerOrTenantName ?? 'a tenant'} (${formatCurrency(building.rentPerDay)}/day)`
         : building.mode === 'donated'
           ? `Donated to ${townName}`
           : building.mode === 'for_sale'
-            ? `Listed For Sale (${building.priceGold}g)`
+            ? `Listed For Sale (${formatCurrency(building.priceGold)})`
             : building.mode === 'for_rent'
-              ? `Listed For Rent (${building.rentPerDay}g/day)`
+              ? `Listed For Rent (${formatCurrency(building.rentPerDay)}/day)`
               : 'Private · Unlisted';
 
   const isFinalized = building.mode === 'sold' || building.mode === 'donated';
@@ -78,13 +83,13 @@ export function DeedSignModal({
           <div className="flex justify-between">
             <span className="text-[#9fa4b5]">Housing Demand · Fair Appraisal</span>
             <span className="text-emerald-300">
-              {housingDemand.toFixed(2)}x · ~{Math.max(40, Math.round((building.tileCount * 5 + building.floors * 28) * housingDemand))}g
+              {housingDemand.toFixed(2)}x · ~<CoinAmount copper={fairAppraisal} />
             </span>
           </div>
           {townTreasury !== undefined && (
             <div className="flex justify-between">
               <span className="text-[#9fa4b5]">{townName} Treasury</span>
-              <span className="text-amber-300">{townTreasury}g</span>
+              <CoinAmount copper={townTreasury} />
             </div>
           )}
           <div className="flex justify-between">
@@ -101,31 +106,35 @@ export function DeedSignModal({
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-[#9fa4b5] mb-1">Sale Price (Gold)</label>
+                <label className="block text-xs text-[#9fa4b5] mb-1">
+                  Sale Price (Silver · <CoinAmount copper={priceGold} />)
+                </label>
                 <input
                   type="number"
                   min={15}
                   max={5000}
-                  value={priceGold}
-                  onChange={(e) => setPriceGold(Number(e.target.value) || 15)}
+                  value={priceSilver}
+                  onChange={(e) => setPriceSilver(Math.max(15, Number(e.target.value) || 15))}
                   className="w-full bg-[#0b0d12] border border-[#32384a] rounded px-2.5 py-1.5 text-sm font-mono-tabular text-[#f5efe4]"
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#9fa4b5] mb-1">Daily Rent (Gold/day)</label>
+                <label className="block text-xs text-[#9fa4b5] mb-1">
+                  Daily Rent (Silver · <CoinAmount copper={rentPerDay} />)
+                </label>
                 <input
                   type="number"
                   min={5}
                   max={500}
-                  value={rentPerDay}
-                  onChange={(e) => setRentPerDay(Number(e.target.value) || 5)}
+                  value={rentSilver}
+                  onChange={(e) => setRentSilver(Math.max(5, Number(e.target.value) || 5))}
                   className="w-full bg-[#0b0d12] border border-[#32384a] rounded px-2.5 py-1.5 text-sm font-mono-tabular text-[#f5efe4]"
                 />
               </div>
             </div>
 
             <p className="text-[11px] text-[#9fa4b5] leading-relaxed">
-              Unhomed villagers inspect signs and only buy or lease homes priced reasonably near appraisal ({townTreasury !== undefined ? `capped by ${townName}'s ${townTreasury}g treasury` : 'within village budget'}). Rent is collected automatically at each dawn.
+              Unhomed villagers inspect signs and only buy or lease homes priced reasonably near appraisal ({townTreasury !== undefined ? `capped by ${townName}'s ${formatCurrency(townTreasury)} treasury` : 'within village budget'}). Rent is collected automatically at each dawn.
             </p>
 
             <div className="space-y-2">
@@ -138,7 +147,7 @@ export function DeedSignModal({
                 className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0d0f14] font-semibold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Coins className="w-4 h-4" />
-                Post For Sale ({priceGold}g)
+                Post For Sale ({formatCurrency(priceGold)})
               </button>
               <button
                 type="button"
@@ -149,7 +158,7 @@ export function DeedSignModal({
                 className="w-full py-2.5 px-4 rounded-lg bg-[#1d2333] hover:bg-[#272f45] border border-[#353e56] text-[#f5efe4] font-semibold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Home className="w-4 h-4 text-teal-300" />
-                Post For Rent ({rentPerDay}g / Dawn)
+                Post For Rent ({formatCurrency(rentPerDay)} / Dawn)
               </button>
               <button
                 type="button"

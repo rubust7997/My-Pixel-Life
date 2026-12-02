@@ -28,8 +28,11 @@ import {
   BACKPACK_DEFS,
   canDualWieldWeapon,
   canFitItemInPack,
+  canFitRectInPack,
   CRAFTING_RECIPES,
   createDefaultCharacter,
+  FACTION_META,
+  getArmorGridSize,
   isArmorEquipped,
   isTwoHandedWeapon,
   isWeaponEquipped,
@@ -37,7 +40,7 @@ import {
   solveBackpackLayout,
   UNIQUE_ITEMS,
 } from './engine/catalog';
-import { BLUEPRINT_DEFS, ensureAllSettlementEconomies } from './engine/economy';
+import { appraiseEquipmentValue, BLUEPRINT_DEFS, ensureAllSettlementEconomies } from './engine/economy';
 import { generateOfflineQuests } from './engine/questGen';
 import { MultiplayerClient } from './engine/multiplayer';
 import { GameSimulation, HudSnapshot } from './engine/simulation';
@@ -130,7 +133,7 @@ export default function App() {
     level: 1,
     xp: 0,
     xpToNext: 100,
-    gold: 65,
+    gold: 1800,
     soulShards: 2,
     day: 1,
     timeOfDay: 0.16,
@@ -157,6 +160,10 @@ export default function App() {
     carryCapacity: 195,
     overEncumbered: false,
     activeStrongholdName: null,
+    ambientTemp: 14,
+    wetness: 0,
+    sheltered: false,
+    coldResist: 0,
     isDead: false,
   });
 
@@ -709,6 +716,42 @@ export default function App() {
         })
         .filter((item) => item.count > 0),
     };
+    if (rec.outputArmor) {
+      const sz = getArmorGridSize(rec.outputArmor.slot);
+      const slotCurrentlyEmpty = !sim.character.equippedArmor[rec.outputArmor.slot];
+      if (!slotCurrentlyEmpty && !canFitRectInPack(simulatedChar, sz.w, sz.h)) {
+        addChronicle('Backpack Full', 'No room in your pack for crafted armor. Drop items or buy a bigger pack.', 'system');
+        return false;
+      }
+      rec.ingredients.forEach((ing) => sim.consumeItem(ing.id, ing.count));
+      const craftedArmor: ArmorDef = {
+        id: `a_craft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        name: rec.outputArmor.name,
+        slot: rec.outputArmor.slot,
+        material: rec.outputArmor.material,
+        defense: rec.outputArmor.defense,
+        hpBonus: rec.outputArmor.hpBonus,
+        warmthBonus: rec.outputArmor.warmthBonus,
+        arcanaBonus: 0,
+        stealthBonus: rec.outputArmor.stealthBonus,
+        quality: 'standard',
+        valueGold: appraiseEquipmentValue(
+          { material: rec.outputArmor.material, quality: 'standard', temperLevel: 0 },
+          'armor'
+        ),
+        sprite: [...rec.outputArmor.sprite],
+        crafted: true,
+      };
+      sim.character.armors.push(craftedArmor);
+      if (slotCurrentlyEmpty) {
+        sim.character.equippedArmor[rec.outputArmor.slot] = craftedArmor.id;
+      }
+      sfx.build();
+      persistCurrentProgress();
+      sim.emitHud();
+      setUiRevision((v) => v + 1);
+      return true;
+    }
     if (!canFitItemInPack(simulatedChar, rec.outputId)) {
       addChronicle('Backpack Full', 'No room in your pack for crafted goods. Drop items or buy a bigger pack.', 'system');
       return false;
@@ -724,15 +767,7 @@ export default function App() {
 
   const useConsumableById = (itemId: string) => {
     if (!sim) return;
-    const item = sim.character.inventory.find((i) => i.id === itemId);
-    if (!item) return;
-    if (sim.consumeItem(itemId, 1)) {
-      const eff = sim.getEffectiveStats();
-      if (item.healHp) sim.player.hp = Math.min(eff.maxHp, sim.player.hp + item.healHp);
-      if (item.restoreFood) sim.player.hunger = Math.min(100, sim.player.hunger + item.restoreFood);
-      if (item.restoreMana) sim.player.mana = Math.min(sim.character.stats.maxMana, sim.player.mana + item.restoreMana);
-      if (item.restoreWarmth) sim.player.warmth = Math.min(100, sim.player.warmth + item.restoreWarmth);
-      sfx.catchFish();
+    if (sim.useConsumableItem(itemId)) {
       persistCurrentProgress();
       sim.emitHud();
       setUiRevision((v) => v + 1);
@@ -840,19 +875,27 @@ export default function App() {
             if (kind === 'weapon') {
               const target = sim.character.weapons.find((w) => w.id === id);
               if (!target || target.isUnique) return false;
-              target.sprite = copy;
+              sim.character.weapons = sim.character.weapons.map((w) =>
+                w.id === id ? { ...w, sprite: copy } : w
+              );
             } else if (kind === 'shield') {
               const target = sim.character.shields.find((s) => s.id === id);
               if (!target || target.isUnique) return false;
-              target.sprite = copy;
+              sim.character.shields = sim.character.shields.map((s) =>
+                s.id === id ? { ...s, sprite: copy } : s
+              );
             } else if (kind === 'armor') {
               const target = sim.character.armors.find((a) => a.id === id);
               if (!target || target.isUnique) return false;
-              target.sprite = copy;
+              sim.character.armors = sim.character.armors.map((a) =>
+                a.id === id ? { ...a, sprite: copy } : a
+              );
             } else if (kind === 'spell') {
               const target = sim.character.spells.find((sp) => sp.id === id);
               if (!target || target.isUnique) return false;
-              target.sprite = copy;
+              sim.character.spells = sim.character.spells.map((sp) =>
+                sp.id === id ? { ...sp, sprite: copy } : sp
+              );
             }
             persistCurrentProgress();
             sim.emitHud();
@@ -1248,9 +1291,30 @@ export default function App() {
             persistCurrentProgress();
             setUiRevision((v) => v + 1);
           }}
+          onPledgeAllegiance={(factionId: FactionId) => {
+            if ((sim.character.factions[factionId] ?? 0) < 0) return;
+            if (sim.character.allegianceFaction === factionId) return;
+            sim.character.allegianceFaction = factionId;
+            sim.character.factions[factionId] = (sim.character.factions[factionId] ?? 0) + 15;
+            addChronicle(
+              factionId === 'ashen_order' ? 'Ashen Coven Pact' : 'Faction Oath',
+              factionId === 'ashen_order'
+                ? 'You pledged fealty to the Ashen Coven. The risen and necromancers now recognize you as an ally unless provoked.'
+                : `Pledged allegiance to ${FACTION_META[factionId].name} (+15 Rep).`,
+              factionId === 'ashen_order' ? 'omen' : 'system'
+            );
+            sfx.levelUp();
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
           onBuyUniqueWeapon={(weaponId, costGold) => {
             const uw = UNIQUE_ITEMS.weapons.find((w) => w.id === weaponId);
-            if (!uw || sim.character.gold < costGold || sim.character.guildPoints < 50) return false;
+            const isCoven = weaponId.includes('coven');
+            const reqMet = isCoven
+              ? sim.character.allegianceFaction === 'ashen_order' || (sim.character.factions.ashen_order ?? 0) >= 50
+              : sim.character.guildPoints >= 50;
+            if (!uw || sim.character.gold < costGold || !reqMet) return false;
             if (sim.character.weapons.some((w) => w.id === uw.id)) return false;
             const twoHand = isTwoHandedWeapon(uw);
             const simChar: CharacterSave = {
@@ -1280,7 +1344,11 @@ export default function App() {
           }}
           onBuyUniqueArmor={(armorId, costGold) => {
             const ua = UNIQUE_ITEMS.armors.find((a) => a.id === armorId);
-            if (!ua || sim.character.gold < costGold || sim.character.guildPoints < 50) return false;
+            const isCoven = armorId.includes('coven');
+            const reqMet = isCoven
+              ? sim.character.allegianceFaction === 'ashen_order' || (sim.character.factions.ashen_order ?? 0) >= 50
+              : sim.character.guildPoints >= 50;
+            if (!ua || sim.character.gold < costGold || !reqMet) return false;
             if (sim.character.armors.some((a) => a.id === ua.id)) return false;
             const simChar: CharacterSave = {
               ...sim.character,
@@ -1604,6 +1672,23 @@ export default function App() {
               persistCurrentProgress();
               setUiRevision((v) => v + 1);
               return true;
+            }}
+            onPledgeAllegiance={(factionId: FactionId) => {
+              if ((sim.character.factions[factionId] ?? 0) < 0) return;
+              if (sim.character.allegianceFaction === factionId) return;
+              sim.character.allegianceFaction = factionId;
+              sim.character.factions[factionId] = (sim.character.factions[factionId] ?? 0) + 15;
+              addChronicle(
+                factionId === 'ashen_order' ? 'Ashen Coven Pact' : 'Faction Oath',
+                factionId === 'ashen_order'
+                  ? 'You swore fealty to the Ashen Coven. The risen and necromancers now recognize you as an ally unless provoked.'
+                  : `Pledged allegiance to ${FACTION_META[factionId].name} (+15 Rep).`,
+                factionId === 'ashen_order' ? 'omen' : 'system'
+              );
+              sfx.levelUp();
+              sim.emitHud();
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
             }}
             onRecruit={(npcId) => {
               if (sim.recruitNpc(npcId)) {

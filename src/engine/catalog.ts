@@ -1,4 +1,5 @@
 import {
+  AnimalKind,
   ArmorDef,
   ArmorSlot,
   BackpackId,
@@ -41,6 +42,8 @@ import {
   SPRITE_FIREBALL,
   SPRITE_GREAVES,
   SPRITE_HELM,
+  SPRITE_ITEM_FUR_COAT,
+  SPRITE_ITEM_FUR_HOOD,
   SPRITE_KNUCKLES,
   SPRITE_MACE,
   SPRITE_RING,
@@ -366,55 +369,118 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     weight: 0.1,
     description: 'Light fletching plumes from hens and wild birds for true-flying arrows & bolts.',
   },
+  animal_fat: {
+    id: 'animal_fat',
+    name: 'Tallow Fat',
+    category: 'resource',
+    weight: 0.35,
+    description: 'Rendered animal tallow for long-burning torches, waterproofing, and hearty rations.',
+  },
+  wolf_pelt: {
+    id: 'wolf_pelt',
+    name: 'Thick Fur Pelt',
+    category: 'resource',
+    weight: 0.85,
+    description: 'Dense wild fur pelt hunted from wolves, bears, and deer. Cures into leather or cold-weather lining.',
+  },
+  antler_horn: {
+    id: 'antler_horn',
+    name: 'Stag Antler',
+    category: 'resource',
+    weight: 0.55,
+    description: 'Tined horn from stags and crag goats. Ground into bone-meal alchemicals or carved into tools.',
+  },
+  fang_trophy: {
+    id: 'fang_trophy',
+    name: 'Predator Fang',
+    category: 'resource',
+    weight: 0.25,
+    description: 'Razor-edged fang from frontier predators. Valued by guilds and tipped onto barbed arrows.',
+  },
   berries: {
     id: 'berries',
     name: 'Wild Berries',
     category: 'consumable',
-    description: 'Foraged sustenance. Restores 12 HP and 18 Food.',
+    description: 'Foraged sustenance. Restores 12 HP and 18 Food. Spoils in ~2.5 days.',
     healHp: 12,
     restoreFood: 18,
+    perishDays: 2.5,
   },
   raw_fish: {
     id: 'raw_fish',
     name: 'Mire Trout',
     category: 'consumable',
-    description: 'Caught from dark waters. Restores 18 HP and 28 Food.',
+    description: 'Caught from dark waters. Restores 18 HP and 28 Food. Spoils in ~1.5 days.',
     healHp: 18,
     restoreFood: 28,
+    perishDays: 1.5,
   },
   raw_meat: {
     id: 'raw_meat',
     name: 'Raw Cuts',
     category: 'consumable',
-    description: 'Uncooked meat from livestock. Cook at a Hearth or Forge for hearty Roast Meat.',
+    description: 'Uncooked meat from hunts or livestock. Spoils in ~1.5 days unless cooked or smoked.',
     healHp: 8,
     restoreFood: 15,
+    perishDays: 1.5,
   },
   roast_meat: {
     id: 'roast_meat',
     name: 'Roast Haunch',
     category: 'consumable',
-    description: 'Seared over hearth coals. Restores 48 HP, 65 Food, and 30 Warmth.',
+    description: 'Seared over hearth coals. Restores 48 HP, 65 Food, and 30 Warmth. Keeps ~4.5 days.',
     healHp: 48,
     restoreFood: 65,
     restoreWarmth: 30,
+    perishDays: 4.5,
+  },
+  cured_jerky: {
+    id: 'cured_jerky',
+    name: 'Smoked Trail Jerky',
+    category: 'consumable',
+    weight: 0.35,
+    description: 'Tallow-sealed smoked meat rations. Restores 34 HP, 54 Food & 22 Warmth. Keeps 24 days.',
+    healHp: 34,
+    restoreFood: 54,
+    restoreWarmth: 22,
+    perishDays: 24,
   },
   egg: {
     id: 'egg',
     name: 'Fresh Egg',
     category: 'consumable',
-    description: 'Laid by village hens. Restores 14 HP and 22 Food, or sells well to towns.',
+    description: 'Laid by village hens. Restores 14 HP and 22 Food. Keeps ~3 days.',
     healHp: 14,
     restoreFood: 22,
+    perishDays: 3.0,
   },
   bread: {
     id: 'bread',
     name: 'Hearth Ration',
     category: 'consumable',
-    description: 'Baked from milled flour. Restores 35 HP, 50 Food, and 25 Warmth.',
+    description: 'Baked from milled flour. Restores 35 HP, 50 Food, and 25 Warmth. Keeps ~7 days.',
     healHp: 35,
     restoreFood: 50,
     restoreWarmth: 25,
+    perishDays: 7.0,
+  },
+  warmth_balm: {
+    id: 'warmth_balm',
+    name: 'Tallow Warmth Balm',
+    category: 'consumable',
+    weight: 0.3,
+    description: 'Spiced tallow & sunleaf salve. Restores 48 Warmth, 15 HP & sheds soaking wetness.',
+    healHp: 15,
+    restoreWarmth: 48,
+  },
+  spoiled_food: {
+    id: 'spoiled_food',
+    name: 'Spoiled Scraps',
+    category: 'consumable',
+    weight: 0.35,
+    description: 'Rotting rations. Unsafe to eat (-6 HP), but composts into hearty Wheat Seeds.',
+    healHp: -6,
+    restoreFood: 10,
   },
   healing_salve: {
     id: 'healing_salve',
@@ -435,29 +501,32 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     name: 'Fresh Milk',
     category: 'consumable',
     weight: 0.5,
-    description: 'Rich milk from village cows. Restores 16 HP & 20 Food, or age into Cheese.',
+    description: 'Rich milk from village cows. Restores 16 HP & 20 Food. Spoils in ~2 days unless aged into Cheese.',
     healHp: 16,
     restoreFood: 20,
+    perishDays: 2.0,
   },
   cheese: {
     id: 'cheese',
     name: 'Aged Village Cheese',
     category: 'consumable',
     weight: 0.45,
-    description: 'Cured farmstead wheel. Restores 36 HP, 48 Food, and 15 Warmth.',
+    description: 'Cured farmstead wheel. Restores 36 HP, 48 Food, and 15 Warmth. Keeps ~10 days.',
     healHp: 36,
     restoreFood: 48,
     restoreWarmth: 15,
+    perishDays: 10.0,
   },
   mushroom_stew: {
     id: 'mushroom_stew',
     name: 'Forager Mushroom Stew',
     category: 'consumable',
     weight: 0.55,
-    description: 'Savory broth of Mire Caps and wild cuts. Restores 45 HP, 58 Food, and 32 Warmth.',
+    description: 'Savory broth of Mire Caps and wild cuts. Restores 45 HP, 58 Food, and 32 Warmth. Keeps ~4 days.',
     healHp: 45,
     restoreFood: 58,
     restoreWarmth: 32,
+    perishDays: 4.0,
   },
   antidote_tonic: {
     id: 'antidote_tonic',
@@ -475,6 +544,20 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     description: 'Luminous mushroom draught restoring 75 Mana and 25 HP.',
     healHp: 25,
     restoreMana: 75,
+  },
+  fur_mantle: {
+    id: 'fur_mantle',
+    name: 'Fur-Lined Pelt Coat',
+    category: 'resource',
+    weight: 5.5,
+    description: 'Heavy wolfskin chest coat (+6 Def, +16 HP, +24 Cold Resist) against frost gales.',
+  },
+  wolf_hood: {
+    id: 'wolf_hood',
+    name: 'Wolfskin Hood',
+    category: 'resource',
+    weight: 2.2,
+    description: 'Insulated fur hood (+4 Def, +10 HP, +14 Cold Resist, +2 Stealth) for mountain hunts.',
   },
   arrow_bundle: {
     id: 'arrow_bundle',
@@ -785,6 +868,16 @@ export interface CraftingRecipe {
   station?: 'smelter' | 'forge' | 'mill' | 'anvil';
   requiredBlueprint?: string;
   ingredients: { id: string; count: number }[];
+  outputArmor?: {
+    name: string;
+    slot: ArmorSlot;
+    material: WeaponMaterial;
+    defense: number;
+    hpBonus: number;
+    warmthBonus: number;
+    stealthBonus: number;
+    sprite: PixelGrid16;
+  };
 }
 
 export const CRAFTING_RECIPES: CraftingRecipe[] = [
@@ -812,8 +905,12 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_weave_cloth', outputId: 'woven_cloth', outputCount: 1, category: 'survival', ingredients: [{ id: 'wool', count: 2 }] },
   { id: 'r_spin_flax', outputId: 'woven_cloth', outputCount: 1, category: 'survival', ingredients: [{ id: 'flax_fiber', count: 3 }] },
   { id: 'r_cure_leather', outputId: 'cured_leather', outputCount: 2, category: 'survival', ingredients: [{ id: 'raw_hide', count: 2 }, { id: 'pine_resin', count: 1 }] },
+  { id: 'r_cure_pelt', outputId: 'cured_leather', outputCount: 2, category: 'survival', ingredients: [{ id: 'wolf_pelt', count: 1 }, { id: 'pine_resin', count: 1 }] },
   { id: 'r_split_pine', outputId: 'wood', outputCount: 2, category: 'survival', ingredients: [{ id: 'softwood_pine', count: 1 }] },
   { id: 'r_split_ironwood', outputId: 'wood', outputCount: 3, category: 'survival', ingredients: [{ id: 'ironwood_log', count: 1 }] },
+  { id: 'r_tallow_torch', outputId: 'torch_post', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 2 }, { id: 'animal_fat', count: 1 }] },
+  { id: 'r_fang_arrows', outputId: 'arrow_bundle', outputCount: 14, category: 'survival', ingredients: [{ id: 'wood', count: 2 }, { id: 'fang_trophy', count: 1 }, { id: 'feathers', count: 1 }] },
+  { id: 'r_antler_tonic', outputId: 'antidote_tonic', outputCount: 1, category: 'alchemy', ingredients: [{ id: 'antler_horn', count: 1 }, { id: 'sunleaf_herb', count: 1 }] },
   // Forge & Tools
   { id: 'r_axe', outputId: 'axe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_copper_axe', outputId: 'axe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'copper_ingot', count: 2 }] },
@@ -855,6 +952,42 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_bolts', outputId: 'bolt_bundle', outputCount: 10, category: 'survival', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_bread_flour', outputId: 'bread', outputCount: 3, category: 'survival', station: 'forge', ingredients: [{ id: 'fine_flour', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_roast_meat', outputId: 'roast_meat', outputCount: 1, category: 'survival', station: 'forge', ingredients: [{ id: 'raw_meat', count: 1 }, { id: 'wood', count: 1 }] },
+  { id: 'r_cured_jerky', outputId: 'cured_jerky', outputCount: 2, category: 'survival', ingredients: [{ id: 'raw_meat', count: 2 }, { id: 'animal_fat', count: 1 }, { id: 'wood', count: 1 }] },
+  { id: 'r_warmth_balm', outputId: 'warmth_balm', outputCount: 1, category: 'survival', ingredients: [{ id: 'animal_fat', count: 1 }, { id: 'sunleaf_herb', count: 1 }] },
+  {
+    id: 'r_fur_mantle',
+    outputId: 'fur_mantle',
+    outputCount: 1,
+    category: 'survival',
+    ingredients: [{ id: 'wolf_pelt', count: 2 }, { id: 'cured_leather', count: 1 }, { id: 'pine_resin', count: 1 }],
+    outputArmor: {
+      name: 'Fur-Lined Pelt Coat',
+      slot: 'chest',
+      material: 'wood',
+      defense: 6,
+      hpBonus: 16,
+      warmthBonus: 24,
+      stealthBonus: 1,
+      sprite: SPRITE_ITEM_FUR_COAT,
+    },
+  },
+  {
+    id: 'r_wolf_hood',
+    outputId: 'wolf_hood',
+    outputCount: 1,
+    category: 'survival',
+    ingredients: [{ id: 'wolf_pelt', count: 1 }, { id: 'cured_leather', count: 1 }],
+    outputArmor: {
+      name: 'Wolfskin Hood',
+      slot: 'helm',
+      material: 'wood',
+      defense: 4,
+      hpBonus: 10,
+      warmthBonus: 14,
+      stealthBonus: 2,
+      sprite: SPRITE_ITEM_FUR_HOOD,
+    },
+  },
   { id: 'r_trail_bread', outputId: 'bread', outputCount: 1, category: 'survival', ingredients: [{ id: 'fine_flour', count: 1 }, { id: 'egg', count: 1 }] },
   { id: 'r_cheese', outputId: 'cheese', outputCount: 1, category: 'survival', ingredients: [{ id: 'milk', count: 2 }] },
   { id: 'r_mushroom_stew', outputId: 'mushroom_stew', outputCount: 1, category: 'survival', ingredients: [{ id: 'mire_cap', count: 2 }, { id: 'raw_meat', count: 1 }] },
@@ -862,8 +995,9 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_antidote_tonic', outputId: 'antidote_tonic', outputCount: 1, category: 'alchemy', ingredients: [{ id: 'sunleaf_herb', count: 2 }, { id: 'mire_cap', count: 1 }] },
   { id: 'r_mana', outputId: 'mana_vial', outputCount: 1, category: 'alchemy', requiredBlueprint: 'bp_arcane_alchemy', ingredients: [{ id: 'arcane_powder', count: 1 }, { id: 'runestone', count: 1 }] },
   { id: 'r_glowcap_elixir', outputId: 'glowcap_elixir', outputCount: 1, category: 'alchemy', ingredients: [{ id: 'glowcap_mushroom', count: 2 }, { id: 'arcane_powder', count: 1 }] },
-  // Seeds
+  // Seeds & Composting
   { id: 'r_wheat', outputId: 'wheat_seed', outputCount: 3, category: 'farming', ingredients: [{ id: 'wheat_grain', count: 1 }] },
+  { id: 'r_compost_seeds', outputId: 'wheat_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'spoiled_food', count: 2 }] },
   { id: 'r_sunroot', outputId: 'sunroot_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'berries', count: 2 }, { id: 'shadow_herb', count: 1 }] },
   { id: 'r_nightshade', outputId: 'nightshade_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'shadow_herb', count: 2 }] },
   { id: 'r_flax_seed', outputId: 'flax_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'flax_fiber', count: 2 }] },
@@ -1137,6 +1271,20 @@ export function computeArmorStats(
           : 1
         : 0;
 
+  const warmthBase = material === 'wood' ? 9 : material === 'runesteel' ? 7 : material === 'blightbone' ? 5 : 4;
+  const warmthBonus =
+    slot === 'chest'
+      ? Math.round(warmthBase * 1.35)
+      : slot === 'legs'
+        ? warmthBase
+        : slot === 'helm'
+          ? Math.round(warmthBase * 0.85)
+          : slot === 'boots'
+            ? Math.round(warmthBase * 0.8)
+            : slot === 'belt'
+              ? 2
+              : 0;
+
   return {
     defense: slot === 'ring' ? (matTier >= 3 ? 2 : 1) : Math.max(1, Math.round(matBase[material] * slotMult * lvlScale)),
     hpBonus: Math.round((material === 'wood' ? 6 : material === 'iron' ? 14 : 24) * slotMult * lvlScale),
@@ -1151,6 +1299,7 @@ export function computeArmorStats(
     carryBonus,
     mightBonus,
     agilityBonus,
+    warmthBonus,
   };
 }
 
@@ -1355,6 +1504,138 @@ export const BESTIARY_DEFS: Record<EnemyKind, BestiaryDef> = {
   },
 };
 
+export interface WildlifeBestiaryDef {
+  name: string;
+  habitat: string;
+  temperament: 'Passive' | 'Skittish' | 'Territorial' | 'Predator';
+  lore: string;
+  behavior: string;
+  drops: string[];
+}
+
+export const WILDLIFE_BESTIARY_DEFS: Record<AnimalKind, WildlifeBestiaryDef> = {
+  deer: {
+    name: 'Frontier Stag',
+    habitat: 'Ashen Meadow & Gloomwood',
+    temperament: 'Skittish',
+    lore: 'Fleet-footed woodland stags with branched antlers that graze near clearings and streams.',
+    behavior: 'Drinks at rivers, forages berry bushes, rests by night, and bolts when startled.',
+    drops: ['raw_meat', 'wolf_pelt', 'antler_horn'],
+  },
+  boar: {
+    name: 'Bristleback Boar',
+    habitat: 'Gloomwood & Mire Marsh',
+    temperament: 'Territorial',
+    lore: 'Thick-hided tusked swine rooting through fallen timber and mushroom glades.',
+    behavior: 'Forages mushrooms & roots; charges if cornered or provoked.',
+    drops: ['raw_meat', 'raw_hide', 'animal_fat'],
+  },
+  wolf: {
+    name: 'Timber Wolf',
+    habitat: 'Gloomwood, Crags & Ruins',
+    temperament: 'Predator',
+    lore: 'Keen-scented pack hunters patrolling dusk-lit woods and rocky passes.',
+    behavior: 'Hunts rabbits and deer; stalks encroaching travelers in small packs, shy of bright torches.',
+    drops: ['wolf_pelt', 'fang_trophy'],
+  },
+  bear: {
+    name: 'Crag Grizzly',
+    habitat: 'Gloomwood & Shattered Crags',
+    temperament: 'Territorial',
+    lore: 'Massive frontier bears that claim boulder dens and berry thickets.',
+    behavior: 'Forages berries and drinks at streams; fiercely defends territory when approached closely.',
+    drops: ['raw_meat', 'wolf_pelt', 'animal_fat', 'fang_trophy'],
+  },
+  rabbit: {
+    name: 'Meadow Hare',
+    habitat: 'Ashen Meadow',
+    temperament: 'Skittish',
+    lore: 'Quick burrowing hares grazing clover and wild herbs across open meadows.',
+    behavior: 'Active by day, sleeps at night, flees swiftly from predators and footsteps.',
+    drops: ['raw_meat', 'raw_hide'],
+  },
+  goat: {
+    name: 'Crag Ibex',
+    habitat: 'Shattered Crags',
+    temperament: 'Skittish',
+    lore: 'Sure-footed horned goats traversing scree ridges and stony outcrops.',
+    behavior: 'Grazes high stone terraces and sleeps near shelter rocks at night.',
+    drops: ['raw_meat', 'wool', 'antler_horn'],
+  },
+  crow: {
+    name: 'Carrion Crow',
+    habitat: 'Gloomwood, Crags, Marsh & Ruins',
+    temperament: 'Skittish',
+    lore: 'Watchful black scavengers circling ruined towers and marsh trees.',
+    behavior: 'Glides between clearings day and night, scattering when danger nears.',
+    drops: ['feathers', 'bone_shard'],
+  },
+  mire_croc: {
+    name: 'Mire Lurker',
+    habitat: 'Mire Marsh',
+    temperament: 'Predator',
+    lore: 'Armored marsh reptiles lurking along reed-choked bog channels.',
+    behavior: 'Basks near marsh water and snaps at prey wading too close.',
+    drops: ['raw_meat', 'raw_hide', 'fang_trophy'],
+  },
+  cow: {
+    name: 'Dairy Cow',
+    habitat: 'Village Pens',
+    temperament: 'Passive',
+    lore: 'Docile settlement cattle tended in timber paddocks for milk and hides.',
+    behavior: 'Grazes calmly within village pens and sleeps after dusk.',
+    drops: ['raw_meat', 'raw_hide', 'animal_fat'],
+  },
+  sheep: {
+    name: 'Woolly Sheep',
+    habitat: 'Village Pens & Meadows',
+    temperament: 'Passive',
+    lore: 'Thick-fleeced ewes raised for warm wool and frontier cloth.',
+    behavior: 'Grazes peacefully in flocks and rests under nightfall.',
+    drops: ['raw_meat', 'wool', 'raw_hide'],
+  },
+  pig: {
+    name: 'Village Hog',
+    habitat: 'Village Pens',
+    temperament: 'Passive',
+    lore: 'Stout farmstead hogs rooting in settlement pens.',
+    behavior: 'Trots around troughs and roots for scraps.',
+    drops: ['raw_meat', 'raw_hide', 'animal_fat'],
+  },
+  chicken: {
+    name: 'Farm Fowl',
+    habitat: 'Village Pens',
+    temperament: 'Passive',
+    lore: 'Clucking hens and roosters providing fresh eggs and fletching feathers.',
+    behavior: 'Pecks for grain by day and roosts quietly at night.',
+    drops: ['raw_meat', 'feathers', 'egg'],
+  },
+  cat: {
+    name: 'Barn Cat',
+    habitat: 'Villages & Strongholds',
+    temperament: 'Passive',
+    lore: 'Alert mousers keeping village granaries free of cellar rats.',
+    behavior: 'Prowls around cottages and hunts nearby rats.',
+    drops: ['wool'],
+  },
+  rat: {
+    name: 'Cellar Rat',
+    habitat: 'Alleys, Ruins & Marshes',
+    temperament: 'Skittish',
+    lore: 'Scurrying vermin drawn to grain stores and damp ruins.',
+    behavior: 'Darts along walls and flees barn cats.',
+    drops: ['bone_shard'],
+  },
+  bird: {
+    name: 'Songbird',
+    habitat: 'Ashen Meadow & Villages',
+    temperament: 'Skittish',
+    lore: 'Small frontier thrushes fluttering above clearings and eaves.',
+    behavior: 'Flits in short arcs by day and perches quietly at night.',
+    drops: ['feathers'],
+  },
+};
+
 export const UNIQUE_ITEMS: { weapons: WeaponDef[]; armors: ArmorDef[] } = {
   weapons: [
     {
@@ -1372,6 +1653,21 @@ export const UNIQUE_ITEMS: { weapons: WeaponDef[]; armors: ArmorDef[] } = {
       isUnique: true,
       uniqueEffect: 'Blessed Relic · Cannot be reshaped · +15% Radiant Cleave',
     },
+    {
+      id: 'uniq_coven_staff',
+      name: 'Blightspire Sepulcher Staff',
+      kind: 'staff',
+      material: 'blightbone',
+      damage: 42,
+      speed: 1.85,
+      range: 68,
+      staminaCost: 8,
+      critMultiplier: 1.9,
+      sprite: [...SPRITE_STAFF],
+      crafted: false,
+      isUnique: true,
+      uniqueEffect: 'Ashen Coven Relic · Cannot be reshaped · Soul-channeling focus',
+    },
   ],
   armors: [
     {
@@ -1387,6 +1683,20 @@ export const UNIQUE_ITEMS: { weapons: WeaponDef[]; armors: ArmorDef[] } = {
       crafted: false,
       isUnique: true,
       uniqueEffect: 'Unique Relic · Cannot be reshaped · +5 Arcana & +35 HP',
+    },
+    {
+      id: 'uniq_coven_vestment',
+      name: 'Shroud of the Ashen Coven',
+      slot: 'chest',
+      material: 'blightbone',
+      defense: 10,
+      hpBonus: 30,
+      arcanaBonus: 6,
+      stealthBonus: 4,
+      sprite: [...SPRITE_CHESTPLATE],
+      crafted: false,
+      isUnique: true,
+      uniqueEffect: 'Ashen Coven Relic · +6 Arcana, +4 Stealth & +30 HP',
     },
   ],
 };
@@ -1933,6 +2243,7 @@ export function createDefaultCharacter(
     hpBonus: 8,
     arcanaBonus: 0,
     stealthBonus: 1,
+    warmthBonus: 5,
     sprite: [...SPRITE_GREAVES],
     crafted: false,
   };
@@ -1948,6 +2259,7 @@ export function createDefaultCharacter(
     stealthBonus: 1,
     speedBonus: 12,
     agilityBonus: 1,
+    warmthBonus: 5,
     sprite: [...SPRITE_BOOTS],
     crafted: false,
   };
@@ -1963,6 +2275,7 @@ export function createDefaultCharacter(
     stealthBonus: 0,
     carryBonus: 15,
     mightBonus: 1,
+    warmthBonus: 2,
     sprite: [...SPRITE_BELT],
     crafted: false,
   };
@@ -1996,6 +2309,7 @@ export function createDefaultCharacter(
   const makeItem = (id: string, count: number): InventoryItem => ({
     ...ITEM_CATALOG[id],
     count,
+    ...(ITEM_CATALOG[id].perishDays ? { freshness: 100 } : {}),
   });
 
   const factions: Record<FactionId, number> = {
@@ -2048,6 +2362,7 @@ export function createDefaultCharacter(
         defense: 3,
         hpBonus: 10,
         stealthBonus: 1,
+        warmthBonus: 8,
         quality: 'standard',
       },
       starterLegs,

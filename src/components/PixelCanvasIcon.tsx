@@ -56,6 +56,7 @@ interface LayeredHeroIconProps {
   overrideHeroGrid?: PixelGrid16;
   overrideWeaponSprite?: PixelGrid16 | null;
   overrideWeaponKind?: WeaponKind;
+  overrideWeaponTwoHanded?: boolean;
   overrideOffhandWeaponSprite?: PixelGrid16 | null;
   overrideOffhandWeaponKind?: WeaponKind;
   overrideShieldSprite?: PixelGrid16 | null;
@@ -80,6 +81,7 @@ export function LayeredHeroIcon({
   overrideHeroGrid,
   overrideWeaponSprite,
   overrideWeaponKind,
+  overrideWeaponTwoHanded,
   overrideOffhandWeaponSprite,
   overrideOffhandWeaponKind,
   overrideShieldSprite,
@@ -98,11 +100,14 @@ export function LayeredHeroIcon({
   const bootsDef = character.armors.find((a) => a.id === character.equippedArmor.boots);
   const beltDef = character.armors.find((a) => a.id === character.equippedArmor.belt);
   const weaponDef = character.weapons.find((w) => w.id === character.equippedWeaponId);
-  const twoHanded = overrideWeaponKind
-    ? overrideWeaponSprite === null
-      ? false
-      : isTwoHandedWeapon({ kind: overrideWeaponKind, twoHanded: weaponDef?.kind === overrideWeaponKind ? weaponDef?.twoHanded : undefined })
-    : isTwoHandedWeapon(weaponDef);
+  const twoHanded =
+    overrideWeaponTwoHanded !== undefined
+      ? overrideWeaponTwoHanded
+      : overrideWeaponKind
+        ? overrideWeaponSprite === null
+          ? false
+          : isTwoHandedWeapon({ kind: overrideWeaponKind, twoHanded: weaponDef?.kind === overrideWeaponKind ? weaponDef?.twoHanded : undefined })
+        : isTwoHandedWeapon(weaponDef);
   const offhandWeaponDef =
     !twoHanded && !character.equippedShieldId && character.equippedOffhandWeaponId
       ? character.weapons.find((w) => w.id === character.equippedOffhandWeaponId)

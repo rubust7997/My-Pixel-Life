@@ -491,7 +491,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
         objectiveType: 'kill',
         targetKey: target,
         targetCount: count,
-        rewardGold: clampInt(55 * scale, 25, 210),
+        rewardGold: clampInt(5500 * scale, 2500, 21000),
         rewardXp: clampInt(95 * scale, 45, 380),
       };
     }
@@ -503,7 +503,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
         objectiveType: 'build',
         targetKey: Math.random() < 0.65 ? 'cobble_path' : 'wood_bridge',
         targetCount: count,
-        rewardGold: clampInt(48 * scale, 20, 175),
+        rewardGold: clampInt(4800 * scale, 2000, 17500),
         rewardXp: clampInt(85 * scale, 35, 320),
       };
     }
@@ -514,7 +514,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
       objectiveType: 'gather',
       targetKey: 'wood',
       targetCount: count,
-      rewardGold: clampInt(40 * scale, 18, 150),
+      rewardGold: clampInt(4000 * scale, 1800, 15000),
       rewardXp: clampInt(75 * scale, 30, 280),
     };
   }
@@ -535,7 +535,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
         objectiveType: 'build',
         targetKey: 'wood_wall',
         targetCount: count,
-        rewardGold: clampInt(45 * scale, 18, 175),
+        rewardGold: clampInt(4500 * scale, 1800, 17500),
         rewardXp: clampInt(85 * scale, 35, 310),
       };
     }
@@ -545,7 +545,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
       objectiveType: 'gather',
       targetKey: key,
       targetCount: count,
-      rewardGold: clampInt(44 * scale, 18, 170),
+      rewardGold: clampInt(4400 * scale, 1800, 17000),
       rewardXp: clampInt(80 * scale, 35, 300),
     };
   }
@@ -568,7 +568,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
         objectiveType: 'build',
         targetKey: 'stone_wall',
         targetCount: count,
-        rewardGold: clampInt(52 * scale, 22, 195),
+        rewardGold: clampInt(5200 * scale, 2200, 19500),
         rewardXp: clampInt(92 * scale, 38, 330),
       };
     }
@@ -578,7 +578,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
       objectiveType: 'gather',
       targetKey: key,
       targetCount: count,
-      rewardGold: clampInt((key === 'silver_ore' ? 68 : 48) * scale, 20, 210),
+      rewardGold: clampInt((key === 'silver_ore' ? 6800 : 4800) * scale, 2000, 21000),
       rewardXp: clampInt(90 * scale, 38, 325),
     };
   }
@@ -600,7 +600,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
       objectiveType: 'gather',
       targetKey: key,
       targetCount: count,
-      rewardGold: clampInt((key === 'silver_ore' ? 68 : 54) * scale, 24, 220),
+      rewardGold: clampInt((key === 'silver_ore' ? 6800 : 5400) * scale, 2400, 22000),
       rewardXp: clampInt(95 * scale, 40, 340),
     };
   }
@@ -626,7 +626,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
         objectiveType: 'gather',
         targetKey: key,
         targetCount: count,
-        rewardGold: clampInt(52 * scale, 22, 190),
+        rewardGold: clampInt(5200 * scale, 2200, 19000),
         rewardXp: clampInt(80 * scale, 35, 310),
       };
     }
@@ -637,7 +637,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
       objectiveType: 'build',
       targetKey: 'wood_bridge',
       targetCount: count,
-      rewardGold: clampInt(50 * scale, 20, 180),
+      rewardGold: clampInt(5000 * scale, 2000, 18000),
       rewardXp: clampInt(85 * scale, 35, 320),
     };
   }
@@ -675,7 +675,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
         objectiveType: 'kill',
         targetKey: target,
         targetCount: count,
-        rewardGold: clampInt(75 * scale, 30, 260),
+        rewardGold: clampInt(7500 * scale, 3000, 26000),
         rewardXp: clampInt(135 * scale, 55, 450),
       };
     }
@@ -693,7 +693,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
       objectiveType: 'gather',
       targetKey: key,
       targetCount: count,
-      rewardGold: clampInt(62 * scale, 25, 220),
+      rewardGold: clampInt(6200 * scale, 2500, 22000),
       rewardXp: clampInt(110 * scale, 45, 390),
     };
   }
@@ -721,7 +721,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
         objectiveType: 'kill',
         targetKey: target,
         targetCount: count,
-        rewardGold: clampInt(65 * scale, 28, 240),
+        rewardGold: clampInt(6500 * scale, 2800, 24000),
         rewardXp: clampInt(120 * scale, 50, 420),
       };
     }
@@ -733,7 +733,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
         objectiveType: 'build',
         targetKey: 'watchtower',
         targetCount: count,
-        rewardGold: clampInt(70 * scale, 30, 230),
+        rewardGold: clampInt(7000 * scale, 3000, 23000),
         rewardXp: clampInt(115 * scale, 45, 380),
       };
     }
@@ -743,7 +743,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
       objectiveType: 'survive_night',
       targetKey: 'night',
       targetCount: 1,
-      rewardGold: clampInt(80 * scale, 35, 260),
+      rewardGold: clampInt(8000 * scale, 3500, 26000),
       rewardXp: clampInt(155 * scale, 65, 500),
     };
   }
@@ -765,7 +765,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
       objectiveType: 'build',
       targetKey: key,
       targetCount: count,
-      rewardGold: clampInt(48 * scale, 20, 185),
+      rewardGold: clampInt(4800 * scale, 2000, 18500),
       rewardXp: clampInt(90 * scale, 35, 340),
     };
   }
@@ -778,7 +778,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
       objectiveType: 'kill',
       targetKey: target,
       targetCount: count,
-      rewardGold: clampInt(50 * scale, 22, 195),
+      rewardGold: clampInt(5000 * scale, 2200, 19500),
       rewardXp: clampInt(95 * scale, 40, 360),
     };
   }
@@ -790,7 +790,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
     objectiveType: 'gather',
     targetKey: gKey,
     targetCount: count,
-    rewardGold: clampInt(42 * scale, 18, 165),
+    rewardGold: clampInt(4200 * scale, 1800, 16500),
     rewardXp: clampInt(80 * scale, 30, 300),
   };
 }
@@ -886,8 +886,7 @@ export function generateDialogue(ctx: DialogueContext): DMDialogueResponse {
 
   const qOffer = shouldOfferQuest ? generateQuest(ctx) : null;
   if (qOffer) {
-    const scaled = qOffer.rewardGold < 300 ? qOffer.rewardGold * 100 : qOffer.rewardGold;
-    qOffer.rewardGold = Math.max(800, Math.round(scaled * 0.48));
+    qOffer.rewardGold = Math.max(1200, Math.round(qOffer.rewardGold * 0.72));
   }
 
   return {

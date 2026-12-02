@@ -15,6 +15,7 @@ import {
 import { CharacterSave, RaceId, WorldSave } from '../types/game';
 import { RACES } from '../engine/catalog';
 import { LayeredHeroIcon, RacePaperDollPreview } from './PixelCanvasIcon';
+import { CoinAmount } from './CoinAmount';
 
 interface TitleScreenProps {
   characters: CharacterSave[];
@@ -428,7 +429,7 @@ export function TitleScreen({
                               {c.name} · {r.name}
                             </div>
                             <div className="text-[11px] font-mono-tabular text-[#9fa4b5]">
-                              Lv.{c.stats.level} {c.specializedClass || 'Traveler'} · {c.gold}g · {c.weapons.length} weapons
+                              Lv.{c.stats.level} {c.specializedClass || 'Traveler'} · <CoinAmount copper={c.gold} /> · {c.weapons.length} weapons
                             </div>
                           </div>
                         </button>

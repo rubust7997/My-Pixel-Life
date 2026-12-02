@@ -45,7 +45,9 @@ import {
 } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { generateDialogue, getProfessionTradeCatalog } from '../engine/offlineDM';
+import { formatCurrency } from '../engine/currency';
 import { PaperDollPortrait, PixelCanvasIcon } from './PixelCanvasIcon';
+import { CoinAmount } from './CoinAmount';
 
 const SPEC_LABELS: Record<TownSpecialization, string> = {
   hearth_trade: 'Frontier Trade Post',
@@ -91,6 +93,7 @@ interface DialogueModalProps {
   onStudyBlueprint?: (blueprintId: string) => { ok: boolean; message: string };
   onRestAtInn?: () => { ok: boolean; message: string };
   onDonateFaction?: (factionId: FactionId, goldCost: number, repGain: number) => boolean;
+  onPledgeAllegiance?: (factionId: FactionId) => void;
   onRecruit: (npcId: string) => void;
   onClose: () => void;
 }
@@ -120,6 +123,7 @@ export function DialogueModal({
   onStudyBlueprint,
   onRestAtInn,
   onDonateFaction,
+  onPledgeAllegiance,
   onRecruit,
   onClose,
 }: DialogueModalProps) {
@@ -226,7 +230,7 @@ export function DialogueModal({
                   <span className="text-amber-300 font-mono-tabular">({discount.label})</span>
                 )}
                 <span aria-hidden="true">·</span>
-                <span className="text-amber-300 font-mono-tabular">{playerGold}g</span>
+                <CoinAmount copper={playerGold} />
               </p>
             </div>
           </div>
@@ -275,7 +279,7 @@ export function DialogueModal({
                   </div>
                   <p className="text-xs text-[#b8b3a8] mt-0.5">{pendingQuest.description}</p>
                   <div className="text-[11px] font-mono-tabular text-amber-300 mt-1">
-                    Reward: {pendingQuest.rewardGold}g · {pendingQuest.rewardXp} XP · +15 {factionMeta.shortName} Rep
+                    Reward: <CoinAmount copper={pendingQuest.rewardGold} /> · {pendingQuest.rewardXp} XP · +15 {factionMeta.shortName} Rep
                   </div>
                 </div>
                 <button
@@ -314,7 +318,7 @@ export function DialogueModal({
                   <div>
                     <span className="font-semibold text-amber-300">{pendingTrade.label}</span> —{' '}
                     {pendingTrade.giveCount}x {ITEM_CATALOG[pendingTrade.giveItemId]?.name ?? pendingTrade.giveItemId} for{' '}
-                    <span className="font-mono-tabular font-semibold">{tradeCost}g</span>
+                    <CoinAmount copper={tradeCost} />
                     {discount.mult < 1 && (
                       <span className="ml-1.5 text-[11px] text-emerald-300">(Faction Discount)</span>
                     )}
@@ -325,14 +329,14 @@ export function DialogueModal({
                   disabled={discount.hostile || playerGold < tradeCost || !pendingTradeFits}
                   onClick={() => {
                     if (onExecuteTrade(pendingTrade.giveItemId, pendingTrade.giveCount, tradeCost)) {
-                      setTradeFeedback(`Purchased ${pendingTrade.giveCount}x ${pendingTrade.label} for ${tradeCost}g.`);
+                      setTradeFeedback(`Purchased ${pendingTrade.giveCount}x ${pendingTrade.label} for ${formatCurrency(tradeCost)}.`);
                       setPendingTrade(null);
                     }
                   }}
                   className="px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-400 disabled:bg-[#232836] disabled:text-[#666d80] text-[#0d0f14] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Coins className="w-3.5 h-3.5" />
-                  {discount.hostile ? 'Refused' : !pendingTradeFits ? 'Pack Full' : `Buy (${tradeCost}g)`}
+                  {discount.hostile ? 'Refused' : !pendingTradeFits ? 'Pack Full' : `Buy (${formatCurrency(tradeCost)})`}
                 </button>
               </div>
             )}
@@ -351,7 +355,7 @@ export function DialogueModal({
                 {economyContext && (
                   <span className="text-[11px] font-normal text-[#9fa4b5] font-mono-tabular">
                     · {SPEC_LABELS[economyContext.settlement.specialization]} · Treasury{' '}
-                    <span className="text-amber-300">{economyContext.settlement.treasuryGold}g</span> · Routes{' '}
+                    <CoinAmount copper={economyContext.settlement.treasuryGold} /> · Routes{' '}
                     <span className="text-emerald-300">{economyContext.settlement.roadScore.toFixed(2)}x</span>
                   </span>
                 )}
@@ -480,13 +484,13 @@ export function DialogueModal({
                         onClick={() => {
                           if (isPack && entry.backpackId) {
                             if (onBuyBackpack(entry.backpackId, cost)) {
-                              setTradeFeedback(`Purchased & equipped ${entry.label} for ${cost}g!`);
+                              setTradeFeedback(`Purchased & equipped ${entry.label} for ${formatCurrency(cost)}!`);
                             }
                           } else if (onVendorBuyItem) {
                             const res = onVendorBuyItem(entry.id, count);
                             setTradeFeedback(res.message);
                           } else if (onExecuteTrade(entry.id, count, cost)) {
-                            setTradeFeedback(`Purchased ${count}x ${entry.label} for ${cost}g.`);
+                            setTradeFeedback(`Purchased ${count}x ${entry.label} for ${formatCurrency(cost)}.`);
                           }
                         }}
                         className={`px-2.5 py-1 rounded text-[11px] font-semibold font-mono-tabular shrink-0 ${
@@ -509,7 +513,7 @@ export function DialogueModal({
                                 ? 'Sold Out'
                                 : !fitsPack
                                   ? 'Pack Full'
-                                  : `${cost}g`}
+                                  : formatCurrency(cost)}
                       </button>
                     </div>
                   );
@@ -531,10 +535,12 @@ export function DialogueModal({
                           npc.factionId
                         )
                       : null;
+                    const rawBase = MARKET_ITEM_META[it.id]?.baseValue ?? 4;
+                    const copperBase = rawBase < 100 ? rawBase * 100 : rawBase;
                     const unitSell = quote
                       ? quote.sellPrice
-                      : Math.max(1, Math.round((MARKET_ITEM_META[it.id]?.baseValue ?? 4) * 0.5));
-                    const treasury = economyContext?.settlement.treasuryGold ?? 9999;
+                      : Math.max(50, Math.round(copperBase * 0.5));
+                    const treasury = economyContext?.settlement.treasuryGold ?? 250000;
                     const canBuyOne = !discount.hostile && treasury >= unitSell;
                     const bulkCount = Math.min(it.count, Math.floor(treasury / Math.max(1, unitSell)));
 
@@ -550,7 +556,7 @@ export function DialogueModal({
                               {it.name} <span className="text-amber-300 font-mono-tabular">x{it.count}</span>
                             </div>
                             <div className="text-[10px] text-[#8d93a6] font-mono-tabular">
-                              Pays {unitSell}g ea ·{' '}
+                              Pays {formatCurrency(unitSell)} ea ·{' '}
                               <span
                                 className={
                                   quote?.demandTag === 'Shortage'
@@ -581,7 +587,7 @@ export function DialogueModal({
                                 : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
                             }`}
                           >
-                            +1 ({unitSell}g)
+                            +1 ({formatCurrency(unitSell)})
                           </button>
                           {it.count > 1 && bulkCount > 1 && onVendorSellItem && (
                             <button
@@ -592,7 +598,7 @@ export function DialogueModal({
                               }}
                               className="px-2 py-1 rounded bg-[#1b202e] hover:bg-[#262d40] border border-[#323a50] text-[11px] font-semibold font-mono-tabular text-amber-300 cursor-pointer"
                             >
-                              x{bulkCount} ({bulkCount * unitSell}g)
+                              x{bulkCount} ({formatCurrency(bulkCount * unitSell)})
                             </button>
                           )}
                         </div>
@@ -611,8 +617,8 @@ export function DialogueModal({
                         : economyContext?.settlement.specialization === 'mining_forge'
                           ? 0.85
                           : 0.78;
-                    const price = Math.max(5, Math.round(appraiseEquipmentValue(w, 'weapon') * specMult));
-                    const canAffordTown = !discount.hostile && (economyContext?.settlement.treasuryGold ?? 9999) >= price;
+                    const price = Math.max(500, Math.round(appraiseEquipmentValue(w, 'weapon') * specMult));
+                    const canAffordTown = !discount.hostile && (economyContext?.settlement.treasuryGold ?? 250000) >= price;
                     return (
                       <div
                         key={w.id}
@@ -641,7 +647,7 @@ export function DialogueModal({
                               : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
                           }`}
                         >
-                          Sell ({price}g)
+                          Sell ({formatCurrency(price)})
                         </button>
                       </div>
                     );
@@ -657,8 +663,8 @@ export function DialogueModal({
                         : economyContext?.settlement.specialization === 'mining_forge'
                           ? 0.85
                           : 0.78;
-                    const price = Math.max(5, Math.round(appraiseEquipmentValue(s, 'shield') * specMult));
-                    const canAffordTown = !discount.hostile && (economyContext?.settlement.treasuryGold ?? 9999) >= price;
+                    const price = Math.max(500, Math.round(appraiseEquipmentValue(s, 'shield') * specMult));
+                    const canAffordTown = !discount.hostile && (economyContext?.settlement.treasuryGold ?? 250000) >= price;
                     return (
                       <div
                         key={s.id}
@@ -687,7 +693,7 @@ export function DialogueModal({
                               : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
                           }`}
                         >
-                          Sell ({price}g)
+                          Sell ({formatCurrency(price)})
                         </button>
                       </div>
                     );
@@ -703,8 +709,8 @@ export function DialogueModal({
                         : economyContext?.settlement.specialization === 'mining_forge'
                           ? 0.85
                           : 0.78;
-                    const price = Math.max(5, Math.round(appraiseEquipmentValue(a, 'armor') * specMult));
-                    const canAffordTown = !discount.hostile && (economyContext?.settlement.treasuryGold ?? 9999) >= price;
+                    const price = Math.max(500, Math.round(appraiseEquipmentValue(a, 'armor') * specMult));
+                    const canAffordTown = !discount.hostile && (economyContext?.settlement.treasuryGold ?? 250000) >= price;
                     return (
                       <div
                         key={a.id}
@@ -733,7 +739,7 @@ export function DialogueModal({
                               : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
                           }`}
                         >
-                          Sell ({price}g)
+                          Sell ({formatCurrency(price)})
                         </button>
                       </div>
                     );
@@ -785,7 +791,7 @@ export function DialogueModal({
                             : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
                       }`}
                     >
-                      {learned ? 'Learned' : `Study (${bp.studyGold}g)`}
+                      {learned ? 'Learned' : `Study (${formatCurrency(bp.studyGold)})`}
                     </button>
                   </div>
                 );
@@ -815,7 +821,7 @@ export function DialogueModal({
               className="px-2.5 py-1.5 rounded bg-teal-900/50 hover:bg-teal-800/60 disabled:opacity-50 border border-teal-600/50 text-xs text-teal-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
             >
               <BedDouble className="w-3.5 h-3.5" />
-              {innInfo.lockedReason ? innInfo.lockedReason : `Rest at Inn Until Dawn (${innInfo.cost}g)`}
+              {innInfo.lockedReason ? innInfo.lockedReason : `Rest at Inn Until Dawn (${formatCurrency(innInfo.cost)})`}
             </button>
           )}
           {npc.canTrade && professionCatalog.length > 0 && (
@@ -831,14 +837,14 @@ export function DialogueModal({
           {onDonateFaction && (
             <button
               type="button"
-              disabled={playerGold < 15}
+              disabled={playerGold < 1500}
               onClick={() => {
-                if (onDonateFaction(npc.factionId, 15, 10)) {
+                if (onDonateFaction(npc.factionId, 1500, 10)) {
                   setTurns((prev) => [
                     ...prev,
                     {
                       speaker: npc.name,
-                      text: `Your 15g contribution to ${factionMeta.name} is well received.`,
+                      text: `Your ${formatCurrency(1500)} contribution to ${factionMeta.name} is well received.`,
                       mood: 'Appreciative',
                     },
                   ]);
@@ -847,9 +853,39 @@ export function DialogueModal({
               className="px-2.5 py-1.5 rounded bg-[#181d2a] hover:bg-[#22293b] disabled:opacity-50 border border-[#2e3547] text-xs text-amber-300 inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
             >
               <Shield className="w-3 h-3" />
-              Gift 15g (+10 Rep)
+              Gift {formatCurrency(1500)} (+10 Rep)
             </button>
           )}
+          {onPledgeAllegiance &&
+            (npc.factionId === 'ashen_order' || npc.isElder || npc.faction === 'guild') &&
+            character.allegianceFaction !== npc.factionId && (
+              <button
+                type="button"
+                disabled={discount.hostile}
+                onClick={() => {
+                  onPledgeAllegiance(npc.factionId);
+                  setTurns((prev) => [
+                    ...prev,
+                    {
+                      speaker: npc.name,
+                      text:
+                        npc.factionId === 'ashen_order'
+                          ? 'The pact is sealed in ash and bone. Our risen sentries will pass you by in peace.'
+                          : `Welcome under the ${factionMeta.name} banner, ${playerName}.`,
+                      mood: 'Solemn',
+                    },
+                  ]);
+                }}
+                className={`px-2.5 py-1.5 rounded border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                  npc.factionId === 'ashen_order'
+                    ? 'bg-purple-950/60 hover:bg-purple-900/70 border-purple-500/50 text-purple-200'
+                    : 'bg-amber-950/50 hover:bg-amber-900/60 border-amber-500/50 text-amber-200'
+                }`}
+              >
+                <Shield className="w-3 h-3" />
+                {npc.factionId === 'ashen_order' ? 'Join Ashen Coven' : `Pledge to ${factionMeta.shortName}`}
+              </button>
+            )}
           {canJoinNow && (
             <button
               type="button"

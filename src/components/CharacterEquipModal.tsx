@@ -18,6 +18,7 @@ import {
   Trash2,
   AlertTriangle,
 } from 'lucide-react';
+import { CoinAmount } from './CoinAmount';
 import {
   ArmorDef,
   ArmorSlot,
@@ -78,6 +79,7 @@ interface CharacterEquipModalProps {
     agility?: number;
     speedBonus?: number;
     carryBonus?: number;
+    warmthBonus?: number;
     twoHanded?: boolean;
     dualWielding?: boolean;
   };
@@ -483,7 +485,8 @@ export function CharacterEquipModal({
                 {character.name} · {race.name}
               </h2>
               <p className="text-xs text-[#9fa4b5] font-mono-tabular">
-                Lv.{character.stats.level} {character.specializedClass || detectedClass} · HP {effectiveStats.maxHp} · Def {effectiveStats.defense} · {character.gold}g
+                Lv.{character.stats.level} {character.specializedClass || detectedClass} · HP {effectiveStats.maxHp} · Def {effectiveStats.defense}
+                {(effectiveStats.warmthBonus ?? 0) > 0 ? ` · Cold +${effectiveStats.warmthBonus}` : ''} · <CoinAmount copper={character.gold} />
               </p>
             </div>
           </div>
@@ -921,6 +924,23 @@ export function CharacterEquipModal({
                             {entry.item.count}
                           </span>
                         )}
+                        {entry.kind === 'item' && entry.item?.perishDays && (
+                          <div
+                            title={`Freshness: ${Math.round(entry.item.freshness ?? 100)}%`}
+                            className="absolute bottom-0.5 left-1 right-1 h-0.5 bg-[#090b10] rounded-full overflow-hidden"
+                          >
+                            <div
+                              className={
+                                (entry.item.freshness ?? 100) >= 60
+                                  ? 'h-full bg-emerald-400'
+                                  : (entry.item.freshness ?? 100) >= 25
+                                    ? 'h-full bg-amber-400'
+                                    : 'h-full bg-red-500'
+                              }
+                              style={{ width: `${Math.max(4, Math.min(100, entry.item.freshness ?? 100))}%` }}
+                            />
+                          </div>
+                        )}
                         {entry.kind !== 'item' &&
                           ((entry.kind === 'weapon' && (entry.weapon?.temperLevel ?? 0) > 0) ||
                             (entry.kind === 'shield' && (entry.shield?.temperLevel ?? 0) > 0) ||
@@ -1127,6 +1147,7 @@ export function CharacterEquipModal({
                         </div>
                         {((inspectedTarget.armor.speedBonus ?? 0) > 0 ||
                           (inspectedTarget.armor.carryBonus ?? 0) > 0 ||
+                          (inspectedTarget.armor.warmthBonus ?? 0) > 0 ||
                           (inspectedTarget.armor.mightBonus ?? 0) > 0 ||
                           (inspectedTarget.armor.agilityBonus ?? 0) > 0 ||
                           inspectedTarget.armor.arcanaBonus > 0 ||
@@ -1137,6 +1158,7 @@ export function CharacterEquipModal({
                               {[
                                 (inspectedTarget.armor.speedBonus ?? 0) > 0 ? `+${inspectedTarget.armor.speedBonus} Spd` : '',
                                 (inspectedTarget.armor.carryBonus ?? 0) > 0 ? `+${inspectedTarget.armor.carryBonus} lbs` : '',
+                                (inspectedTarget.armor.warmthBonus ?? 0) > 0 ? `+${inspectedTarget.armor.warmthBonus} Cold` : '',
                                 (inspectedTarget.armor.mightBonus ?? 0) > 0 ? `+${inspectedTarget.armor.mightBonus} Might` : '',
                                 (inspectedTarget.armor.agilityBonus ?? 0) > 0 ? `+${inspectedTarget.armor.agilityBonus} Agi` : '',
                                 inspectedTarget.armor.arcanaBonus > 0 ? `+${inspectedTarget.armor.arcanaBonus} Arcana` : '',
@@ -1195,6 +1217,22 @@ export function CharacterEquipModal({
                             {getItemWeight(inspectedTarget.item)} lbs
                           </span>
                         </div>
+                        {inspectedTarget.item.perishDays && (
+                          <div className="flex justify-between">
+                            <span className="text-[#9fa4b5]">Freshness</span>
+                            <span
+                              className={
+                                (inspectedTarget.item.freshness ?? 100) >= 60
+                                  ? 'text-emerald-300'
+                                  : (inspectedTarget.item.freshness ?? 100) >= 25
+                                    ? 'text-amber-300'
+                                    : 'text-red-400'
+                              }
+                            >
+                              {Math.round(inspectedTarget.item.freshness ?? 100)}%
+                            </span>
+                          </div>
+                        )}
                         <p className="pt-1 border-t border-[#1e2433] text-[11px] font-sans text-[#b8b3a8]">
                           {inspectedTarget.item.description}
                         </p>

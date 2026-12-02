@@ -126,19 +126,21 @@ export function isPointInVisionCone(
 }
 
 export function getEnemyVisionParams(en: Enemy): { range: number; halfAngle: number } {
+  const eliteRange = en.isElite ? 35 : 0;
+  const eliteArc = en.isElite ? 0.08 : 0;
   switch (en.kind) {
     case 'fog_stalker':
     case 'dire_bat':
-      return { range: en.detectRange ?? 295, halfAngle: 0.62 };
+      return { range: (en.detectRange ?? 295) + eliteRange, halfAngle: 0.62 + eliteArc };
     case 'plague_rider':
-      return { range: en.detectRange ?? 310, halfAngle: 0.58 };
+      return { range: (en.detectRange ?? 310) + eliteRange, halfAngle: 0.58 + eliteArc };
     case 'necromancer':
     case 'bone_archer':
-      return { range: en.detectRange ?? 275, halfAngle: 0.54 };
+      return { range: (en.detectRange ?? 275) + eliteRange, halfAngle: 0.54 + eliteArc };
     case 'wraith':
-      return { range: en.detectRange ?? 265, halfAngle: 0.68 };
+      return { range: (en.detectRange ?? 265) + eliteRange, halfAngle: 0.68 + eliteArc };
     default:
-      return { range: en.detectRange ?? 225, halfAngle: 0.52 };
+      return { range: (en.detectRange ?? 225) + eliteRange, halfAngle: 0.52 + eliteArc };
   }
 }
 

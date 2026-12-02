@@ -16,11 +16,15 @@ import {
   Skull,
   Flag,
   Scale,
+  Home,
+  Droplets,
+  Thermometer,
 } from 'lucide-react';
 import { CharacterSave, ChronicleEntry, HotbarSlot } from '../types/game';
 import { HudSnapshot } from '../engine/simulation';
 import { MOUNTS } from '../engine/catalog';
 import { LayeredHeroIcon, PixelCanvasIcon } from './PixelCanvasIcon';
+import { CoinAmount } from './CoinAmount';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 
 interface GameHUDProps {
@@ -125,6 +129,23 @@ export function GameHUD({
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-[#f5efe4]">
                 {character.name} · Lv.{hud.level} {hud.detectedClass}
+                {character.allegianceFaction && (
+                  <span
+                    className={`ml-1.5 text-[10px] font-medium ${
+                      character.allegianceFaction === 'ashen_order'
+                        ? 'text-purple-300'
+                        : character.allegianceFaction === 'guild'
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
+                    }`}
+                  >
+                    [{character.allegianceFaction === 'ashen_order'
+                      ? 'Ashen Coven'
+                      : character.allegianceFaction === 'guild'
+                        ? 'Guild'
+                        : 'Hearthwardens'}]
+                  </span>
+                )}
               </span>
               <span className="font-mono-tabular text-[#b8b3a8]">
                 {hud.stealthing && <span className="text-teal-300 inline-flex items-center gap-0.5 mr-1.5"><EyeOff className="w-3 h-3" /> Stealth</span>}
@@ -158,11 +179,47 @@ export function GameHUD({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-tabular text-[#9fa4b5]">
-              <span>Food {hud.hunger}%</span>
+              <span className={hud.hunger < 25 ? 'text-red-400 font-semibold' : ''}>
+                Food {hud.hunger}%
+              </span>
               <span aria-hidden="true">·</span>
-              <span>Warmth {hud.warmth}%</span>
+              <span className={hud.warmth < 25 ? 'text-sky-300 font-semibold' : ''}>
+                Warmth {hud.warmth}%
+              </span>
               <span aria-hidden="true">·</span>
-              <span className="text-amber-300">{hud.gold}g</span>
+              <span
+                title={`Feels like ${hud.ambientTemp}°C (Cold Resist +${hud.coldResist})`}
+                className={`inline-flex items-center gap-0.5 ${
+                  hud.ambientTemp <= 2
+                    ? 'text-sky-300'
+                    : hud.ambientTemp >= 22
+                      ? 'text-amber-300'
+                      : ''
+                }`}
+              >
+                <Thermometer className="w-3 h-3" />
+                {hud.ambientTemp}°C
+              </span>
+              {hud.sheltered && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-0.5 text-emerald-300" title="Sheltered from rain & wind">
+                    <Home className="w-3 h-3" />
+                    Sheltered
+                  </span>
+                </>
+              )}
+              {hud.wetness >= 20 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-0.5 text-sky-400" title="Soaked clothing chills you faster">
+                    <Droplets className="w-3 h-3" />
+                    Wet {hud.wetness}%
+                  </span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <CoinAmount copper={hud.gold} />
               <span aria-hidden="true">·</span>
               <span className={`inline-flex items-center gap-0.5 ${hud.overEncumbered ? 'text-red-400 font-semibold' : ''}`}>
                 <Scale className="w-3 h-3" />

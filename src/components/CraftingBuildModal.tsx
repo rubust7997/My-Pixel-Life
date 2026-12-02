@@ -117,8 +117,14 @@ export function CraftingBuildModal({
                       <div className="min-w-0">
                         <div className="text-sm font-semibold text-[#f5efe4] flex flex-wrap items-center gap-1.5">
                           <span>
-                            {out?.name} <span className="text-amber-300 font-mono-tabular">x{rec.outputCount}</span>
+                            {rec.outputArmor?.name ?? out?.name}{' '}
+                            <span className="text-amber-300 font-mono-tabular">x{rec.outputCount}</span>
                           </span>
+                          {rec.outputArmor && (
+                            <span className="text-[10px] font-mono-tabular text-sky-300 bg-sky-950/50 border border-sky-700/40 px-1.5 py-0.5 rounded">
+                              +{rec.outputArmor.defense} Def · +{rec.outputArmor.warmthBonus} Cold
+                            </span>
+                          )}
                           {rec.station && (
                             <span className="text-[11px] font-normal text-[#8d93a6] capitalize">
                               ({rec.station})
@@ -231,7 +237,22 @@ export function CraftingBuildModal({
                       <div className="text-xs font-semibold text-[#e5e1d8] truncate">
                         {item.name} <span className="font-mono-tabular text-amber-300">x{item.count}</span>
                       </div>
-                      <div className="text-[11px] text-[#8d93a6] truncate">{item.category}</div>
+                      <div className="text-[11px] text-[#8d93a6] truncate">
+                        {item.category}
+                        {item.perishDays && (
+                          <span
+                            className={`ml-1.5 font-mono-tabular ${
+                              (item.freshness ?? 100) >= 60
+                                ? 'text-emerald-300'
+                                : (item.freshness ?? 100) >= 25
+                                  ? 'text-amber-300'
+                                  : 'text-red-400'
+                            }`}
+                          >
+                            · {Math.round(item.freshness ?? 100)}% fresh
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">

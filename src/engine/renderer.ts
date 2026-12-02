@@ -19,7 +19,13 @@ import {
   WorldMount,
   WorldNPC,
 } from '../types/game';
-import { buildHeroPaperDollSpec, buildNpcPaperDollSpec, drawPaperDoll } from './paperDoll';
+import {
+  buildHeroPaperDollSpec,
+  buildNpcPaperDollSpec,
+  drawAnimalPaperDoll,
+  drawEnemyPaperDoll,
+  drawPaperDoll,
+} from './paperDoll';
 import { getSpriteCanvas, isValidSpriteGrid, NAMED_SPRITES } from './pixelArt';
 import {
   castVisionRay,
@@ -2134,21 +2140,34 @@ export function renderGameWorld(
     actors.push({
       y: an.y,
       draw: () => {
-        const sprite = getSpriteCanvas(NAMED_SPRITES[an.kind] || NAMED_SPRITES.sheep);
         const zOff = an.z ?? 0;
         const moving = !an.flying && (Math.abs(an.vx) > 2 || Math.abs(an.vy) > 2);
-        const trotBob = moving ? Math.abs(Math.sin(state.time * 9 + an.x * 0.05)) * 1.6 : 0;
+        const trotBob = moving ? Math.abs(Math.sin(state.time * 9 + an.x * 0.05)) * 1.2 : 0;
         ctx.fillStyle = 'rgba(0,0,0,0.34)';
         ctx.beginPath();
-        ctx.ellipse(an.x, an.y + 8, 9, 3.5, 0, 0, Math.PI * 2);
+        ctx.ellipse(an.x, an.y + 8, an.kind === 'bear' || an.kind === 'cow' ? 11 : 9, 3.5, 0, 0, Math.PI * 2);
         ctx.fill();
+
+        if (an.hostile) {
+          ctx.strokeStyle = 'rgba(224, 85, 69, 0.55)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.ellipse(an.x, an.y + 8, 12, 4.5, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
 
         ctx.save();
         ctx.translate(Math.round(an.x), Math.round(an.y - zOff - trotBob));
-        ctx.scale(an.facing, 1);
-        const anSize = an.kind === 'cow' ? 32 : 28;
-        ctx.drawImage(sprite, -anSize / 2, -anSize / 2 - 2, anSize, anSize);
+        drawAnimalPaperDoll(ctx, an, { time: state.time });
         ctx.restore();
+
+        if (an.behaviorState === 'sleep') {
+          const zFloat = Math.sin(state.time * 3 + an.homeTx) * 2;
+          ctx.fillStyle = '#9fa4b5';
+          ctx.font = '600 9px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('z', an.x + 8, an.y - 15 - zOff + zFloat);
+        }
 
         if (an.hitFlash > 0) {
           ctx.fillStyle = 'rgba(255,90,80,0.45)';
@@ -2158,7 +2177,7 @@ export function renderGameWorld(
         if (an.hp < an.maxHp) {
           ctx.fillStyle = '#141013';
           ctx.fillRect(an.x - 11, an.y - 20 - zOff, 22, 3);
-          ctx.fillStyle = '#63e6be';
+          ctx.fillStyle = an.hostile ? '#e05545' : '#63e6be';
           ctx.fillRect(an.x - 10, an.y - 19 - zOff, Math.round(20 * Math.max(0, an.hp / an.maxHp)), 1.5);
         }
 
@@ -2229,9 +2248,8 @@ export function renderGameWorld(
     actors.push({
       y: en.y,
       draw: () => {
-        const sprite = getSpriteCanvas(NAMED_SPRITES[en.kind] || NAMED_SPRITES.corpse);
         ctx.fillStyle = 'rgba(0,0,0,0.45)';
-        ctx.fillRect(en.x - 10, en.y + 10, 20, 5);
+        ctx.fillRect(en.x - (en.kind === 'plague_rider' ? 14 : 10), en.y + 10, en.kind === 'plague_rider' ? 28 : 20, 5);
 
         if (en.windupTimer > 0) {
           ctx.strokeStyle = en.kind === 'necromancer' ? '#b678db' : '#e05545';
@@ -2239,36 +2257,47 @@ export function renderGameWorld(
           ctx.beginPath();
           ctx.arc(en.x, en.y, 16 + Math.sin(state.time * 28) * 2, 0, Math.PI * 2);
           ctx.stroke();
+        } else if (en.kind === 'crypt_knight' && en.staggerTimer <= 0 && en.aiState === 'hunt') {
+          const guardAng = en.lookAngle ?? (en.facing >= 0 ? 0 : Math.PI);
+          ctx.strokeStyle = 'rgba(180, 198, 224, 0.55)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(en.x, en.y - 4, 15, guardAng - 0.85, guardAng + 0.85);
+          ctx.stroke();
         }
 
         ctx.save();
         ctx.translate(Math.round(en.x), Math.round(en.y));
-        ctx.scale(en.facing, 1);
-        const scale = en.isBoss ? 40 : en.kind === 'crypt_knight' ? 36 : 32;
-        ctx.drawImage(sprite, -scale / 2, -scale / 2 - 2, scale, scale);
+        drawEnemyPaperDoll(ctx, en, { time: state.time });
         ctx.restore();
 
         if (en.hitFlash > 0) {
-          ctx.fillStyle = 'rgba(255,255,255,0.6)';
-          ctx.fillRect(en.x - 12, en.y - 14, 24, 24);
+          ctx.fillStyle = 'rgba(255,255,255,0.55)';
+          ctx.fillRect(en.x - 11, en.y - 22, 22, 32);
         }
         if (en.staggerTimer > 0) {
           ctx.fillStyle = '#f7d66d';
           ctx.font = '700 10px monospace';
           ctx.textAlign = 'center';
-          ctx.fillText('STAGGER', en.x, en.y - 31);
+          ctx.fillText('STAGGER', en.x, en.y - 35);
+        } else if (en.aiState === 'flee') {
+          ctx.fillStyle = '#f29d38';
+          ctx.font = '700 9px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('FLEE', en.x, en.y - 35);
         }
-        if (en.hp < en.maxHp || en.isBoss || en.level > 1) {
-          ctx.fillStyle = en.isBoss ? '#f7d66d' : '#b8b3a8';
+        if (en.hp < en.maxHp || en.isBoss || en.isElite || en.level > 1) {
+          ctx.fillStyle = en.isBoss ? '#f7d66d' : en.isElite ? '#f29d38' : '#b8b3a8';
           ctx.font = '600 9px "JetBrains Mono", monospace';
           ctx.textAlign = 'center';
-          ctx.fillText(`Lv.${en.level}`, en.x, en.y - (en.hp < en.maxHp ? 27 : 21));
+          const tag = en.isElite && !en.isBoss ? `★Lv.${en.level}` : `Lv.${en.level}`;
+          ctx.fillText(tag, en.x, en.y - (en.hp < en.maxHp ? 32 : 26));
         }
         if (en.hp < en.maxHp) {
           ctx.fillStyle = '#141013';
-          ctx.fillRect(en.x - 14, en.y - 23, 28, 4);
-          ctx.fillStyle = '#e05545';
-          ctx.fillRect(en.x - 13, en.y - 22, Math.round(26 * (en.hp / en.maxHp)), 2);
+          ctx.fillRect(en.x - 14, en.y - 28, 28, 4);
+          ctx.fillStyle = en.isElite ? '#f29d38' : '#e05545';
+          ctx.fillRect(en.x - 13, en.y - 27, Math.round(26 * (en.hp / en.maxHp)), 2);
         }
       },
     });
@@ -2471,13 +2500,20 @@ export function renderGameWorld(
 
   // 4. Projectiles
   for (const proj of state.projectiles) {
+    const elevOffset = proj.elevated ? -4 : 0;
+    if (proj.elevated) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+      ctx.beginPath();
+      ctx.ellipse(proj.x, proj.y + 5, proj.radius + 1, Math.max(2, proj.radius * 0.55), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
     if (isValidSpriteGrid(proj.sprite)) {
       const s = getSpriteCanvas(proj.sprite);
-      ctx.drawImage(s, Math.round(proj.x - 10), Math.round(proj.y - 10), 20, 20);
+      ctx.drawImage(s, Math.round(proj.x - 10), Math.round(proj.y - 10 + elevOffset), 20, 20);
     } else {
       ctx.fillStyle = proj.color;
       ctx.beginPath();
-      ctx.arc(proj.x, proj.y, proj.radius, 0, Math.PI * 2);
+      ctx.arc(proj.x, proj.y + elevOffset, proj.radius, 0, Math.PI * 2);
       ctx.fill();
     }
   }

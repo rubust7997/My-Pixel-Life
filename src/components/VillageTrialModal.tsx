@@ -2,6 +2,8 @@ import { Scale, Swords, Footprints, Award, Coins } from 'lucide-react';
 import { ScriptedEventState } from '../types/game';
 import { FACTION_META } from '../engine/catalog';
 import { PaperDollPortrait } from './PixelCanvasIcon';
+import { CoinAmount } from './CoinAmount';
+import { formatCurrency } from '../engine/currency';
 
 interface VillageTrialModalProps {
   event: ScriptedEventState;
@@ -17,7 +19,7 @@ export function VillageTrialModal({
   onDismissDecree,
 }: VillageTrialModalProps) {
   const factionName = FACTION_META[event.factionId]?.name ?? event.townName;
-  const fine = event.fineGold ?? 80;
+  const fine = event.fineGold ?? 8000;
   const canPayFine = playerGold >= fine;
 
   return (
@@ -65,12 +67,12 @@ export function VillageTrialModal({
               <span aria-hidden="true">·</span>
               <span>Witnesses Present: {event.witnessCount ?? 1}</span>
               <span aria-hidden="true">·</span>
-              <span className="text-amber-300">Your Gold: {playerGold}g</span>
+              <span className="text-amber-300">Purse: <CoinAmount copper={playerGold} /></span>
             </div>
           )}
           {event.type === 'elder_decree' && event.rewardGold && (
             <div className="pt-2 border-t border-[#1e2330] text-xs font-mono-tabular text-amber-300">
-              Royal Stipend Granted: +{event.rewardGold} Gold
+              Royal Stipend Granted: +<CoinAmount copper={event.rewardGold} />
             </div>
           )}
         </div>
@@ -88,7 +90,7 @@ export function VillageTrialModal({
               }`}
             >
               <Coins className="w-4 h-4" />
-              Pay Blood-Wergild Fine ({fine}g) — Clear Bounty
+              Pay Blood-Wergild Fine ({formatCurrency(fine)}) — Clear Bounty
             </button>
             <button
               type="button"

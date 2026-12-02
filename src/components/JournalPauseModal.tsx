@@ -1,5 +1,6 @@
 import { X, ScrollText, CheckCircle2, Save, LogOut, PlusCircle } from 'lucide-react';
 import { Quest } from '../types/game';
+import { CoinAmount } from './CoinAmount';
 
 interface JournalPauseModalProps {
   mode: 'quests' | 'pause';
@@ -68,7 +69,7 @@ export function JournalPauseModal({
                 </div>
                 <p className="text-xs text-[#9fa4b5] mt-0.5">{q.description}</p>
                 <div className="text-[11px] font-mono-tabular text-amber-300 mt-1">
-                  Progress: {q.progress}/{q.targetCount} · {q.rewardGold}g · {q.rewardXp} XP
+                  Progress: {q.progress}/{q.targetCount} · <CoinAmount copper={q.rewardGold} /> · {q.rewardXp} XP
                   {q.rewardRep ? ` · +${q.rewardRep.amount} ${q.rewardRep.faction.replace('_', ' ')} rep` : ''}
                 </div>
               </div>

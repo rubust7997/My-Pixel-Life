@@ -59,6 +59,7 @@ import {
   ITEM_CATALOG,
   MOUNTS,
   STRUCTURE_HP,
+  WILDLIFE_BESTIARY_DEFS,
 } from './catalog';
 import {
   appraiseEquipmentValue,
@@ -68,9 +69,11 @@ import {
   quoteItemInSettlement,
   tickSettlementEconomiesForDawn,
 } from './economy';
+import { formatCurrency } from './currency';
 import { NAMED_SPRITES } from './pixelArt';
 import { renderGameWorld, RenderState } from './renderer';
 import {
+  angleDiff,
   getEnemyVisionParams,
   getNpcVisionParams,
   hasLineOfSight,
@@ -128,6 +131,10 @@ export interface HudSnapshot {
   carryCapacity: number;
   overEncumbered: boolean;
   activeStrongholdName: string | null;
+  ambientTemp: number;
+  wetness: number;
+  sheltered: boolean;
+  coldResist: number;
   isDead: boolean;
 }
 
@@ -192,6 +199,8 @@ export class GameSimulation {
   private overworldReturnPos = { x: HEARTH_TX * TILE_SIZE + 16, y: (HEARTH_TY + 2) * TILE_SIZE + 16 };
   private triggeredDecrees = new Set<string>();
   private openedOverworldChests = new Set<string>();
+  private bloodMoonRaidTimer = 2.0;
+  private wildlifeHabitatTimer = 14.0;
 
   public get tileHp() {
     return this.worldStore.tileHp;
@@ -247,6 +256,7 @@ export class GameSimulation {
     mana: 80,
     hunger: 92,
     warmth: 92,
+    wetness: 0,
     stealthing: false,
     blocking: false,
     parryWindow: 0,
@@ -290,6 +300,33 @@ export class GameSimulation {
   private packFullWarnTimer = 0;
   private encumberedWarnTimer = 0;
   private nodeRespawnTimer = 0;
+  private freshnessDecayTimer = 0;
+  private playerNoiseTimer = 0;
+  private playerNoiseRadius = 48;
+
+  private emitPlayerNoise(radius: number, duration = 1.6) {
+    if (this.player.stealthing) {
+      this.playerNoiseRadius = Math.max(this.playerNoiseRadius, Math.round(radius * 0.45));
+      this.playerNoiseTimer = Math.max(this.playerNoiseTimer, duration * 0.65);
+    } else {
+      this.playerNoiseRadius = Math.max(this.playerNoiseRadius, radius);
+      this.playerNoiseTimer = Math.max(this.playerNoiseTimer, duration);
+    }
+  }
+
+  private getBiomeDangerTier(biome: BiomeType): number {
+    switch (biome) {
+      case 'blighted_ruins':
+        return 3;
+      case 'shattered_crags':
+        return 2;
+      case 'gloomwood':
+      case 'mire_marsh':
+        return 1;
+      default:
+        return 0;
+    }
+  }
 
   constructor(
     character: CharacterSave,
@@ -309,12 +346,20 @@ export class GameSimulation {
     if (!this.character.ownedBackpacks || this.character.ownedBackpacks.length === 0) {
       this.character.ownedBackpacks = ['satchel'];
     }
+    for (const item of this.character.inventory) {
+      const catDef = ITEM_CATALOG[item.id];
+      if (catDef?.perishDays && item.freshness === undefined) {
+        item.perishDays = catDef.perishDays;
+        item.freshness = 100;
+      }
+    }
     const eff = this.getEffectiveStats();
     this.player.hp = eff.maxHp;
     this.player.stamina = this.character.stats.maxStamina;
     this.player.mana = this.character.stats.maxMana;
     this.player.hunger = 95;
     this.player.warmth = 95;
+    this.player.wetness = 0;
     this.isDead = false;
 
     const recruitedIds = new Set(this.worldSave.colonists.map((c) => c.id));
@@ -470,6 +515,12 @@ export class GameSimulation {
     if (!def || count <= 0) return false;
     const existing = this.character.inventory.find((i) => i.id === itemId && i.count > 0);
     if (existing) {
+      if (def.perishDays) {
+        const curFresh = existing.freshness ?? 100;
+        const total = existing.count + count;
+        existing.perishDays = def.perishDays;
+        existing.freshness = Math.min(100, Math.round((curFresh * existing.count + 100 * count) / total));
+      }
       existing.count += count;
       this.advanceQuestProgress('gather', itemId, count);
       return true;
@@ -488,7 +539,11 @@ export class GameSimulation {
       }
       return false;
     }
-    this.character.inventory.push({ ...def, count });
+    this.character.inventory.push({
+      ...def,
+      count,
+      ...(def.perishDays ? { freshness: 100 } : {}),
+    });
     this.advanceQuestProgress('gather', itemId, count);
     return true;
   }
@@ -507,6 +562,79 @@ export class GameSimulation {
     return this.character.inventory.find((i) => i.id === itemId)?.count ?? 0;
   }
 
+  public useConsumableItem(itemId: string): boolean {
+    const item = this.character.inventory.find((i) => i.id === itemId);
+    if (!item || item.count <= 0 || item.category !== 'consumable') return false;
+    const freshness = item.freshness ?? 100;
+    const eff = this.getEffectiveStats();
+    if (!this.consumeItem(itemId, 1)) return false;
+
+    if (itemId === 'spoiled_food') {
+      this.player.hunger = Math.min(100, this.player.hunger + (item.restoreFood ?? 10));
+      this.player.hp = Math.max(1, this.player.hp - 6);
+      this.spawnFloatingText(this.player.x, this.player.y - 18, 'Spoiled Food! -6 HP', '#e05545');
+      sfx.hit(false);
+      return true;
+    }
+
+    const freshMult = item.perishDays ? (freshness < 35 ? 0.55 : freshness < 65 ? 0.8 : 1.0) : 1.0;
+    if (item.healHp) {
+      const gain = item.healHp > 0 ? Math.max(1, Math.round(item.healHp * freshMult)) : item.healHp;
+      this.player.hp = Math.max(1, Math.min(eff.maxHp, this.player.hp + gain));
+    }
+    if (item.restoreFood) {
+      this.player.hunger = Math.min(100, this.player.hunger + Math.max(1, Math.round(item.restoreFood * freshMult)));
+    }
+    if (item.restoreMana) {
+      this.player.mana = Math.min(this.character.stats.maxMana, this.player.mana + item.restoreMana);
+    }
+    if (item.restoreWarmth) {
+      this.player.warmth = Math.min(100, this.player.warmth + item.restoreWarmth);
+    }
+    if (itemId === 'warmth_balm') {
+      this.player.wetness = Math.max(0, this.player.wetness - 65);
+    }
+    const staleNote = item.perishDays && freshness < 40 ? ' (Stale)' : '';
+    this.spawnFloatingText(this.player.x, this.player.y - 18, `Used ${item.name}${staleNote}`, '#63e6be');
+    sfx.catchFish();
+    return true;
+  }
+
+  private decayInventoryFreshness(elapsedDays: number) {
+    if (elapsedDays <= 0) return;
+    const env = this.getEnvironmentSurvivalInfo();
+    // Chilly ambient weather gently slows food spoilage
+    const spoilRateMult = env.ambientTemp <= 3 ? 0.65 : env.ambientTemp >= 20 ? 1.15 : 1.0;
+    const spoiledAdded: { name: string; count: number }[] = [];
+
+    for (let i = this.character.inventory.length - 1; i >= 0; i--) {
+      const item = this.character.inventory[i];
+      const perishDays = item.perishDays ?? ITEM_CATALOG[item.id]?.perishDays;
+      if (!perishDays || perishDays <= 0) continue;
+      item.perishDays = perishDays;
+      const prev = item.freshness ?? 100;
+      const next = prev - (elapsedDays / perishDays) * 100 * spoilRateMult;
+      if (next <= 0) {
+        spoiledAdded.push({ name: item.name, count: item.count });
+        this.character.inventory.splice(i, 1);
+      } else {
+        item.freshness = Math.max(1, Math.round(next * 10) / 10);
+      }
+    }
+
+    if (spoiledAdded.length > 0) {
+      const totalSpoiled = spoiledAdded.reduce((acc, s) => acc + s.count, 0);
+      const existingSpoiled = this.character.inventory.find((i) => i.id === 'spoiled_food');
+      if (existingSpoiled) {
+        existingSpoiled.count += totalSpoiled;
+      } else if (ITEM_CATALOG.spoiled_food) {
+        this.character.inventory.push({ ...ITEM_CATALOG.spoiled_food, count: totalSpoiled });
+      }
+      const names = spoiledAdded.map((s) => `${s.count}x ${s.name}`).join(', ');
+      this.callbacks.onChronicle('Provisions Spoiled', `${names} spoiled into Scraps (compost into Wheat Seeds).`, 'system');
+    }
+  }
+
   public getEffectiveStats() {
     const s = this.character.stats;
     const armors = getEquippedArmorList(this.character);
@@ -518,6 +646,7 @@ export class GameSimulation {
     const armorCarry = armors.reduce((acc, a) => acc + (a.carryBonus ?? 0), 0);
     const armorMight = armors.reduce((acc, a) => acc + (a.mightBonus ?? 0), 0);
     const armorAgility = armors.reduce((acc, a) => acc + (a.agilityBonus ?? 0), 0);
+    const armorWarmth = armors.reduce((acc, a) => acc + (a.warmthBonus ?? 0), 0);
     const mount = MOUNTS[this.character.activeMount] ?? MOUNTS.none;
     const slot = this.getActiveHotbarSlot();
     const activeWep =
@@ -545,6 +674,7 @@ export class GameSimulation {
       carryBonus: armorCarry,
       might: s.might + armorMight,
       agility: s.agility + armorAgility,
+      warmthBonus: armorWarmth,
       twoHanded,
       dualWielding,
     };
@@ -676,7 +806,7 @@ export class GameSimulation {
     this.spawnFloatingText(newMount.x, newMount.y - 20, `${def.name} stabled!`, '#f7d66d', 1.1);
     this.callbacks.onChronicle(
       vendor.name,
-      `Sold you a ${def.name} for ${finalCost}g. Walk beside it and press V or E to mount.`,
+      `Sold you a ${def.name} for ${formatCurrency(finalCost)}. Walk beside it and press V or E to mount.`,
       'npc'
     );
     this.emitHud();
@@ -970,8 +1100,13 @@ export class GameSimulation {
       bed: 'Sleep in Bed',
       bedroll: 'Rest at Bedroll',
       door: this.currentZone.kind === 'interior' ? 'Exit Building' : 'Enter Building',
-      stairs_up: 'Go Upstairs',
-      stairs_down: this.currentZone.kind === 'dungeon' && this.currentZone.floor <= 1 ? 'Exit Dungeon' : 'Go Downstairs',
+      stairs_up:
+        this.currentZone.kind === 'dungeon'
+          ? this.currentZone.floor <= 1
+            ? 'Exit to Surface'
+            : 'Ascend Level'
+          : 'Go Upstairs',
+      stairs_down: this.currentZone.kind === 'dungeon' ? 'Descend Deeper' : 'Go Downstairs',
       dungeon_entrance: 'Enter Crypt',
       dungeon_chest: 'Open Crypt Chest',
     };
@@ -991,6 +1126,17 @@ export class GameSimulation {
         const tx = ptx + dx;
         const ty = pty + dy;
         const t = this.getTile(tx, ty);
+        if (t === 'dungeon_entrance' && this.currentZone.kind === 'overworld') {
+          const quarry = this.worldStore.getQuarryAtEntrance(tx, ty);
+          return {
+            tile: t,
+            tx,
+            ty,
+            label: quarry ? `Enter ${quarry.title}` : 'Enter Crypt',
+            x: tx * TILE_SIZE + 16,
+            y: ty * TILE_SIZE + 16,
+          };
+        }
         if (t === 'stronghold_banner') {
           const marker = this.strongholds.find((s) => s.tx === tx && s.ty === ty);
           return {
@@ -1067,6 +1213,16 @@ export class GameSimulation {
       }
     }
     return null;
+  }
+
+  public getActiveNodes(): ResourceNode[] {
+    if (this.currentZone.kind === 'dungeon') {
+      return this.getActiveFloorMap()?.nodes ?? [];
+    }
+    if (this.currentZone.kind === 'overworld') {
+      return this.nodes;
+    }
+    return [];
   }
 
   public getNearestWorkstation(): { kind: WorkstationKind; label: string; x: number; y: number } | null {
@@ -1280,14 +1436,7 @@ export class GameSimulation {
 
       // Consumable food/potion
       if (item.category === 'consumable') {
-        if (this.consumeItem(item.id, 1)) {
-          if (item.healHp) this.player.hp = Math.min(this.character.stats.maxHp, this.player.hp + item.healHp);
-          if (item.restoreFood) this.player.hunger = Math.min(100, this.player.hunger + item.restoreFood);
-          if (item.restoreMana) this.player.mana = Math.min(this.character.stats.maxMana, this.player.mana + item.restoreMana);
-          if (item.restoreWarmth) this.player.warmth = Math.min(100, this.player.warmth + item.restoreWarmth);
-          this.spawnFloatingText(this.player.x, this.player.y - 18, `Used ${item.name}`, '#63e6be');
-          sfx.catchFish();
-        }
+        this.useConsumableItem(item.id);
         return;
       }
 
@@ -1319,8 +1468,9 @@ export class GameSimulation {
 
       // Iron Spade -> harvest clay banks or dig trench / irrigation line
       if (item.id === 'shovel' && distToCursor <= 115) {
-        for (let i = this.nodes.length - 1; i >= 0; i--) {
-          const node = this.nodes[i];
+        const activeNodes = this.getActiveNodes();
+        for (let i = activeNodes.length - 1; i >= 0; i--) {
+          const node = activeNodes[i];
           if (node.type !== 'clay_bank') continue;
           const nx = node.tx * TILE_SIZE + 16;
           const ny = node.ty * TILE_SIZE + 16;
@@ -1332,7 +1482,9 @@ export class GameSimulation {
             return;
           }
         }
-        this.digTrenchAt(tx, ty);
+        if (this.currentZone.kind === 'overworld') {
+          this.digTrenchAt(tx, ty);
+        }
         return;
       }
 
@@ -1341,8 +1493,9 @@ export class GameSimulation {
         this.player.attackCooldown = 0.34;
         this.player.swingTimer = 0.16;
         this.player.swingDuration = 0.16;
-        for (let i = this.nodes.length - 1; i >= 0; i--) {
-          const node = this.nodes[i];
+        const activeNodes = this.getActiveNodes();
+        for (let i = activeNodes.length - 1; i >= 0; i--) {
+          const node = activeNodes[i];
           const nx = node.tx * TILE_SIZE + 16;
           const ny = node.ty * TILE_SIZE + 16;
           if (Math.hypot(nx - worldX, ny - worldY) <= 36) {
@@ -1364,8 +1517,9 @@ export class GameSimulation {
         this.player.attackCooldown = 0.36;
         this.player.swingTimer = 0.16;
         this.player.swingDuration = 0.16;
-        for (let i = this.nodes.length - 1; i >= 0; i--) {
-          const node = this.nodes[i];
+        const activeNodes = this.getActiveNodes();
+        for (let i = activeNodes.length - 1; i >= 0; i--) {
+          const node = activeNodes[i];
           const nx = node.tx * TILE_SIZE + 16;
           const ny = node.ty * TILE_SIZE + 16;
           if (Math.hypot(nx - worldX, ny - worldY) <= 36) {
@@ -1646,6 +1800,7 @@ export class GameSimulation {
     }
 
     sfx.spell(spell.element);
+    this.emitPlayerNoise(155, 1.8);
   }
 
   private performWeaponAttack(weapon: CharacterSave['weapons'][number], worldX: number, worldY: number) {
@@ -1696,6 +1851,7 @@ export class GameSimulation {
         bouncesLeft: 0,
       });
       sfx.bowRelease();
+      this.emitPlayerNoise(105, 1.3);
       return;
     }
 
@@ -1726,11 +1882,13 @@ export class GameSimulation {
         bouncesLeft: 0,
       });
       sfx.bowRelease();
+      this.emitPlayerNoise(140, 1.6);
       return;
     }
 
     // Melee strike across remaining 7 melee/arcane kinds (+ offhand dual-wield bonus!)
     sfx.swing(weapon.kind === 'dagger' || weapon.kind === 'knuckles');
+    this.emitPlayerNoise(130, 1.5);
     const mightBonus = 1 + (eff.might - 10) * 0.045;
     const offhandDmgBonus = isDual && offhand ? offhand.damage * 0.45 : 0;
     const arc =
@@ -1744,6 +1902,7 @@ export class GameSimulation {
               ? 0.55
               : 0.95;
     const reachDist = weapon.kind === 'spear' ? weapon.range + 16 : weapon.range + 14;
+    const isAxeCleave = weapon.kind === 'axe' || (isDual && offhand?.kind === 'axe');
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const en = this.enemies[i];
@@ -1755,25 +1914,38 @@ export class GameSimulation {
           Math.atan2(Math.sin(Math.atan2(dy, dx) - angle), Math.cos(Math.atan2(dy, dx) - angle))
         );
         if (angDiff <= arc || dist < 24) {
-          const isBackstab = this.player.stealthing;
+          const angFromEnemyToPlayer = Math.atan2(this.player.y - en.y, this.player.x - en.x);
+          const enemyLook = en.lookAngle ?? (en.facing >= 0 ? 0 : Math.PI);
+          const isFlankStrike = Math.abs(angleDiff(angFromEnemyToPlayer, enemyLook)) > 2.0;
+          const isBackstab = this.player.stealthing || (isFlankStrike && en.staggerTimer <= 0 && (weapon.kind === 'dagger' || weapon.kind === 'knuckles'));
           if (weapon.kind === 'dagger' || weapon.kind === 'knuckles' || isBackstab) {
             this.character.combatStyle.daggerStealthHits += 1;
           } else {
             this.character.combatStyle.bladeHits += 1;
           }
-          const armorBreaker =
-            (weapon.kind === 'axe' || (isDual && offhand?.kind === 'axe')) && en.kind === 'crypt_knight'
-              ? 1.25
-              : 1;
+          const armorBreaker = isAxeCleave && en.kind === 'crypt_knight' ? 1.25 : 1;
+          const flankBonus = !isBackstab && isFlankStrike ? 1.2 : 1;
           const critMult = isBackstab
             ? weapon.critMultiplier + (isDual && offhand?.kind === 'dagger' ? 0.25 : 0)
             : 1;
-          const dmg = Math.round((weapon.damage + offhandDmgBonus) * mightBonus * armorBreaker * critMult);
+          const dmg = Math.round((weapon.damage + offhandDmgBonus) * mightBonus * armorBreaker * flankBonus * critMult);
           const knockForce = weapon.kind === 'mace' ? 170 : weapon.kind === 'axe' ? 140 : 115;
           if (weapon.kind === 'mace' || (isDual && offhand?.kind === 'mace')) {
-            en.staggerTimer = Math.max(en.staggerTimer, 0.45);
+            en.staggerTimer = Math.max(en.staggerTimer, 0.55);
           }
-          this.damageEnemy(en, dmg, isBackstab, Math.cos(angle) * knockForce, Math.sin(angle) * knockForce);
+          this.damageEnemy(
+            en,
+            dmg,
+            isBackstab,
+            Math.cos(angle) * knockForce,
+            Math.sin(angle) * knockForce,
+            'player',
+            {
+              isArmorBreaker: isAxeCleave,
+              attackerX: this.player.x,
+              attackerY: this.player.y,
+            }
+          );
         }
       }
     }
@@ -1814,11 +1986,12 @@ export class GameSimulation {
       }
     }
 
-    // Harvest resource nodes within melee reach (overworld only)
-    if (this.currentZone.kind === 'overworld') {
+    // Harvest resource nodes within melee reach (overworld & underground mines/quarries)
+    if (this.currentZone.kind === 'overworld' || this.currentZone.kind === 'dungeon') {
       const reach = Math.max(46, weapon.range + 6);
-      for (let i = this.nodes.length - 1; i >= 0; i--) {
-        const node = this.nodes[i];
+      const activeNodes = this.getActiveNodes();
+      for (let i = activeNodes.length - 1; i >= 0; i--) {
+        const node = activeNodes[i];
         const nx = node.tx * TILE_SIZE + 16;
         const ny = node.ty * TILE_SIZE + 16;
         if (Math.hypot(nx - this.player.x, ny - this.player.y) <= reach && Math.hypot(nx - worldX, ny - worldY) <= 44) {
@@ -1830,7 +2003,9 @@ export class GameSimulation {
   }
 
   private hitResourceNode(index: number, dmg: number, usedTool: 'axe' | 'pickaxe' | 'shovel' | 'weapon' = 'weapon') {
-    const node = this.nodes[index];
+    const activeNodes = this.getActiveNodes();
+    const node = activeNodes[index];
+    if (!node) return;
     const isStone =
       node.type === 'stone_outcrop' ||
       node.type === 'copper_vein' ||
@@ -1862,6 +2037,7 @@ export class GameSimulation {
     node.hp -= finalDmg;
     node.hitFlash = 0.14;
     sfx.chopOrMine(isStone);
+    this.emitPlayerNoise(isStone ? 165 : 135, 1.5);
     this.spawnParticles(
       node.tx * TILE_SIZE + 16,
       node.ty * TILE_SIZE + 16,
@@ -1871,23 +2047,25 @@ export class GameSimulation {
     );
 
     if (node.hp <= 0) {
-      const nowDay = this.worldSave.day + this.worldSave.timeOfDay;
-      const regenDays = isSoftFlora
-        ? 1.35
-        : isClay || node.type === 'marsh_willow' || node.type === 'oak_tree' || node.type === 'pine_tree'
-          ? 2.1
-          : node.type === 'stone_outcrop' || node.type === 'copper_vein' || node.type === 'ironwood_tree'
-            ? 2.8
-            : node.type === 'iron_vein'
-              ? 3.5
-              : node.type === 'silver_vein'
-                ? 4.5
-                : 5.5;
-      const readyDay = nowDay + regenDays;
-      this.worldStore.depletedNodes.set(node.id, readyDay);
-      this.worldStore.nodeMap.delete(`${node.tx},${node.ty}`);
-      this.nodes.splice(index, 1);
-      this.callbacks.onDepleteNode?.({ nodeId: node.id, tx: node.tx, ty: node.ty, readyDay });
+      activeNodes.splice(index, 1);
+      if (this.currentZone.kind === 'overworld') {
+        const nowDay = this.worldSave.day + this.worldSave.timeOfDay;
+        const regenDays = isSoftFlora
+          ? 1.35
+          : isClay || node.type === 'marsh_willow' || node.type === 'oak_tree' || node.type === 'pine_tree'
+            ? 2.1
+            : node.type === 'stone_outcrop' || node.type === 'copper_vein' || node.type === 'ironwood_tree'
+              ? 2.8
+              : node.type === 'iron_vein'
+                ? 3.5
+                : node.type === 'silver_vein'
+                  ? 4.5
+                  : 5.5;
+        const readyDay = nowDay + regenDays;
+        this.worldStore.depletedNodes.set(node.id, readyDay);
+        this.worldStore.nodeMap.delete(`${node.tx},${node.ty}`);
+        this.callbacks.onDepleteNode?.({ nodeId: node.id, tx: node.tx, ty: node.ty, readyDay });
+      }
 
       const nx = node.tx * TILE_SIZE + 16;
       const ny = node.ty * TILE_SIZE + 16;
@@ -1998,38 +2176,115 @@ export class GameSimulation {
     }
   }
 
+  private isPlayerAlliedWithAshenCoven(): boolean {
+    const rep = this.character.factions.ashen_order ?? 0;
+    return (this.character.allegianceFaction === 'ashen_order' && rep >= 0) || rep >= 80;
+  }
+
+  private damageNpcFromEnemy(npc: WorldNPC, dmg: number) {
+    if (npc.dead || npc.recruited || (npc.downedTimer ?? 0) > 0 || npc.faction === 'patron') return;
+    if (npc.hp === undefined) npc.hp = npc.occupation === 'guard' ? 140 : npc.isElder ? 160 : 80;
+    if (npc.maxHp === undefined) npc.maxHp = npc.occupation === 'guard' ? 140 : npc.isElder ? 160 : 80;
+
+    npc.hp -= dmg;
+    npc.hitFlash = 0.2;
+    this.spawnParticles(npc.x, npc.y, '#a62b2b', 5, 65);
+    if (npc.hp <= 0) {
+      npc.hp = 0;
+      npc.downedTimer = npc.occupation === 'guard' ? 28 : 36;
+      this.spawnFloatingText(npc.x, npc.y - 16, 'Knocked Down!', '#e05545', 0.9);
+    }
+  }
+
   public damageEnemy(
     en: Enemy,
     dmg: number,
     isCrit: boolean,
     knockX = 0,
     knockY = 0,
-    source: 'player' | 'colonist' | 'player_tower' | 'village_tower' = 'player'
+    source: 'player' | 'colonist' | 'player_tower' | 'village_tower' = 'player',
+    options?: { bypassShield?: boolean; isArmorBreaker?: boolean; isRanged?: boolean; attackerX?: number; attackerY?: number }
   ) {
-    en.hp -= dmg;
+    let finalDmg = dmg;
+    let finalKnockX = knockX;
+    let finalKnockY = knockY;
+    let blockedByShield = false;
+    let shieldCleaved = false;
+
+    // Crypt Knight frontal kite-shield block (bypassed by flank/backstab, stagger, or spells)
+    if (
+      en.kind === 'crypt_knight' &&
+      en.staggerTimer <= 0 &&
+      !options?.bypassShield &&
+      !isCrit
+    ) {
+      const attX = options?.attackerX ?? this.player.x;
+      const attY = options?.attackerY ?? this.player.y;
+      const angToAttacker = Math.atan2(attY - en.y, attX - en.x);
+      const look = en.lookAngle ?? (en.facing >= 0 ? 0 : Math.PI);
+      if (Math.abs(angleDiff(angToAttacker, look)) <= 1.05) {
+        if (options?.isArmorBreaker) {
+          finalDmg = Math.max(2, Math.round(dmg * 0.8));
+          en.staggerTimer = Math.max(en.staggerTimer, 0.28);
+          shieldCleaved = true;
+        } else {
+          finalDmg = Math.max(1, Math.round(dmg * 0.5));
+          finalKnockX *= 0.3;
+          finalKnockY *= 0.3;
+          blockedByShield = true;
+        }
+      }
+    }
+
+    en.hp -= finalDmg;
     en.hitFlash = 0.14;
+    if (source === 'player' || source === 'colonist' || source === 'player_tower') {
+      const wasUnaggroed = !en.aggroedByPlayer;
+      en.aggroedByPlayer = true;
+      if (source === 'player') {
+        for (const other of this.enemies) {
+          if (other !== en && Math.hypot(other.x - en.x, other.y - en.y) <= 185) {
+            other.aggroedByPlayer = true;
+            other.lastKnownX = this.player.x;
+            other.lastKnownY = this.player.y;
+            other.alertTimer = Math.max(other.alertTimer ?? 0, 4.0);
+          }
+        }
+        if (wasUnaggroed && this.character.allegianceFaction === 'ashen_order') {
+          this.character.factions.ashen_order = (this.character.factions.ashen_order ?? 0) - 2;
+          this.spawnFloatingText(en.x, en.y - 28, 'Coven Provoked! (-2 Rep)', '#b678db', 0.85);
+        }
+      }
+    }
     const isPhasingOrFlying = en.kind === 'wraith' || en.kind === 'dire_bat';
     if (isPhasingOrFlying) {
-      en.x += knockX * 0.08;
-      en.y += knockY * 0.08;
+      en.x += finalKnockX * 0.08;
+      en.y += finalKnockY * 0.08;
     } else {
-      this.tryMoveEntity(en, knockX * 0.08, knockY * 0.08, 9, undefined, true);
+      this.tryMoveEntity(en, finalKnockX * 0.08, finalKnockY * 0.08, 9, undefined, true);
     }
     en.aiState = 'hunt';
     en.alertTimer = 4.5;
-    en.lastKnownX = this.player.x;
-    en.lastKnownY = this.player.y;
-    en.lookAngle = Math.atan2(this.player.y - en.y, this.player.x - en.x);
-    en.facing = this.player.x >= en.x ? 1 : -1;
-    sfx.hit(isCrit);
-    this.spawnParticles(en.x, en.y, isCrit ? '#f7d66d' : '#a62b2b', isCrit ? 12 : 7, 110);
-    this.spawnFloatingText(
-      en.x,
-      en.y - 16,
-      isCrit ? `AMBUSH ${dmg}!` : `${dmg}`,
-      isCrit ? '#f7d66d' : '#e8e6e1',
-      isCrit ? 1.25 : 1
-    );
+    en.lastKnownX = options?.attackerX ?? this.player.x;
+    en.lastKnownY = options?.attackerY ?? this.player.y;
+    en.lookAngle = Math.atan2(en.lastKnownY - en.y, en.lastKnownX - en.x);
+    en.facing = en.lastKnownX >= en.x ? 1 : -1;
+
+    if (blockedByShield) {
+      sfx.block();
+      this.spawnParticles(en.x + Math.cos(en.lookAngle) * 8, en.y, '#b4b7c4', 8, 90);
+      this.spawnFloatingText(en.x, en.y - 18, `BLOCKED ${finalDmg}`, '#b4b7c4', 0.95);
+    } else {
+      sfx.hit(isCrit);
+      this.spawnParticles(en.x, en.y, isCrit ? '#f7d66d' : shieldCleaved ? '#f29d38' : '#a62b2b', isCrit ? 12 : 7, 110);
+      this.spawnFloatingText(
+        en.x,
+        en.y - 16,
+        isCrit ? `AMBUSH ${finalDmg}!` : shieldCleaved ? `CLEAVED ${finalDmg}!` : `${finalDmg}`,
+        isCrit ? '#f7d66d' : shieldCleaved ? '#f29d38' : '#e8e6e1',
+        isCrit ? 1.25 : 1
+      );
+    }
     if (isCrit) {
       this.hitstopTimer = 0.045;
       this.camera.shake = Math.max(this.camera.shake, 0.5);
@@ -2058,54 +2313,62 @@ export class GameSimulation {
         }
       }
 
-      // Physical ground drops (rebalanced economy: scarce coin, meaningful materials)
+      // Physical ground drops (copper-standardized economy: 100c = 1s, 100s = 1g)
       const baseGold =
         en.kind === 'necromancer'
-          ? 7
+          ? 150
           : en.kind === 'plague_rider'
-            ? 6
+            ? 120
             : en.kind === 'crypt_knight'
-              ? 4
+              ? 65
               : en.kind === 'fog_stalker'
-                ? 2
+                ? 30
                 : Math.random() < 0.45
-                  ? 1
+                  ? 4 + Math.floor(Math.random() * 8)
                   : 0;
-      const goldDrop = baseGold > 0 ? Math.max(1, Math.round(baseGold + (en.level - 1) * 0.4)) : 0;
+      const eliteBonusMult = en.isElite ? 1.55 : 1;
+      const goldDrop = baseGold > 0 ? Math.max(1, Math.round(baseGold * (1 + (en.level - 1) * 0.18) * eliteBonusMult)) : 0;
       if (goldDrop > 0) this.spawnDrop(en.x, en.y, 'gold_coin', goldDrop);
       this.spawnDrop(en.x, en.y, 'bone_shard', en.kind === 'crypt_knight' ? 2 : 1);
-      if (en.kind === 'bone_archer') this.spawnDrop(en.x, en.y, 'arrow_bundle', 2);
+      if (en.kind === 'bone_archer') this.spawnDrop(en.x, en.y, 'arrow_bundle', en.isElite ? 3 : 2);
       else if (en.kind === 'fog_stalker') this.spawnDrop(en.x, en.y, 'shadow_herb', 1);
       else if (en.kind === 'blight_hound') {
         this.spawnDrop(en.x, en.y, 'raw_meat', 1);
-        this.spawnDrop(en.x, en.y, 'raw_hide', 1);
+        this.spawnDrop(en.x, en.y, 'fang_trophy', Math.random() < 0.55 ? 1 : 0);
       } else if (en.kind === 'crypt_knight') {
         this.spawnDrop(en.x, en.y, 'iron_ore', 1);
         if (Math.random() < 0.45) this.spawnDrop(en.x, en.y, 'coal_ore', 1);
       }
-      if (en.kind === 'necromancer' || this.worldSave.weather === 'blood_moon') {
-        this.spawnDrop(en.x, en.y, 'soul_shard', 1);
+      if (en.kind === 'necromancer' || en.isElite || this.worldSave.weather === 'blood_moon') {
+        if (en.kind === 'necromancer' || Math.random() < 0.5) {
+          this.spawnDrop(en.x, en.y, 'soul_shard', 1);
+        }
         if (en.kind === 'necromancer') this.spawnDrop(en.x, en.y, 'runestone', 1);
       }
 
       // Town defense standing, XP, and kill quests apply only when player/allies/player-built towers get the kill
       if (!isVillageTowerKill) {
-        let rewardedFaction: FactionId | null = null;
-        for (const npc of this.npcs) {
-          if (!npc.recruited && !npc.insideZoneId && Math.hypot(npc.x - en.x, npc.y - en.y) <= 320) {
-            rewardedFaction = npc.factionId;
-            break;
+        if (source === 'player' && this.character.allegianceFaction === 'ashen_order') {
+          this.character.factions.ashen_order = (this.character.factions.ashen_order ?? 0) - 8;
+          this.callbacks.onChronicle('Ashen Coven', 'Slaying Coven forces angered your allies (-8 Ashen Order Rep).', 'omen');
+        } else {
+          let rewardedFaction: FactionId | null = null;
+          for (const npc of this.npcs) {
+            if (!npc.recruited && !npc.insideZoneId && npc.factionId !== 'ashen_order' && Math.hypot(npc.x - en.x, npc.y - en.y) <= 320) {
+              rewardedFaction = npc.factionId;
+              break;
+            }
+          }
+          if (!rewardedFaction && Math.hypot(HEARTH_TX * TILE_SIZE - en.x, HEARTH_TY * TILE_SIZE - en.y) <= 320) {
+            rewardedFaction = 'hearthwardens';
+          }
+          if (rewardedFaction) {
+            this.character.factions[rewardedFaction] = (this.character.factions[rewardedFaction] ?? 0) + 2;
           }
         }
-        if (!rewardedFaction && Math.hypot(HEARTH_TX * TILE_SIZE - en.x, HEARTH_TY * TILE_SIZE - en.y) <= 320) {
-          rewardedFaction = 'hearthwardens';
-        }
-        if (rewardedFaction) {
-          this.character.factions[rewardedFaction] = (this.character.factions[rewardedFaction] ?? 0) + 2;
-        }
 
-        const baseXp = en.kind === 'necromancer' ? 45 : en.kind === 'crypt_knight' ? 32 : 18;
-        this.addXp(Math.round(baseXp * (1 + (en.level - 1) * 0.14)));
+        const baseXp = en.kind === 'necromancer' ? 45 : en.kind === 'plague_rider' ? 42 : en.kind === 'crypt_knight' ? 32 : 18;
+        this.addXp(Math.round(baseXp * (1 + (en.level - 1) * 0.14) * (en.isElite ? 1.45 : 1)));
         this.advanceQuestProgress('kill', en.kind, 1);
       }
       this.spawnParticles(en.x, en.y, '#6b3e82', 14, 130);
@@ -2153,7 +2416,7 @@ export class GameSimulation {
         }
         if (dr.kind === 'gold') {
           this.character.gold += dr.count;
-          this.spawnFloatingText(dr.x, dr.y - 12, `+${dr.count}g`, '#f7d66d', 0.9);
+          this.spawnFloatingText(dr.x, dr.y - 12, `+${formatCurrency(dr.count)}`, '#f7d66d', 0.9);
         } else if (dr.kind === 'soul_shard') {
           this.character.soulShards += dr.count;
           this.spawnFloatingText(dr.x, dr.y - 12, `+${dr.count} Soul Shard`, '#b678db', 0.95);
@@ -2179,6 +2442,10 @@ export class GameSimulation {
     }
 
     if (!this.paused && !this.isDead) {
+      if (this.playerNoiseTimer > 0) {
+        this.playerNoiseTimer = Math.max(0, this.playerNoiseTimer - dt);
+        if (this.playerNoiseTimer <= 0) this.playerNoiseRadius = 48;
+      }
       this.updateClockAndWeather(dt);
       this.updatePlayer(dt, canvas);
       this.updateCrops(dt);
@@ -2250,17 +2517,17 @@ export class GameSimulation {
     for (const b of this.buildings) {
       if (b.mode === 'rented') {
         const econ = econMap[b.townName];
-        const payable = econ ? Math.min(b.rentPerDay, Math.max(4, econ.treasuryGold - 20)) : b.rentPerDay;
+        const payable = econ ? Math.min(b.rentPerDay, Math.max(400, econ.treasuryGold - 2000)) : b.rentPerDay;
         if (payable > 0) {
           totalRent += payable;
-          if (econ) econ.treasuryGold = Math.max(20, econ.treasuryGold - payable);
+          if (econ) econ.treasuryGold = Math.max(2000, econ.treasuryGold - payable);
         }
       }
     }
     if (totalRent > 0) {
       this.character.gold += totalRent;
-      this.spawnFloatingText(this.player.x, this.player.y - 26, `+${totalRent}g Village Rent`, '#f7d66d', 1.05);
-      this.callbacks.onChronicle('Village Steward', `Tenants paid ${totalRent}g in morning house rent.`, 'system');
+      this.spawnFloatingText(this.player.x, this.player.y - 26, `+${formatCurrency(totalRent)} Village Rent`, '#f7d66d', 1.05);
+      this.callbacks.onChronicle('Village Steward', `Tenants paid ${formatCurrency(totalRent)} in morning house rent.`, 'system');
     }
 
     if (sleepQuality > 0) {
@@ -2277,8 +2544,15 @@ export class GameSimulation {
           this.callbacks.onSyncCrop?.(crop, false);
         }
       }
+      this.decayInventoryFreshness(0.55);
     }
 
+    for (const npc of this.npcs) {
+      if (npc.downedTimer && npc.downedTimer > 0) {
+        npc.downedTimer = 0;
+        npc.hp = npc.maxHp ?? (npc.occupation === 'guard' ? 140 : 80);
+      }
+    }
     this.ensureSettlementGuards();
     this.checkPositiveDecrees();
   }
@@ -2317,16 +2591,31 @@ export class GameSimulation {
       else if (roll < 0.72) nextW = 'fog';
       else if (roll < 0.88) nextW = 'frost_gale';
       this.worldSave.weather = nextW;
-      this.callbacks.onChronicle('Weather Shift', `The skies shift into ${nextW.replace('_', ' ')}.`, 'system');
+      if (nextW === 'blood_moon') {
+        this.bloodMoonRaidTimer = 1.5;
+        this.callbacks.onChronicle(
+          'Blood Moon',
+          'A Blood Moon bleeds over the sky! Ashen Coven warbands march from their keeps toward nearby villages!',
+          'omen'
+        );
+      } else {
+        this.callbacks.onChronicle('Weather Shift', `The skies shift into ${nextW.replace('_', ' ')}.`, 'system');
+      }
     }
 
-    // Periodically regenerate depleted resource nodes whose world-day cooldown elapsed
+    // Periodically regenerate depleted resource nodes & decay perishable rations
     if (this.currentZone.kind === 'overworld') {
       this.nodeRespawnTimer += dt;
       if (this.nodeRespawnTimer >= 4.0) {
         this.nodeRespawnTimer = 0;
         this.worldStore.tryRespawnDepletedNodes(this.worldSave.day + this.worldSave.timeOfDay);
       }
+    }
+    this.freshnessDecayTimer += dt;
+    if (this.freshnessDecayTimer >= 6.0) {
+      const elapsedDays = this.freshnessDecayTimer / 180;
+      this.freshnessDecayTimer = 0;
+      this.decayInventoryFreshness(elapsedDays);
     }
 
     if (this.isMultiplayerHost && Math.floor(this.simTime * 2) !== Math.floor((this.simTime - dt) * 2)) {
@@ -2388,7 +2677,13 @@ export class GameSimulation {
     let speed = agiSpeed;
     if (p.stealthing) speed *= 0.6;
     if (p.blocking) speed *= 0.55;
-    if (this.worldSave.weather === 'frost_gale' && !this.isNearHeat(p.x, p.y)) speed *= 0.88;
+    const ptxPre = Math.floor(p.x / TILE_SIZE);
+    const ptyPre = Math.floor(p.y / TILE_SIZE);
+    const isShelteredNow = this.isShelteredAt(ptxPre, ptyPre);
+    const nearHeatNow = this.isNearHeat(p.x, p.y);
+    if (this.worldSave.weather === 'frost_gale' && !nearHeatNow && !isShelteredNow) {
+      speed *= (eff.warmthBonus ?? 0) >= 20 ? 0.94 : 0.88;
+    }
 
     const enc = this.getEncumbranceState();
     if (enc.overEncumbered) {
@@ -2496,32 +2791,151 @@ export class GameSimulation {
       this.triggerPrimaryAction(this.mouse.worldX, this.mouse.worldY);
     }
 
-    // Regen & Survival meters
+    // Regen & Survival meters (wetness, ambient temperature, shelter, insulation)
     p.stamina = Math.min(this.character.stats.maxStamina, p.stamina + (p.blocking ? 6 : 19) * dt);
     p.mana = Math.min(this.character.stats.maxMana, p.mana + (4.5 + this.character.stats.arcana * 0.25) * dt);
-    p.hunger = Math.max(0, p.hunger - 0.35 * dt);
+    p.hunger = Math.max(0, p.hunger - 0.34 * dt);
 
-    const nearHeat = this.isNearHeat(p.x, p.y);
-    if (nearHeat) {
-      p.warmth = Math.min(100, p.warmth + 14 * dt);
-      if (this.getPhase() === 'Day') {
-        p.hp = Math.min(this.character.stats.maxHp, p.hp + 1.5 * dt);
+    const env = this.getEnvironmentSurvivalInfo();
+    const wadingWater = currentTile === 'water';
+    const wadingMarsh = currentTile === 'marsh';
+    const exposedRain = !env.sheltered && this.currentZone.kind === 'overworld' && this.worldSave.weather === 'rain';
+
+    if (wadingWater) {
+      p.wetness = Math.min(100, p.wetness + 8.5 * dt);
+    } else if (exposedRain || wadingMarsh) {
+      p.wetness = Math.min(100, p.wetness + (exposedRain ? 3.8 : 2.2) * dt);
+    } else if (env.nearHeat) {
+      p.wetness = Math.max(0, p.wetness - 13 * dt);
+    } else if (env.sheltered) {
+      p.wetness = Math.max(0, p.wetness - 3.2 * dt);
+    } else {
+      p.wetness = Math.max(0, p.wetness - (this.getPhase() === 'Day' ? 1.8 : 0.9) * dt);
+    }
+
+    if (env.nearHeat) {
+      p.warmth = Math.min(100, p.warmth + 14.5 * dt);
+      if (this.getPhase() === 'Day' || env.sheltered) {
+        p.hp = Math.min(eff.maxHp, p.hp + 1.5 * dt);
       }
     } else {
-      const chill =
-        this.worldSave.weather === 'frost_gale'
-          ? 2.2
-          : this.worldSave.weather === 'rain'
-            ? 1.1
-            : this.getPhase() === 'Night'
-              ? 0.9
-              : 0.25;
-      p.warmth = Math.max(0, p.warmth - chill * dt);
+      const effectiveTemp = env.feelsLikeTemp + env.coldResist * 0.45;
+      if (effectiveTemp >= 9) {
+        p.warmth = Math.min(100, p.warmth + 2.2 * dt);
+      } else {
+        const deficit = Math.max(0.5, 9 - effectiveTemp);
+        const chillMitigation = Math.max(0.35, 1 - env.coldResist * 0.014);
+        const wetFactor = 1 + (p.wetness / 100) * 0.65;
+        const chill = Math.min(2.6, Math.max(0.14, deficit * 0.12 * chillMitigation * wetFactor));
+        p.warmth = Math.max(0, p.warmth - chill * dt);
+      }
     }
 
     if (p.hunger <= 0 || p.warmth <= 0) {
       p.hp = Math.max(1, p.hp - 1.5 * dt);
     }
+  }
+
+  public isShelteredAt(tx: number, ty: number): boolean {
+    if (this.currentZone.kind === 'interior') return true;
+    const tile = this.getTile(tx, ty);
+    if (tile === 'wood_roof' || tile === 'stone_roof') return true;
+    if (this.currentZone.kind === 'dungeon') return false;
+
+    const isEnclosing = (t: TileType) =>
+      t === 'wood_wall' ||
+      t === 'stone_wall' ||
+      t === 'brick_wall' ||
+      t === 'door' ||
+      t === 'gate_closed' ||
+      t === 'wood_roof' ||
+      t === 'stone_roof';
+
+    const dirs: [number, number][] = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    let enclosedSides = 0;
+    for (const [dx, dy] of dirs) {
+      for (let step = 1; step <= 5; step++) {
+        if (isEnclosing(this.getTile(tx + dx * step, ty + dy * step))) {
+          enclosedSides += 1;
+          break;
+        }
+      }
+    }
+    const onFloor = tile === 'wood_floor' || tile === 'stone_floor';
+    return enclosedSides >= 4 || (onFloor && enclosedSides >= 3);
+  }
+
+  public getEnvironmentSurvivalInfo() {
+    const tx = Math.floor(this.player.x / TILE_SIZE);
+    const ty = Math.floor(this.player.y / TILE_SIZE);
+    const sheltered = this.isShelteredAt(tx, ty);
+    const nearHeat = this.isNearHeat(this.player.x, this.player.y);
+    const eff = this.getEffectiveStats();
+    const coldResist = eff.warmthBonus ?? 0;
+
+    let baseTemp = 13;
+    if (this.currentZone.kind === 'interior') {
+      baseTemp = 18;
+    } else if (this.currentZone.kind === 'dungeon') {
+      baseTemp = 6;
+    } else {
+      const biome = this.getBiome(tx, ty);
+      baseTemp =
+        biome === 'shattered_crags'
+          ? 2
+          : biome === 'blighted_ruins'
+            ? 5
+            : biome === 'gloomwood'
+              ? 10
+              : biome === 'mire_marsh'
+                ? 11
+                : 14;
+    }
+
+    const phase = this.getPhase();
+    const timeMod =
+      this.currentZone.kind === 'interior'
+        ? 0
+        : phase === 'Day'
+          ? 4
+          : phase === 'Night'
+            ? -8
+            : -2;
+
+    const w = this.worldSave.weather;
+    const rawWeatherMod =
+      this.currentZone.kind !== 'overworld'
+        ? 0
+        : w === 'frost_gale'
+          ? -14
+          : w === 'rain'
+            ? -5
+            : w === 'blood_moon'
+              ? -4
+              : w === 'fog'
+                ? -2
+                : 0;
+    const weatherMod = sheltered ? Math.round(rawWeatherMod * 0.35) : rawWeatherMod;
+    const shelterMod = sheltered && this.currentZone.kind === 'overworld' ? 6 : 0;
+    const heatMod = nearHeat ? 16 : 0;
+    const wetMod = -Math.round(this.player.wetness * 0.08);
+
+    const ambientTemp = Math.round(baseTemp + timeMod + weatherMod + shelterMod + heatMod);
+    const feelsLikeTemp = Math.round(ambientTemp + wetMod);
+
+    return {
+      ambientTemp,
+      feelsLikeTemp,
+      sheltered,
+      nearHeat,
+      wetness: Math.round(this.player.wetness),
+      coldResist,
+    };
   }
 
   private isNearHeat(x: number, y: number): boolean {
@@ -2530,7 +2944,7 @@ export class GameSimulation {
     for (let dy = -4; dy <= 4; dy++) {
       for (let dx = -4; dx <= 4; dx++) {
         const t = this.getTile(tx + dx, ty + dy);
-        if (t === 'hearth' || t === 'torch_post' || t === 'forge') return true;
+        if (t === 'hearth' || t === 'torch_post' || t === 'forge' || t === 'smelter') return true;
       }
     }
     return false;
@@ -2768,10 +3182,12 @@ export class GameSimulation {
         }
       }
 
-      // Find nearest enemy within 260px
+      // Find nearest hostile enemy within 260px (colonists hold fire on Coven units if player is Coven-allied unless provoked)
+      const covenAllied = this.isPlayerAlliedWithAshenCoven();
       let nearestEnemy: Enemy | null = null;
       let bestDist = 260;
       for (const en of this.enemies) {
+        if (covenAllied && !en.aggroedByPlayer && en.raidTownName !== 'Hearth') continue;
         const d = Math.hypot(en.x - col.x, en.y - col.y);
         if (d < bestDist) {
           bestDist = d;
@@ -3019,6 +3435,21 @@ export class GameSimulation {
     }
   }
 
+  private adjustTownEconomyStock(
+    npc: WorldNPC,
+    deltas: Record<string, number>,
+    treasuryDelta = 0
+  ) {
+    const { settlement } = this.getSettlementEconomyForNpc(npc);
+    if (!settlement) return;
+    for (const [itemId, amt] of Object.entries(deltas)) {
+      settlement.stock[itemId] = Math.max(0, Math.min(80, (settlement.stock[itemId] ?? 0) + amt));
+    }
+    if (treasuryDelta !== 0) {
+      settlement.treasuryGold = Math.max(1000, settlement.treasuryGold + treasuryDelta);
+    }
+  }
+
   private npcGreetTimer = 0;
   private hasGreetedOnEntry = false;
 
@@ -3047,6 +3478,13 @@ export class GameSimulation {
 
     for (const npc of this.npcs) {
       if (npc.recruited || npc.dead) continue;
+      if (npc.downedTimer && npc.downedTimer > 0) {
+        npc.downedTimer = Math.max(0, npc.downedTimer - dt);
+        if (npc.downedTimer <= 0) {
+          npc.hp = npc.maxHp ?? (npc.occupation === 'guard' ? 140 : 80);
+        }
+        continue;
+      }
       const prevNpcX = npc.x;
       const prevNpcY = npc.y;
       const prevNpcZone = npc.insideZoneId;
@@ -3085,8 +3523,19 @@ export class GameSimulation {
       }
 
       const isActiveGuard = npc.occupation === 'guard' && !npc.canRecruit;
+      const underBloodMoon = this.worldSave.weather === 'blood_moon';
+      const localSiegeThreat =
+        !isActiveGuard &&
+        npc.faction !== 'patron' &&
+        !npc.canRecruit &&
+        npc.factionId !== 'ashen_order' &&
+        (underBloodMoon ||
+          this.enemies.some((e) => e.hp > 0 && Math.hypot(e.x - npc.x, e.y - npc.y) < 280));
+
       npc.scheduleTimer = (npc.scheduleTimer ?? 0) - dt;
-      if ((npc.scheduleTimer ?? 0) <= 0) {
+      if (localSiegeThreat) {
+        npc.schedulePhase = 'rest';
+      } else if ((npc.scheduleTimer ?? 0) <= 0) {
         if (isActiveGuard) {
           // Town guards patrol gates & ramparts round the clock
           npc.schedulePhase = Math.random() < 0.72 ? 'work' : 'wander';
@@ -3111,8 +3560,12 @@ export class GameSimulation {
       // Determine which interior building (if any) this NPC wants to be inside right now
       let desiredDoor: { tx: number; ty: number } | null = null;
       if (!isActiveGuard) {
-        if (npc.schedulePhase === 'rest' && npc.homeDoorTx !== undefined && npc.homeDoorTy !== undefined) {
-          desiredDoor = { tx: npc.homeDoorTx, ty: npc.homeDoorTy };
+        if (npc.schedulePhase === 'rest') {
+          if (npc.homeDoorTx !== undefined && npc.homeDoorTy !== undefined) {
+            desiredDoor = { tx: npc.homeDoorTx, ty: npc.homeDoorTy };
+          } else if (localSiegeThreat && npc.workDoorTx !== undefined && npc.workDoorTy !== undefined) {
+            desiredDoor = { tx: npc.workDoorTx, ty: npc.workDoorTy };
+          }
         } else if (npc.schedulePhase === 'work' && npc.workDoorTx !== undefined && npc.workDoorTy !== undefined) {
           desiredDoor = { tx: npc.workDoorTx, ty: npc.workDoorTy };
         }
@@ -3189,13 +3642,35 @@ export class GameSimulation {
           const sweepTarget = Math.PI / 2 + Math.sin(this.simTime * 0.75 + (npc.homeTx ?? 1)) * 0.85;
           npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? Math.PI / 2, sweepTarget, dt * 1.6);
           npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-          if ((npc.workCooldown ?? 0) <= 0 && this.currentZone.kind === 'interior' && this.currentZone.id === npc.insideZoneId) {
+          if ((npc.workCooldown ?? 0) <= 0) {
             if (npc.occupation === 'blacksmith') {
-              this.spawnParticles(npc.x, npc.y - 6, '#f29d38', 4, 30);
+              const { settlement } = this.getSettlementEconomyForNpc(npc);
+              const useIron = (settlement.stock.iron_ore ?? 0) > 0;
+              if (useIron && (settlement.stock.coal_ore ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { iron_ore: -1, coal_ore: -1, iron_ingot: 1, arrow_bundle: 2 }, 320);
+              } else if ((settlement.stock.copper_ore ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { copper_ore: -1, copper_ingot: 1, arrow_bundle: 1 }, 200);
+              } else {
+                this.adjustTownEconomyStock(npc, { arrow_bundle: 1 }, 110);
+              }
+              if (this.currentZone.kind === 'interior' && this.currentZone.id === npc.insideZoneId) {
+                this.spawnParticles(npc.x, npc.y - 6, '#f29d38', 4, 30);
+                this.spawnFloatingText(npc.x, npc.y - 18, 'Forged Wares', '#f29d38', 0.72);
+              }
+              npc.workCooldown = 6.2;
             } else if (npc.occupation === 'miller') {
-              this.spawnParticles(npc.x, npc.y - 6, '#f5efe4', 4, 22);
+              const { settlement } = this.getSettlementEconomyForNpc(npc);
+              if ((settlement.stock.wheat_grain ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { wheat_grain: -1, fine_flour: 1, bread: 1 }, 240);
+              } else {
+                this.adjustTownEconomyStock(npc, { fine_flour: 1 }, 120);
+              }
+              if (this.currentZone.kind === 'interior' && this.currentZone.id === npc.insideZoneId) {
+                this.spawnParticles(npc.x, npc.y - 6, '#f5efe4', 4, 22);
+                this.spawnFloatingText(npc.x, npc.y - 18, 'Milled Flour', '#f5efe4', 0.72);
+              }
+              npc.workCooldown = 6.2;
             }
-            npc.workCooldown = 3.2;
           }
         }
         continue;
@@ -3232,13 +3707,13 @@ export class GameSimulation {
               const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
               const econ = econMap[targetBuilding.townName];
               const fairAppraisal = Math.max(
-                40,
-                Math.round((targetBuilding.tileCount * 5 + targetBuilding.floors * 28) * (econ?.housingDemand ?? 1))
+                4000,
+                Math.round((targetBuilding.tileCount * 500 + targetBuilding.floors * 2800) * (econ?.housingDemand ?? 1))
               );
               if (targetBuilding.mode === 'for_sale') {
                 if (
                   targetBuilding.priceGold > fairAppraisal * 1.45 ||
-                  (econ && econ.treasuryGold < Math.min(targetBuilding.priceGold, 45))
+                  (econ && econ.treasuryGold < Math.min(targetBuilding.priceGold, 4500))
                 ) {
                   continue;
                 }
@@ -3247,19 +3722,19 @@ export class GameSimulation {
                 targetBuilding.buyerNpcId = npc.id;
                 this.character.gold += targetBuilding.priceGold;
                 if (econ) {
-                  econ.treasuryGold = Math.max(25, econ.treasuryGold - Math.min(targetBuilding.priceGold, econ.treasuryGold - 25));
+                  econ.treasuryGold = Math.max(2500, econ.treasuryGold - Math.min(targetBuilding.priceGold, Math.max(0, econ.treasuryGold - 2500)));
                   econ.housingDemand = Number(Math.max(0.65, econ.housingDemand - 0.12).toFixed(2));
                 }
                 this.character.factions[targetBuilding.factionId] =
                   (this.character.factions[targetBuilding.factionId] ?? 0) + 12;
-                this.spawnFloatingText(sx, sy - 22, `Sold! +${targetBuilding.priceGold}g`, '#f7d66d', 1.15);
+                this.spawnFloatingText(sx, sy - 22, `Sold! +${formatCurrency(targetBuilding.priceGold)}`, '#f7d66d', 1.15);
                 this.callbacks.onChronicle(
                   npc.name,
-                  `Inspected your deed sign in ${targetBuilding.townName} and purchased the home for ${targetBuilding.priceGold}g!`,
+                  `Inspected your deed sign in ${targetBuilding.townName} and purchased the home for ${formatCurrency(targetBuilding.priceGold)}!`,
                   'npc'
                 );
               } else {
-                if (targetBuilding.rentPerDay > Math.max(20, Math.round(fairAppraisal * 0.4))) {
+                if (targetBuilding.rentPerDay > Math.max(2000, Math.round(fairAppraisal * 0.4))) {
                   continue;
                 }
                 targetBuilding.mode = 'rented';
@@ -3267,15 +3742,15 @@ export class GameSimulation {
                 targetBuilding.buyerNpcId = npc.id;
                 this.character.gold += targetBuilding.rentPerDay;
                 if (econ) {
-                  econ.treasuryGold = Math.max(20, econ.treasuryGold - Math.min(targetBuilding.rentPerDay, econ.treasuryGold - 20));
+                  econ.treasuryGold = Math.max(2000, econ.treasuryGold - Math.min(targetBuilding.rentPerDay, Math.max(0, econ.treasuryGold - 2000)));
                   econ.housingDemand = Number(Math.max(0.65, econ.housingDemand - 0.1).toFixed(2));
                 }
                 this.character.factions[targetBuilding.factionId] =
                   (this.character.factions[targetBuilding.factionId] ?? 0) + 8;
-                this.spawnFloatingText(sx, sy - 22, `Rented! +${targetBuilding.rentPerDay}g/day`, '#63e6be', 1.1);
+                this.spawnFloatingText(sx, sy - 22, `Rented! +${formatCurrency(targetBuilding.rentPerDay)}/day`, '#63e6be', 1.1);
                 this.callbacks.onChronicle(
                   npc.name,
-                  `Signed the lease at ${targetBuilding.townName} (${targetBuilding.rentPerDay}g daily rent).`,
+                  `Signed the lease at ${targetBuilding.townName} (${formatCurrency(targetBuilding.rentPerDay)} daily rent).`,
                   'npc'
                 );
               }
@@ -3345,7 +3820,9 @@ export class GameSimulation {
       if (this.currentZone.kind === 'overworld' && npc.occupation === 'guard' && this.enemies.length > 0) {
         const isArcher =
           npc.guardKind === 'archer' || npc.spriteKey === 'guard_archer' || npc.spriteKey === 'ranger';
-        const detectRange = isArcher ? 295 : 165;
+        const isBloodMoon = this.worldSave.weather === 'blood_moon';
+        const detectRange = isArcher ? (isBloodMoon ? 350 : 295) : isBloodMoon ? 225 : 165;
+        const leashDist = isBloodMoon ? 270 : 210;
         let target: Enemy | null = null;
         let bestDist = detectRange;
         for (const en of this.enemies) {
@@ -3369,9 +3846,9 @@ export class GameSimulation {
               this.tryMoveEntity(npc, (-dx / dist) * 42 * dt, (-dy / dist) * 42 * dt, 9, owTile);
               npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.6;
             }
-            if ((npc.attackCooldown ?? 0) <= 0 && dist <= 290) {
-              npc.attackCooldown = 1.25;
-              const spd = 360;
+            if ((npc.attackCooldown ?? 0) <= 0 && dist <= (isBloodMoon ? 340 : 290)) {
+              npc.attackCooldown = 1.2;
+              const spd = 365;
               this.projectiles.push({
                 id: `gproj_${Date.now()}_${Math.random()}`,
                 owner: 'colonist',
@@ -3381,10 +3858,11 @@ export class GameSimulation {
                 vx: Math.cos(aimAng) * spd,
                 vy: Math.sin(aimAng) * spd,
                 radius: 4,
-                damage: 20,
+                damage: 22,
                 color: '#e8e6e1',
-                life: 0.9,
-                maxLife: 0.9,
+                life: 1.0,
+                maxLife: 1.0,
+                elevated: true,
                 piercedIds: [],
                 bouncesLeft: 0,
               });
@@ -3393,7 +3871,7 @@ export class GameSimulation {
             continue;
           } else {
             const distFromPost = Math.hypot(npc.x - homeX, npc.y - homeY);
-            if (dist > 40 && distFromPost < 210) {
+            if (dist > 40 && distFromPost < leashDist) {
               this.tryMoveEntity(npc, (dx / dist) * 68 * dt, (dy / dist) * 68 * dt, 9, owTile);
               npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.95;
             }
@@ -3435,6 +3913,18 @@ export class GameSimulation {
           const eatGaze = Math.PI / 2 + Math.sin(this.simTime * 0.6 + (npc.homeTy ?? 0)) * 0.8;
           npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, eatGaze, dt * 1.4);
           npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+          if ((npc.workCooldown ?? 0) <= 0 && npc.faction !== 'patron' && npc.occupation !== 'guard') {
+            const { settlement } = this.getSettlementEconomyForNpc(npc);
+            const mealPool = ['bread', 'roast_meat', 'cheese', 'berries'];
+            const bought = mealPool.find((id) => (settlement.stock[id] ?? 0) > 0);
+            if (bought) {
+              this.adjustTownEconomyStock(npc, { [bought]: -1 }, 320);
+              if (this.currentZone.kind === 'overworld' && Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 180) {
+                this.spawnFloatingText(npc.x, npc.y - 16, `Bought ${ITEM_CATALOG[bought]?.name ?? bought}`, '#b8b3a8', 0.68);
+              }
+            }
+            npc.workCooldown = 14;
+          }
         }
       } else if (npc.schedulePhase === 'wander') {
         const wanderRadius = 56;
@@ -3452,6 +3942,15 @@ export class GameSimulation {
         } else {
           npc.lookAngle = normalizeAngle((npc.lookAngle ?? 0) + dt * 0.7);
           npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+          if ((npc.workCooldown ?? 0) <= 0 && (npc.occupation === 'merchant' || npc.occupation === 'villager')) {
+            const { settlement } = this.getSettlementEconomyForNpc(npc);
+            const goodsPool = npc.occupation === 'merchant' ? ['iron_ingot', 'fine_flour', 'cured_leather', 'woven_cloth'] : ['woven_cloth', 'torch_post', 'bread'];
+            const tradeItem = goodsPool.find((id) => (settlement.stock[id] ?? 0) > 0);
+            if (tradeItem) {
+              this.adjustTownEconomyStock(npc, { [tradeItem]: -1 }, 480);
+            }
+            npc.workCooldown = 16;
+          }
         }
       } else if (npc.schedulePhase === 'work') {
         if (npc.occupation === 'farmer') {
@@ -3579,6 +4078,9 @@ export class GameSimulation {
               tendAnimal.produceCooldown = Math.max(0, (tendAnimal.produceCooldown ?? 0) - 20);
               tendAnimal.tendedCooldown = 28;
               npc.workCooldown = 2.6;
+              if (tendAnimal.kind === 'cow') this.adjustTownEconomyStock(npc, { milk: 1 }, 90);
+              else if (tendAnimal.kind === 'sheep') this.adjustTownEconomyStock(npc, { wool: 1 }, 110);
+              else if (tendAnimal.kind === 'chicken') this.adjustTownEconomyStock(npc, { egg: 1 }, 70);
               if (this.currentZone.kind === 'overworld') {
                 this.spawnParticles(tendAnimal.x, tendAnimal.y - 6, '#e89ba3', 4, 24);
                 this.spawnParticles(tendAnimal.x, tendAnimal.y, '#f7d66d', 3, 20);
@@ -3612,6 +4114,10 @@ export class GameSimulation {
                 };
                 this.crops.set(key, replanted);
                 this.callbacks.onSyncCrop?.(replanted, false);
+                if (crop.type === 'wheat') this.adjustTownEconomyStock(npc, { wheat_grain: 2 }, 120);
+                else if (crop.type === 'sunroot') this.adjustTownEconomyStock(npc, { berries: 2, sunleaf_herb: 1 }, 140);
+                else if (crop.type === 'flax') this.adjustTownEconomyStock(npc, { flax_fiber: 2 }, 130);
+                else if (crop.type === 'nightshade') this.adjustTownEconomyStock(npc, { shadow_herb: 1 }, 150);
                 if (this.currentZone.kind === 'overworld') {
                   if (Math.random() < 0.35 && this.drops.length < 40) {
                     const seedDrop =
@@ -3666,6 +4172,59 @@ export class GameSimulation {
               npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.65;
               npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.0);
               npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+            }
+          }
+        } else if (npc.occupation === 'lumberjack' || npc.occupation === 'miner') {
+          const workCx = (npc.workTx ?? npc.homeTx ?? Math.floor(npc.x / TILE_SIZE)) * TILE_SIZE + 16;
+          const workCy = (npc.workTy ?? npc.homeTy ?? Math.floor(npc.y / TILE_SIZE)) * TILE_SIZE + 16;
+          const isWood = npc.occupation === 'lumberjack';
+          let targetNode: ResourceNode | null = null;
+          let bestDist = 420;
+          for (const nd of this.nodes) {
+            const matches = isWood
+              ? nd.type === 'oak_tree' || nd.type === 'pine_tree' || nd.type === 'ironwood_tree' || nd.type === 'marsh_willow'
+              : nd.type === 'stone_outcrop' || nd.type === 'copper_vein' || nd.type === 'iron_vein' || nd.type === 'silver_vein';
+            if (!matches) continue;
+            const nx = nd.tx * TILE_SIZE + 16;
+            const ny = nd.ty * TILE_SIZE + 16;
+            if (Math.hypot(nx - workCx, ny - workCy) > 460) continue;
+            const d = Math.hypot(nx - npc.x, ny - npc.y);
+            if (d < bestDist) {
+              bestDist = d;
+              targetNode = nd;
+            }
+          }
+          const destX = targetNode ? targetNode.tx * TILE_SIZE + 16 : workCx + Math.cos(this.simTime * 0.4 + workCx) * 48;
+          const destY = targetNode ? targetNode.ty * TILE_SIZE + 16 : workCy + Math.sin(this.simTime * 0.4 + workCy) * 48;
+          const dx = destX - npc.x;
+          const dy = destY - npc.y;
+          const dist = Math.max(1, Math.hypot(dx, dy));
+          if (dist > 34) {
+            this.tryMoveEntity(npc, (dx / dist) * 44 * dt, (dy / dist) * 44 * dt, 9, owTile);
+            npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.72;
+            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.2);
+            npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+          } else if ((npc.workCooldown ?? 0) <= 0) {
+            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 5);
+            npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+            npc.swingTimer = 0.22;
+            npc.workCooldown = 4.6;
+            if (isWood) {
+              this.adjustTownEconomyStock(npc, { wood: 2, softwood_pine: 1, pine_resin: Math.random() < 0.4 ? 1 : 0 }, 130);
+              if (this.currentZone.kind === 'overworld') {
+                this.spawnParticles(destX, destY, '#9c6137', 5, 36);
+                if (Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 220) {
+                  this.spawnFloatingText(npc.x, npc.y - 18, 'Felled Timber -> Town Stock', '#cfa16b', 0.72);
+                }
+              }
+            } else {
+              this.adjustTownEconomyStock(npc, { stone: 2, coal_ore: 1, copper_ore: 1, iron_ore: Math.random() < 0.55 ? 1 : 0 }, 175);
+              if (this.currentZone.kind === 'overworld') {
+                this.spawnParticles(destX, destY, '#9aa0b0', 5, 40);
+                if (Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 220) {
+                  this.spawnFloatingText(npc.x, npc.y - 18, 'Quarried Ore -> Town Stock', '#b4b7c4', 0.72);
+                }
+              }
             }
           }
         } else {
@@ -3744,77 +4303,212 @@ export class GameSimulation {
 
   private updateWatchtowers(dt: number) {
     if (this.enemies.length === 0) return;
+    const checkedKeys = new Set<string>();
+    const pulseTower = (tx: number, ty: number) => {
+      const key = `${tx},${ty}`;
+      if (checkedKeys.has(key)) return;
+      checkedKeys.add(key);
+      if (this.getTile(tx, ty) !== 'watchtower') return;
+      const cd = (this.watchtowerTimers.get(key) ?? 0) - dt;
+      if (cd <= 0) {
+        const wx = tx * TILE_SIZE + 16;
+        const wy = ty * TILE_SIZE + 16;
+        const target = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - wx, e.y - wy) < 275);
+        if (target) {
+          this.watchtowerTimers.set(key, 1.35);
+          const ang = Math.atan2(target.y - wy, target.x - wx);
+          const isPlayerBuilt = this.tileOverrides.has(key);
+          this.projectiles.push({
+            id: `wt_${Math.random()}`,
+            owner: 'colonist',
+            killSource: isPlayerBuilt ? 'player_tower' : 'village_tower',
+            x: wx,
+            y: wy,
+            vx: Math.cos(ang) * 350,
+            vy: Math.sin(ang) * 350,
+            damage: 24,
+            radius: 5,
+            life: 0.9,
+            maxLife: 0.9,
+            color: '#f29d38',
+            element: 'fire',
+            elevated: true,
+            piercedIds: [],
+            bouncesLeft: 0,
+          });
+        }
+      } else {
+        this.watchtowerTimers.set(key, cd);
+      }
+    };
+
     const ptx = Math.floor(this.player.x / TILE_SIZE);
     const pty = Math.floor(this.player.y / TILE_SIZE);
-    for (let ty = pty - 16; ty <= pty + 16; ty++) {
-      for (let tx = ptx - 16; tx <= ptx + 16; tx++) {
-        if (this.getTile(tx, ty) !== 'watchtower') continue;
-        const key = `${tx},${ty}`;
-        const cd = (this.watchtowerTimers.get(key) ?? 0) - dt;
-        if (cd <= 0) {
-          const wx = tx * TILE_SIZE + 16;
-          const wy = ty * TILE_SIZE + 16;
-          const target = this.enemies.find((e) => Math.hypot(e.x - wx, e.y - wy) < 250);
-          if (target) {
-            this.watchtowerTimers.set(key, 1.45);
-            const ang = Math.atan2(target.y - wy, target.x - wx);
-            const isPlayerBuilt = this.tileOverrides.has(key);
-            this.projectiles.push({
-              id: `wt_${Math.random()}`,
-              owner: 'colonist',
-              killSource: isPlayerBuilt ? 'player_tower' : 'village_tower',
-              x: wx,
-              y: wy,
-              vx: Math.cos(ang) * 340,
-              vy: Math.sin(ang) * 340,
-              damage: 22,
-              radius: 5,
-              life: 0.85,
-              maxLife: 0.85,
-              color: '#f29d38',
-              element: 'fire',
-              piercedIds: [],
-              bouncesLeft: 0,
-            });
+    for (let ty = pty - 24; ty <= pty + 24; ty++) {
+      for (let tx = ptx - 24; tx <= ptx + 24; tx++) {
+        pulseTower(tx, ty);
+      }
+    }
+
+    if (this.currentZone.kind === 'overworld') {
+      for (const tw of this.towns) {
+        if (Math.hypot(tw.tx - ptx, tw.ty - pty) > 48) continue;
+        for (let ty = tw.ty - 16; ty <= tw.ty + 16; ty++) {
+          for (let tx = tw.tx - 16; tx <= tw.tx + 16; tx++) {
+            pulseTower(tx, ty);
           }
-        } else {
-          this.watchtowerTimers.set(key, cd);
         }
       }
     }
   }
 
+  private spawnBloodMoonRaid() {
+    if (this.currentZone.kind !== 'overworld' || this.worldSave.weather !== 'blood_moon') return;
+    const ptx = Math.floor(this.player.x / TILE_SIZE);
+    const pty = Math.floor(this.player.y / TILE_SIZE);
+
+    // Pick a target settlement near player (exclude Ashen Order havens unless no other town exists)
+    const candidateTowns = this.towns
+      .filter((t) => Math.hypot(t.tx - ptx, t.ty - pty) < 75)
+      .sort((a, b) => Math.hypot(a.tx - ptx, a.ty - pty) - Math.hypot(b.tx - ptx, b.ty - pty));
+    const nonAshenTown = candidateTowns.find((t) => this.getTownFaction(t) !== 'ashen_order');
+    const targetTown = nonAshenTown ?? candidateTowns[0] ?? null;
+
+    const targetTx = targetTown ? targetTown.tx : HEARTH_TX;
+    const targetTy = targetTown ? targetTown.ty + 9 : HEARTH_TY;
+    const targetName = targetTown ? targetTown.name : 'Hearth';
+
+    // Pick closest Necromancer Keep on the frontier (fallback to keep-ward edge if all keeps are very far)
+    const keeps = this.worldStore.necroKeeps;
+    let spawnTx = ptx + (Math.random() < 0.5 ? -20 : 20);
+    let spawnTy = pty + (Math.random() < 0.5 ? -18 : 18);
+    let keepName = 'Ashen Keep';
+    if (keeps.length > 0) {
+      let bestKeep = keeps[0];
+      let bestDist = Infinity;
+      for (const k of keeps) {
+        const d = Math.hypot(k.tx - targetTx, k.ty - targetTy);
+        if (d < bestDist) {
+          bestDist = d;
+          bestKeep = k;
+        }
+      }
+      keepName = bestKeep.name;
+      if (Math.hypot(bestKeep.tx - ptx, bestKeep.ty - pty) <= 68) {
+        spawnTx = bestKeep.tx;
+        spawnTy = bestKeep.ty + 5;
+      } else {
+        const ang = Math.atan2(bestKeep.ty - targetTy, bestKeep.tx - targetTx);
+        spawnTx = Math.round(targetTx + Math.cos(ang) * 26);
+        spawnTy = Math.round(targetTy + Math.sin(ang) * 26);
+      }
+    }
+
+    const enemyLevel = Math.max(2, Math.round(this.character.stats.level * 0.9 + this.worldSave.day * 0.45));
+    const scale = 1 + (enemyLevel - 1) * 0.19;
+    const squad: EnemyKind[] = [
+      this.worldSave.day >= 3 ? 'plague_rider' : 'necromancer',
+      'crypt_knight',
+      'bone_archer',
+      'corpse',
+    ];
+    const statsByKind: Record<EnemyKind, { name: string; hp: number; speed: number; dmg: number; range: number }> = {
+      corpse: { name: 'Shambling Corpse', hp: 46, speed: 64, dmg: 12, range: 34 },
+      bone_archer: { name: 'Bone Archer', hp: 36, speed: 68, dmg: 14, range: 210 },
+      fog_stalker: { name: 'Fog Stalker', hp: 52, speed: 96, dmg: 16, range: 36 },
+      blight_hound: { name: 'Blight Hound', hp: 40, speed: 112, dmg: 13, range: 34 },
+      crypt_knight: { name: 'Crypt Knight', hp: 84, speed: 58, dmg: 20, range: 38 },
+      necromancer: { name: 'Necromancer', hp: 98, speed: 56, dmg: 19, range: 230 },
+      wraith: { name: 'Barrow Wraith', hp: 64, speed: 78, dmg: 17, range: 32 },
+      dire_bat: { name: 'Dire Bat', hp: 38, speed: 124, dmg: 12, range: 30 },
+      plague_rider: { name: 'Plague Rider', hp: 140, speed: 104, dmg: 24, range: 42 },
+    };
+
+    for (let idx = 0; idx < squad.length; idx++) {
+      const kind = squad[idx];
+      const st = statsByKind[kind];
+      const isElite = idx === 0 && (this.worldSave.day >= 2 || Math.random() < 0.4);
+      const eliteHpMult = isElite ? 1.32 : 1;
+      const eliteDmgMult = isElite ? 1.15 : 1;
+      const sx = (spawnTx + (idx - 1.5) * 1.4) * TILE_SIZE + 16;
+      const sy = (spawnTy + (idx % 2) * 1.3) * TILE_SIZE + 16;
+      const pt = { x: sx, y: sy };
+      this.ensureNotStuck(pt, 9);
+      this.enemies.push({
+        id: `raid_${Date.now()}_${idx}_${Math.random()}`,
+        kind,
+        name: isElite ? `Dread ${st.name}` : st.name,
+        level: enemyLevel,
+        x: pt.x,
+        y: pt.y,
+        vx: 0,
+        vy: 0,
+        facing: 1,
+        hp: Math.round(st.hp * scale * eliteHpMult),
+        maxHp: Math.round(st.hp * scale * eliteHpMult),
+        speed: st.speed + Math.min(18, (enemyLevel - 1) * 1.4) + (isElite ? 6 : 0),
+        damage: Math.round(st.dmg * scale * eliteDmgMult),
+        range: st.range,
+        attackCooldown: 0.7,
+        windupTimer: 0,
+        staggerTimer: 0,
+        hitFlash: 0,
+        isBoss: kind === 'necromancer' || kind === 'plague_rider',
+        isElite,
+        flankSign: idx % 2 === 0 ? 1 : -1,
+        aiState: 'hunt',
+        raidTargetTx: targetTx,
+        raidTargetTy: targetTy,
+        raidTownName: targetName,
+      });
+    }
+    this.callbacks.onChronicle(
+      'Blood Moon Siege',
+      `A warband from ${keepName} marches toward ${targetName}!`,
+      'omen'
+    );
+  }
+
   private updateEnemies(dt: number) {
     if (this.currentZone.kind === 'interior') return;
     const phase = this.getPhase();
-    const isNight = phase === 'Night' || phase === 'Dusk' || this.worldSave.weather === 'blood_moon';
+    const isBloodMoon = this.worldSave.weather === 'blood_moon';
+    const isNight = phase === 'Night' || phase === 'Dusk' || isBloodMoon;
     const maxEnemies = isNight
-      ? Math.min(30, 6 + this.worldSave.day * 3 + (this.worldSave.weather === 'blood_moon' ? 8 : 0))
+      ? Math.min(32, 6 + this.worldSave.day * 3 + (isBloodMoon ? 10 : 0))
       : 4;
 
     if (this.currentZone.kind === 'overworld') {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0 && this.enemies.length < maxEnemies) {
-        this.spawnTimer = isNight ? Math.max(2.0, 5.5 - this.worldSave.day * 0.3) : 12;
+        this.spawnTimer = isNight ? Math.max(2.2, 5.8 - this.worldSave.day * 0.3) : 12;
         this.spawnWaveEnemy(isNight);
+      }
+      if (isBloodMoon) {
+        this.bloodMoonRaidTimer -= dt;
+        if (this.bloodMoonRaidTimer <= 0 && this.enemies.length < maxEnemies) {
+          this.bloodMoonRaidTimer = 22;
+          this.spawnBloodMoonRaid();
+        }
       }
     }
 
     const hearthX = HEARTH_TX * TILE_SIZE + 16;
     const hearthY = HEARTH_TY * TILE_SIZE + 16;
-    const phaseNorm = this.worldSave.timeOfDay;
+    const playerLitAtNight = isNight && !this.player.stealthing && this.isNearHeat(this.player.x, this.player.y);
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const en = this.enemies[i];
       en.hitFlash = Math.max(0, en.hitFlash - dt);
       en.attackCooldown = Math.max(0, en.attackCooldown - dt);
+      if (en.evadeTimer && en.evadeTimer > 0) en.evadeTimer = Math.max(0, en.evadeTimer - dt);
 
       if (en.staggerTimer > 0) {
         en.staggerTimer -= dt;
         continue;
       }
 
-      // Initialize AI state, patrol point, and vision cone angle
+      // Initialize AI state, patrol point, flank polarity, and vision cone angle
       if (!en.aiState) {
         en.aiState = 'patrol';
         en.patrolX = en.x;
@@ -3826,57 +4520,93 @@ export class GameSimulation {
           : en.kind === 'plague_rider' ? 310
           : 225;
       }
+      if (!en.flankSign) {
+        en.flankSign = Math.random() < 0.5 ? 1 : -1;
+      }
       if (en.lookAngle === undefined) {
         en.lookAngle = en.facing >= 0 ? 0 : Math.PI;
       }
 
-      const getZoneTile = (tx: number, ty: number) => this.getTile(tx, ty);
-      const stealthMult = this.getStealthVisionMult();
-      const fogFactor = this.worldSave.weather === 'fog' ? 0.72 : 1;
-      const vision = getEnemyVisionParams(en);
-      const coneRange = vision.range * stealthMult * fogFactor;
-      const distPlayer = Math.hypot(this.player.x - en.x, this.player.y - en.y);
-      const hearRadius = this.player.stealthing ? 18 : 48;
-
-      const seesPlayer = isPointInVisionCone(
-        en.x,
-        en.y,
-        en.lookAngle,
-        vision.halfAngle,
-        coneRange,
-        this.player.x,
-        this.player.y,
-        getZoneTile
-      );
-      const hearsPlayer =
-        distPlayer <= hearRadius && hasLineOfSight(en.x, en.y, this.player.x, this.player.y, getZoneTile);
-
-      // Wraiths phase through walls — don't collide
+      // Wraiths phase through walls; Dire bats fly
       const isPhasing = en.kind === 'wraith';
-      // Dire bats fly — ignore terrain
       const isFlying = en.kind === 'dire_bat';
       if (!isPhasing && !isFlying) {
         this.ensureNotStuck(en, 9);
       }
 
-      // Determine target based on vision cones + LoS
+      // Active lunge impulse (hounds, stalkers, plague riders)
+      if (en.lungeTimer && en.lungeTimer > 0) {
+        en.lungeTimer = Math.max(0, en.lungeTimer - dt);
+        const lStepX = (en.lungeVx ?? 0) * dt;
+        const lStepY = (en.lungeVy ?? 0) * dt;
+        if (isPhasing || isFlying) {
+          en.x += lStepX;
+          en.y += lStepY;
+        } else {
+          this.tryMoveEntity(en, lStepX, lStepY, 9, undefined, true);
+        }
+      }
+
+      const getZoneTile = (tx: number, ty: number) => this.getTile(tx, ty);
+      const stealthMult = this.getStealthVisionMult();
+      const fogFactor = this.worldSave.weather === 'fog' ? 0.72 : 1;
+      const fireLightMult = playerLitAtNight ? 1.22 : 1;
+      const vision = getEnemyVisionParams(en);
+      const coneRange = vision.range * stealthMult * fogFactor * fireLightMult;
+      const distPlayer = Math.hypot(this.player.x - en.x, this.player.y - en.y);
+      const baseHear = this.player.stealthing ? 18 : 48;
+      const noiseHear = this.playerNoiseTimer > 0 ? this.playerNoiseRadius : baseHear;
+      const hearRadius = Math.max(baseHear, noiseHear);
+      const covenAllied = this.isPlayerAlliedWithAshenCoven() && !en.aggroedByPlayer;
+
+      const seesPlayer =
+        !covenAllied &&
+        isPointInVisionCone(
+          en.x,
+          en.y,
+          en.lookAngle,
+          vision.halfAngle,
+          coneRange,
+          this.player.x,
+          this.player.y,
+          getZoneTile
+        );
+      const hearsPlayer =
+        !covenAllied &&
+        distPlayer <= hearRadius &&
+        (this.playerNoiseTimer > 0 || hasLineOfSight(en.x, en.y, this.player.x, this.player.y, getZoneTile));
+
+      // Determine target based on vision cones + LoS + noise + Blood Moon raid march
       let targetX = en.patrolX ?? en.x;
       let targetY = en.patrolY ?? en.y;
-      let targetKind: 'player' | 'colonist' | 'hearth' | 'patrol' = 'patrol';
+      let targetKind: 'player' | 'colonist' | 'npc' | 'hearth' | 'patrol' = 'patrol';
       let targetCol: Colonist | null = null;
+      let targetNpc: WorldNPC | null = null;
 
       const distHearth = Math.hypot(hearthX - en.x, hearthY - en.y);
       const hearthDetectRange = isNight ? 200 : 120;
 
-      // Priority: seen/heard player > recent last-known spot > visible colonist > hearth > patrol
       if (seesPlayer || hearsPlayer) {
+        const newlyAlerted = (en.alertTimer ?? 0) <= 0.1;
         targetX = this.player.x;
         targetY = this.player.y;
         targetKind = 'player';
         en.aiState = 'hunt';
         en.lastKnownX = this.player.x;
         en.lastKnownY = this.player.y;
-        en.alertTimer = 3.0;
+        en.alertTimer = 3.2;
+
+        // Pack/squad alert propagation when spotting/hearing threat
+        if (newlyAlerted) {
+          for (const ally of this.enemies) {
+            if (ally !== en && (ally.alertTimer ?? 0) <= 0.5 && Math.hypot(ally.x - en.x, ally.y - en.y) <= 175) {
+              ally.lastKnownX = this.player.x;
+              ally.lastKnownY = this.player.y;
+              ally.alertTimer = 2.8;
+              ally.aiState = 'hunt';
+            }
+          }
+        }
       } else if ((en.alertTimer ?? 0) > 0) {
         en.alertTimer = Math.max(0, (en.alertTimer ?? 0) - dt);
         targetX = en.lastKnownX ?? en.x;
@@ -3885,33 +4615,63 @@ export class GameSimulation {
         en.aiState = 'hunt';
       } else {
         let foundTarget = false;
-        for (const col of this.colonists) {
-          const colSeen = isPointInVisionCone(
-            en.x,
-            en.y,
-            en.lookAngle,
-            vision.halfAngle,
-            vision.range * fogFactor,
-            col.x,
-            col.y,
-            getZoneTile
-          );
-          const colClose =
-            Math.hypot(col.x - en.x, col.y - en.y) < 90 &&
-            hasLineOfSight(en.x, en.y, col.x, col.y, getZoneTile);
-          if (colSeen || colClose) {
-            targetX = col.x;
-            targetY = col.y;
-            targetKind = 'colonist';
-            targetCol = col;
-            en.aiState = 'hunt';
-            foundTarget = true;
-            break;
+        if (!covenAllied || en.raidTownName === 'Hearth') {
+          for (const col of this.colonists) {
+            const colSeen = isPointInVisionCone(
+              en.x,
+              en.y,
+              en.lookAngle,
+              vision.halfAngle,
+              vision.range * fogFactor,
+              col.x,
+              col.y,
+              getZoneTile
+            );
+            const colClose =
+              Math.hypot(col.x - en.x, col.y - en.y) < 90 &&
+              hasLineOfSight(en.x, en.y, col.x, col.y, getZoneTile);
+            if (colSeen || colClose) {
+              targetX = col.x;
+              targetY = col.y;
+              targetKind = 'colonist';
+              targetCol = col;
+              en.aiState = 'hunt';
+              foundTarget = true;
+              break;
+            }
           }
         }
+
+        if (!foundTarget && this.currentZone.kind === 'overworld') {
+          const npcDetect = isBloodMoon || en.raidTargetTx !== undefined ? 260 : 150;
+          let bestNpcDist = npcDetect;
+          for (const npc of this.npcs) {
+            if (npc.recruited || npc.dead || npc.insideZoneId || (npc.downedTimer ?? 0) > 0) continue;
+            if (npc.faction === 'patron' || npc.factionId === 'ashen_order') continue;
+            const nd = Math.hypot(npc.x - en.x, npc.y - en.y);
+            if (nd < bestNpcDist) {
+              bestNpcDist = nd;
+              targetNpc = npc;
+            }
+          }
+          if (targetNpc) {
+            targetX = targetNpc.x;
+            targetY = targetNpc.y;
+            targetKind = 'npc';
+            en.aiState = 'hunt';
+            foundTarget = true;
+          }
+        }
+
         if (!foundTarget) {
-          // Only target hearth if close enough to sense it
-          if (distHearth < hearthDetectRange && isNight) {
+          if (en.raidTargetTx !== undefined && en.raidTargetTy !== undefined) {
+            const rtx = en.raidTargetTx * TILE_SIZE + 16;
+            const rty = en.raidTargetTy * TILE_SIZE + 16;
+            targetX = rtx;
+            targetY = rty;
+            targetKind = 'patrol';
+            en.aiState = 'hunt';
+          } else if (!covenAllied && distHearth < hearthDetectRange && isNight) {
             targetX = hearthX;
             targetY = hearthY;
             targetKind = 'hearth';
@@ -3934,14 +4694,55 @@ export class GameSimulation {
         }
       }
 
-      // Flee behavior when low HP (non-boss, non-undead-mindless)
-      if (en.hp < en.maxHp * 0.25 && !en.isBoss && en.kind !== 'corpse' && en.kind !== 'crypt_knight') {
+      // Necromancer emergency corpse screen once below 35% HP
+      if (en.kind === 'necromancer' && en.hp < en.maxHp * 0.35 && !en.summonedEmergencyCorpse && this.enemies.length < 30) {
+        en.summonedEmergencyCorpse = true;
+        for (let sc = 0; sc < 2; sc++) {
+          const ang = Math.random() * Math.PI * 2;
+          const sumPt = { x: en.x + Math.cos(ang) * 34, y: en.y + Math.sin(ang) * 34 };
+          this.ensureNotStuck(sumPt, 9);
+          const summonLv = Math.max(1, en.level - 1);
+          const summonScale = 1 + (summonLv - 1) * 0.16;
+          this.enemies.push({
+            id: `en_guard_${Date.now()}_${sc}_${Math.random()}`,
+            kind: 'corpse',
+            name: 'Risen Thrall',
+            level: summonLv,
+            x: sumPt.x,
+            y: sumPt.y,
+            vx: 0, vy: 0, facing: 1,
+            hp: Math.round(34 * summonScale),
+            maxHp: Math.round(34 * summonScale),
+            speed: 70,
+            damage: Math.round(11 * summonScale),
+            range: 34,
+            attackCooldown: 0.6,
+            windupTimer: 0,
+            staggerTimer: 0,
+            hitFlash: 0,
+            aiState: 'hunt',
+            lastKnownX: targetX,
+            lastKnownY: targetY,
+            alertTimer: 4,
+            aggroedByPlayer: en.aggroedByPlayer,
+          });
+          this.spawnParticles(sumPt.x, sumPt.y, '#7ce86b', 9, 75);
+        }
+        this.spawnFloatingText(en.x, en.y - 24, 'Arise, Thralls!', '#b678db', 0.95);
+      }
+
+      // Retreat / disengage when severely wounded (smart/skittish foes)
+      const retreatThreshold =
+        en.kind === 'bone_archer' || en.kind === 'fog_stalker' || en.kind === 'blight_hound' || en.kind === 'dire_bat'
+          ? 0.28
+          : 0;
+      if (retreatThreshold > 0 && en.hp < en.maxHp * retreatThreshold && !en.isBoss) {
         en.aiState = 'flee';
         const fleeDx = en.x - this.player.x;
         const fleeDy = en.y - this.player.y;
         const fleeDist = Math.max(1, Math.hypot(fleeDx, fleeDy));
-        targetX = en.x + (fleeDx / fleeDist) * 200;
-        targetY = en.y + (fleeDy / fleeDist) * 200;
+        targetX = en.x + (fleeDx / fleeDist) * 220;
+        targetY = en.y + (fleeDy / fleeDist) * 220;
         targetKind = 'patrol';
       }
 
@@ -3949,10 +4750,9 @@ export class GameSimulation {
       const dy = targetY - en.y;
       const dist = Math.max(1, Math.hypot(dx, dy));
       if (dist > 10) {
-        const turnSpeed = en.aiState === 'hunt' ? 4.4 : 2.3;
+        const turnSpeed = en.aiState === 'hunt' ? 4.6 : 2.3;
         en.lookAngle = rotateTowardsAngle(en.lookAngle, Math.atan2(dy, dx), dt * turnSpeed);
       } else if (en.aiState === 'patrol' || (en.alertTimer ?? 0) > 0) {
-        // Sentry gaze sweep when pausing at patrol point or searching last-known cover
         const sweepSpeed = (en.alertTimer ?? 0) > 0 ? 2.1 : 0.75;
         en.lookAngle = normalizeAngle(en.lookAngle + Math.sin(this.simTime * sweepSpeed + en.x * 0.02) * dt * 1.3);
       }
@@ -3964,22 +4764,29 @@ export class GameSimulation {
         if (en.windupTimer <= 0) {
           if (en.kind === 'bone_archer' || en.kind === 'necromancer') {
             const ang = Math.atan2(dy, dx);
-            this.projectiles.push({
-              id: `ep_${Math.random()}`,
-              owner: 'enemy',
-              x: en.x,
-              y: en.y,
-              vx: Math.cos(ang) * (en.kind === 'necromancer' ? 210 : 270),
-              vy: Math.sin(ang) * (en.kind === 'necromancer' ? 210 : 270),
-              damage: en.damage,
-              radius: en.kind === 'necromancer' ? 7 : 4,
-              life: 1.5,
-              maxLife: 1.5,
-              color: en.kind === 'necromancer' ? '#b678db' : '#e05545',
-              piercedIds: [],
-              bouncesLeft: 0,
-            });
-            if (en.kind === 'necromancer' && this.enemies.length < 30 && Math.random() < 0.45) {
+            const shotSpeed = en.kind === 'necromancer' ? 215 : en.isElite ? 300 : 270;
+            const spawnEnemyShot = (shotAng: number) => {
+              this.projectiles.push({
+                id: `ep_${Math.random()}`,
+                owner: 'enemy',
+                x: en.x,
+                y: en.y,
+                vx: Math.cos(shotAng) * shotSpeed,
+                vy: Math.sin(shotAng) * shotSpeed,
+                damage: en.damage,
+                radius: en.kind === 'necromancer' ? 7 : 4,
+                life: 1.5,
+                maxLife: 1.5,
+                color: en.kind === 'necromancer' ? '#b678db' : '#e05545',
+                piercedIds: [],
+                bouncesLeft: 0,
+              });
+            };
+            spawnEnemyShot(ang);
+            if (en.isElite && en.kind === 'bone_archer') {
+              spawnEnemyShot(ang + 0.14);
+            }
+            if (en.kind === 'necromancer' && this.enemies.length < 32 && Math.random() < 0.45) {
               const summonLv = Math.max(1, en.level - 1);
               const summonScale = 1 + (summonLv - 1) * 0.16;
               const sumPt = {
@@ -4005,69 +4812,126 @@ export class GameSimulation {
                 staggerTimer: 0,
                 hitFlash: 0,
                 aiState: 'hunt',
+                raidTargetTx: en.raidTargetTx,
+                raidTargetTy: en.raidTargetTy,
+                raidTownName: en.raidTownName,
+                aggroedByPlayer: en.aggroedByPlayer,
               });
               this.spawnParticles(sumPt.x, sumPt.y, '#7ce86b', 10, 80);
             }
-          } else if (en.kind === 'wraith') {
-            // Wraith drains warmth + HP on hit
-            if (dist <= en.range + 16) {
+          } else {
+            // Lunge forward burst on strike for predatory/mounted beasts
+            if (en.kind === 'blight_hound' || en.kind === 'fog_stalker' || en.kind === 'plague_rider') {
+              const lungeSpeed = en.kind === 'plague_rider' ? 230 : 195;
+              en.lungeVx = (dx / dist) * lungeSpeed;
+              en.lungeVy = (dy / dist) * lungeSpeed;
+              en.lungeTimer = 0.16;
+            }
+            if (en.kind === 'wraith') {
+              if (dist <= en.range + 18) {
+                if (targetKind === 'player') {
+                  this.applyDamageToPlayer(en.damage, en);
+                  this.player.warmth = Math.max(0, this.player.warmth - 8);
+                  this.spawnParticles(this.player.x, this.player.y, '#63a6c9', 8, 60);
+                } else if (targetKind === 'colonist' && targetCol) {
+                  targetCol.hp -= en.damage;
+                  targetCol.hitFlash = 0.15;
+                  if (targetCol.hp <= 0) {
+                    this.colonists = this.colonists.filter((c) => c.id !== targetCol!.id);
+                    this.callbacks.onChronicle('Fallen Ally', `${targetCol.name} has fallen to a wraith!`, 'omen');
+                  }
+                } else if (targetKind === 'npc' && targetNpc) {
+                  this.damageNpcFromEnemy(targetNpc, en.damage);
+                }
+              }
+            } else if (en.kind === 'plague_rider') {
+              if (dist <= en.range + 22) {
+                if (targetKind === 'player') {
+                  this.applyDamageToPlayer(en.damage * 1.4, en);
+                  this.camera.shake = Math.max(this.camera.shake, 0.7);
+                } else if (targetKind === 'colonist' && targetCol) {
+                  targetCol.hp -= en.damage * 1.4;
+                  targetCol.hitFlash = 0.15;
+                  if (targetCol.hp <= 0) {
+                    this.colonists = this.colonists.filter((c) => c.id !== targetCol!.id);
+                    this.callbacks.onChronicle('Fallen Ally', `${targetCol.name} was trampled by a Plague Rider!`, 'omen');
+                  }
+                } else if (targetKind === 'npc' && targetNpc) {
+                  this.damageNpcFromEnemy(targetNpc, Math.round(en.damage * 1.3));
+                }
+              }
+              this.spawnParticles(en.x, en.y, '#5e8b3a', 8, 50);
+            } else if (dist <= en.range + 18) {
               if (targetKind === 'player') {
                 this.applyDamageToPlayer(en.damage, en);
-                this.player.warmth = Math.max(0, this.player.warmth - 8);
-                this.spawnParticles(this.player.x, this.player.y, '#63a6c9', 8, 60);
               } else if (targetKind === 'colonist' && targetCol) {
                 targetCol.hp -= en.damage;
                 targetCol.hitFlash = 0.15;
                 if (targetCol.hp <= 0) {
                   this.colonists = this.colonists.filter((c) => c.id !== targetCol!.id);
-                  this.callbacks.onChronicle('Fallen Ally', `${targetCol.name} has fallen to a wraith!`, 'omen');
+                  this.callbacks.onChronicle('Fallen Ally', `${targetCol.name} has fallen defending the stronghold!`, 'omen');
                 }
+              } else if (targetKind === 'npc' && targetNpc) {
+                this.damageNpcFromEnemy(targetNpc, en.damage);
               }
             }
-          } else if (en.kind === 'plague_rider') {
-            // Plague Rider: charge attack + leaves toxic particles
-            if (dist <= en.range + 20) {
-              if (targetKind === 'player') {
-                this.applyDamageToPlayer(en.damage * 1.4, en);
-                this.camera.shake = Math.max(this.camera.shake, 0.7);
-              } else if (targetKind === 'colonist' && targetCol) {
-                targetCol.hp -= en.damage * 1.4;
-                targetCol.hitFlash = 0.15;
-                if (targetCol.hp <= 0) {
-                  this.colonists = this.colonists.filter((c) => c.id !== targetCol!.id);
-                  this.callbacks.onChronicle('Fallen Ally', `${targetCol.name} was trampled by a Plague Rider!`, 'omen');
-                }
-              }
-            }
-            this.spawnParticles(en.x, en.y, '#5e8b3a', 8, 50);
-          } else if (dist <= en.range + 16) {
-            if (targetKind === 'player') {
-              this.applyDamageToPlayer(en.damage, en);
-            } else if (targetKind === 'colonist' && targetCol) {
-              targetCol.hp -= en.damage;
-              targetCol.hitFlash = 0.15;
-              if (targetCol.hp <= 0) {
-                this.colonists = this.colonists.filter((c) => c.id !== targetCol!.id);
-                this.callbacks.onChronicle('Fallen Ally', `${targetCol.name} has fallen defending the stronghold!`, 'omen');
-              }
+            if (en.kind === 'dire_bat') {
+              en.evadeTimer = 0.75;
+              en.flankSign = en.flankSign === 1 ? -1 : 1;
             }
           }
         }
         continue;
       }
 
-      // Movement toward target
-      if (dist > en.range) {
-        const enTile = this.getTile(Math.floor(en.x / TILE_SIZE), Math.floor(en.y / TILE_SIZE));
-        const tileSlow = enTile === 'trench' || enTile === 'irrigated_trench' ? 0.55 : enTile === 'cobble_path' ? 1.08 : 1;
+      // Tactical movement & positioning
+      const enTile = this.getTile(Math.floor(en.x / TILE_SIZE), Math.floor(en.y / TILE_SIZE));
+      const tileSlow = enTile === 'trench' || enTile === 'irrigated_trench' ? 0.55 : enTile === 'cobble_path' ? 1.08 : 1;
+      const speedMult = en.aiState === 'patrol' ? 0.4 : en.aiState === 'flee' ? 1.32 : 1;
 
-        // Patrol speed is slower than hunt speed
-        const speedMult = en.aiState === 'patrol' ? 0.4 : en.aiState === 'flee' ? 1.3 : 1;
-        const stepX = (dx / dist) * en.speed * tileSlow * speedMult * dt;
-        const stepY = (dy / dist) * en.speed * tileSlow * speedMult * dt;
+      const isRangedKiter = en.kind === 'bone_archer' || en.kind === 'necromancer';
+      const kiteDist = en.kind === 'necromancer' ? (en.hp < en.maxHp * 0.35 ? 165 : 120) : 95;
+      const shouldKiteAway = isRangedKiter && targetKind !== 'patrol' && en.aiState === 'hunt' && dist < kiteDist;
+      const shouldBatEvade = en.kind === 'dire_bat' && (en.evadeTimer ?? 0) > 0 && targetKind !== 'patrol';
+
+      if (shouldBatEvade) {
+        // Swoop back and laterally after biting
+        const awayX = -(dx / dist);
+        const awayY = -(dy / dist);
+        const perpX = -awayY * (en.flankSign ?? 1);
+        const perpY = awayX * (en.flankSign ?? 1);
+        en.x += (awayX * 0.75 + perpX * 0.65) * en.speed * 0.85 * dt;
+        en.y += (awayY * 0.75 + perpY * 0.65) * en.speed * 0.85 * dt;
+      } else if (shouldKiteAway) {
+        const awayX = -(dx / dist);
+        const awayY = -(dy / dist);
+        const strafeX = -awayY * (en.flankSign ?? 1) * 0.45;
+        const strafeY = awayX * (en.flankSign ?? 1) * 0.45;
+        const kx = (awayX + strafeX) * en.speed * tileSlow * 0.88 * dt;
+        const ky = (awayY + strafeY) * en.speed * tileSlow * 0.88 * dt;
+        this.tryMoveEntity(en, kx, ky, 9, undefined, true);
+        if (en.attackCooldown <= 0 && hasLineOfSight(en.x, en.y, targetX, targetY, getZoneTile)) {
+          en.windupTimer = 0.32;
+          en.attackCooldown = en.kind === 'necromancer' ? 2.2 : 1.35;
+        }
+      } else if (dist > en.range) {
+        let dirX = dx / dist;
+        let dirY = dy / dist;
+
+        // Flanking curve for fast ambush beasts during close-in hunt
+        if ((en.kind === 'fog_stalker' || en.kind === 'blight_hound') && en.aiState === 'hunt' && dist > en.range + 16 && dist < 170) {
+          const sign = en.flankSign ?? 1;
+          const px = -dirY * sign * 0.42;
+          const py = dirX * sign * 0.42;
+          const len = Math.hypot(dirX + px, dirY + py) || 1;
+          dirX = (dirX + px) / len;
+          dirY = (dirY + py) / len;
+        }
+
+        const stepX = dirX * en.speed * tileSlow * speedMult * dt;
+        const stepY = dirY * en.speed * tileSlow * speedMult * dt;
 
         if (isPhasing || isFlying) {
-          // Wraiths and bats ignore walls
           en.x += stepX;
           en.y += stepY;
         } else {
@@ -4075,7 +4939,6 @@ export class GameSimulation {
           const prevY = en.y;
           this.tryMoveEntity(en, stepX, stepY, 9, undefined, true);
 
-          // If blocked by wall/gate, attack it — but only when actively hunting
           if (Math.hypot(en.x - prevX, en.y - prevY) < 0.15 && en.attackCooldown <= 0 && en.aiState === 'hunt') {
             const checkTx = Math.floor((en.x + (dx / dist) * 20) / TILE_SIZE);
             const checkTy = Math.floor((en.y + (dy / dist) * 20) / TILE_SIZE);
@@ -4106,13 +4969,22 @@ export class GameSimulation {
             }
           }
         }
-      } else if (en.attackCooldown <= 0 && targetKind !== 'patrol') {
-        en.windupTimer = en.kind === 'fog_stalker' || en.kind === 'dire_bat' ? 0.22 : en.kind === 'plague_rider' ? 0.35 : 0.4;
-        en.attackCooldown = en.kind === 'necromancer' ? 2.4 : en.kind === 'plague_rider' ? 1.6 : 1.35;
+      } else if (en.attackCooldown <= 0 && targetKind !== 'patrol' && en.aiState !== 'flee') {
+        const canShootRanged = !isRangedKiter || hasLineOfSight(en.x, en.y, targetX, targetY, getZoneTile);
+        if (canShootRanged) {
+          en.windupTimer = en.kind === 'fog_stalker' || en.kind === 'dire_bat' ? 0.22 : en.kind === 'plague_rider' ? 0.35 : 0.4;
+          en.attackCooldown = en.kind === 'necromancer' ? 2.4 : en.kind === 'plague_rider' ? 1.6 : 1.35;
+        } else {
+          // Strafe sideways to clear LoS around corners for ranged foes
+          const sx = (-dy / dist) * (en.flankSign ?? 1) * en.speed * 0.7 * dt;
+          const sy = (dx / dist) * (en.flankSign ?? 1) * en.speed * 0.7 * dt;
+          this.tryMoveEntity(en, sx, sy, 9, undefined, true);
+        }
       }
 
-      // Despawn enemies that wandered too far from player (>1600px)
-      if (distPlayer > 1600) {
+      // Despawn enemies that wandered too far from player
+      const despawnLimit = en.raidTargetTx !== undefined ? 2400 : 1600;
+      if (distPlayer > despawnLimit) {
         this.enemies.splice(i, 1);
       }
     }
@@ -4155,16 +5027,23 @@ export class GameSimulation {
     if (!foundSpot) return;
 
     const biome = this.getBiome(tx, ty);
+    const biomeTier = this.getBiomeDangerTier(biome);
     const distChunks = Math.hypot(tx - HEARTH_TX, ty - HEARTH_TY) / 16;
     const enemyLevel = Math.max(
       1,
-      Math.round(this.character.stats.level * 0.85 + (this.worldSave.day - 1) * 0.45 + distChunks * 0.35)
+      Math.round(this.character.stats.level * 0.8 + (this.worldSave.day - 1) * 0.4 + distChunks * 0.3 + biomeTier * 0.75)
     );
     const scale = 1 + (enemyLevel - 1) * 0.19;
 
     const r = Math.random();
     let kind: EnemyKind = 'corpse';
-    if (isNight && (this.worldSave.day >= 2 || enemyLevel >= 4) && r > 0.86) {
+    if (biome === 'blighted_ruins' && r > 0.72) {
+      kind = r > 0.88 ? 'necromancer' : r > 0.8 ? 'wraith' : 'crypt_knight';
+    } else if (biome === 'shattered_crags' && r > 0.65) {
+      kind = r > 0.84 ? 'crypt_knight' : 'dire_bat';
+    } else if (biome === 'mire_marsh' && r > 0.68) {
+      kind = r > 0.85 ? 'wraith' : 'fog_stalker';
+    } else if (isNight && (this.worldSave.day >= 2 || enemyLevel >= 4) && r > 0.86) {
       kind = 'necromancer';
     } else if (isNight && this.worldSave.day >= 3 && r > 0.82 && r <= 0.86) {
       kind = 'plague_rider';
@@ -4172,7 +5051,7 @@ export class GameSimulation {
       kind = 'wraith';
     } else if ((isNight || this.worldSave.weather === 'fog') && enemyLevel >= 2 && r > 0.70 && r <= 0.76) {
       kind = 'dire_bat';
-    } else if ((isNight || biome === 'blighted_ruins' || biome === 'shattered_crags') && enemyLevel >= 2 && r > 0.60 && r <= 0.70) {
+    } else if ((isNight || biomeTier >= 2) && enemyLevel >= 2 && r > 0.60 && r <= 0.70) {
       kind = 'crypt_knight';
     } else if (isNight && r > 0.44 && r <= 0.60) {
       kind = 'bone_archer';
@@ -4181,6 +5060,11 @@ export class GameSimulation {
     } else if (r > 0.20 || this.worldSave.weather === 'fog') {
       kind = 'fog_stalker';
     }
+
+    const isBloodMoon = this.worldSave.weather === 'blood_moon';
+    const isElite =
+      (isBloodMoon || enemyLevel >= 4 || biomeTier >= 2) &&
+      Math.random() < (isBloodMoon ? 0.25 : 0.12 + biomeTier * 0.03);
 
     const statsByKind: Record<EnemyKind, { name: string; hp: number; speed: number; dmg: number; range: number }> = {
       corpse: { name: 'Shambling Corpse', hp: 46, speed: 60, dmg: 12, range: 34 },
@@ -4194,26 +5078,30 @@ export class GameSimulation {
       plague_rider: { name: 'Plague Rider', hp: 140, speed: 104, dmg: 24, range: 42 },
     };
     const st = statsByKind[kind];
+    const hpMult = isElite ? 1.38 : 1;
+    const dmgMult = isElite ? 1.18 : 1;
     this.enemies.push({
       id: `en_${Date.now()}_${Math.random()}`,
       kind,
-      name: st.name,
+      name: isElite ? `Dread ${st.name}` : st.name,
       level: enemyLevel,
       x,
       y,
       vx: 0,
       vy: 0,
       facing: 1,
-      hp: Math.round(st.hp * scale),
-      maxHp: Math.round(st.hp * scale),
-      speed: st.speed + Math.min(18, (enemyLevel - 1) * 1.4),
-      damage: Math.round(st.dmg * scale),
+      hp: Math.round(st.hp * scale * hpMult),
+      maxHp: Math.round(st.hp * scale * hpMult),
+      speed: st.speed + Math.min(18, (enemyLevel - 1) * 1.4) + (isElite ? 8 : 0),
+      damage: Math.round(st.dmg * scale * dmgMult),
       range: st.range,
       attackCooldown: 0.8,
       windupTimer: 0,
       staggerTimer: 0,
       hitFlash: 0,
       isBoss: kind === 'necromancer',
+      isElite,
+      flankSign: Math.random() < 0.5 ? 1 : -1,
     });
   }
 
@@ -4284,11 +5172,18 @@ export class GameSimulation {
         pr.y += pr.vy * dt;
       }
 
-      // Check solid wall collision (ricochet or destroy)
+      // Check solid wall collision (elevated watchtower/rampart bolts arc over overworld walls)
       const tx = Math.floor(pr.x / TILE_SIZE);
       const ty = Math.floor(pr.y / TILE_SIZE);
       const tile = this.getTile(tx, ty);
-      if (tile === 'wood_wall' || tile === 'stone_wall' || tile === 'brick_wall' || tile === 'gate_closed') {
+      const isPerimeterWall =
+        tile === 'wood_wall' ||
+        tile === 'stone_wall' ||
+        tile === 'brick_wall' ||
+        tile === 'gate_closed' ||
+        (tile === 'town_gate' && pr.owner === 'enemy');
+      const blockedByWall = isPerimeterWall && !(pr.elevated && this.currentZone.kind === 'overworld');
+      if (blockedByWall) {
         if (pr.bouncesLeft > 0) {
           pr.bouncesLeft -= 1;
           pr.vx = -pr.vx;
@@ -4307,7 +5202,12 @@ export class GameSimulation {
           if (Math.hypot(en.x - pr.x, en.y - pr.y) <= pr.radius + 13) {
             pr.piercedIds.push(en.id);
             const killSource = pr.killSource ?? (pr.owner === 'colonist' ? 'colonist' : 'player');
-            this.damageEnemy(en, pr.damage, false, pr.vx * 0.25, pr.vy * 0.25, killSource);
+            this.damageEnemy(en, pr.damage, false, pr.vx * 0.25, pr.vy * 0.25, killSource, {
+              bypassShield: Boolean(pr.element),
+              isRanged: true,
+              attackerX: pr.x - pr.vx * 0.06,
+              attackerY: pr.y - pr.vy * 0.06,
+            });
 
             // Vampiric spell modifier
             if (pr.modifiers?.includes('vampiric')) {
@@ -4318,7 +5218,12 @@ export class GameSimulation {
             if (pr.modifiers?.includes('chain')) {
               const other = this.enemies.find((o) => o.id !== en.id && Math.hypot(o.x - en.x, o.y - en.y) < 110);
               if (other) {
-                this.damageEnemy(other, Math.round(pr.damage * 0.65), false, 0, 0, killSource);
+                this.damageEnemy(other, Math.round(pr.damage * 0.65), false, 0, 0, killSource, {
+                  bypassShield: true,
+                  isRanged: true,
+                  attackerX: en.x,
+                  attackerY: en.y,
+                });
                 this.spawnParticles(other.x, other.y, '#63a6c9', 5, 70);
               }
             }
@@ -4359,6 +5264,42 @@ export class GameSimulation {
         if (Math.hypot(this.player.x - pr.x, this.player.y - pr.y) <= pr.radius + 11) {
           this.applyDamageToPlayer(pr.damage);
           this.projectiles.splice(i, 1);
+          continue;
+        }
+        let hitDefender = false;
+        for (let ci = this.colonists.length - 1; ci >= 0; ci--) {
+          const col = this.colonists[ci];
+          if (Math.hypot(col.x - pr.x, col.y - pr.y) <= pr.radius + 12) {
+            col.hp -= pr.damage;
+            col.hitFlash = 0.15;
+            this.spawnParticles(col.x, col.y, '#a62b2b', 4, 50);
+            if (col.hp <= 0) {
+              this.colonists.splice(ci, 1);
+              this.callbacks.onChronicle('Fallen Ally', `${col.name} has fallen defending the stronghold!`, 'omen');
+            }
+            this.projectiles.splice(i, 1);
+            hitDefender = true;
+            break;
+          }
+        }
+        if (!hitDefender && this.currentZone.kind === 'overworld') {
+          for (const npc of this.npcs) {
+            if (
+              npc.recruited ||
+              npc.dead ||
+              npc.insideZoneId ||
+              (npc.downedTimer ?? 0) > 0 ||
+              npc.faction === 'patron' ||
+              npc.factionId === 'ashen_order'
+            ) {
+              continue;
+            }
+            if (Math.hypot(npc.x - pr.x, npc.y - pr.y) <= pr.radius + 12) {
+              this.damageNpcFromEnemy(npc, pr.damage);
+              this.projectiles.splice(i, 1);
+              break;
+            }
+          }
         }
       }
     }
@@ -4378,7 +5319,7 @@ export class GameSimulation {
       ft.y += ft.vy * dt;
       if (ft.life <= 0) this.floatingTexts.splice(i, 1);
     }
-    for (const node of this.nodes) {
+    for (const node of this.getActiveNodes()) {
       node.hitFlash = Math.max(0, node.hitFlash - dt);
     }
   }
@@ -4404,6 +5345,7 @@ export class GameSimulation {
     this.player.mana = this.character.stats.maxMana;
     this.player.hunger = 75;
     this.player.warmth = 95;
+    this.player.wetness = 0;
     this.player.x = HEARTH_TX * TILE_SIZE + 16;
     this.player.y = (HEARTH_TY + 2) * TILE_SIZE + 16;
     this.camera.x = this.player.x;
@@ -4552,7 +5494,91 @@ export class GameSimulation {
       tiles[11 * width + 19] = 'dungeon_chest';
     }
 
-    const fm: FloorMapData = { width, height, tiles, openedChests: [] };
+    const fm: FloorMapData = { width, height, tiles, zoneTheme: 'crypt', openedChests: [] };
+    this.dungeonMaps.set(`${dungeonId}:${depth}`, fm);
+    return fm;
+  }
+
+  private buildMineFloor(dungeonId: string, depth: number, isDeepMine: boolean): FloorMapData {
+    const width = 23;
+    const height = 19;
+    const tiles: TileType[] = new Array(width * height).fill('stone_wall');
+    const carve = (x0: number, y0: number, x1: number, y1: number, floorTile: TileType = 'stone_ground') => {
+      for (let y = Math.max(1, y0); y <= Math.min(height - 2, y1); y++) {
+        for (let x = Math.max(1, x0); x <= Math.min(width - 2, x1); x++) {
+          tiles[y * width + x] = floorTile;
+        }
+      }
+    };
+    carve(2, 7, 6, 11, 'stone_floor');
+    carve(6, 8, 10, 10, 'cobble_path');
+    carve(9, 4, 15, 14, 'stone_ground');
+    carve(9, 2, 14, 5, 'stone_ground');
+    carve(9, 13, 14, 16, 'stone_ground');
+    carve(15, 8, 18, 10, 'cobble_path');
+    carve(17, 5, 21, 13, 'stone_ground');
+
+    tiles[7 * width + 2] = 'torch_post';
+    tiles[5 * width + 9] = 'torch_post';
+    tiles[13 * width + 14] = 'torch_post';
+    tiles[6 * width + 19] = 'torch_post';
+
+    tiles[9 * width + 3] = 'stairs_up';
+    if (depth < 3) {
+      tiles[9 * width + 19] = 'stairs_down';
+    }
+    tiles[2 * width + 11] = 'dungeon_chest';
+    if (depth >= 2) {
+      tiles[16 * width + 12] = 'dungeon_chest';
+    }
+
+    const mineNodes: ResourceNode[] = [];
+    const nodeSpecs: Array<[number, number, ResourceNode['type']]> = [
+      [10, 5, 'stone_outcrop'],
+      [13, 5, depth >= 2 || isDeepMine ? 'iron_vein' : 'copper_vein'],
+      [10, 13, 'stone_outcrop'],
+      [13, 13, depth >= 2 || isDeepMine ? 'iron_vein' : 'copper_vein'],
+      [12, 3, depth >= 2 ? 'silver_vein' : 'copper_vein'],
+      [11, 15, isDeepMine || depth >= 2 ? 'iron_vein' : 'stone_outcrop'],
+      [18, 6, depth >= 2 || isDeepMine ? 'silver_vein' : 'copper_vein'],
+      [20, 7, 'stone_outcrop'],
+      [18, 12, depth >= 3 || (isDeepMine && depth >= 2) ? 'runestone_vein' : 'iron_vein'],
+      [20, 11, depth >= 2 ? 'glowcap_shroom' : 'stone_outcrop'],
+    ];
+    if (depth === 3) {
+      nodeSpecs.push([12, 9, 'crypt_obelisk']);
+    }
+
+    nodeSpecs.forEach(([nx, ny, type], idx) => {
+      const hp =
+        type === 'crypt_obelisk'
+          ? 120
+          : type === 'runestone_vein' || type === 'silver_vein'
+            ? 85
+            : type === 'iron_vein'
+              ? 70
+              : 52;
+      mineNodes.push({
+        id: `${dungeonId}:b${depth}:${idx}`,
+        tx: nx,
+        ty: ny,
+        type,
+        hp,
+        maxHp: hp,
+        biome: 'shattered_crags',
+        hitFlash: 0,
+        quality: depth >= 2 ? 'rich' : 'standard',
+      });
+    });
+
+    const fm: FloorMapData = {
+      width,
+      height,
+      tiles,
+      zoneTheme: isDeepMine ? 'mine' : 'quarry',
+      nodes: mineNodes,
+      openedChests: [],
+    };
     this.dungeonMaps.set(`${dungeonId}:${depth}`, fm);
     return fm;
   }
@@ -4561,6 +5587,7 @@ export class GameSimulation {
     this.enemies = [];
     this.drops = [];
     this.projectiles = [];
+    const isMine = fm.zoneTheme === 'mine' || fm.zoneTheme === 'quarry';
     const spawnSpots: Array<[number, number]> = [
       [11, 9],
       [11, 4],
@@ -4570,17 +5597,29 @@ export class GameSimulation {
       [10, 6],
       [13, 11],
     ];
-    const count = Math.min(spawnSpots.length, 3 + depth);
+    const count = Math.min(spawnSpots.length, isMine ? 2 + depth : 3 + depth);
     for (let i = 0; i < count; i++) {
       const [sx, sy] = spawnSpots[i];
       const isBoss = depth === 3 && i === count - 1;
-      const kind: EnemyKind = isBoss
-        ? 'necromancer'
-        : i % 3 === 0
+      const kind: EnemyKind = isMine
+        ? isBoss
           ? 'crypt_knight'
-          : i % 3 === 1
-            ? 'wraith'
-            : 'bone_archer';
+          : depth === 1
+            ? i % 2 === 0
+              ? 'dire_bat'
+              : 'fog_stalker'
+            : i % 3 === 0
+              ? 'fog_stalker'
+              : i % 3 === 1
+                ? 'dire_bat'
+                : 'blight_hound'
+        : isBoss
+          ? 'necromancer'
+          : i % 3 === 0
+            ? 'crypt_knight'
+            : i % 3 === 1
+              ? 'wraith'
+              : 'bone_archer';
       const lv = Math.max(1, this.character.stats.level + depth - 1);
       const scale = 1 + (lv - 1) * 0.2;
       const baseHp = isBoss ? 145 : kind === 'crypt_knight' ? 84 : kind === 'wraith' ? 66 : 42;
@@ -4588,7 +5627,21 @@ export class GameSimulation {
       this.enemies.push({
         id: `dng_en_${depth}_${i}_${Date.now()}`,
         kind,
-        name: isBoss ? 'Crypt Warden Malakor' : kind === 'crypt_knight' ? 'Crypt Knight' : kind === 'wraith' ? 'Barrow Wraith' : 'Bone Archer',
+        name: isBoss
+          ? isMine
+            ? 'Deepvein Overseer'
+            : 'Crypt Warden Malakor'
+          : kind === 'crypt_knight'
+            ? 'Crypt Knight'
+            : kind === 'wraith'
+              ? 'Barrow Wraith'
+              : kind === 'dire_bat'
+                ? 'Cavern Bat'
+                : kind === 'fog_stalker'
+                  ? 'Tunnel Crawler'
+                  : kind === 'blight_hound'
+                    ? 'Crag Hound'
+                    : 'Bone Archer',
         level: lv,
         x: sx * TILE_SIZE + 16,
         y: sy * TILE_SIZE + 16,
@@ -4597,9 +5650,9 @@ export class GameSimulation {
         facing: -1,
         hp: Math.round(baseHp * scale),
         maxHp: Math.round(baseHp * scale),
-        speed: isBoss ? 62 : kind === 'wraith' ? 80 : 60,
+        speed: isBoss ? 62 : kind === 'wraith' || kind === 'dire_bat' ? 80 : 60,
         damage: Math.round(baseDmg * scale),
-        range: kind === 'bone_archer' || isBoss ? 210 : 36,
+        range: kind === 'bone_archer' || (kind === 'necromancer') ? 210 : 36,
         attackCooldown: 1,
         windupTimer: 0,
         staggerTimer: 0,
@@ -4608,7 +5661,13 @@ export class GameSimulation {
       });
     }
     if (fm.width > 0) {
-      this.spawnFloatingText(this.player.x, this.player.y - 24, `Entered Crypt B${depth}`, '#b678db', 1.15);
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 24,
+        isMine ? `Entered ${this.currentZone.name} B${depth}` : `Entered Crypt B${depth}`,
+        '#b678db',
+        1.15
+      );
     }
   }
 
@@ -4716,7 +5775,13 @@ export class GameSimulation {
         return;
       }
       const key = `${this.currentZone.id}:${nextDepth}`;
-      const fm = this.dungeonMaps.get(key) ?? this.buildDungeonFloor(this.currentZone.id, nextDepth);
+      const isQuarry = this.currentZone.id.startsWith('quarry_');
+      const curFm = this.getActiveFloorMap();
+      const fm =
+        this.dungeonMaps.get(key) ??
+        (isQuarry
+          ? this.buildMineFloor(this.currentZone.id, nextDepth, curFm?.zoneTheme === 'mine')
+          : this.buildDungeonFloor(this.currentZone.id, nextDepth));
       this.currentZone = { ...this.currentZone, floor: nextDepth };
       const spawnTx = dir === 'down' ? 4 : 18;
       const spawnTy = 9;
@@ -4800,12 +5865,16 @@ export class GameSimulation {
 
   public enterDungeonEntrance(tx: number, ty: number) {
     this.stashOverworldIfLeaving();
-    const dungeonId = `crypt_${tx}_${ty}`;
-    const fm = this.dungeonMaps.get(`${dungeonId}:1`) ?? this.buildDungeonFloor(dungeonId, 1);
+    const quarry = this.worldStore.getQuarryAtEntrance(tx, ty);
+    const dungeonId = quarry ? `quarry_${quarry.entranceTx}_${quarry.entranceTy}` : `crypt_${tx}_${ty}`;
+    const zoneName = quarry ? quarry.title : 'Sunken Crypt';
+    const fm =
+      this.dungeonMaps.get(`${dungeonId}:1`) ??
+      (quarry ? this.buildMineFloor(dungeonId, 1, quarry.isDeepMine) : this.buildDungeonFloor(dungeonId, 1));
     this.currentZone = {
       kind: 'dungeon',
       id: dungeonId,
-      name: 'Sunken Crypt',
+      name: zoneName,
       floor: 1,
       returnTx: tx,
       returnTy: ty,
@@ -4816,7 +5885,13 @@ export class GameSimulation {
     this.camera.y = this.player.y;
     this.populateDungeonFloor(1, fm);
     sfx.duskBell();
-    this.callbacks.onChronicle('Dungeon Dive', 'You descend into the Sunken Crypts (B1). Seek relics and stay in torchlight.', 'omen');
+    this.callbacks.onChronicle(
+      quarry ? 'Mine Descent' : 'Dungeon Dive',
+      quarry
+        ? `You descend into ${quarry.title} (B1). Bring a pickaxe and stay near torch sconces.`
+        : 'You descend into the Sunken Crypts (B1). Seek relics and stay in torchlight.',
+      'omen'
+    );
     this.emitHud();
   }
 
@@ -4845,7 +5920,7 @@ export class GameSimulation {
     const cx = tx * TILE_SIZE + 16;
     const cy = ty * TILE_SIZE + 16;
     const depth = Math.max(1, this.currentZone.floor);
-    this.spawnDrop(cx, cy, 'gold_coin', 6 + depth * 6);
+    this.spawnDrop(cx, cy, 'gold_coin', (6 + depth * 6) * 100);
     this.spawnDrop(cx, cy, 'runestone', 1 + Math.floor(depth / 2));
     this.spawnDrop(cx, cy, depth >= 2 ? 'runesteel_ingot' : 'iron_ingot', 1);
     this.spawnDrop(cx, cy, 'healing_salve', 1);
@@ -5085,7 +6160,7 @@ export class GameSimulation {
         return;
       }
       this.openedOverworldChests.add(`${tx},${ty}`);
-      this.spawnDrop(cx, cy, 'gold_coin', 4 + Math.floor(Math.random() * 5));
+      this.spawnDrop(cx, cy, 'gold_coin', 400 + Math.floor(Math.random() * 5) * 100);
       this.spawnDrop(cx, cy, 'bread', 1);
       this.spawnParticles(cx, cy, '#f7d66d', 8, 60);
       this.spawnFloatingText(cx, cy - 16, 'Found Supplies!', '#f7d66d', 1.0);
@@ -5132,20 +6207,20 @@ export class GameSimulation {
     }
 
     if (prop.buildingKind === 'smithy') {
-      this.spawnDrop(cx, cy, 'gold_coin', 6);
+      this.spawnDrop(cx, cy, 'gold_coin', 600);
       this.spawnDrop(cx, cy, 'iron_ingot', 2);
       this.spawnDrop(cx, cy, 'iron_ore', 2);
     } else if (prop.buildingKind === 'millhouse') {
-      this.spawnDrop(cx, cy, 'gold_coin', 5);
+      this.spawnDrop(cx, cy, 'gold_coin', 500);
       this.spawnDrop(cx, cy, 'fine_flour', 2);
       this.spawnDrop(cx, cy, 'wheat_seed', 2);
     } else if (prop.buildingKind === 'hall') {
-      this.spawnDrop(cx, cy, 'gold_coin', 11);
+      this.spawnDrop(cx, cy, 'gold_coin', 1100);
       this.spawnDrop(cx, cy, 'healing_salve', 1);
       this.spawnDrop(cx, cy, 'iron_ingot', 1);
       if (Math.random() < 0.28) this.tryGrantBlueprintDiscovery();
     } else {
-      this.spawnDrop(cx, cy, 'gold_coin', 5);
+      this.spawnDrop(cx, cy, 'gold_coin', 500);
       this.spawnDrop(cx, cy, 'bread', 1);
       this.spawnDrop(cx, cy, 'wool', 1);
     }
@@ -5254,7 +6329,7 @@ export class GameSimulation {
       }
       const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
       const demandMult = econMap[townName]?.housingDemand ?? 1;
-      const appraised = Math.max(40, Math.round((count * 5 + floors * 28) * demandMult));
+      const appraised = Math.max(4000, Math.round((count * 500 + floors * 2800) * demandMult));
       existing = {
         id: `bld_${signTx}_${signTy}`,
         townName,
@@ -5267,7 +6342,7 @@ export class GameSimulation {
         floors,
         mode: 'unlisted',
         priceGold: appraised,
-        rentPerDay: Math.max(12, Math.round(appraised * 0.22)),
+        rentPerDay: Math.max(1200, Math.round(appraised * 0.22)),
       };
       this.buildings.push(existing);
     }
@@ -5284,8 +6359,8 @@ export class GameSimulation {
   ) {
     const b = this.buildings.find((x) => x.id === buildingId);
     if (!b) return;
-    b.priceGold = Math.max(15, Math.round(priceGold));
-    b.rentPerDay = Math.max(5, Math.round(rentPerDay));
+    b.priceGold = Math.max(1500, Math.round(priceGold));
+    b.rentPerDay = Math.max(500, Math.round(rentPerDay));
     b.mode = mode;
 
     if (mode === 'donated') {
@@ -5301,7 +6376,7 @@ export class GameSimulation {
       sfx.build();
       this.callbacks.onChronicle(
         'Deed Posted',
-        `Listed ${b.townName} home ${mode === 'for_sale' ? `For Sale (${b.priceGold}g)` : `For Rent (${b.rentPerDay}g/day)`}. Nearby villagers will inspect the sign.`,
+        `Listed ${b.townName} home ${mode === 'for_sale' ? `For Sale (${formatCurrency(b.priceGold)})` : `For Rent (${formatCurrency(b.rentPerDay)}/day)`}. Nearby villagers will inspect the sign.`,
         'system'
       );
     }
@@ -5325,7 +6400,7 @@ export class GameSimulation {
     if (npc.hp <= 0) {
       npc.hp = 0;
       npc.dead = true;
-      this.spawnDrop(npc.x, npc.y, 'gold_coin', 15);
+      this.spawnDrop(npc.x, npc.y, 'gold_coin', 1500);
       this.spawnDrop(npc.x, npc.y, 'bread', 1);
       this.character.factions[npc.factionId] = Math.min(-35, (this.character.factions[npc.factionId] ?? 0) - 60);
       this.triggerVillageTrial(npc);
@@ -5378,7 +6453,7 @@ export class GameSimulation {
     this.clearInputs();
     this.paused = true;
 
-    const fineGold = Math.max(75, 65 + this.character.stats.level * 15);
+    const fineGold = Math.max(7500, 6500 + this.character.stats.level * 1500);
     this.callbacks.onChronicle('Village Bell', `Alarms ring in ${town.name}! You have been dragged before the Village Center.`, 'omen');
     this.callbacks.onScriptedEvent?.({
       type: 'village_trial',
@@ -5395,11 +6470,11 @@ export class GameSimulation {
 
   public resolveVillageTrial(choice: 'pay_fine' | 'trial_combat' | 'accept_exile', ev: ScriptedEventState) {
     if (choice === 'pay_fine') {
-      const fine = ev.fineGold ?? 80;
+      const fine = ev.fineGold ?? 8000;
       if (this.character.gold >= fine) {
         this.character.gold -= fine;
         this.character.factions[ev.factionId] = 0;
-        this.callbacks.onChronicle(ev.elderName, `Accepted ${fine}g blood-wergild. Keep the peace henceforth.`, 'npc');
+        this.callbacks.onChronicle(ev.elderName, `Accepted ${formatCurrency(fine)} blood-wergild. Keep the peace henceforth.`, 'npc');
         sfx.catchFish();
       }
     } else if (choice === 'trial_combat') {
@@ -5446,7 +6521,7 @@ export class GameSimulation {
       if (rep >= 80 && !this.triggeredDecrees.has(town.name)) {
         this.triggeredDecrees.add(town.name);
         const elder = this.npcs.find((n) => !n.dead && n.isElder && n.factionId === fid);
-        const rewardGold = 75;
+        const rewardGold = 7500;
         this.character.gold += rewardGold;
         this.paused = true;
         this.callbacks.onScriptedEvent?.({
@@ -5456,7 +6531,7 @@ export class GameSimulation {
           elderName: elder?.name ?? `${town.name.split(' ')[0]} Elder`,
           elderSpriteKey: elder?.spriteKey ?? 'guildmaster',
           rewardGold,
-          summary: `For your unwavering defense of ${town.name}, the Elder proclaims you Honored Protector before the townfolk and grants a royal stipend of ${rewardGold}g.`,
+          summary: `For your unwavering defense of ${town.name}, the Elder proclaims you Honored Protector before the townfolk and grants a royal stipend of ${formatCurrency(rewardGold)}.`,
         });
         break;
       }
@@ -5505,6 +6580,7 @@ export class GameSimulation {
         ? this.strongholds.find((s) => Math.hypot(s.tx - tx, s.ty - ty) <= 18)
         : undefined;
     const enc = this.getEncumbranceState();
+    const env = this.getEnvironmentSurvivalInfo();
 
     this.callbacks.onHudUpdate({
       hp: Math.ceil(this.player.hp),
@@ -5551,6 +6627,10 @@ export class GameSimulation {
       carryCapacity: enc.capacity,
       overEncumbered: enc.overEncumbered,
       activeStrongholdName: nearStronghold ? nearStronghold.name : null,
+      ambientTemp: env.feelsLikeTemp,
+      wetness: env.wetness,
+      sheltered: env.sheltered,
+      coldResist: env.coldResist,
       isDead: this.isDead,
     });
   }
@@ -5615,7 +6695,7 @@ export class GameSimulation {
       weather: this.worldSave.weather,
       getTile: (tx, ty) => this.getTile(tx, ty),
       crops: isOverworld ? this.crops : new Map(),
-      nodes: isOverworld ? this.nodes : [],
+      nodes: isOverworld || this.currentZone.kind === 'dungeon' ? this.getActiveNodes() : [],
       drops: this.drops,
       npcs: visibleNpcs,
       colonists: isOverworld ? this.colonists : [],
@@ -5856,6 +6936,138 @@ export class GameSimulation {
         this.ensureNotStuck(an, 7, (tx, ty) => this.worldStore.getTile(tx, ty), true);
       }
     }
+
+    // Seed regional biome wildlife around explored territory (population-capped per 24x24 habitat region)
+    this.populateWildRegionsAroundPlayer(true);
+  }
+
+  private pickWildSpeciesForBiome(
+    biome: BiomeType,
+    nearWater: boolean
+  ): { kind: AnimalKind; name: string; hp: number; flying?: boolean } {
+    const r = Math.random();
+    if (biome === 'ashen_meadow') {
+      if (r < 0.36) return { kind: 'deer', name: 'Frontier Stag', hp: 44 };
+      if (r < 0.68) return { kind: 'rabbit', name: 'Meadow Hare', hp: 16 };
+      if (r < 0.88) return { kind: 'bird', name: 'Meadow Thrush', hp: 12, flying: true };
+      return { kind: 'sheep', name: 'Wild Ewe', hp: 32 };
+    }
+    if (biome === 'gloomwood') {
+      if (r < 0.30) return { kind: 'deer', name: 'Woodland Stag', hp: 46 };
+      if (r < 0.56) return { kind: 'boar', name: 'Bristleback Boar', hp: 52 };
+      if (r < 0.78) return { kind: 'wolf', name: 'Timber Wolf', hp: 44 };
+      if (r < 0.90) return { kind: 'crow', name: 'Gloomwood Crow', hp: 14, flying: true };
+      return { kind: 'bear', name: 'Crag Grizzly', hp: 92 };
+    }
+    if (biome === 'shattered_crags') {
+      if (r < 0.42) return { kind: 'goat', name: 'Crag Ibex', hp: 40 };
+      if (r < 0.66) return { kind: 'wolf', name: 'Crag Wolf', hp: 48 };
+      if (r < 0.84) return { kind: 'bear', name: 'Crag Grizzly', hp: 96 };
+      return { kind: 'crow', name: 'Crag Raven', hp: 14, flying: true };
+    }
+    if (biome === 'mire_marsh') {
+      if (nearWater && r < 0.46) return { kind: 'mire_croc', name: 'Mire Lurker', hp: 62 };
+      if (r < 0.58) return { kind: 'boar', name: 'Bog Boar', hp: 52 };
+      if (r < 0.80) return { kind: 'crow', name: 'Mire Crow', hp: 14, flying: true };
+      return { kind: 'rat', name: 'Marsh Rat', hp: 14 };
+    }
+    // blighted_ruins
+    if (r < 0.44) return { kind: 'crow', name: 'Carrion Crow', hp: 14, flying: true };
+    if (r < 0.76) return { kind: 'rat', name: 'Ruin Rat', hp: 14 };
+    return { kind: 'wolf', name: 'Ashen Wolf', hp: 46 };
+  }
+
+  private populateWildRegionsAroundPlayer(initialBurst: boolean) {
+    const REGION_SIZE = 24;
+    const MAX_PER_REGION = 4;
+    const GLOBAL_WILD_CAP = 55;
+
+    const activeWild = this.animals.filter((a) => !a.dead && !a.townOwned);
+    if (activeWild.length >= GLOBAL_WILD_CAP) return;
+
+    const ptx = Math.floor(this.player.x / TILE_SIZE);
+    const pty = Math.floor(this.player.y / TILE_SIZE);
+    const prx = Math.floor(ptx / REGION_SIZE);
+    const pry = Math.floor(pty / REGION_SIZE);
+
+    let spawnedCount = 0;
+    const maxSpawnThisPass = initialBurst ? 18 : 2;
+
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (spawnedCount >= maxSpawnThisPass || activeWild.length + spawnedCount >= GLOBAL_WILD_CAP) return;
+        const rx = prx + dx;
+        const ry = pry + dy;
+        const habKey = `${rx},${ry}`;
+        const existingInRegion = this.animals.filter(
+          (a) =>
+            !a.dead &&
+            !a.townOwned &&
+            (a.habitatKey === habKey ||
+              (Math.floor(a.homeTx / REGION_SIZE) === rx && Math.floor(a.homeTy / REGION_SIZE) === ry))
+        );
+        if (existingInRegion.length >= MAX_PER_REGION) continue;
+
+        const needed = initialBurst ? MAX_PER_REGION - existingInRegion.length : 1;
+        for (let k = 0; k < needed; k++) {
+          if (spawnedCount >= maxSpawnThisPass) break;
+          for (let attempt = 0; attempt < 8; attempt++) {
+            const stx = rx * REGION_SIZE + 3 + Math.floor(Math.random() * (REGION_SIZE - 6));
+            const sty = ry * REGION_SIZE + 3 + Math.floor(Math.random() * (REGION_SIZE - 6));
+            // Do not pop wild animals right on top of the player
+            if (!initialBurst && Math.hypot(stx - ptx, sty - pty) < 12) continue;
+            // Keep wild animals out of Hearth center & settlement walls
+            if (Math.hypot(stx - HEARTH_TX, sty - HEARTH_TY) < 12) continue;
+            if (this.towns.some((tw) => Math.hypot(stx - tw.tx, sty - tw.ty) < 16)) continue;
+
+            const tile = this.worldStore.getTile(stx, sty);
+            if (isTileSolid(tile) || tile === 'water' || tile === 'wood_floor' || tile === 'stone_floor') continue;
+
+            const biome = this.worldStore.getBiome(stx, sty);
+            let nearWater = false;
+            for (let wy = -2; wy <= 2 && !nearWater; wy++) {
+              for (let wx = -2; wx <= 2; wx++) {
+                if (this.worldStore.getTile(stx + wx, sty + wy) === 'water') {
+                  nearWater = true;
+                  break;
+                }
+              }
+            }
+            const spec = this.pickWildSpeciesForBiome(biome, nearWater);
+            const wx = stx * TILE_SIZE + 16;
+            const wy = sty * TILE_SIZE + 16;
+            if (!spec.flying && this.collidesAt(wx, wy, 8, (x, y) => this.worldStore.getTile(x, y), true)) continue;
+
+            this.animals.push({
+              id: `wild_${habKey}_${spec.kind}_${Date.now()}_${Math.floor(Math.random() * 9999)}`,
+              kind: spec.kind,
+              name: spec.name,
+              x: wx,
+              y: wy,
+              z: spec.flying ? 6 : 0,
+              vx: 0,
+              vy: 0,
+              facing: Math.random() < 0.5 ? 1 : -1,
+              hp: spec.hp,
+              maxHp: spec.hp,
+              hitFlash: 0,
+              homeTx: stx,
+              homeTy: sty,
+              biome,
+              habitatKey: habKey,
+              behaviorState: 'roam',
+              behaviorTimer: 2 + Math.random() * 3,
+              walkPhase: Math.random() * 6,
+              townOwned: false,
+              wanderTimer: 1 + Math.random() * 3,
+              flying: Boolean(spec.flying),
+            });
+            spawnedCount += 1;
+            break;
+          }
+        }
+      }
+    }
   }
 
   private ensureSettlementGuards() {
@@ -6036,13 +7248,38 @@ export class GameSimulation {
     this.spawnParticles(an.x, an.y, '#a62b2b', 6, 70);
     this.spawnFloatingText(an.x, an.y - 14, `-${dmg}`, '#e05545', 0.95);
 
-    // Scare away from player
-    const dx = an.x - this.player.x;
-    const dy = an.y - this.player.y;
-    const d = Math.max(1, Math.hypot(dx, dy));
-    an.vx = (dx / d) * 65;
-    an.vy = (dy / d) * 65;
-    an.wanderTimer = 1.8;
+    const isPredatorOrTerritorial =
+      an.kind === 'wolf' || an.kind === 'boar' || an.kind === 'bear' || an.kind === 'mire_croc';
+
+    // Aggressive species retaliate unless critically wounded (then they flee!); skittish creatures bolt
+    if (isPredatorOrTerritorial && an.hp > an.maxHp * 0.25) {
+      an.hostile = true;
+      an.behaviorState = 'hunt';
+      an.targetEntityId = 'player';
+      an.behaviorTimer = 8;
+      // Pack alert for nearby wolves
+      if (an.kind === 'wolf') {
+        for (const packmate of this.animals) {
+          if (packmate !== an && !packmate.dead && packmate.kind === 'wolf' && Math.hypot(packmate.x - an.x, packmate.y - an.y) < 170) {
+            packmate.hostile = true;
+            packmate.behaviorState = 'hunt';
+            packmate.targetEntityId = 'player';
+            packmate.behaviorTimer = 7;
+          }
+        }
+      }
+    } else {
+      const dx = an.x - this.player.x;
+      const dy = an.y - this.player.y;
+      const d = Math.max(1, Math.hypot(dx, dy));
+      const fleeSpd = an.kind === 'deer' || an.kind === 'rabbit' ? 88 : 68;
+      an.vx = (dx / d) * fleeSpd;
+      an.vy = (dy / d) * fleeSpd;
+      an.hostile = false;
+      an.behaviorState = 'flee';
+      an.behaviorTimer = 3.2;
+      an.wanderTimer = 2.0;
+    }
 
     if (an.townOwned && an.townName) {
       const witness = this.findCrimeWitness();
@@ -6063,26 +7300,73 @@ export class GameSimulation {
       an.dead = true;
       const idx = this.animals.indexOf(an);
       if (idx >= 0) this.animals.splice(idx, 1);
+
+      // Update Wildlife Bestiary ledger
+      if (!this.character.wildlifeBestiary) this.character.wildlifeBestiary = {};
+      const prevWild = this.character.wildlifeBestiary[an.kind];
+      const firstLog = !prevWild || prevWild.kills === 0;
+      this.character.wildlifeBestiary[an.kind] = {
+        kills: (prevWild?.kills ?? 0) + 1,
+        firstSeenDay: prevWild?.firstSeenDay ?? this.worldSave.day,
+        highestLevel: 1,
+      };
+      if (firstLog) {
+        const wDef = WILDLIFE_BESTIARY_DEFS[an.kind];
+        this.callbacks.onChronicle('Field Ledger', `Recorded ${wDef.name} (${wDef.habitat}) in Wildlife Guide.`, 'system');
+      }
+
+      // Meaningful, restrained hunting & livestock drops
       if (an.kind === 'cow') {
-        this.spawnDrop(an.x, an.y, 'raw_meat', 3);
-        this.spawnDrop(an.x, an.y, 'raw_hide', 2);
+        this.spawnDrop(an.x, an.y, 'raw_meat', 2);
+        this.spawnDrop(an.x, an.y, 'raw_hide', 1);
+        if (Math.random() < 0.6) this.spawnDrop(an.x, an.y, 'animal_fat', 1);
       } else if (an.kind === 'pig') {
-        this.spawnDrop(an.x, an.y, 'raw_meat', 2);
+        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
         this.spawnDrop(an.x, an.y, 'raw_hide', 1);
+        if (Math.random() < 0.5) this.spawnDrop(an.x, an.y, 'animal_fat', 1);
       } else if (an.kind === 'sheep') {
-        this.spawnDrop(an.x, an.y, 'raw_meat', 2);
+        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
         this.spawnDrop(an.x, an.y, 'wool', 1);
-        this.spawnDrop(an.x, an.y, 'raw_hide', 1);
+        if (Math.random() < 0.55) this.spawnDrop(an.x, an.y, 'raw_hide', 1);
       } else if (an.kind === 'chicken') {
         this.spawnDrop(an.x, an.y, 'raw_meat', 1);
-        this.spawnDrop(an.x, an.y, 'egg', 1);
-        this.spawnDrop(an.x, an.y, 'feathers', 2);
+        this.spawnDrop(an.x, an.y, 'feathers', 1);
+      } else if (an.kind === 'deer') {
+        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
+        this.spawnDrop(an.x, an.y, 'wolf_pelt', 1);
+        if (Math.random() < 0.45) this.spawnDrop(an.x, an.y, 'antler_horn', 1);
+      } else if (an.kind === 'boar') {
+        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
+        this.spawnDrop(an.x, an.y, 'raw_hide', 1);
+        if (Math.random() < 0.55) this.spawnDrop(an.x, an.y, 'animal_fat', 1);
+      } else if (an.kind === 'wolf') {
+        this.spawnDrop(an.x, an.y, 'wolf_pelt', 1);
+        if (Math.random() < 0.6) this.spawnDrop(an.x, an.y, 'fang_trophy', 1);
+      } else if (an.kind === 'bear') {
+        this.spawnDrop(an.x, an.y, 'raw_meat', 2);
+        this.spawnDrop(an.x, an.y, 'wolf_pelt', 1);
+        this.spawnDrop(an.x, an.y, 'animal_fat', 1);
+        if (Math.random() < 0.7) this.spawnDrop(an.x, an.y, 'fang_trophy', 1);
+      } else if (an.kind === 'rabbit') {
+        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
+        if (Math.random() < 0.5) this.spawnDrop(an.x, an.y, 'raw_hide', 1);
+      } else if (an.kind === 'goat') {
+        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
+        this.spawnDrop(an.x, an.y, 'wool', 1);
+        if (Math.random() < 0.4) this.spawnDrop(an.x, an.y, 'antler_horn', 1);
+      } else if (an.kind === 'crow') {
+        this.spawnDrop(an.x, an.y, 'feathers', 1);
+        if (Math.random() < 0.3) this.spawnDrop(an.x, an.y, 'bone_shard', 1);
+      } else if (an.kind === 'mire_croc') {
+        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
+        this.spawnDrop(an.x, an.y, 'raw_hide', 1);
+        if (Math.random() < 0.65) this.spawnDrop(an.x, an.y, 'fang_trophy', 1);
       } else if (an.kind === 'bird') {
-        this.spawnDrop(an.x, an.y, 'feathers', 2);
+        this.spawnDrop(an.x, an.y, 'feathers', 1);
       } else if (an.kind === 'cat') {
         this.spawnDrop(an.x, an.y, 'wool', 1);
       } else if (an.kind === 'rat') {
-        this.spawnDrop(an.x, an.y, 'bone_shard', 1);
+        if (Math.random() < 0.55) this.spawnDrop(an.x, an.y, 'bone_shard', 1);
       } else {
         this.spawnDrop(an.x, an.y, 'raw_meat', 1);
       }
@@ -6090,51 +7374,186 @@ export class GameSimulation {
     this.emitHud();
   }
 
+  private findNearbyWildTile(
+    x: number,
+    y: number,
+    targetTiles: TileType[],
+    maxRadiusTiles = 5
+  ): { tx: number; ty: number } | null {
+    const baseTx = Math.floor(x / TILE_SIZE);
+    const baseTy = Math.floor(y / TILE_SIZE);
+    let best: { tx: number; ty: number } | null = null;
+    let bestDist = Infinity;
+    for (let dy = -maxRadiusTiles; dy <= maxRadiusTiles; dy++) {
+      for (let dx = -maxRadiusTiles; dx <= maxRadiusTiles; dx++) {
+        const tx = baseTx + dx;
+        const ty = baseTy + dy;
+        const t = this.worldStore.getTile(tx, ty);
+        if (targetTiles.includes(t)) {
+          const d = dx * dx + dy * dy;
+          if (d < bestDist) {
+            bestDist = d;
+            best = { tx, ty };
+          }
+        }
+      }
+    }
+    return best;
+  }
+
   private updateAnimals(dt: number) {
     if (this.currentZone.kind !== 'overworld') return;
+
+    // Gentle habitat replenishment up to regional & global caps
+    this.wildlifeHabitatTimer -= dt;
+    if (this.wildlifeHabitatTimer <= 0) {
+      this.wildlifeHabitatTimer = 18;
+      this.populateWildRegionsAroundPlayer(false);
+    }
+
     const owTile = (tx: number, ty: number) => this.worldStore.getTile(tx, ty);
+    const isNight = this.worldSave.timeOfDay < 0.24 || this.worldSave.timeOfDay > 0.78;
+    const activeNodes = this.nodes;
+
     for (let i = this.animals.length - 1; i >= 0; i--) {
       const an = this.animals[i];
       if (an.dead) {
         this.animals.splice(i, 1);
         continue;
       }
-      if (Math.hypot(an.x - this.player.x, an.y - this.player.y) > 1200) continue;
+      const distPlayer = Math.hypot(an.x - this.player.x, an.y - this.player.y);
+      if (distPlayer > 1200) continue;
 
       if (!an.flying) {
         this.ensureNotStuck(an, 7, owTile, true);
       }
 
       an.hitFlash = Math.max(0, an.hitFlash - dt);
+      an.attackCooldown = Math.max(0, (an.attackCooldown ?? 0) - dt);
       if ((an.produceCooldown ?? 0) > 0) {
         an.produceCooldown = Math.max(0, (an.produceCooldown ?? 0) - dt);
       }
       if ((an.tendedCooldown ?? 0) > 0) {
         an.tendedCooldown = Math.max(0, (an.tendedCooldown ?? 0) - dt);
       }
-      an.wanderTimer -= dt;
-      if (an.wanderTimer <= 0) {
-        an.wanderTimer = an.kind === 'rat' || an.kind === 'bird' ? 1.4 + Math.random() * 2.2 : 2.5 + Math.random() * 4;
-        const homeX = an.homeTx * TILE_SIZE + 16;
-        const homeY = an.homeTy * TILE_SIZE + 16;
-        if (!an.penBounds && Math.hypot(an.x - homeX, an.y - homeY) > TILE_SIZE * 5) {
-          const ang = Math.atan2(homeY - an.y, homeX - an.x);
-          const spd = an.kind === 'bird' ? 42 : an.kind === 'rat' ? 38 : 22;
-          an.vx = Math.cos(ang) * spd;
-          an.vy = Math.sin(ang) * spd;
-        } else if (Math.random() < 0.45) {
-          an.vx = 0;
-          an.vy = 0;
-        } else {
-          const ang = Math.random() * Math.PI * 2;
-          const spd = an.kind === 'bird' ? 42 : an.kind === 'rat' ? 38 : an.kind === 'cat' ? 28 : 18;
-          an.vx = Math.cos(ang) * spd;
-          an.vy = Math.sin(ang) * spd;
+      an.behaviorTimer = Math.max(0, (an.behaviorTimer ?? 0) - dt);
+
+      const isSkittish =
+        an.kind === 'deer' ||
+        an.kind === 'rabbit' ||
+        an.kind === 'goat' ||
+        an.kind === 'bird' ||
+        an.kind === 'crow' ||
+        (!an.townOwned && an.kind === 'sheep');
+      const isDiurnalSleeper =
+        an.kind === 'deer' ||
+        an.kind === 'rabbit' ||
+        an.kind === 'goat' ||
+        an.kind === 'cow' ||
+        an.kind === 'sheep' ||
+        an.kind === 'pig' ||
+        an.kind === 'chicken' ||
+        an.kind === 'bird';
+      const isPredator = an.kind === 'wolf' || an.kind === 'mire_croc';
+      const isTerritorial = an.kind === 'bear' || an.kind === 'boar';
+
+      // Wounded retreat check for aggressive wildlife
+      if (an.hostile && an.hp < an.maxHp * 0.25 && an.kind !== 'bear') {
+        an.hostile = false;
+        an.behaviorState = 'flee';
+        an.behaviorTimer = 3.5;
+      }
+
+      // 1. Fire / Torchlight Avoidance (unless actively enraged)
+      if (!an.townOwned && !an.hostile && !an.flying) {
+        const nearFire = this.findNearbyWildTile(an.x, an.y, ['torch_post', 'hearth'], 3);
+        if (nearFire) {
+          const fx = nearFire.tx * TILE_SIZE + 16;
+          const fy = nearFire.ty * TILE_SIZE + 16;
+          const fd = Math.max(1, Math.hypot(an.x - fx, an.y - fy));
+          if (fd < 95) {
+            an.vx = ((an.x - fx) / fd) * 62;
+            an.vy = ((an.y - fy) / fd) * 62;
+            an.behaviorState = 'flee';
+            an.behaviorTimer = 1.6;
+          }
         }
       }
 
-      // Cats playfully chase nearby rats!
-      if (an.kind === 'cat') {
+      // 2. Skittish wildlife bolts from nearby approaching players or predators
+      const scareDist = this.player.stealthing ? 72 : 122;
+      if (isSkittish && distPlayer < scareDist && an.behaviorState !== 'flee') {
+        const dx = an.x - this.player.x;
+        const dy = an.y - this.player.y;
+        const d = Math.max(1, distPlayer);
+        const fleeSpd = an.kind === 'rabbit' || an.kind === 'deer' ? 88 : an.flying ? 72 : 66;
+        an.vx = (dx / d) * fleeSpd;
+        an.vy = (dy / d) * fleeSpd;
+        an.behaviorState = 'flee';
+        an.behaviorTimer = 2.4;
+      } else if (isSkittish && an.behaviorState !== 'flee') {
+        const nearbyPred = this.animals.find(
+          (p) => !p.dead && (p.kind === 'wolf' || p.kind === 'mire_croc') && Math.hypot(p.x - an.x, p.y - an.y) < 120
+        );
+        if (nearbyPred) {
+          const dx = an.x - nearbyPred.x;
+          const dy = an.y - nearbyPred.y;
+          const d = Math.max(1, Math.hypot(dx, dy));
+          an.vx = (dx / d) * (an.kind === 'deer' || an.kind === 'rabbit' ? 86 : 64);
+          an.vy = (dy / d) * (an.kind === 'deer' || an.kind === 'rabbit' ? 86 : 64);
+          an.behaviorState = 'flee';
+          an.behaviorTimer = 2.0;
+        }
+      }
+
+      // 3. Territorial / Predator Encounters
+      if (isTerritorial && !an.hostile && distPlayer < (this.player.stealthing ? 42 : 64)) {
+        an.hostile = true;
+        an.behaviorState = 'hunt';
+        an.targetEntityId = 'player';
+        an.behaviorTimer = 6.0;
+      } else if (an.kind === 'mire_croc' && !an.hostile && distPlayer < (this.player.stealthing ? 48 : 82)) {
+        an.hostile = true;
+        an.behaviorState = 'hunt';
+        an.targetEntityId = 'player';
+        an.behaviorTimer = 5.5;
+      } else if (an.kind === 'wolf' && !an.hostile && isNight && distPlayer < (this.player.stealthing ? 56 : 108)) {
+        if (!this.isNearHeat(this.player.x, this.player.y)) {
+          an.hostile = true;
+          an.behaviorState = 'hunt';
+          an.targetEntityId = 'player';
+          an.behaviorTimer = 6.5;
+        }
+      }
+
+      // 4. Active Hostile Combat Chase & Strike
+      if (an.hostile && an.behaviorState === 'hunt' && an.targetEntityId === 'player') {
+        if (distPlayer > 280 || an.behaviorTimer <= 0 || this.isDead) {
+          an.hostile = false;
+          an.targetEntityId = undefined;
+          an.behaviorState = 'roam';
+        } else {
+          const dx = this.player.x - an.x;
+          const dy = this.player.y - an.y;
+          const d = Math.max(1, distPlayer);
+          const chaseSpd =
+            an.kind === 'wolf' ? 98 : an.kind === 'boar' ? 86 : an.kind === 'bear' ? 76 : 72;
+          if (d > 26) {
+            an.vx = (dx / d) * chaseSpd;
+            an.vy = (dy / d) * chaseSpd;
+          } else {
+            an.vx = 0;
+            an.vy = 0;
+            if ((an.attackCooldown ?? 0) <= 0) {
+              const hitDmg =
+                an.kind === 'bear' ? 18 : an.kind === 'mire_croc' ? 13 : an.kind === 'boar' ? 11 : 9;
+              this.applyDamageToPlayer(hitDmg);
+              an.attackCooldown = an.kind === 'wolf' ? 1.25 : 1.55;
+            }
+          }
+        }
+      } else if (an.kind === 'cat') {
+        // Cats hunt nearby rats!
         const rat = this.animals.find(
           (r) => !r.dead && r.kind === 'rat' && Math.hypot(r.x - an.x, r.y - an.y) < 140
         );
@@ -6144,16 +7563,136 @@ export class GameSimulation {
           const d = Math.max(1, Math.hypot(dx, dy));
           an.vx = (dx / d) * 46;
           an.vy = (dy / d) * 46;
-          if (d < 16) {
+          if (d < 16 && (an.attackCooldown ?? 0) <= 0) {
             this.damageAnimal(rat, 5);
+            an.attackCooldown = 1.0;
           }
         }
+      } else if (isPredator && an.kind === 'wolf' && !an.hostile && an.behaviorState !== 'flee') {
+        // Wolves hunt wild rabbits/deer outside town pens
+        const prey = this.animals.find(
+          (pr) =>
+            !pr.dead &&
+            !pr.townOwned &&
+            (pr.kind === 'rabbit' || pr.kind === 'deer' || pr.kind === 'sheep') &&
+            Math.hypot(pr.x - an.x, pr.y - an.y) < 175
+        );
+        if (prey) {
+          const dx = prey.x - an.x;
+          const dy = prey.y - an.y;
+          const d = Math.max(1, Math.hypot(dx, dy));
+          an.behaviorState = 'hunt';
+          an.vx = (dx / d) * 84;
+          an.vy = (dy / d) * 84;
+          if (d < 18 && (an.attackCooldown ?? 0) <= 0) {
+            this.damageAnimal(prey, 8);
+            an.attackCooldown = 1.4;
+          }
+        }
+      }
+
+      // 5. Normal Diurnal / Environmental State Selection (sleep, drink, forage, roam, graze)
+      an.wanderTimer -= dt;
+      if (an.behaviorState !== 'flee' && !(an.hostile && an.behaviorState === 'hunt')) {
+        if (isDiurnalSleeper && isNight) {
+          an.behaviorState = 'sleep';
+          an.vx = 0;
+          an.vy = 0;
+        } else if (an.wanderTimer <= 0) {
+          an.wanderTimer = an.kind === 'rat' || an.kind === 'bird' || an.kind === 'crow'
+            ? 1.5 + Math.random() * 2.4
+            : 2.6 + Math.random() * 4.2;
+
+          const homeX = an.homeTx * TILE_SIZE + 16;
+          const homeY = an.homeTy * TILE_SIZE + 16;
+          const distHome = Math.hypot(an.x - homeX, an.y - homeY);
+          const maxRoam = an.kind === 'wolf' || an.kind === 'deer' ? TILE_SIZE * 9 : TILE_SIZE * 6;
+
+          if (!an.penBounds && distHome > maxRoam) {
+            an.behaviorState = 'roam';
+            const ang = Math.atan2(homeY - an.y, homeX - an.x);
+            const spd = an.flying ? 44 : an.kind === 'wolf' ? 38 : 26;
+            an.vx = Math.cos(ang) * spd;
+            an.vy = Math.sin(ang) * spd;
+          } else {
+            const roll = Math.random();
+            // Occasional trip to nearby water bank to drink
+            if (!an.flying && !an.penBounds && roll < 0.16) {
+              const water = this.findNearbyWildTile(an.x, an.y, ['water'], 5);
+              if (water) {
+                const wx = water.tx * TILE_SIZE + 16;
+                const wy = water.ty * TILE_SIZE + 16;
+                const dWater = Math.hypot(wx - an.x, wy - an.y);
+                if (dWater < 46) {
+                  an.behaviorState = 'drink';
+                  an.vx = 0;
+                  an.vy = 0;
+                  this.spawnParticles(wx, wy, '#63a6c9', 2, 18);
+                } else {
+                  an.behaviorState = 'roam';
+                  const ang = Math.atan2(wy - an.y, wx - an.x);
+                  an.vx = Math.cos(ang) * 26;
+                  an.vy = Math.sin(ang) * 26;
+                }
+              }
+            } else if (
+              !an.flying &&
+              !an.penBounds &&
+              (an.kind === 'deer' || an.kind === 'boar' || an.kind === 'rabbit' || an.kind === 'bear' || an.kind === 'goat') &&
+              roll < 0.36
+            ) {
+              // Forage near wild berry bushes, mushrooms, or herbs
+              const forageNode = activeNodes.find(
+                (n) =>
+                  (n.type === 'berry_bush' ||
+                    n.type === 'mire_mushroom' ||
+                    n.type === 'sunleaf_herb' ||
+                    n.type === 'glowcap_shroom') &&
+                  Math.hypot(n.tx * TILE_SIZE + 16 - an.x, n.ty * TILE_SIZE + 16 - an.y) < 160
+              );
+              if (forageNode) {
+                const nx = forageNode.tx * TILE_SIZE + 16;
+                const ny = forageNode.ty * TILE_SIZE + 16;
+                const dn = Math.hypot(nx - an.x, ny - an.y);
+                if (dn < 34) {
+                  an.behaviorState = 'forage';
+                  an.vx = 0;
+                  an.vy = 0;
+                } else {
+                  an.behaviorState = 'roam';
+                  const ang = Math.atan2(ny - an.y, nx - an.x);
+                  an.vx = Math.cos(ang) * 24;
+                  an.vy = Math.sin(ang) * 24;
+                }
+              } else {
+                an.behaviorState = 'graze';
+                an.vx = 0;
+                an.vy = 0;
+              }
+            } else if (roll < 0.6) {
+              an.behaviorState = 'graze';
+              an.vx = 0;
+              an.vy = 0;
+            } else {
+              an.behaviorState = 'roam';
+              const ang = Math.random() * Math.PI * 2;
+              const spd = an.flying ? 42 : an.kind === 'rat' ? 36 : an.kind === 'rabbit' ? 34 : an.kind === 'wolf' ? 32 : 20;
+              an.vx = Math.cos(ang) * spd;
+              an.vy = Math.sin(ang) * spd;
+            }
+          }
+        }
+      } else if (an.behaviorState === 'flee' && an.behaviorTimer <= 0) {
+        an.behaviorState = 'roam';
+        an.vx = 0;
+        an.vy = 0;
       }
 
       if (an.vx !== 0 || an.vy !== 0) {
         if (Math.abs(an.vx) > 0.5) {
           an.facing = an.vx >= 0 ? 1 : -1;
         }
+        an.walkPhase = (an.walkPhase ?? 0) + dt * (Math.hypot(an.vx, an.vy) / 28);
         if (an.flying) {
           an.x += an.vx * dt;
           an.y += an.vy * dt;
@@ -6165,7 +7704,6 @@ export class GameSimulation {
           const movedDist = Math.hypot(an.x - prevX, an.y - prevY);
           const wantedDist = Math.hypot(an.vx * dt, an.vy * dt);
           if (wantedDist > 0.05 && movedDist < wantedDist * 0.25) {
-            // Re-steer smoothly away from fences, walls, or water instead of walking in place
             const spd = Math.max(16, Math.hypot(an.vx, an.vy));
             const newAng = Math.atan2(-an.vy, -an.vx) + (Math.random() - 0.5) * 1.4;
             an.vx = Math.cos(newAng) * spd;
@@ -6310,7 +7848,7 @@ export class GameSimulation {
       npc.faction === 'merchant' ||
       npc.faction === 'guild';
     const rep = this.character.factions[npc.factionId] ?? 0;
-    const cost = rep >= 30 ? 7 : 11;
+    const cost = rep >= 30 ? 700 : 1100;
     return {
       available: offersInn,
       cost,
@@ -6324,11 +7862,11 @@ export class GameSimulation {
     if (!info.available) return { ok: false, message: 'No inn quarters available here.' };
     if (info.lockedReason) return { ok: false, message: info.lockedReason };
     if (this.character.gold < info.cost) {
-      return { ok: false, message: `Requires ${info.cost}g to lodge until dawn.` };
+      return { ok: false, message: `Requires ${formatCurrency(info.cost)} to lodge until dawn.` };
     }
     const town = this.getTownForNpc(npc);
     this.sleepUntilDawn(1.0, town, info.cost);
-    return { ok: true, message: `Lodged in ${town.name} for ${info.cost}g. Awakened refreshed at Dawn!` };
+    return { ok: true, message: `Lodged in ${town.name} for ${formatCurrency(info.cost)}. Awakened refreshed at Dawn!` };
   }
 
   public buyItemFromNpcVendor(npc: WorldNPC, itemId: string, count: number): { ok: boolean; message: string } {
@@ -6337,7 +7875,7 @@ export class GameSimulation {
     if (quote.lockedReason) return { ok: false, message: quote.lockedReason };
     if (quote.stock < count) return { ok: false, message: `Only ${quote.stock} left in town stock.` };
     const totalCost = quote.buyPrice * count;
-    if (this.character.gold < totalCost) return { ok: false, message: `Requires ${totalCost}g.` };
+    if (this.character.gold < totalCost) return { ok: false, message: `Requires ${formatCurrency(totalCost)}.` };
     if (!canFitItemInPack(this.character, itemId)) {
       return { ok: false, message: 'Pack Full! Drop items or buy a larger pack.' };
     }
@@ -6349,7 +7887,7 @@ export class GameSimulation {
     this.emitHud();
     return {
       ok: true,
-      message: `Bought ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} for ${totalCost}g.`,
+      message: `Bought ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} for ${formatCurrency(totalCost)}.`,
     };
   }
 
@@ -6363,7 +7901,7 @@ export class GameSimulation {
     const quote = quoteItemInSettlement(itemId, settlement, towns, town, this.worldSave.weather, this.character, npc.factionId);
     const totalPayout = quote.sellPrice * count;
     if (settlement.treasuryGold < totalPayout) {
-      return { ok: false, message: `${town.name} treasury only holds ${settlement.treasuryGold}g right now.` };
+      return { ok: false, message: `${town.name} treasury only holds ${formatCurrency(settlement.treasuryGold)} right now.` };
     }
     this.consumeItem(itemId, count);
     this.character.gold += totalPayout;
@@ -6373,7 +7911,7 @@ export class GameSimulation {
     this.emitHud();
     return {
       ok: true,
-      message: `Sold ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} for ${totalPayout}g.`,
+      message: `Sold ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} for ${formatCurrency(totalPayout)}.`,
     };
   }
 
@@ -6395,10 +7933,10 @@ export class GameSimulation {
       if (isWeaponEquipped(this.character, equipId)) return { ok: false, message: 'Unequip before selling.' };
       const w = this.character.weapons.find((x) => x.id === equipId);
       if (!w) return { ok: false, message: 'Weapon not found.' };
-      value = Math.max(5, Math.round(appraiseEquipmentValue(w, 'weapon') * specMult));
+      value = Math.max(500, Math.round(appraiseEquipmentValue(w, 'weapon') * specMult));
       name = w.name;
       if (settlement.treasuryGold < value) {
-        return { ok: false, message: `${town.name} treasury (${settlement.treasuryGold}g) cannot afford ${value}g.` };
+        return { ok: false, message: `${town.name} treasury (${formatCurrency(settlement.treasuryGold)}) cannot afford ${formatCurrency(value)}.` };
       }
       this.character.weapons = this.character.weapons.filter((x) => x.id !== equipId);
       if (this.character.backpackGrid) delete this.character.backpackGrid[`weapon:${equipId}`];
@@ -6409,10 +7947,10 @@ export class GameSimulation {
       if (equipId === this.character.equippedShieldId) return { ok: false, message: 'Unequip before selling.' };
       const s = this.character.shields.find((x) => x.id === equipId);
       if (!s) return { ok: false, message: 'Shield not found.' };
-      value = Math.max(5, Math.round(appraiseEquipmentValue(s, 'shield') * specMult));
+      value = Math.max(500, Math.round(appraiseEquipmentValue(s, 'shield') * specMult));
       name = s.name;
       if (settlement.treasuryGold < value) {
-        return { ok: false, message: `${town.name} treasury (${settlement.treasuryGold}g) cannot afford ${value}g.` };
+        return { ok: false, message: `${town.name} treasury (${formatCurrency(settlement.treasuryGold)}) cannot afford ${formatCurrency(value)}.` };
       }
       this.character.shields = this.character.shields.filter((x) => x.id !== equipId);
       if (this.character.backpackGrid) delete this.character.backpackGrid[`shield:${equipId}`];
@@ -6425,10 +7963,10 @@ export class GameSimulation {
       }
       const a = this.character.armors.find((x) => x.id === equipId);
       if (!a) return { ok: false, message: 'Armor not found.' };
-      value = Math.max(5, Math.round(appraiseEquipmentValue(a, 'armor') * specMult));
+      value = Math.max(500, Math.round(appraiseEquipmentValue(a, 'armor') * specMult));
       name = a.name;
       if (settlement.treasuryGold < value) {
-        return { ok: false, message: `${town.name} treasury (${settlement.treasuryGold}g) cannot afford ${value}g.` };
+        return { ok: false, message: `${town.name} treasury (${formatCurrency(settlement.treasuryGold)}) cannot afford ${formatCurrency(value)}.` };
       }
       this.character.armors = this.character.armors.filter((x) => x.id !== equipId);
       if (this.character.backpackGrid) delete this.character.backpackGrid[`armor:${equipId}`];
@@ -6438,7 +7976,7 @@ export class GameSimulation {
     this.character.gold += value;
     sfx.catchFish();
     this.emitHud();
-    return { ok: true, message: `Sold ${name} to ${npc.name.split(' ')[0]} for ${value}g.` };
+    return { ok: true, message: `Sold ${name} to ${npc.name.split(' ')[0]} for ${formatCurrency(value)}.` };
   }
 
   public studyBlueprintFromNpc(npc: WorldNPC, blueprintId: string): { ok: boolean; message: string } {
@@ -6454,7 +7992,7 @@ export class GameSimulation {
       };
     }
     if (this.character.gold < bp.studyGold) {
-      return { ok: false, message: `Requires ${bp.studyGold}g study fee.` };
+      return { ok: false, message: `Requires ${formatCurrency(bp.studyGold)} study fee.` };
     }
     this.character.gold -= bp.studyGold;
     const { settlement } = this.getSettlementEconomyForNpc(npc);

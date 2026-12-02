@@ -78,7 +78,7 @@ function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
       (raw.currencyVersion ?? 0) < 2
         ? Math.max(0, Math.round((raw.gold ?? 18) * 100))
         : (raw.gold ?? base.gold),
-    currencyVersion: 2,
+    currencyVersion: 3,
   };
 }
 
@@ -139,6 +139,7 @@ export function loadWorlds(): WorldSave[] {
       if (Array.isArray(parsed)) {
         return parsed.map((w) => {
           const needsCurrencyMigration = (w.currencyVersion ?? 0) < 2;
+          const needsV3Fixup = (w.currencyVersion ?? 0) < 3;
           const economyState = { ...(w.economyState ?? {}) };
           if (needsCurrencyMigration) {
             for (const key of Object.keys(economyState)) {
@@ -159,14 +160,22 @@ export function loadWorlds(): WorldSave[] {
                       priceGold: Math.round((b.priceGold ?? 100) * 100),
                       rentPerDay: Math.round((b.rentPerDay ?? 14) * 100),
                     }
-                  : b
+                  : needsV3Fixup
+                    ? {
+                        ...b,
+                        priceGold: (b.priceGold ?? 100) < 500 ? Math.round((b.priceGold ?? 100) * 100) : b.priceGold,
+                        rentPerDay: (b.rentPerDay ?? 14) < 200 ? Math.round((b.rentPerDay ?? 14) * 100) : b.rentPerDay,
+                      }
+                    : b
               )
             : [];
           const quests = Array.isArray(w.quests)
             ? w.quests.map((q) =>
                 needsCurrencyMigration
                   ? { ...q, rewardGold: Math.round((q.rewardGold ?? 15) * 100) }
-                  : q
+                  : needsV3Fixup && (q.rewardGold ?? 15) < 400
+                    ? { ...q, rewardGold: Math.round((q.rewardGold ?? 15) * 100) }
+                    : q
               )
             : [];
           const guildContracts =
@@ -174,13 +183,15 @@ export function loadWorlds(): WorldSave[] {
               ? w.guildContracts.map((q) =>
                   needsCurrencyMigration
                     ? { ...q, rewardGold: Math.round((q.rewardGold ?? 20) * 100) }
-                    : q
+                    : needsV3Fixup && (q.rewardGold ?? 20) < 400
+                      ? { ...q, rewardGold: Math.round((q.rewardGold ?? 20) * 100) }
+                      : q
                 )
               : generateOfflineQuests(w.day || 1, 1, 3);
 
           return {
             ...w,
-            currencyVersion: 2,
+            currencyVersion: 3,
             mounts: Array.isArray(w.mounts) ? w.mounts : [],
             animals: Array.isArray(w.animals) ? w.animals : [],
             harvestedNodeIds: Array.isArray(w.harvestedNodeIds) ? w.harvestedNodeIds : [],
@@ -282,7 +293,7 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
     interiorMaps: {},
     dungeonMaps: {},
     economyState: {},
-    currencyVersion: 2,
+    currencyVersion: 3,
     killsTotal: 0,
     updatedAt: Date.now(),
   };

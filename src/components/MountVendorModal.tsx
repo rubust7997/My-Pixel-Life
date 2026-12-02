@@ -4,6 +4,8 @@ import { FACTION_META, getFactionDiscount, getFactionStanding, MOUNTS } from '..
 import { getMountAccessGate } from '../engine/economy';
 import { NAMED_SPRITES } from '../engine/pixelArt';
 import { PaperDollPortrait, PixelCanvasIcon } from './PixelCanvasIcon';
+import { CoinAmount } from './CoinAmount';
+import { formatCurrency } from '../engine/currency';
 import { TILE_SIZE } from '../engine/worldGen';
 
 interface MountVendorModalProps {
@@ -74,7 +76,7 @@ export function MountVendorModal({
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>
-                  Treasury: <span className="text-amber-300 font-mono-tabular">{character.gold}g</span>
+                  Treasury: <CoinAmount copper={character.gold} />
                 </span>
               </p>
             </div>
@@ -148,7 +150,7 @@ export function MountVendorModal({
                       : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
                   }`}
                 >
-                  {discount.hostile ? 'Refused' : accessLock ? 'Locked' : `Buy (${finalCost}g)`}
+                  {discount.hostile ? 'Refused' : accessLock ? 'Locked' : `Buy (${formatCurrency(finalCost)})`}
                 </button>
               </div>
             );

@@ -211,10 +211,27 @@ export function PixelStudioModal({
     return renderPaperDollBaseToGrid(baseSpec, view);
   };
 
+  const initialWeapon =
+    initialTab === 'weapon' && resolvedInitialItemId && resolvedInitialItemId !== 'new'
+      ? character.weapons.find((x) => x.id === resolvedInitialItemId)
+      : undefined;
+  const initialArmor =
+    initialTab === 'armor' && resolvedInitialItemId && resolvedInitialItemId !== 'new'
+      ? character.armors.find((x) => x.id === resolvedInitialItemId)
+      : undefined;
+  const hasSavedBaseViews = Boolean(
+    isValidDollViewGrid(character.paperDollViews?.center) ||
+      isValidDollViewGrid(character.paperDollViews?.left) ||
+      isValidDollViewGrid(character.paperDollViews?.right)
+  );
+
   const [tab, setTab] = useState<StudioTab>(initialTab);
   const [selectedMount, setSelectedMount] = useState<Exclude<MountId, 'none'>>(initialMountId);
   const [editMode, setEditMode] = useState<'new' | string>(resolvedInitialItemId);
   const [activeDollView, setActiveDollView] = useState<PaperDollView>('center');
+  const [itemPreviewView, setItemPreviewView] = useState<PaperDollView>(
+    initialTab === 'armor' ? 'center' : 'right'
+  );
   const [dollViews, setDollViews] = useState<{ left: PixelGrid16; center: PixelGrid16; right: PixelGrid16 }>(() => ({
     left: isValidDollViewGrid(character.paperDollViews?.left)
       ? [...character.paperDollViews!.left!]
@@ -232,18 +249,12 @@ export function PixelStudioModal({
     if (initialTab === 'mount') {
       return getMountSprite(initialMountId);
     }
-    if (initialTab === 'weapon' && resolvedInitialItemId && resolvedInitialItemId !== 'new') {
-      const w = character.weapons.find((x) => x.id === resolvedInitialItemId);
-      if (w) return [...w.sprite];
-    }
+    if (initialWeapon) return [...initialWeapon.sprite];
     if (initialTab === 'shield' && resolvedInitialItemId && resolvedInitialItemId !== 'new') {
       const s = character.shields.find((x) => x.id === resolvedInitialItemId);
       if (s) return [...s.sprite];
     }
-    if (initialTab === 'armor' && resolvedInitialItemId && resolvedInitialItemId !== 'new') {
-      const a = character.armors.find((x) => x.id === resolvedInitialItemId);
-      if (a) return [...a.sprite];
-    }
+    if (initialArmor) return [...initialArmor.sprite];
     if (initialTab === 'spell' && resolvedInitialItemId && resolvedInitialItemId !== 'new') {
       const sp = character.spells.find((x) => x.id === resolvedInitialItemId);
       if (sp) return [...sp.sprite];
@@ -278,9 +289,11 @@ export function PixelStudioModal({
 
   // Weapon state
   const [weaponName, setWeaponName] = useState('Runed Bastion Blade');
-  const [weaponKind, setWeaponKind] = useState<WeaponKind>('sword');
+  const [weaponKind, setWeaponKind] = useState<WeaponKind>(initialWeapon?.kind ?? 'sword');
   const [weaponMat, setWeaponMat] = useState<WeaponMaterial>('iron');
-  const [weaponTwoHanded, setWeaponTwoHanded] = useState(false);
+  const [weaponTwoHanded, setWeaponTwoHanded] = useState(
+    initialWeapon ? isTwoHandedWeapon(initialWeapon) : false
+  );
 
   // Shield state
   const [shieldName, setShieldName] = useState('Crest of Ember');
@@ -288,7 +301,7 @@ export function PixelStudioModal({
 
   // Armor state
   const [armorName, setArmorName] = useState('Bastion Plate');
-  const [armorSlot, setArmorSlot] = useState<ArmorSlot>('chest');
+  const [armorSlot, setArmorSlot] = useState<ArmorSlot>(initialArmor?.slot ?? 'chest');
   const [armorMat, setArmorMat] = useState<WeaponMaterial>('iron');
 
   // Spell state
@@ -394,6 +407,7 @@ export function PixelStudioModal({
       setDirtyHero(false);
     }
     setTab(next);
+    setItemPreviewView(next === 'armor' ? 'center' : 'right');
     setFeedback(null);
     if (effectiveAnvilOnly) {
       const eqId = getEquippedIdForTab(next);
@@ -401,13 +415,22 @@ export function PixelStudioModal({
       if (next === 'weapon') {
         const w = character.weapons.find((x) => x.id === eqId);
         setGrid(w ? [...w.sprite] : [...SPRITE_SWORD]);
-        if (w) setPreviewHand(character.equippedOffhandWeaponId === w.id ? 'offhand' : 'main');
+        if (w) {
+          setWeaponKind(w.kind);
+          setWeaponTwoHanded(isTwoHandedWeapon(w));
+          setPreviewHand(character.equippedOffhandWeaponId === w.id ? 'offhand' : 'main');
+        }
       } else if (next === 'shield') {
         const s = character.shields.find((x) => x.id === eqId);
         setGrid(s ? [...s.sprite] : [...SPRITE_SHIELD]);
       } else if (next === 'armor') {
         const a = character.armors.find((x) => x.id === eqId);
-        setGrid(a ? [...a.sprite] : getDefaultArmorSprite(armorSlot));
+        if (a) {
+          setArmorSlot(a.slot);
+          setGrid([...a.sprite]);
+        } else {
+          setGrid(getDefaultArmorSprite(armorSlot));
+        }
       }
       return;
     }
@@ -438,6 +461,8 @@ export function PixelStudioModal({
       const w = character.weapons.find((x) => x.id === id);
       if (w) {
         setGrid([...w.sprite]);
+        setWeaponKind(w.kind);
+        setWeaponTwoHanded(isTwoHandedWeapon(w));
         setPreviewHand(character.equippedOffhandWeaponId === w.id ? 'offhand' : 'main');
       }
     } else if (tab === 'shield') {
@@ -960,21 +985,48 @@ export function PixelStudioModal({
                       {tab === 'spell' && 'Active Paper-Doll & Arcane Projectile'}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 bg-[#121621] border border-[#262d3f] rounded p-0.5">
-                    {(['idle', 'walk', 'swing', 'block'] as PaperDollPose[]).map((p) => (
-                      <button
-                        key={p}
-                        type="button"
-                        onClick={() => setPreviewPose(p)}
-                        className={`px-2 py-0.5 rounded text-[10px] font-semibold capitalize cursor-pointer ${
-                          previewPose === p
-                            ? 'bg-amber-500 text-[#0d0f14]'
-                            : 'text-[#9fa4b5] hover:text-[#f5efe4]'
-                        }`}
-                      >
-                        {p}
-                      </button>
-                    ))}
+                  <div className="flex items-center gap-1.5">
+                    {tab !== 'hero' && (
+                      <div className="flex items-center gap-0.5 bg-[#121621] border border-[#262d3f] rounded p-0.5">
+                        {(
+                          [
+                            { id: 'left', label: 'L' },
+                            { id: 'center', label: 'C' },
+                            { id: 'right', label: 'R' },
+                          ] as { id: PaperDollView; label: string }[]
+                        ).map((v) => (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => setItemPreviewView(v.id)}
+                            title={`${v.id.charAt(0).toUpperCase()}${v.id.slice(1)} View`}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
+                              itemPreviewView === v.id
+                                ? 'bg-sky-500 text-[#0d0f14]'
+                                : 'text-[#9fa4b5] hover:text-[#f5efe4]'
+                            }`}
+                          >
+                            {v.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1 bg-[#121621] border border-[#262d3f] rounded p-0.5">
+                      {(['idle', 'walk', 'swing', 'block'] as PaperDollPose[]).map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setPreviewPose(p)}
+                          className={`px-2 py-0.5 rounded text-[10px] font-semibold capitalize cursor-pointer ${
+                            previewPose === p
+                              ? 'bg-amber-500 text-[#0d0f14]'
+                              : 'text-[#9fa4b5] hover:text-[#f5efe4]'
+                          }`}
+                        >
+                          {p}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -1055,11 +1107,11 @@ export function PixelStudioModal({
                     <div className="relative w-24 h-24 rounded-lg bg-[#0d111a] border border-[#2a3142] flex items-center justify-center shrink-0">
                       <LayeredHeroIcon
                         character={character}
-                        view="right"
+                        view={itemPreviewView}
                         size={88}
                         pose={previewPose}
                         animTime={animTime}
-                        overridePaperDollViews={dollViews}
+                        overridePaperDollViews={hasSavedBaseViews ? dollViews : undefined}
                         overrideWeaponSprite={
                           tab === 'weapon'
                             ? previewHand === 'main' || !activeWeaponCanDualWield
@@ -1072,6 +1124,11 @@ export function PixelStudioModal({
                         overrideWeaponKind={
                           tab === 'weapon' && (previewHand === 'main' || !activeWeaponCanDualWield)
                             ? activeWeaponKind
+                            : undefined
+                        }
+                        overrideWeaponTwoHanded={
+                          tab === 'weapon' && (previewHand === 'main' || !activeWeaponCanDualWield)
+                            ? activeWeaponTwoHanded
                             : undefined
                         }
                         overrideOffhandWeaponSprite={
@@ -1767,6 +1824,7 @@ export function PixelStudioModal({
                       </div>
                       {((armorStats.speedBonus ?? 0) > 0 ||
                         (armorStats.carryBonus ?? 0) > 0 ||
+                        (armorStats.warmthBonus ?? 0) > 0 ||
                         (armorStats.mightBonus ?? 0) > 0 ||
                         (armorStats.agilityBonus ?? 0) > 0 ||
                         armorStats.arcanaBonus > 0 ||
@@ -1777,6 +1835,7 @@ export function PixelStudioModal({
                             {[
                               (armorStats.speedBonus ?? 0) > 0 ? `+${armorStats.speedBonus} Spd` : '',
                               (armorStats.carryBonus ?? 0) > 0 ? `+${armorStats.carryBonus} lbs` : '',
+                              (armorStats.warmthBonus ?? 0) > 0 ? `+${armorStats.warmthBonus} Cold` : '',
                               (armorStats.mightBonus ?? 0) > 0 ? `+${armorStats.mightBonus} Might` : '',
                               (armorStats.agilityBonus ?? 0) > 0 ? `+${armorStats.agilityBonus} Agi` : '',
                               armorStats.arcanaBonus > 0 ? `+${armorStats.arcanaBonus} Arcana` : '',

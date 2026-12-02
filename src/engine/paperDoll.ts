@@ -1,4 +1,4 @@
-import { ArmorDef, PaperDollView, PixelGrid16, RaceId, WeaponKind } from '../types/game';
+import { AnimalKind, ArmorDef, Enemy, EnemyKind, PaperDollView, PixelGrid16, RaceId, WeaponKind, WorldAnimal } from '../types/game';
 import {
   PAPER_DOLL_H,
   PAPER_DOLL_LEN,
@@ -125,19 +125,159 @@ function luma(hex: string): number {
 function pickPaletteFromGrid(grid: PixelGrid16 | null | undefined, fallbackMain: string, fallbackHi: string): { main: string; hi: string; trim: string } {
   if (!isValidSpriteGrid(grid)) return { main: fallbackMain, hi: fallbackHi, trim: '#cfa16b' };
   const counts = new Map<string, number>();
+  const allCounts = new Map<string, number>();
   for (const c of grid) {
     if (!c) continue;
+    allCounts.set(c, (allCounts.get(c) ?? 0) + 1);
     const lum = luma(c);
-    if (lum < 32) continue; // skip dark ink outlines
+    if (lum < 32) continue; // prefer non-ink colors when present
     counts.set(c, (counts.get(c) ?? 0) + 1);
   }
-  if (counts.size === 0) return { main: fallbackMain, hi: fallbackHi, trim: '#cfa16b' };
-  const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+  const active = counts.size > 0 ? counts : allCounts;
+  if (active.size === 0) return { main: fallbackMain, hi: fallbackHi, trim: '#cfa16b' };
+  const sorted = [...active.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
   const main = sorted[0] ?? fallbackMain;
   const brighter = sorted.find((c) => luma(c) > luma(main) + 18);
   const hi = brighter ?? shadeColor(main, 26);
   const trim = sorted.find((c) => c !== main && c !== hi && luma(c) > 130) ?? '#cfa16b';
   return { main, hi, trim };
+}
+
+interface SubBoxBounds {
+  minX: number;
+  minY: number;
+  w: number;
+  h: number;
+}
+
+interface SpriteContentBounds {
+  dim: number;
+  minX: number;
+  minY: number;
+  w: number;
+  h: number;
+  leftBounds: SubBoxBounds | null;
+  rightBounds: SubBoxBounds | null;
+}
+
+const spriteBoundsCache = new Map<string, SpriteContentBounds | null>();
+
+function getSpriteContentBounds(grid: PixelGrid16 | null | undefined): SpriteContentBounds | null {
+  if (!isValidSpriteGrid(grid)) return null;
+  const key = grid.join('|');
+  if (spriteBoundsCache.has(key)) return spriteBoundsCache.get(key) ?? null;
+
+  const dim = grid.length === 1024 ? 32 : 16;
+  const half = dim / 2;
+  let minX = dim;
+  let minY = dim;
+  let maxX = -1;
+  let maxY = -1;
+  let lMinX = dim;
+  let lMinY = dim;
+  let lMaxX = -1;
+  let lMaxY = -1;
+  let rMinX = dim;
+  let rMinY = dim;
+  let rMaxX = -1;
+  let rMaxY = -1;
+
+  for (let y = 0; y < dim; y++) {
+    for (let x = 0; x < dim; x++) {
+      if (!grid[y * dim + x]) continue;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (x < half) {
+        if (x < lMinX) lMinX = x;
+        if (y < lMinY) lMinY = y;
+        if (x > lMaxX) lMaxX = x;
+        if (y > lMaxY) lMaxY = y;
+      } else {
+        if (x < rMinX) rMinX = x;
+        if (y < rMinY) rMinY = y;
+        if (x > rMaxX) rMaxX = x;
+        if (y > rMaxY) rMaxY = y;
+      }
+    }
+  }
+
+  const res: SpriteContentBounds | null =
+    maxX < 0
+      ? null
+      : {
+          dim,
+          minX,
+          minY,
+          w: maxX - minX + 1,
+          h: maxY - minY + 1,
+          leftBounds:
+            lMaxX >= 0
+              ? { minX: lMinX, minY: lMinY, w: lMaxX - lMinX + 1, h: lMaxY - lMinY + 1 }
+              : null,
+          rightBounds:
+            rMaxX >= 0
+              ? { minX: rMinX, minY: rMinY, w: rMaxX - rMinX + 1, h: rMaxY - rMinY + 1 }
+              : null,
+        };
+
+  if (spriteBoundsCache.size > 600) spriteBoundsCache.clear();
+  spriteBoundsCache.set(key, res);
+  return res;
+}
+
+function drawCustomHelmSprite(ctx: CanvasRenderingContext2D, grid: PixelGrid16 | null | undefined, bob: number) {
+  const b = getSpriteContentBounds(grid);
+  if (!b || !grid) return;
+  const canvas = getSpriteCanvas(grid);
+  const aspect = b.w / Math.max(1, b.h);
+  if (aspect >= 2.1) {
+    const targetH = Math.max(4, Math.min(8, Math.round((14 * b.h) / b.w)));
+    ctx.drawImage(canvas, b.minX, b.minY, b.w, b.h, -7, -26 - bob, 14, targetH);
+  } else if (b.h > b.w * 1.15) {
+    const targetW = Math.max(10, Math.min(16, Math.round((16 * b.w) / b.h)));
+    ctx.drawImage(canvas, b.minX, b.minY, b.w, b.h, -Math.round(targetW / 2), -29 - bob, targetW, 16);
+  } else {
+    const targetH = Math.max(10, Math.min(15, Math.round((14 * b.h) / Math.max(1, b.w)) + 2));
+    ctx.drawImage(canvas, b.minX, b.minY, b.w, b.h, -7, -26 - bob, 14, targetH);
+  }
+}
+
+function drawCustomChestSprite(ctx: CanvasRenderingContext2D, grid: PixelGrid16 | null | undefined, bob: number) {
+  const b = getSpriteContentBounds(grid);
+  if (!b || !grid) return;
+  const canvas = getSpriteCanvas(grid);
+  ctx.drawImage(canvas, b.minX, b.minY, b.w, b.h, -8, -13 - bob, 16, 12);
+}
+
+function drawCustomBeltSprite(ctx: CanvasRenderingContext2D, grid: PixelGrid16 | null | undefined, bob: number) {
+  const b = getSpriteContentBounds(grid);
+  if (!b || !grid) return;
+  const canvas = getSpriteCanvas(grid);
+  const beltH = Math.max(3, Math.min(6, Math.round((14 * b.h) / Math.max(1, b.w))));
+  ctx.drawImage(canvas, b.minX, b.minY, b.w, b.h, -7, -5 - bob, 14, beltH);
+}
+
+function drawCustomLegPartSprite(
+  ctx: CanvasRenderingContext2D,
+  grid: PixelGrid16 | null | undefined,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  side: 'left' | 'right'
+) {
+  const b = getSpriteContentBounds(grid);
+  if (!b || !grid) return;
+  const canvas = getSpriteCanvas(grid);
+  const box =
+    b.leftBounds && b.rightBounds
+      ? side === 'left'
+        ? b.leftBounds
+        : b.rightBounds
+      : b;
+  ctx.drawImage(canvas, box.minX, box.minY, box.w, box.h, dx, dy, dw, dh);
 }
 
 function hashString(s: string): number {
@@ -347,9 +487,9 @@ export function buildHeroPaperDollSpec(params: {
 
   // Layer equipped Helm (inspects material + custom sprite palette)
   const helmGrid = armorSprites?.helm ?? armorDefs?.helm?.sprite;
-  if (isValidSpriteGrid(helmGrid)) {
+  if (isValidSpriteGrid(helmGrid) && getSpriteContentBounds(helmGrid)) {
     const p = pickPaletteFromGrid(helmGrid, '#767185', '#b4b7c4');
-    const isCrown = armorDefs?.helm?.id?.includes('crown') || luma(p.main) > 175 && p.main.toLowerCase() !== '#b4b7c4';
+    const isCrown = armorDefs?.helm?.id?.includes('crown') || (luma(p.main) > 175 && p.main.toLowerCase() !== '#b4b7c4');
     spec.headgear = isCrown ? 'ember_crown' : 'steel_helm';
     spec.headgearMain = p.main;
     spec.headgearHi = p.hi;
@@ -358,7 +498,7 @@ export function buildHeroPaperDollSpec(params: {
 
   // Layer equipped Chest (chestplate + pauldrons + gauntlets/forearm vambraces)
   const chestGrid = armorSprites?.chest ?? armorDefs?.chest?.sprite;
-  if (isValidSpriteGrid(chestGrid)) {
+  if (isValidSpriteGrid(chestGrid) && getSpriteContentBounds(chestGrid)) {
     const p = pickPaletteFromGrid(chestGrid, '#575c6e', '#949cb5');
     spec.bodyStyle = 'plate';
     spec.chestMain = p.main;
@@ -375,7 +515,7 @@ export function buildHeroPaperDollSpec(params: {
 
   // Layer equipped Legs (greaves/leggings)
   const legsGrid = armorSprites?.legs ?? armorDefs?.legs?.sprite;
-  if (isValidSpriteGrid(legsGrid)) {
+  if (isValidSpriteGrid(legsGrid) && getSpriteContentBounds(legsGrid)) {
     const p = pickPaletteFromGrid(legsGrid, '#4e5466', '#858ca6');
     spec.pantsMain = p.main;
     spec.pantsHi = p.hi;
@@ -383,7 +523,7 @@ export function buildHeroPaperDollSpec(params: {
 
   // Layer equipped Boots / Shoes
   const bootsGrid = armorSprites?.boots ?? armorDefs?.boots?.sprite;
-  if (isValidSpriteGrid(bootsGrid)) {
+  if (isValidSpriteGrid(bootsGrid) && getSpriteContentBounds(bootsGrid)) {
     const p = pickPaletteFromGrid(bootsGrid, '#59361e', '#8f5932');
     spec.bootMain = p.main;
     spec.bootHi = p.hi;
@@ -392,7 +532,7 @@ export function buildHeroPaperDollSpec(params: {
 
   // Layer equipped Belt
   const beltGrid = armorSprites?.belt ?? armorDefs?.belt?.sprite;
-  if (isValidSpriteGrid(beltGrid)) {
+  if (isValidSpriteGrid(beltGrid) && getSpriteContentBounds(beltGrid)) {
     const p = pickPaletteFromGrid(beltGrid, '#59361e', '#f7d66d');
     spec.beltMain = p.main;
     spec.beltBuckle = p.trim;
@@ -1787,21 +1927,27 @@ function drawCustomEquippedArmorOverlays(
   liftB: number
 ) {
   if (opts.hideArmorOverlays) return;
+  const helmGrid = opts.armorSprites?.helm ?? opts.armorDefs?.helm?.sprite;
+  const chestGrid = opts.armorSprites?.chest ?? opts.armorDefs?.chest?.sprite;
+  const legsGrid = opts.armorSprites?.legs ?? opts.armorDefs?.legs?.sprite;
+  const bootsGrid = opts.armorSprites?.boots ?? opts.armorDefs?.boots?.sprite;
+  const beltGrid = opts.armorSprites?.belt ?? opts.armorDefs?.belt?.sprite;
+
   const hasHelm =
-    (opts.armorSprites?.helm && isValidSpriteGrid(opts.armorSprites.helm)) ||
-    Boolean(opts.armorDefs?.helm && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.helm.id));
+    Boolean(getSpriteContentBounds(helmGrid)) ||
+    Boolean(!opts.armorSprites?.helm && opts.armorDefs?.helm && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.helm.id));
   const hasChest =
-    (opts.armorSprites?.chest && isValidSpriteGrid(opts.armorSprites.chest)) ||
-    Boolean(opts.armorDefs?.chest && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.chest.id));
+    Boolean(getSpriteContentBounds(chestGrid)) ||
+    Boolean(!opts.armorSprites?.chest && opts.armorDefs?.chest && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.chest.id));
   const hasLegs =
-    (opts.armorSprites?.legs && isValidSpriteGrid(opts.armorSprites.legs)) ||
-    Boolean(opts.armorDefs?.legs && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.legs.id));
+    Boolean(getSpriteContentBounds(legsGrid)) ||
+    Boolean(!opts.armorSprites?.legs && opts.armorDefs?.legs && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.legs.id));
   const hasBoots =
-    (opts.armorSprites?.boots && isValidSpriteGrid(opts.armorSprites.boots)) ||
-    Boolean(opts.armorDefs?.boots && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.boots.id));
+    Boolean(getSpriteContentBounds(bootsGrid)) ||
+    Boolean(!opts.armorSprites?.boots && opts.armorDefs?.boots && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.boots.id));
   const hasBelt =
-    (opts.armorSprites?.belt && isValidSpriteGrid(opts.armorSprites.belt)) ||
-    Boolean(opts.armorDefs?.belt && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.belt.id));
+    Boolean(getSpriteContentBounds(beltGrid)) ||
+    Boolean(!opts.armorSprites?.belt && opts.armorDefs?.belt && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.belt.id));
 
   if (!hasHelm && !hasChest && !hasLegs && !hasBoots && !hasBelt) return;
 
@@ -1817,28 +1963,66 @@ function drawCustomEquippedArmorOverlays(
       const lxB = 0;
       ctx.drawImage(legCanvas, 0, sy, 7, sh, lxA, -1 + sy - Math.round(liftA), 7, sh);
       ctx.drawImage(legCanvas, 0, sy, 7, sh, lxB, -1 + sy - Math.round(liftB), 7, sh);
+      if (getSpriteContentBounds(legsGrid)) {
+        drawCustomLegPartSprite(ctx, legsGrid, -5, -1 - Math.round(liftA), 5, 8, 'left');
+        drawCustomLegPartSprite(ctx, legsGrid, 0, -1 - Math.round(liftB), 5, 8, 'right');
+      }
+      if (getSpriteContentBounds(bootsGrid)) {
+        drawCustomLegPartSprite(ctx, bootsGrid, -6, 5 - Math.round(liftA), 6, 7, 'left');
+        drawCustomLegPartSprite(ctx, bootsGrid, 0, 5 - Math.round(liftB), 6, 7, 'right');
+      }
     } else if (opts.mounted) {
       ctx.drawImage(legCanvas, 0, sy, 8, sh, -2, -2 + sy, 8, sh);
+      if (getSpriteContentBounds(legsGrid)) {
+        drawCustomLegPartSprite(ctx, legsGrid, -1, -2, 5, 8, 'right');
+      }
+      if (getSpriteContentBounds(bootsGrid)) {
+        drawCustomLegPartSprite(ctx, bootsGrid, -1, 4, 6, 7, 'right');
+      }
     } else {
       const offB = moving ? Math.round(-stride * 2.0) : 0;
       const offA = moving ? Math.round(stride * 2.0) : 0;
       ctx.drawImage(legCanvas, 0, sy, 8, sh, -1 + offB, -1 + sy - Math.round(liftB), 8, sh);
       ctx.drawImage(legCanvas, 0, sy, 8, sh, -6 + offA, -1 + sy - Math.round(liftA), 8, sh);
+      if (getSpriteContentBounds(legsGrid)) {
+        drawCustomLegPartSprite(ctx, legsGrid, offB, -1 - Math.round(liftB), 5, 8, 'right');
+        drawCustomLegPartSprite(ctx, legsGrid, -5 + offA, -1 - Math.round(liftA), 5, 8, 'left');
+      }
+      if (getSpriteContentBounds(bootsGrid)) {
+        drawCustomLegPartSprite(ctx, bootsGrid, offB, 5 - Math.round(liftB), 6, 7, 'right');
+        drawCustomLegPartSprite(ctx, bootsGrid, -5 + offA, 5 - Math.round(liftA), 6, 7, 'left');
+      }
     }
   }
 
   if (hasChest) {
-    const torsoCanvas = getTorsoCanvas(spec);
-    ctx.drawImage(torsoCanvas, -9, -13 - bob);
-  } else if (hasBelt) {
-    const torsoCanvas = getTorsoCanvas(spec);
-    ctx.drawImage(torsoCanvas, 3, 9, 12, 3, -6, -4 - bob, 12, 3);
+    if (getSpriteContentBounds(chestGrid)) {
+      const underTorso = getTorsoCanvas({ ...spec, pauldrons: undefined, bodyStyle: 'tunic' });
+      ctx.drawImage(underTorso, -9, -13 - bob);
+      drawCustomChestSprite(ctx, chestGrid, bob);
+    } else {
+      const torsoCanvas = getTorsoCanvas(spec);
+      ctx.drawImage(torsoCanvas, -9, -13 - bob);
+    }
+  }
+
+  if (hasBelt) {
+    if (getSpriteContentBounds(beltGrid)) {
+      drawCustomBeltSprite(ctx, beltGrid, bob);
+    } else if (!hasChest) {
+      const torsoCanvas = getTorsoCanvas(spec);
+      ctx.drawImage(torsoCanvas, 3, 9, 12, 3, -6, -4 - bob, 12, 3);
+    }
   }
 
   if (hasHelm) {
-    const helmOverlay =
-      view === 'center' ? getFrontHeadCanvas(spec, true) : getProfileHelmOverlayCanvas(spec);
-    ctx.drawImage(helmOverlay, -10, -27 - bob);
+    if (getSpriteContentBounds(helmGrid)) {
+      drawCustomHelmSprite(ctx, helmGrid, bob);
+    } else {
+      const helmOverlay =
+        view === 'center' ? getFrontHeadCanvas(spec, true) : getProfileHelmOverlayCanvas(spec);
+      ctx.drawImage(helmOverlay, -10, -27 - bob);
+    }
   }
 
   ctx.restore();
@@ -1989,10 +2173,24 @@ export function drawPaperDoll(
     return;
   }
 
+  const helmGrid = !opts.hideArmorOverlays ? (opts.armorSprites?.helm ?? opts.armorDefs?.helm?.sprite) : null;
+  const chestGrid = !opts.hideArmorOverlays ? (opts.armorSprites?.chest ?? opts.armorDefs?.chest?.sprite) : null;
+  const legsGrid = !opts.hideArmorOverlays ? (opts.armorSprites?.legs ?? opts.armorDefs?.legs?.sprite) : null;
+  const bootsGrid = !opts.hideArmorOverlays ? (opts.armorSprites?.boots ?? opts.armorDefs?.boots?.sprite) : null;
+  const beltGrid = !opts.hideArmorOverlays ? (opts.armorSprites?.belt ?? opts.armorDefs?.belt?.sprite) : null;
+
+  const hasCustomHelm = Boolean(getSpriteContentBounds(helmGrid));
+  const hasCustomChest = Boolean(getSpriteContentBounds(chestGrid));
+  const hasCustomLegs = Boolean(getSpriteContentBounds(legsGrid));
+  const hasCustomBoots = Boolean(getSpriteContentBounds(bootsGrid));
+  const hasCustomBelt = Boolean(getSpriteContentBounds(beltGrid));
+
   // Procedural Center (Front-Facing Symmetrical) Paper Doll
   if (view === 'center') {
-    const headCanvas = getFrontHeadCanvas(spec, false);
-    const torsoCanvas = getTorsoCanvas(spec);
+    const headCanvas = getFrontHeadCanvas(hasCustomHelm ? { ...spec, headgear: 'none' } : spec, false);
+    const torsoCanvas = getTorsoCanvas(
+      hasCustomChest ? { ...spec, pauldrons: undefined, bodyStyle: 'tunic' } : spec
+    );
     const armCanvas = getArmCanvas(spec, true);
     const legCanvas = getFrontLegCanvas(spec);
 
@@ -2018,9 +2216,25 @@ export function drawPaperDoll(
     if (opts.mounted) {
       ctx.drawImage(legCanvas, -6, -2);
       ctx.drawImage(legCanvas, 0, -2);
+      if (hasCustomLegs) {
+        drawCustomLegPartSprite(ctx, legsGrid, -5, -2, 5, 8, 'left');
+        drawCustomLegPartSprite(ctx, legsGrid, 0, -2, 5, 8, 'right');
+      }
+      if (hasCustomBoots) {
+        drawCustomLegPartSprite(ctx, bootsGrid, -6, 4, 6, 7, 'left');
+        drawCustomLegPartSprite(ctx, bootsGrid, 0, 4, 6, 7, 'right');
+      }
     } else {
       ctx.drawImage(legCanvas, -6, -1 - Math.round(liftA));
       ctx.drawImage(legCanvas, 0, -1 - Math.round(liftB));
+      if (hasCustomLegs) {
+        drawCustomLegPartSprite(ctx, legsGrid, -5, -1 - Math.round(liftA), 5, 8, 'left');
+        drawCustomLegPartSprite(ctx, legsGrid, 0, -1 - Math.round(liftB), 5, 8, 'right');
+      }
+      if (hasCustomBoots) {
+        drawCustomLegPartSprite(ctx, bootsGrid, -6, 5 - Math.round(liftA), 6, 7, 'left');
+        drawCustomLegPartSprite(ctx, bootsGrid, 0, 5 - Math.round(liftB), 6, 7, 'right');
+      }
     }
 
     // Left Arm (Character's Right Arm -> Screen Left) & Main Weapon
@@ -2047,11 +2261,20 @@ export function drawPaperDoll(
     ctx.drawImage(armCanvas, -4, -1);
     ctx.restore();
 
-    // Torso & Belt
+    // Torso, Custom Chest & Custom Belt
     ctx.drawImage(torsoCanvas, -9, -13 - bob);
+    if (hasCustomChest) {
+      drawCustomChestSprite(ctx, chestGrid, bob);
+    }
+    if (hasCustomBelt) {
+      drawCustomBeltSprite(ctx, beltGrid, bob);
+    }
 
-    // Front-Facing Head
+    // Front-Facing Head & Custom Helm
     ctx.drawImage(headCanvas, -10, -27 - bob);
+    if (hasCustomHelm) {
+      drawCustomHelmSprite(ctx, helmGrid, bob);
+    }
 
     // Held Tool or Weapon/Shield on Center View
     if (spec.heldTool && spec.heldTool !== 'none') {
@@ -2069,8 +2292,10 @@ export function drawPaperDoll(
     ctx.scale(-1, 1);
   }
 
-  const headCanvas = getHeadCanvas(spec);
-  const torsoCanvas = getTorsoCanvas(spec);
+  const headCanvas = getHeadCanvas(hasCustomHelm ? { ...spec, headgear: 'none' } : spec);
+  const torsoCanvas = getTorsoCanvas(
+    hasCustomChest ? { ...spec, pauldrons: undefined, bodyStyle: 'tunic' } : spec
+  );
   const backArmCanvas = getArmCanvas(spec, false);
   const frontArmCanvas = getArmCanvas(spec, true);
   const legCanvas = getLegCanvas(spec);
@@ -2118,25 +2343,52 @@ export function drawPaperDoll(
   // 3. Legs & Boots (Left/Back leg + Right/Front leg)
   if (opts.mounted) {
     ctx.drawImage(legCanvas, -2, -2);
+    if (hasCustomLegs) {
+      drawCustomLegPartSprite(ctx, legsGrid, -1, -2, 5, 8, 'right');
+    }
+    if (hasCustomBoots) {
+      drawCustomLegPartSprite(ctx, bootsGrid, -1, 4, 6, 7, 'right');
+    }
   } else {
     ctx.save();
     ctx.translate(2, -1);
     ctx.translate(Math.round(-stride * 2.4), -Math.round(liftB));
     ctx.drawImage(legCanvas, -3, 0);
+    if (hasCustomLegs) {
+      drawCustomLegPartSprite(ctx, legsGrid, -2, 0, 5, 8, 'right');
+    }
+    if (hasCustomBoots) {
+      drawCustomLegPartSprite(ctx, bootsGrid, -2, 6, 6, 7, 'right');
+    }
     ctx.restore();
 
     ctx.save();
     ctx.translate(-3, -1);
     ctx.translate(Math.round(stride * 2.4), -Math.round(liftA));
     ctx.drawImage(legCanvas, -3, 0);
+    if (hasCustomLegs) {
+      drawCustomLegPartSprite(ctx, legsGrid, -2, 0, 5, 8, 'left');
+    }
+    if (hasCustomBoots) {
+      drawCustomLegPartSprite(ctx, bootsGrid, -2, 6, 6, 7, 'left');
+    }
     ctx.restore();
   }
 
   // 4. Torso / Chestpiece / Belt
   ctx.drawImage(torsoCanvas, -9, -13 - bob);
+  if (hasCustomChest) {
+    drawCustomChestSprite(ctx, chestGrid, bob);
+  }
+  if (hasCustomBelt) {
+    drawCustomBeltSprite(ctx, beltGrid, bob);
+  }
 
-  // 5. Head / Face / Eyes / Hair / Helm
+  // 5. Head / Face / Eyes / Hair / Custom Helm
   ctx.drawImage(headCanvas, -10, -27 - bob);
+  if (hasCustomHelm) {
+    drawCustomHelmSprite(ctx, helmGrid, bob);
+  }
 
   // 6. Front Arm (shoulder + upper arm + sculpted forearm/bracer + hand) & Held Gear
   ctx.save();
@@ -2202,3 +2454,1108 @@ export function renderPaperDollBaseToGrid(spec: PaperDollSpec, view: PaperDollVi
   }
   return out;
 }
+
+// =============================================================================
+// ARTICULATED MOB & WILDLIFE PAPERDOLLS
+// =============================================================================
+
+const ENEMY_DOLL_SPECS: Partial<Record<EnemyKind, PaperDollSpec>> = {
+  corpse: {
+    skin: '#727a66',
+    skinShadow: '#494f42',
+    skinHi: '#939c86',
+    eye: '#e0c068',
+    hair: '#3a342e',
+    hairHi: '#574e45',
+    headgear: 'none',
+    headgearMain: '#3a342e',
+    headgearHi: '#574e45',
+    bodyStyle: 'tunic',
+    chestMain: '#4f3829',
+    chestHi: '#6b4d38',
+    chestShadow: '#2e1f16',
+    chestTrim: '#7c7567',
+    sleeveMain: '#423025',
+    sleeveHi: '#5c4435',
+    forearmColor: '#727a66',
+    forearmHi: '#939c86',
+    gloveColor: '#565e4c',
+    pantsMain: '#2b2824',
+    pantsHi: '#423d37',
+    bootMain: '#1f1814',
+    bootHi: '#382c24',
+    bootSole: '#100c0f',
+    heldTool: 'none',
+  },
+  bone_archer: {
+    skin: '#d9d2c3',
+    skinShadow: '#9e9788',
+    skinHi: '#f2ece0',
+    eye: '#e05545',
+    hair: '#453e4f',
+    hairHi: '#6e647a',
+    headgear: 'ranger_hood',
+    headgearMain: '#2e2936',
+    headgearHi: '#4c4459',
+    headgearTrim: '#9e9788',
+    bodyStyle: 'leather',
+    chestMain: '#3d332d',
+    chestHi: '#5e4f46',
+    chestShadow: '#241e1a',
+    chestTrim: '#d9d2c3',
+    sleeveMain: '#2e2936',
+    sleeveHi: '#4c4459',
+    forearmColor: '#d9d2c3',
+    forearmHi: '#f2ece0',
+    gloveColor: '#cfc7b6',
+    pantsMain: '#332c28',
+    pantsHi: '#524741',
+    bootMain: '#241c18',
+    bootHi: '#40322b',
+    bootSole: '#141013',
+    quiver: true,
+    heldTool: 'bow',
+  },
+  fog_stalker: {
+    skin: '#8ca3a8',
+    skinShadow: '#54666b',
+    skinHi: '#b7d0d6',
+    eye: '#72f2eb',
+    hair: '#1e2c33',
+    hairHi: '#344c57',
+    headgear: 'traveler_hood',
+    headgearMain: '#1f333a',
+    headgearHi: '#34545e',
+    headgearTrim: '#72f2eb',
+    bodyStyle: 'leather',
+    chestMain: '#253840',
+    chestHi: '#3c5966',
+    chestShadow: '#162226',
+    chestTrim: '#72f2eb',
+    sleeveMain: '#1d2d33',
+    sleeveHi: '#324d57',
+    forearmColor: '#253840',
+    forearmHi: '#4b6e7d',
+    gloveColor: '#8ca3a8',
+    pantsMain: '#1b262b',
+    pantsHi: '#2f414a',
+    bootMain: '#141b1f',
+    bootHi: '#28363d',
+    bootSole: '#0d1012',
+    cloakColor: '#1a2c33',
+    cloakHi: '#31525e',
+    heldTool: 'none',
+  },
+  crypt_knight: {
+    skin: '#3a3842',
+    skinShadow: '#201e26',
+    skinHi: '#5b5869',
+    eye: '#c77dff',
+    hair: '#2a2833',
+    hairHi: '#454252',
+    headgear: 'barbute_helm',
+    headgearMain: '#4d5263',
+    headgearHi: '#858ca6',
+    headgearTrim: '#9b5de5',
+    bodyStyle: 'plate',
+    chestMain: '#3e4252',
+    chestHi: '#6b728c',
+    chestShadow: '#242733',
+    chestTrim: '#9b5de5',
+    sleeveMain: '#373b4a',
+    sleeveHi: '#606780',
+    forearmColor: '#4d5263',
+    forearmHi: '#858ca6',
+    gloveColor: '#292c38',
+    pantsMain: '#303442',
+    pantsHi: '#52586e',
+    bootMain: '#20222b',
+    bootHi: '#45495c',
+    bootSole: '#121317',
+    cloakColor: '#2d1c3d',
+    cloakHi: '#52316e',
+    pauldrons: { main: '#4d5263', hi: '#858ca6' },
+    heldTool: 'none',
+  },
+  necromancer: {
+    skin: '#b8b2bd',
+    skinShadow: '#736d78',
+    skinHi: '#dcd6e3',
+    eye: '#e08aff',
+    hair: '#24172b',
+    hairHi: '#452c52',
+    horns: true,
+    headgear: 'acolyte_hood',
+    headgearMain: '#2d163b',
+    headgearHi: '#5b2d75',
+    headgearTrim: '#e08aff',
+    bodyStyle: 'robe',
+    chestMain: '#3b1c4f',
+    chestHi: '#6b368c',
+    chestShadow: '#210e2e',
+    chestTrim: '#f7d66d',
+    sleeveMain: '#2d163b',
+    sleeveHi: '#5b2d75',
+    forearmColor: '#4e2666',
+    forearmHi: '#8847ad',
+    gloveColor: '#b8b2bd',
+    pantsMain: '#1f0e29',
+    pantsHi: '#3d1d52',
+    bootMain: '#170c1f',
+    bootHi: '#321b42',
+    bootSole: '#0c0810',
+    cloakColor: '#261133',
+    cloakHi: '#53256e',
+    pauldrons: { main: '#4a2361', hi: '#8a46b0' },
+    heldTool: 'staff',
+  },
+  plague_rider: {
+    skin: '#54614e',
+    skinShadow: '#323b2e',
+    skinHi: '#7b8c73',
+    eye: '#80ed99',
+    hair: '#1f241e',
+    hairHi: '#394237',
+    headgear: 'barbute_helm',
+    headgearMain: '#2d3b32',
+    headgearHi: '#526b5b',
+    headgearTrim: '#80ed99',
+    bodyStyle: 'plate',
+    chestMain: '#2d3b32',
+    chestHi: '#4e6657',
+    chestShadow: '#19211c',
+    chestTrim: '#80ed99',
+    sleeveMain: '#243028',
+    sleeveHi: '#455c4d',
+    forearmColor: '#2d3b32',
+    forearmHi: '#526b5b',
+    gloveColor: '#1a211c',
+    pantsMain: '#1f2922',
+    pantsHi: '#384a3e',
+    bootMain: '#151c17',
+    bootHi: '#2f3d33',
+    bootSole: '#0c100d',
+    cloakColor: '#1f3327',
+    cloakHi: '#3b6149',
+    pauldrons: { main: '#2d3b32', hi: '#526b5b' },
+    heldTool: 'none',
+  },
+};
+
+function drawEnemyWeaponOverlay(
+  ctx: CanvasRenderingContext2D,
+  kind: EnemyKind,
+  swingOffset: number,
+  bob: number
+) {
+  if (kind === 'crypt_knight') {
+    // Corroded runic greatsword in front hand + heavy tower shield
+    ctx.save();
+    ctx.translate(-5, -8 - bob);
+    ctx.rotate(-0.45 + swingOffset);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-1.5, -16, 4, 18);
+    ctx.fillStyle = '#858ca6';
+    ctx.fillRect(-1, -15, 2.5, 14);
+    ctx.fillStyle = '#9b5de5';
+    ctx.fillRect(0, -12, 1, 8);
+    ctx.fillStyle = '#cfa16b';
+    ctx.fillRect(-3, -2, 7, 2);
+    ctx.restore();
+
+    // Raised iron kite shield
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(2, -13 - bob, 9, 13);
+    ctx.fillStyle = '#4d5263';
+    ctx.fillRect(3, -12 - bob, 7, 11);
+    ctx.fillStyle = '#9b5de5';
+    ctx.fillRect(5, -10 - bob, 3, 6);
+  } else if (kind === 'fog_stalker') {
+    ctx.save();
+    ctx.translate(-4, -5 - bob);
+    ctx.rotate(0.35 + swingOffset);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-1, -11, 3, 12);
+    ctx.fillStyle = '#b7d0d6';
+    ctx.fillRect(0, -10, 1.5, 10);
+    ctx.fillStyle = '#72f2eb';
+    ctx.fillRect(0, -9, 1, 5);
+    ctx.restore();
+  } else if (kind === 'plague_rider') {
+    // Plague Knight Glaive / Scythe
+    ctx.save();
+    ctx.translate(-5, -10 - bob);
+    ctx.rotate(-0.35 + swingOffset);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-1, -20, 3, 28);
+    ctx.fillStyle = '#524034';
+    ctx.fillRect(0, -18, 1.5, 24);
+    ctx.fillStyle = '#80ed99';
+    ctx.fillRect(-5, -21, 7, 3);
+    ctx.fillStyle = '#dce0eb';
+    ctx.fillRect(-6, -19, 3, 4);
+    ctx.restore();
+  }
+}
+
+function drawQuadrupedRig(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    key: string;
+    bodyMain: string;
+    bodyHi: string;
+    bodyShadow: string;
+    belly?: string;
+    headMain: string;
+    headHi: string;
+    eye: string;
+    earColor?: string;
+    hornColor?: string;
+    horns?: 'antlers' | 'curved' | 'tusks' | 'ears_long' | 'ears_pointed' | 'ears_round' | 'snout_croc' | 'hound';
+    bodyW: number;
+    bodyH: number;
+    legH: number;
+    legW: number;
+    legColor: string;
+    hoofColor: string;
+    tailStyle: 'short' | 'bushy' | 'long' | 'curly' | 'croc' | 'cotton' | 'barbed';
+    tailColor: string;
+    spots?: string;
+    stripe?: string;
+    walkPhase: number;
+    moving: boolean;
+    sleeping?: boolean;
+    headDip?: number;
+    scale?: number;
+  }
+) {
+  const s = opts.scale ?? 1;
+  const stride = opts.moving && !opts.sleeping ? Math.sin(opts.walkPhase * 11) : 0;
+  const liftA = opts.moving && !opts.sleeping ? Math.max(0, Math.cos(opts.walkPhase * 11)) * 2.2 : 0;
+  const liftB = opts.moving && !opts.sleeping ? Math.max(0, -Math.cos(opts.walkPhase * 11)) * 2.2 : 0;
+  const bob = opts.moving && !opts.sleeping ? Math.abs(Math.cos(opts.walkPhase * 11)) * 1.2 : opts.sleeping ? 3 : 0;
+
+  const bodyCanvas = makePartCanvas(`qbody_${opts.key}`, opts.bodyW + 4, opts.bodyH + 4, (px) => {
+    const ink = '#141013';
+    const w = opts.bodyW;
+    const h = opts.bodyH;
+    for (let y = 1; y <= h + 1; y++) {
+      for (let x = 1; x <= w + 1; x++) {
+        const edge = y === 1 || y === h + 1 || x === 1 || x === w + 1;
+        if ((x === 1 || x === w + 1) && (y === 1 || y === h + 1)) continue;
+        if (edge) px(x, y, ink);
+        else if (y >= h - 1 && opts.belly) px(x, y, opts.belly);
+        else if (y <= 3) px(x, y, opts.bodyHi);
+        else if (x <= 3) px(x, y, opts.bodyShadow);
+        else px(x, y, opts.bodyMain);
+      }
+    }
+    if (opts.spots) {
+      px(Math.floor(w * 0.35), 3, opts.spots);
+      px(Math.floor(w * 0.35) + 1, 3, opts.spots);
+      px(Math.floor(w * 0.65), 4, opts.spots);
+      px(Math.floor(w * 0.65), 5, opts.spots);
+    }
+    if (opts.stripe) {
+      for (let x = 3; x <= w - 1; x += 2) px(x, 2, opts.stripe);
+    }
+  });
+
+  const headCanvas = makePartCanvas(`qhead_${opts.key}`, 16, 16, (px) => {
+    const ink = '#141013';
+    if (opts.horns === 'snout_croc') {
+      // Long toothed snout
+      for (let y = 8; y <= 12; y++) {
+        for (let x = 2; x <= 14; x++) {
+          const edge = y === 8 || y === 12 || x === 2 || x === 14;
+          px(x, y, edge ? ink : y === 9 ? opts.headHi : opts.headMain);
+        }
+      }
+      px(5, 8, opts.eye);
+      px(6, 7, ink);
+      px(8, 11, '#f2eee6');
+      px(11, 11, '#f2eee6');
+      return;
+    }
+
+    // Standard quadruped head
+    for (let y = 5; y <= 12; y++) {
+      const xl = y === 5 ? 5 : 4;
+      const xr = y >= 9 ? 13 : 11;
+      for (let x = xl; x <= xr; x++) {
+        const edge = y === 5 || y === 12 || x === xl || x === xr;
+        px(x, y, edge ? ink : y <= 7 ? opts.headHi : opts.headMain);
+      }
+    }
+    // Eye & nose
+    px(10, 7, opts.eye);
+    px(12, 10, '#141013');
+
+    if (opts.horns === 'antlers') {
+      const ac = opts.hornColor || '#d9ccb2';
+      px(6, 4, ink);
+      px(6, 3, ac);
+      px(5, 2, ac);
+      px(4, 1, ac);
+      px(7, 2, ac);
+      px(8, 1, ac);
+      px(8, 3, ac);
+    } else if (opts.horns === 'curved') {
+      const hc = opts.hornColor || '#5c4e43';
+      px(6, 4, hc);
+      px(5, 3, hc);
+      px(4, 3, hc);
+      px(3, 4, ink);
+    } else if (opts.horns === 'tusks') {
+      px(12, 11, '#f2eee6');
+      px(13, 10, '#f2eee6');
+      px(13, 9, ink);
+    } else if (opts.horns === 'ears_long') {
+      const ec = opts.earColor || opts.headHi;
+      for (let y = 1; y <= 4; y++) {
+        px(5, y, ink);
+        px(6, y, ec);
+        px(8, y, ec);
+        px(9, y, ink);
+      }
+    } else if (opts.horns === 'ears_pointed' || opts.horns === 'hound') {
+      const ec = opts.earColor || opts.headMain;
+      px(5, 4, ec);
+      px(5, 3, ink);
+      px(7, 4, ec);
+      px(7, 3, ink);
+      if (opts.horns === 'hound') {
+        px(3, 4, opts.hornColor || '#6b3e82');
+      }
+    } else if (opts.horns === 'ears_round') {
+      px(5, 4, opts.headMain);
+      px(6, 4, opts.headHi);
+      px(5, 3, ink);
+      px(6, 3, ink);
+    }
+  });
+
+  const legCanvas = makePartCanvas(`qleg_${opts.key}`, opts.legW + 2, opts.legH + 2, (px) => {
+    const ink = '#141013';
+    for (let y = 0; y <= opts.legH; y++) {
+      for (let x = 0; x <= opts.legW + 1; x++) {
+        const edge = x === 0 || x === opts.legW + 1 || y === opts.legH;
+        px(x, y, edge ? ink : y >= opts.legH - 2 ? opts.hoofColor : opts.legColor);
+      }
+    }
+  });
+
+  ctx.save();
+  ctx.scale(s, s);
+
+  const halfW = Math.floor(opts.bodyW / 2);
+  const footY = 9;
+  const bodyTop = footY - opts.legH - opts.bodyH + bob;
+
+  // Tail
+  const tailWag = Math.sin(opts.walkPhase * 9 + 1.1) * 1.4;
+  ctx.save();
+  ctx.translate(-halfW - 1, bodyTop + 3);
+  if (opts.tailStyle === 'cotton') {
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-3, -1, 4, 4);
+    ctx.fillStyle = opts.tailColor;
+    ctx.fillRect(-2, 0, 2, 2);
+  } else if (opts.tailStyle === 'bushy') {
+    ctx.rotate(-0.4 + tailWag * 0.12);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-6, -1, 7, 4);
+    ctx.fillStyle = opts.tailColor;
+    ctx.fillRect(-5, 0, 5, 2);
+  } else if (opts.tailStyle === 'croc') {
+    ctx.rotate(tailWag * 0.08);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-9, 0, 10, 4);
+    ctx.fillStyle = opts.tailColor;
+    ctx.fillRect(-8, 1, 8, 2);
+  } else if (opts.tailStyle === 'curly') {
+    ctx.fillStyle = opts.tailColor;
+    ctx.fillRect(-3, -2, 3, 2);
+    ctx.fillRect(-4, -3, 2, 2);
+  } else if (opts.tailStyle === 'long' || opts.tailStyle === 'barbed') {
+    ctx.rotate(0.25 + tailWag * 0.15);
+    ctx.fillStyle = opts.tailColor;
+    ctx.fillRect(-7, 0, 7, 2);
+  } else {
+    ctx.fillStyle = opts.tailColor;
+    ctx.fillRect(-3, 0, 3, 2);
+  }
+  ctx.restore();
+
+  // Legs (hidden/tucked if sleeping)
+  if (!opts.sleeping) {
+    const legY = bodyTop + opts.bodyH - 1;
+    // Back-side legs
+    ctx.drawImage(legCanvas, -halfW + 2 - stride * 2.2, legY - liftB);
+    ctx.drawImage(legCanvas, halfW - opts.legW - 3 + stride * 2.2, legY - liftA);
+  }
+
+  // Torso
+  ctx.drawImage(bodyCanvas, -halfW - 2, bodyTop - 1);
+
+  if (!opts.sleeping) {
+    const legY = bodyTop + opts.bodyH - 1;
+    // Near-side legs
+    ctx.drawImage(legCanvas, -halfW + stride * 2.2, legY - liftA);
+    ctx.drawImage(legCanvas, halfW - opts.legW - 1 - stride * 2.2, legY - liftB);
+  }
+
+  // Head
+  const headY = bodyTop - 6 + (opts.headDip ?? 0) + (opts.sleeping ? 3 : 0);
+  ctx.save();
+  ctx.translate(halfW - 4, headY);
+  if (opts.headDip && opts.headDip > 0) ctx.rotate(0.25);
+  ctx.drawImage(headCanvas, 0, 0);
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function drawAvianRig(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    key: string;
+    bodyMain: string;
+    bodyHi: string;
+    headColor: string;
+    beakColor: string;
+    combColor?: string;
+    wingColor: string;
+    legColor: string;
+    eye: string;
+    time: number;
+    walkPhase: number;
+    flying: boolean;
+    moving: boolean;
+    sleeping?: boolean;
+    headDip?: number;
+    scale?: number;
+  }
+) {
+  const s = opts.scale ?? 1;
+  const stride = opts.moving && !opts.flying && !opts.sleeping ? Math.sin(opts.walkPhase * 13) : 0;
+  const flap = opts.flying ? Math.sin(opts.time * 20) * 0.75 : 0;
+  const bob = opts.moving && !opts.flying ? Math.abs(Math.cos(opts.walkPhase * 13)) * 1.1 : 0;
+
+  const bodyCanvas = makePartCanvas(`abody_${opts.key}`, 14, 12, (px) => {
+    const ink = '#141013';
+    for (let y = 3; y <= 9; y++) {
+      for (let x = 2; x <= 10; x++) {
+        const edge = y === 3 || y === 9 || x === 2 || x === 10;
+        px(x, y, edge ? ink : y <= 5 ? opts.bodyHi : opts.bodyMain);
+      }
+    }
+    // Tail feathers
+    px(1, 3, ink);
+    px(1, 4, opts.wingColor);
+    px(2, 4, opts.wingColor);
+  });
+
+  const headCanvas = makePartCanvas(`ahead_${opts.key}`, 10, 10, (px) => {
+    const ink = '#141013';
+    for (let y = 2; y <= 6; y++) {
+      for (let x = 2; x <= 6; x++) {
+        const edge = y === 2 || y === 6 || x === 2 || x === 6;
+        px(x, y, edge ? ink : opts.headColor);
+      }
+    }
+    px(5, 4, opts.eye);
+    // Beak
+    px(7, 4, opts.beakColor);
+    px(8, 5, opts.beakColor);
+    if (opts.combColor) {
+      px(3, 1, opts.combColor);
+      px(4, 1, opts.combColor);
+      px(4, 7, opts.combColor);
+    }
+  });
+
+  ctx.save();
+  ctx.scale(s, s);
+  if (!opts.flying && !opts.sleeping) {
+    ctx.fillStyle = opts.legColor;
+    ctx.fillRect(-2 + stride * 1.5, 4, 1.5, 5);
+    ctx.fillRect(1 - stride * 1.5, 4, 1.5, 5);
+  }
+  ctx.drawImage(bodyCanvas, -7, -5 - bob);
+  // Articulated Wing
+  ctx.save();
+  ctx.translate(-1, -1 - bob);
+  ctx.rotate(flap);
+  ctx.fillStyle = '#141013';
+  ctx.fillRect(-5, -2, 7, 5);
+  ctx.fillStyle = opts.wingColor;
+  ctx.fillRect(-4, -1, 5, 3);
+  ctx.restore();
+
+  // Head
+  ctx.save();
+  ctx.translate(1, -9 - bob + (opts.headDip ?? 0));
+  if (opts.headDip && opts.headDip > 0) ctx.rotate(0.35);
+  ctx.drawImage(headCanvas, 0, 0);
+  ctx.restore();
+  ctx.restore();
+}
+
+export function drawEnemyPaperDoll(
+  ctx: CanvasRenderingContext2D,
+  en: Enemy,
+  opts: { time: number; walkPhase?: number }
+) {
+  const moving = Math.hypot(en.vx, en.vy) > 3;
+  const walkPhase = opts.walkPhase ?? opts.time * (moving ? 0.95 : 0);
+  const swingT = en.windupTimer > 0 ? 0.25 : en.attackCooldown > 0.85 ? Math.min(0.28, en.attackCooldown - 0.85) : 0;
+  const swingAngle = en.windupTimer > 0 ? -0.45 : swingT > 0 ? 0.6 : 0;
+  const staggerShake = en.staggerTimer > 0 ? Math.sin(opts.time * 42) * 1.6 : 0;
+
+  ctx.save();
+  if (staggerShake !== 0) ctx.translate(staggerShake, 0);
+
+  if (en.kind === 'blight_hound') {
+    ctx.save();
+    ctx.scale(en.facing || 1, 1);
+    drawQuadrupedRig(ctx, {
+      key: 'blight_hound',
+      bodyMain: '#382a3b',
+      bodyHi: '#5e4763',
+      bodyShadow: '#221824',
+      belly: '#241b26',
+      headMain: '#47344a',
+      headHi: '#75567a',
+      eye: '#e05545',
+      hornColor: '#8f47a3',
+      horns: 'hound',
+      bodyW: 16,
+      bodyH: 8,
+      legH: 6,
+      legW: 2,
+      legColor: '#302333',
+      hoofColor: '#b8b2a6',
+      tailStyle: 'barbed',
+      tailColor: '#6b3e82',
+      stripe: '#8f47a3',
+      walkPhase,
+      moving,
+      headDip: en.windupTimer > 0 ? 2 : 0,
+      scale: 1.05,
+    });
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (en.kind === 'wraith') {
+    const hover = Math.sin(opts.time * 4.5 + en.x * 0.04) * 3.5;
+    const armWave = Math.sin(opts.time * 6) * 0.28 + swingAngle;
+    ctx.save();
+    ctx.translate(0, hover - 5);
+    ctx.scale(en.facing || 1, 1);
+    // Wispy trailing shroud
+    ctx.globalAlpha = 0.86;
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-8, -8, 16, 20);
+    ctx.fillStyle = '#2c485e';
+    ctx.fillRect(-7, -7, 14, 17);
+    ctx.fillStyle = '#538aa6';
+    ctx.fillRect(-5, -5, 10, 12);
+    // Wispy bottom tatters
+    const wisp = Math.round(Math.sin(opts.time * 8) * 2);
+    ctx.fillStyle = '#3d6982';
+    ctx.fillRect(-6, 10 + (wisp > 0 ? 1 : 0), 4, 5);
+    ctx.fillRect(-1, 11, 3, 6);
+    ctx.fillRect(4, 10 - (wisp > 0 ? 1 : 0), 3, 5);
+    // Spectral skull head
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-6, -21, 12, 12);
+    ctx.fillStyle = '#9dd4e0';
+    ctx.fillRect(-5, -20, 10, 10);
+    ctx.fillStyle = '#e0fbff';
+    ctx.fillRect(-3, -19, 6, 4);
+    ctx.fillStyle = '#72f2eb';
+    ctx.fillRect(-1, -16, 2, 2);
+    ctx.fillRect(3, -16, 2, 2);
+    // Reaching spectral claws
+    ctx.save();
+    ctx.translate(4, -5);
+    ctx.rotate(-0.4 + armWave);
+    ctx.fillStyle = '#7cb9c9';
+    ctx.fillRect(0, 0, 9, 3);
+    ctx.fillStyle = '#e0fbff';
+    ctx.fillRect(8, -1, 3, 4);
+    ctx.restore();
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (en.kind === 'dire_bat') {
+    const hover = Math.sin(opts.time * 9 + en.x * 0.05) * 3;
+    const wingFlap = Math.sin(opts.time * 18) * 0.65;
+    ctx.save();
+    ctx.translate(0, -10 + hover);
+    ctx.scale(en.facing || 1, 1);
+    // Left Wing
+    ctx.save();
+    ctx.translate(-3, -2);
+    ctx.rotate(-0.2 + wingFlap);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-13, -4, 13, 8);
+    ctx.fillStyle = '#482a59';
+    ctx.fillRect(-12, -3, 11, 6);
+    ctx.fillStyle = '#7a4b94';
+    ctx.fillRect(-11, -3, 10, 2);
+    ctx.restore();
+    // Right Wing
+    ctx.save();
+    ctx.translate(3, -2);
+    ctx.rotate(0.2 - wingFlap);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(0, -4, 13, 8);
+    ctx.fillStyle = '#482a59';
+    ctx.fillRect(1, -3, 11, 6);
+    ctx.fillStyle = '#7a4b94';
+    ctx.fillRect(1, -3, 10, 2);
+    ctx.restore();
+    // Torso & Fanged Head
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-5, -6, 10, 11);
+    ctx.fillStyle = '#33203d';
+    ctx.fillRect(-4, -5, 8, 9);
+    // Ears
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-4, -10, 3, 4);
+    ctx.fillRect(1, -10, 3, 4);
+    ctx.fillStyle = '#633c78';
+    ctx.fillRect(-3, -9, 1, 3);
+    ctx.fillRect(2, -9, 1, 3);
+    // Eyes & fangs
+    ctx.fillStyle = '#e05545';
+    ctx.fillRect(-2, -3, 2, 2);
+    ctx.fillRect(1, -3, 2, 2);
+    ctx.fillStyle = '#f2eee6';
+    ctx.fillRect(-2, 0, 1, 2);
+    ctx.fillRect(1, 0, 1, 2);
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (en.kind === 'plague_rider') {
+    const view: PaperDollView = en.facing < 0 ? 'left' : 'right';
+    // Undead Skeletal Warhorse Mount Rig
+    ctx.save();
+    ctx.scale(en.facing || 1, 1);
+    drawQuadrupedRig(ctx, {
+      key: 'plague_steed',
+      bodyMain: '#292730',
+      bodyHi: '#4a4657',
+      bodyShadow: '#17161c',
+      belly: '#1b261e',
+      headMain: '#cfc7b6',
+      headHi: '#f2ece0',
+      eye: '#80ed99',
+      hornColor: '#484d5e',
+      horns: 'curved',
+      bodyW: 20,
+      bodyH: 9,
+      legH: 8,
+      legW: 2,
+      legColor: '#bfb7a6',
+      hoofColor: '#262129',
+      tailStyle: 'long',
+      tailColor: '#3e5444',
+      stripe: '#80ed99',
+      walkPhase,
+      moving,
+      scale: 1.08,
+    });
+    ctx.restore();
+
+    // Mounted Plague Knight Rider
+    const spec = ENEMY_DOLL_SPECS.plague_rider!;
+    ctx.save();
+    ctx.translate(0, -11);
+    drawPaperDoll(ctx, spec, {
+      view,
+      mounted: true,
+      walkPhase,
+      isMoving: moving,
+      swingTimer: swingT,
+      swingDuration: 0.28,
+      scale: 0.96,
+    });
+    ctx.save();
+    if (view === 'left') ctx.scale(-1, 1);
+    drawEnemyWeaponOverlay(ctx, 'plague_rider', swingAngle, moving ? 1 : 0);
+    ctx.restore();
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  // Humanoid Undead & Coven Mobs (corpse, bone_archer, fog_stalker, crypt_knight, necromancer)
+  const spec = ENEMY_DOLL_SPECS[en.kind] || ENEMY_DOLL_SPECS.corpse!;
+  const view: PaperDollView = en.facing < 0 ? 'left' : 'right';
+  const scale = en.kind === 'crypt_knight' ? 1.12 : en.kind === 'necromancer' ? 1.08 : 1.0;
+
+  drawPaperDoll(ctx, spec, {
+    view,
+    walkPhase,
+    isMoving: moving,
+    swingTimer: swingT,
+    swingDuration: 0.28,
+    scale,
+  });
+
+  if (en.kind === 'crypt_knight' || en.kind === 'fog_stalker') {
+    ctx.save();
+    ctx.scale(scale, scale);
+    if (view === 'left') ctx.scale(-1, 1);
+    drawEnemyWeaponOverlay(ctx, en.kind, swingAngle, moving ? 1 : 0);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+export function drawAnimalPaperDoll(
+  ctx: CanvasRenderingContext2D,
+  an: WorldAnimal,
+  opts: { time: number }
+) {
+  const moving = Math.hypot(an.vx, an.vy) > 2;
+  const walkPhase = an.walkPhase ?? (moving ? opts.time * 0.95 : 0);
+  const sleeping = an.behaviorState === 'sleep';
+  const grazing = an.behaviorState === 'graze' || an.behaviorState === 'forage' || an.behaviorState === 'drink';
+  const headDip = grazing ? Math.max(0, Math.sin(opts.time * 4.5 + an.homeTx)) * 3.2 : 0;
+
+  ctx.save();
+  ctx.scale(an.facing || 1, 1);
+
+  const kind: AnimalKind = an.kind;
+  if (kind === 'chicken' || kind === 'bird' || kind === 'crow') {
+    const isCrow = kind === 'crow';
+    const isSong = kind === 'bird';
+    drawAvianRig(ctx, {
+      key: kind,
+      bodyMain: isCrow ? '#1e2029' : isSong ? '#5b728f' : '#e8e0cf',
+      bodyHi: isCrow ? '#3b4052' : isSong ? '#89a7cc' : '#ffffff',
+      headColor: isCrow ? '#191b24' : isSong ? '#6e89ab' : '#f5efe4',
+      beakColor: isCrow ? '#6e7387' : '#f29d38',
+      combColor: kind === 'chicken' ? '#c92a2a' : undefined,
+      wingColor: isCrow ? '#2c303d' : isSong ? '#465870' : '#d4c9b4',
+      legColor: isCrow ? '#383b47' : '#c97a22',
+      eye: isCrow ? '#f5f2ea' : '#141013',
+      time: opts.time,
+      walkPhase,
+      flying: Boolean(an.flying || (an.z ?? 0) > 1),
+      moving,
+      sleeping,
+      headDip,
+      scale: isSong ? 0.85 : isCrow ? 0.96 : 0.92,
+    });
+    ctx.restore();
+    return;
+  }
+
+  if (kind === 'cow') {
+    drawQuadrupedRig(ctx, {
+      key: 'cow',
+      bodyMain: '#f2eee6',
+      bodyHi: '#ffffff',
+      bodyShadow: '#cfc9bc',
+      headMain: '#ebe5d8',
+      headHi: '#ffffff',
+      eye: '#141013',
+      hornColor: '#d9ccb2',
+      horns: 'curved',
+      bodyW: 19,
+      bodyH: 10,
+      legH: 6,
+      legW: 2,
+      legColor: '#e8e2d5',
+      hoofColor: '#29221d',
+      tailStyle: 'long',
+      tailColor: '#3b2b22',
+      spots: '#3b2b22',
+      walkPhase,
+      moving,
+      sleeping,
+      headDip,
+      scale: 1.08,
+    });
+  } else if (kind === 'sheep') {
+    drawQuadrupedRig(ctx, {
+      key: 'sheep',
+      bodyMain: '#ebe6dc',
+      bodyHi: '#ffffff',
+      bodyShadow: '#c7c0b2',
+      headMain: '#38322e',
+      headHi: '#59504a',
+      eye: '#f5efe4',
+      horns: 'ears_round',
+      bodyW: 15,
+      bodyH: 9,
+      legH: 5,
+      legW: 2,
+      legColor: '#38322e',
+      hoofColor: '#1e1a18',
+      tailStyle: 'short',
+      tailColor: '#ebe6dc',
+      walkPhase,
+      moving,
+      sleeping,
+      headDip,
+    });
+  } else if (kind === 'pig') {
+    drawQuadrupedRig(ctx, {
+      key: 'pig',
+      bodyMain: '#e89b8d',
+      bodyHi: '#f7bfb4',
+      bodyShadow: '#bf7365',
+      headMain: '#e89b8d',
+      headHi: '#f7bfb4',
+      eye: '#141013',
+      horns: 'ears_round',
+      bodyW: 15,
+      bodyH: 8,
+      legH: 4,
+      legW: 2,
+      legColor: '#d98475',
+      hoofColor: '#5c332b',
+      tailStyle: 'curly',
+      tailColor: '#d98475',
+      walkPhase,
+      moving,
+      sleeping,
+      headDip,
+    });
+  } else if (kind === 'cat') {
+    drawQuadrupedRig(ctx, {
+      key: 'cat',
+      bodyMain: '#c97d40',
+      bodyHi: '#f0a663',
+      bodyShadow: '#8c5124',
+      belly: '#f5e6d3',
+      headMain: '#c97d40',
+      headHi: '#f0a663',
+      eye: '#63e6be',
+      horns: 'ears_pointed',
+      bodyW: 11,
+      bodyH: 6,
+      legH: 4,
+      legW: 1,
+      legColor: '#b56d35',
+      hoofColor: '#f5e6d3',
+      tailStyle: 'long',
+      tailColor: '#c97d40',
+      walkPhase,
+      moving,
+      sleeping,
+      scale: 0.9,
+    });
+  } else if (kind === 'rat') {
+    drawQuadrupedRig(ctx, {
+      key: 'rat',
+      bodyMain: '#5c5863',
+      bodyHi: '#85808f',
+      bodyShadow: '#3c3942',
+      headMain: '#5c5863',
+      headHi: '#85808f',
+      eye: '#e05545',
+      horns: 'ears_round',
+      bodyW: 9,
+      bodyH: 4,
+      legH: 2,
+      legW: 1,
+      legColor: '#4c4952',
+      hoofColor: '#c98d8d',
+      tailStyle: 'long',
+      tailColor: '#c98d8d',
+      walkPhase,
+      moving,
+      scale: 0.85,
+    });
+  } else if (kind === 'deer') {
+    drawQuadrupedRig(ctx, {
+      key: 'deer',
+      bodyMain: '#9c6438',
+      bodyHi: '#c48652',
+      bodyShadow: '#694021',
+      belly: '#e6d7c3',
+      headMain: '#9c6438',
+      headHi: '#c48652',
+      eye: '#141013',
+      hornColor: '#dfd3bc',
+      horns: 'antlers',
+      bodyW: 17,
+      bodyH: 8,
+      legH: 8,
+      legW: 1,
+      legColor: '#8c5830',
+      hoofColor: '#241a14',
+      tailStyle: 'cotton',
+      tailColor: '#f5efe4',
+      walkPhase,
+      moving,
+      sleeping,
+      headDip,
+      scale: 1.05,
+    });
+  } else if (kind === 'boar') {
+    drawQuadrupedRig(ctx, {
+      key: 'boar',
+      bodyMain: '#4d352a',
+      bodyHi: '#785545',
+      bodyShadow: '#2e1f18',
+      headMain: '#4d352a',
+      headHi: '#785545',
+      eye: '#e05545',
+      horns: 'tusks',
+      bodyW: 16,
+      bodyH: 9,
+      legH: 5,
+      legW: 2,
+      legColor: '#3d281f',
+      hoofColor: '#1f1612',
+      tailStyle: 'short',
+      tailColor: '#2e1f18',
+      stripe: '#2e1f18',
+      walkPhase,
+      moving,
+      sleeping,
+      headDip,
+    });
+  } else if (kind === 'wolf') {
+    drawQuadrupedRig(ctx, {
+      key: 'wolf',
+      bodyMain: '#636a78',
+      bodyHi: '#939cad',
+      bodyShadow: '#3f444f',
+      belly: '#cfd4de',
+      headMain: '#636a78',
+      headHi: '#939cad',
+      eye: '#f7d66d',
+      horns: 'ears_pointed',
+      bodyW: 16,
+      bodyH: 7,
+      legH: 6,
+      legW: 2,
+      legColor: '#565c69',
+      hoofColor: '#cfd4de',
+      tailStyle: 'bushy',
+      tailColor: '#565c69',
+      walkPhase,
+      moving,
+      sleeping,
+      headDip,
+    });
+  } else if (kind === 'bear') {
+    drawQuadrupedRig(ctx, {
+      key: 'bear',
+      bodyMain: '#4d2e1b',
+      bodyHi: '#784a2d',
+      bodyShadow: '#2b180e',
+      headMain: '#4d2e1b',
+      headHi: '#784a2d',
+      eye: '#141013',
+      horns: 'ears_round',
+      bodyW: 21,
+      bodyH: 12,
+      legH: 6,
+      legW: 3,
+      legColor: '#3d2314',
+      hoofColor: '#21130b',
+      tailStyle: 'short',
+      tailColor: '#3d2314',
+      walkPhase,
+      moving,
+      sleeping,
+      headDip,
+      scale: 1.15,
+    });
+  } else if (kind === 'rabbit') {
+    drawQuadrupedRig(ctx, {
+      key: 'rabbit',
+      bodyMain: '#a68c74',
+      bodyHi: '#d1b79e',
+      bodyShadow: '#735f4d',
+      belly: '#f2ece1',
+      headMain: '#a68c74',
+      headHi: '#d1b79e',
+      eye: '#a62b2b',
+      earColor: '#d9b5b0',
+      horns: 'ears_long',
+      bodyW: 10,
+      bodyH: 6,
+      legH: 3,
+      legW: 1,
+      legColor: '#917862',
+      hoofColor: '#d1b79e',
+      tailStyle: 'cotton',
+      tailColor: '#ffffff',
+      walkPhase,
+      moving,
+      sleeping,
+      headDip,
+      scale: 0.85,
+    });
+  } else if (kind === 'goat') {
+    drawQuadrupedRig(ctx, {
+      key: 'goat',
+      bodyMain: '#cfc9bc',
+      bodyHi: '#f5efe4',
+      bodyShadow: '#969084',
+      headMain: '#c2bbb0',
+      headHi: '#ede6d8',
+      eye: '#f7d66d',
+      hornColor: '#594a3c',
+      horns: 'curved',
+      bodyW: 15,
+      bodyH: 8,
+      legH: 6,
+      legW: 2,
+      legColor: '#969084',
+      hoofColor: '#241f1c',
+      tailStyle: 'short',
+      tailColor: '#cfc9bc',
+      walkPhase,
+      moving,
+      sleeping,
+      headDip,
+    });
+  } else if (kind === 'mire_croc') {
+    drawQuadrupedRig(ctx, {
+      key: 'mire_croc',
+      bodyMain: '#2d593a',
+      bodyHi: '#4c875c',
+      bodyShadow: '#1a3622',
+      belly: '#96a874',
+      headMain: '#2d593a',
+      headHi: '#4c875c',
+      eye: '#f7d66d',
+      horns: 'snout_croc',
+      bodyW: 20,
+      bodyH: 6,
+      legH: 3,
+      legW: 2,
+      legColor: '#254a30',
+      hoofColor: '#d9ccb2',
+      tailStyle: 'croc',
+      tailColor: '#2d593a',
+      stripe: '#1a3622',
+      walkPhase,
+      moving,
+      sleeping,
+      scale: 1.06,
+    });
+  }
+
+  ctx.restore();
+}
+

@@ -207,6 +207,7 @@ export interface ArmorDef {
   carryBonus?: number;
   mightBonus?: number;
   agilityBonus?: number;
+  warmthBonus?: number;
   sprite: PixelGrid16;
   crafted: boolean;
   quality?: CraftQuality;
@@ -252,6 +253,8 @@ export interface InventoryItem {
   restoreFood?: number;
   restoreMana?: number;
   restoreWarmth?: number;
+  freshness?: number;
+  perishDays?: number;
 }
 
 export type HotbarSlot =
@@ -345,6 +348,7 @@ export interface CharacterSave {
   ownedBackpacks?: BackpackId[];
   hotbar: HotbarSlot[];
   bestiary?: Partial<Record<EnemyKind, BestiaryEntry>>;
+  wildlifeBestiary?: Partial<Record<AnimalKind, BestiaryEntry>>;
   knownBlueprints?: string[];
   gold: number;
   currencyVersion?: number;
@@ -415,6 +419,7 @@ export interface Enemy {
   staggerTimer: number;
   hitFlash: number;
   isBoss?: boolean;
+  isElite?: boolean;
   aiState?: EnemyAIState;
   patrolX?: number;
   patrolY?: number;
@@ -423,6 +428,12 @@ export interface Enemy {
   lastKnownX?: number;
   lastKnownY?: number;
   alertTimer?: number;
+  evadeTimer?: number;
+  lungeVx?: number;
+  lungeVy?: number;
+  lungeTimer?: number;
+  summonedEmergencyCorpse?: boolean;
+  flankSign?: 1 | -1;
   raidTargetTx?: number;
   raidTargetTy?: number;
   raidTownName?: string;
@@ -466,7 +477,24 @@ export interface Projectile {
   orbitRadius?: number;
 }
 
-export type AnimalKind = 'pig' | 'chicken' | 'sheep' | 'cow' | 'cat' | 'rat' | 'bird';
+export type AnimalKind =
+  | 'pig'
+  | 'chicken'
+  | 'sheep'
+  | 'cow'
+  | 'cat'
+  | 'rat'
+  | 'bird'
+  | 'deer'
+  | 'boar'
+  | 'wolf'
+  | 'bear'
+  | 'rabbit'
+  | 'goat'
+  | 'crow'
+  | 'mire_croc';
+
+export type AnimalBehaviorState = 'roam' | 'graze' | 'drink' | 'sleep' | 'flee' | 'hunt' | 'forage';
 
 export interface WorldAnimal {
   id: string;
@@ -483,6 +511,14 @@ export interface WorldAnimal {
   hitFlash: number;
   homeTx: number;
   homeTy: number;
+  biome?: BiomeType;
+  habitatKey?: string;
+  behaviorState?: AnimalBehaviorState;
+  behaviorTimer?: number;
+  targetEntityId?: string;
+  hostile?: boolean;
+  attackCooldown?: number;
+  walkPhase?: number;
   penBounds?: { minTx: number; maxTx: number; minTy: number; maxTy: number };
   townName?: string;
   townOwned?: boolean;
@@ -539,6 +575,7 @@ export interface WorldNPC {
   hp?: number;
   maxHp?: number;
   hitFlash?: number;
+  downedTimer?: number;
   dead?: boolean;
   homeBuildingId?: string;
   schedulePhase?: 'wander' | 'eat' | 'rest' | 'work';
