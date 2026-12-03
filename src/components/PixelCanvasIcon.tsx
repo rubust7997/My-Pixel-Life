@@ -244,6 +244,7 @@ interface PaperDollPortraitProps {
   name: string;
   spriteKey: string;
   occupation?: string;
+  race?: RaceId;
   guardKind?: 'spearman' | 'archer';
   isElder?: boolean;
   size?: number;
@@ -255,6 +256,7 @@ export function PaperDollPortrait({
   name,
   spriteKey,
   occupation,
+  race,
   guardKind,
   isElder,
   size = 38,
@@ -274,6 +276,7 @@ export function PaperDollPortrait({
       name,
       spriteKey,
       occupation,
+      race,
       guardKind,
       isElder,
     });
@@ -281,7 +284,7 @@ export function PaperDollPortrait({
     ctx.translate(17, 30);
     drawPaperDoll(ctx, spec, {});
     ctx.restore();
-  }, [id, name, spriteKey, occupation, guardKind, isElder]);
+  }, [id, name, spriteKey, occupation, race, guardKind, isElder]);
 
   const width = Math.round((size * 34) / 44);
   return (

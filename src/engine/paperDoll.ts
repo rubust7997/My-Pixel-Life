@@ -56,7 +56,8 @@ export type PaperDollHeldTool =
   | 'axe'
   | 'pitchfork'
   | 'staff'
-  | 'ledger';
+  | 'ledger'
+  | 'cleaver';
 
 export interface PaperDollSpec {
   skin: string;
@@ -546,34 +547,103 @@ export function buildNpcPaperDollSpec(params: {
   name: string;
   spriteKey: string;
   occupation?: string;
+  race?: RaceId;
   guardKind?: 'spearman' | 'archer';
   isElder?: boolean;
 }): PaperDollSpec {
-  const { id, name, spriteKey, occupation, guardKind, isElder } = params;
+  const { id, name, spriteKey, occupation, race = 'human', guardKind, isElder } = params;
   const h = hashString(`${id}:${name}`);
-  const skinTones = ['#e3bc96', '#d6a57c', '#c9936b', '#f0cfb0', '#b57b56'];
-  const skin = skinTones[h % skinTones.length];
-  const hairPalette = [
-    ['#3b2316', '#693c21'],
-    ['#1e1a21', '#3d3542'],
-    ['#9c6137', '#cfa16b'],
-    ['#8a3324', '#c25138'],
-    ['#8d919e', '#c9cedb'],
-  ];
+
+  const humanSkinTones = ['#e3bc96', '#d6a57c', '#c9936b', '#f0cfb0', '#b57b56'];
+  const elfSkinTones = ['#f2d9c2', '#ebcfb4', '#e3c0a2', '#f5e1cc'];
+  const dwarfSkinTones = ['#d9aa82', '#c9916b', '#e2b792', '#bf825c'];
+  const ashbornSkinTones = ['#a62b2b', '#962929', '#8a322e', '#b33434'];
+
+  const skin =
+    race === 'elf'
+      ? elfSkinTones[h % elfSkinTones.length]
+      : race === 'dwarf'
+        ? dwarfSkinTones[h % dwarfSkinTones.length]
+        : race === 'ashborn'
+          ? ashbornSkinTones[h % ashbornSkinTones.length]
+          : humanSkinTones[h % humanSkinTones.length];
+
+  const hairPalette =
+    race === 'elf'
+      ? [
+          ['#cfa16b', '#f7e19c'],
+          ['#aeb5c4', '#eef2f7'],
+          ['#8a3324', '#c25138'],
+          ['#2c2433', '#52445e'],
+        ]
+      : race === 'dwarf'
+        ? [
+            ['#7a2e1f', '#b84b32'],
+            ['#472716', '#754125'],
+            ['#8f5b2c', '#c78c4c'],
+            ['#6c707d', '#aeb4c4'],
+          ]
+        : race === 'ashborn'
+          ? [
+              ['#1c1821', '#383042'],
+              ['#423b4a', '#70657d'],
+              ['#9ba0ad', '#dde1eb'],
+            ]
+          : [
+              ['#3b2316', '#693c21'],
+              ['#1e1a21', '#3d3542'],
+              ['#9c6137', '#cfa16b'],
+              ['#8a3324', '#c25138'],
+              ['#8d919e', '#c9cedb'],
+            ];
   const [hair, hairHi] = hairPalette[(h >>> 3) % hairPalette.length];
-  const hasBeard = ((h >>> 7) % 3) === 0;
+
+  const raceEye =
+    race === 'ashborn'
+      ? '#f7d66d'
+      : race === 'elf'
+        ? h % 2 === 0
+          ? '#2f855a'
+          : '#4fa3d1'
+        : '#221c24';
+
+  const hasBeard =
+    race === 'dwarf'
+      ? true
+      : race === 'elf'
+        ? false
+        : race === 'ashborn'
+          ? ((h >>> 7) % 5) === 0
+          : ((h >>> 7) % 3) === 0;
+
+  const raceTraits: Pick<PaperDollSpec, 'elfEars' | 'horns' | 'stocky'> = {
+    elfEars: race === 'elf',
+    horns: race === 'ashborn',
+    stocky: race === 'dwarf',
+  };
+
+  const applyRace = (spec: PaperDollSpec): PaperDollSpec => ({
+    ...spec,
+    ...raceTraits,
+    skin,
+    skinShadow: shadeColor(skin, -26),
+    skinHi: shadeColor(skin, 16),
+    eye: race === 'ashborn' || race === 'elf' ? raceEye : spec.eye,
+    beard: race === 'dwarf' ? spec.beard ?? hair : race === 'elf' ? undefined : spec.beard,
+    beardHi: race === 'dwarf' ? spec.beardHi ?? hairHi : race === 'elf' ? undefined : spec.beardHi,
+  });
 
   // Elder / Guildmaster
   if (isElder || spriteKey === 'guildmaster' || occupation === 'elder') {
-    return {
+    return applyRace({
       skin,
       skinShadow: shadeColor(skin, -26),
       skinHi: shadeColor(skin, 16),
-      eye: '#221c24',
-      hair: '#c9cedb',
+      eye: raceEye,
+      hair: race === 'ashborn' ? '#c9cedb' : '#c9cedb',
       hairHi: '#f2f0e8',
-      beard: '#c9cedb',
-      beardHi: '#f2f0e8',
+      beard: race === 'elf' ? undefined : '#c9cedb',
+      beardHi: race === 'elf' ? undefined : '#f2f0e8',
       headgear: 'elder_crown',
       headgearMain: '#cfa16b',
       headgearHi: '#fff4d6',
@@ -597,17 +667,17 @@ export function buildNpcPaperDollSpec(params: {
       cloakHi: '#8c2626',
       heldTool: 'staff',
       pauldrons: { main: '#cfa16b', hi: '#f7d66d' },
-    };
+    });
   }
 
   // Settlement / Town Guards
   if (occupation === 'guard' || spriteKey === 'guard_spearman' || spriteKey === 'guard_archer') {
     if (guardKind === 'archer' || spriteKey === 'guard_archer') {
-      return {
+      return applyRace({
         skin,
         skinShadow: shadeColor(skin, -26),
         skinHi: shadeColor(skin, 16),
-        eye: '#1d3b2b',
+        eye: race === 'ashborn' ? '#f7d66d' : '#1d3b2b',
         hair,
         hairHi,
         headgear: 'ranger_hood',
@@ -633,18 +703,18 @@ export function buildNpcPaperDollSpec(params: {
         cloakHi: '#326347',
         quiver: true,
         heldTool: 'bow',
-      };
+      });
     }
-    return {
+    return applyRace({
       skin,
       skinShadow: shadeColor(skin, -26),
       skinHi: shadeColor(skin, 16),
-      eye: '#262129',
+      eye: race === 'ashborn' ? '#f7d66d' : '#262129',
       hair,
       hairHi,
       beard: hasBeard ? hair : undefined,
       beardHi: hasBeard ? hairHi : undefined,
-      headgear: 'barbute_helm',
+      headgear: race === 'dwarf' ? 'dwarf_helm' : 'barbute_helm',
       headgearMain: '#767185',
       headgearHi: '#dce0eb',
       headgearTrim: '#f7d66d',
@@ -667,19 +737,21 @@ export function buildNpcPaperDollSpec(params: {
       cloakHi: '#8c2222',
       heldTool: 'spear',
       pauldrons: { main: '#767185', hi: '#d4d8e6' },
-    };
+    });
   }
 
   // Colonist / Companion Vanguard
   if (spriteKey === 'vanguard') {
-    return {
+    return applyRace({
       skin,
       skinShadow: shadeColor(skin, -26),
       skinHi: shadeColor(skin, 16),
-      eye: '#262129',
+      eye: raceEye,
       hair,
       hairHi,
-      headgear: 'steel_helm',
+      beard: hasBeard ? hair : undefined,
+      beardHi: hasBeard ? hairHi : undefined,
+      headgear: race === 'dwarf' ? 'dwarf_helm' : 'steel_helm',
       headgearMain: '#767185',
       headgearHi: '#d4d8e6',
       headgearTrim: '#cfa16b',
@@ -702,21 +774,21 @@ export function buildNpcPaperDollSpec(params: {
       cloakHi: '#4a5568',
       heldTool: 'spear',
       pauldrons: { main: '#767185', hi: '#b4b7c4' },
-    };
+    });
   }
 
   // Ranger
   if (spriteKey === 'ranger') {
-    return {
+    return applyRace({
       skin,
       skinShadow: shadeColor(skin, -26),
       skinHi: shadeColor(skin, 16),
-      eye: '#2f5e3e',
+      eye: race === 'ashborn' ? '#f7d66d' : '#2f5e3e',
       hair,
       hairHi,
-      headgear: 'ranger_hood',
-      headgearMain: '#264a32',
-      headgearHi: '#42734b',
+      headgear: race === 'elf' ? 'elf_circlet' : 'ranger_hood',
+      headgearMain: race === 'elf' ? '#cfa16b' : '#264a32',
+      headgearHi: race === 'elf' ? '#f7d66d' : '#42734b',
       bodyStyle: 'leather',
       chestMain: '#693c21',
       chestHi: '#9c6137',
@@ -736,16 +808,16 @@ export function buildNpcPaperDollSpec(params: {
       cloakHi: '#346348',
       quiver: true,
       heldTool: 'bow',
-    };
+    });
   }
 
   // Scholar / Acolyte
   if (occupation === 'scholar' || spriteKey === 'acolyte') {
-    return {
+    return applyRace({
       skin,
       skinShadow: shadeColor(skin, -26),
       skinHi: shadeColor(skin, 16),
-      eye: '#63a6c9',
+      eye: race === 'ashborn' ? '#f7d66d' : '#63a6c9',
       hair,
       hairHi,
       headgear: 'acolyte_hood',
@@ -770,20 +842,20 @@ export function buildNpcPaperDollSpec(params: {
       cloakColor: '#2d1a3d',
       cloakHi: '#593375',
       heldTool: 'staff',
-    };
+    });
   }
 
   // Farmer
   if (occupation === 'farmer' || spriteKey === 'farmer') {
-    return {
+    return applyRace({
       skin,
       skinShadow: shadeColor(skin, -26),
       skinHi: shadeColor(skin, 16),
-      eye: '#221c24',
+      eye: raceEye,
       hair,
       hairHi,
-      beard: (h % 2 === 0) ? hair : undefined,
-      beardHi: (h % 2 === 0) ? hairHi : undefined,
+      beard: hasBeard ? hair : undefined,
+      beardHi: hasBeard ? hairHi : undefined,
       headgear: 'straw_hat',
       headgearMain: '#c99742',
       headgearHi: '#f7d66d',
@@ -804,16 +876,16 @@ export function buildNpcPaperDollSpec(params: {
       bootHi: '#523424',
       bootSole: '#141013',
       heldTool: 'pitchfork',
-    };
+    });
   }
 
   // Miner
   if (occupation === 'miner') {
-    return {
+    return applyRace({
       skin,
       skinShadow: shadeColor(skin, -26),
       skinHi: shadeColor(skin, 16),
-      eye: '#221c24',
+      eye: raceEye,
       hair,
       hairHi,
       beard: hasBeard ? hair : undefined,
@@ -838,20 +910,20 @@ export function buildNpcPaperDollSpec(params: {
       bootHi: '#423934',
       bootSole: '#141013',
       heldTool: 'pickaxe',
-    };
+    });
   }
 
   // Lumberjack
   if (occupation === 'lumberjack') {
-    return {
+    return applyRace({
       skin,
       skinShadow: shadeColor(skin, -26),
       skinHi: shadeColor(skin, 16),
-      eye: '#221c24',
+      eye: raceEye,
       hair,
       hairHi,
-      beard: hair,
-      beardHi: hairHi,
+      beard: race === 'elf' ? undefined : hair,
+      beardHi: race === 'elf' ? undefined : hairHi,
       headgear: 'lumber_cap',
       headgearMain: '#8c2b2b',
       headgearHi: '#c94040',
@@ -872,22 +944,88 @@ export function buildNpcPaperDollSpec(params: {
       bootHi: '#4d3224',
       bootSole: '#141013',
       heldTool: 'axe',
-    };
+    });
+  }
+
+  // Carpenter / Sawyer
+  if (occupation === 'carpenter') {
+    return applyRace({
+      skin,
+      skinShadow: shadeColor(skin, -26),
+      skinHi: shadeColor(skin, 16),
+      eye: raceEye,
+      hair,
+      hairHi,
+      beard: hasBeard ? hair : undefined,
+      beardHi: hasBeard ? hairHi : undefined,
+      headgear: 'smith_cap',
+      headgearMain: '#3b5e3c',
+      headgearHi: '#5b8a5d',
+      bodyStyle: 'apron',
+      chestMain: '#7d4b2d',
+      chestHi: '#a66842',
+      chestShadow: '#4f2c16',
+      chestTrim: '#cfa16b',
+      sleeveMain: '#d6ccb8',
+      sleeveHi: '#f2ece0',
+      forearmColor: skin,
+      forearmHi: shadeColor(skin, 16),
+      gloveColor: '#472c18',
+      pantsMain: '#3d332a',
+      pantsHi: '#5e4e41',
+      bootMain: '#291c14',
+      bootHi: '#4a3224',
+      bootSole: '#141013',
+      heldTool: 'hammer',
+    });
+  }
+
+  // Tanner / Clothier
+  if (occupation === 'tanner') {
+    return applyRace({
+      skin,
+      skinShadow: shadeColor(skin, -26),
+      skinHi: shadeColor(skin, 16),
+      eye: raceEye,
+      hair,
+      hairHi,
+      beard: hasBeard ? hair : undefined,
+      beardHi: hasBeard ? hairHi : undefined,
+      headgear: race === 'elf' ? 'none' : 'traveler_hood',
+      headgearMain: '#6e4527',
+      headgearHi: '#9c6137',
+      bodyStyle: 'apron',
+      chestMain: '#8a522e',
+      chestHi: '#b5744a',
+      chestShadow: '#543018',
+      chestTrim: '#e0b05c',
+      sleeveMain: '#52445e',
+      sleeveHi: '#786587',
+      forearmColor: skin,
+      forearmHi: shadeColor(skin, 16),
+      gloveColor: '#59331e',
+      pantsMain: '#2e2936',
+      pantsHi: '#4b4357',
+      bootMain: '#241710',
+      bootHi: '#472f22',
+      bootSole: '#141013',
+      heldTool: 'ledger',
+    });
   }
 
   // Blacksmith / Miller / Artisan / Stablemaster
   if (occupation === 'blacksmith' || occupation === 'miller' || occupation === 'stablemaster' || spriteKey === 'artisan') {
     const isMiller = occupation === 'miller';
     const isStable = occupation === 'stablemaster';
-    return {
+    return applyRace({
       skin,
       skinShadow: shadeColor(skin, -26),
       skinHi: shadeColor(skin, 16),
-      eye: '#221c24',
+      eye: raceEye,
       hair,
       hairHi,
-      beard: isMiller ? undefined : hasBeard ? hair : undefined,
-      beardHi: isMiller ? undefined : hasBeard ? hairHi : undefined,
+      beard: isMiller && race !== 'dwarf' ? undefined : hasBeard ? hair : undefined,
+      beardHi: isMiller && race !== 'dwarf' ? undefined : hasBeard ? hairHi : undefined,
       headgear: 'smith_cap',
       headgearMain: isMiller ? '#d6cfc0' : isStable ? '#693c21' : '#4a3529',
       headgearHi: isMiller ? '#f2ede2' : isStable ? '#9c6137' : '#73513e',
@@ -906,21 +1044,128 @@ export function buildNpcPaperDollSpec(params: {
       bootMain: '#2b1c14',
       bootHi: '#4a3225',
       bootSole: '#141013',
-      heldTool: occupation === 'blacksmith' ? 'hammer' : 'none',
-    };
+      heldTool: occupation === 'blacksmith' || spriteKey === 'artisan' ? 'hammer' : 'none',
+    });
+  }
+
+  // Medieval Doctor / Chirurgeon / Apothecary
+  if (occupation === 'doctor') {
+    return applyRace({
+      skin,
+      skinShadow: shadeColor(skin, -26),
+      skinHi: shadeColor(skin, 16),
+      eye: raceEye,
+      hair,
+      hairHi,
+      beard: hasBeard ? hair : undefined,
+      beardHi: hasBeard ? hairHi : undefined,
+      headgear: race === 'elf' ? 'elf_circlet' : 'traveler_hood',
+      headgearMain: '#1f3b35',
+      headgearHi: '#346359',
+      headgearTrim: '#f7d66d',
+      bodyStyle: 'robe',
+      chestMain: '#1f3b35',
+      chestHi: '#2f5950',
+      chestShadow: '#122420',
+      chestTrim: '#d4af37',
+      sleeveMain: '#6e2329',
+      sleeveHi: '#9e3840',
+      forearmColor: skin,
+      forearmHi: shadeColor(skin, 16),
+      gloveColor: '#362318',
+      pantsMain: '#242933',
+      pantsHi: '#3b4252',
+      bootMain: '#1f1510',
+      bootHi: '#3d2a20',
+      bootSole: '#141013',
+      cloakColor: '#25423c',
+      cloakHi: '#3c6b61',
+      heldTool: 'staff',
+    });
+  }
+
+  // Butcher
+  if (occupation === 'butcher' || spriteKey === 'butcher') {
+    return applyRace({
+      skin,
+      skinShadow: shadeColor(skin, -26),
+      skinHi: shadeColor(skin, 16),
+      eye: raceEye,
+      hair,
+      hairHi,
+      beard: hasBeard ? hair : undefined,
+      beardHi: hasBeard ? hairHi : undefined,
+      headgear: 'smith_cap',
+      headgearMain: '#d6cfc2',
+      headgearHi: '#f5f0e6',
+      headgearTrim: '#8a2323',
+      bodyStyle: 'apron',
+      chestMain: '#ded6ca',
+      chestHi: '#f7f2ea',
+      chestShadow: '#9e8f82',
+      chestTrim: '#962828',
+      sleeveMain: '#7d2828',
+      sleeveHi: '#ad3e3e',
+      forearmColor: skin,
+      forearmHi: shadeColor(skin, 16),
+      gloveColor: '#5c2b22',
+      pantsMain: '#2e2b33',
+      pantsHi: '#4b4654',
+      bootMain: '#241712',
+      bootHi: '#452b22',
+      bootSole: '#141013',
+      heldTool: 'cleaver',
+    });
+  }
+
+  // Hunter / Tracker
+  if (occupation === 'hunter' || spriteKey === 'hunter') {
+    return applyRace({
+      skin,
+      skinShadow: shadeColor(skin, -26),
+      skinHi: shadeColor(skin, 16),
+      eye: raceEye,
+      hair,
+      hairHi,
+      beard: race === 'elf' ? undefined : (h % 3 === 0 ? hair : undefined),
+      beardHi: race === 'elf' ? undefined : (h % 3 === 0 ? hairHi : undefined),
+      headgear: 'ranger_hood',
+      headgearMain: '#2d4a2d',
+      headgearHi: '#467046',
+      headgearTrim: '#9c6e3b',
+      bodyStyle: 'leather',
+      chestMain: '#4f3824',
+      chestHi: '#785639',
+      chestShadow: '#2e2014',
+      chestTrim: '#cfa16b',
+      sleeveMain: '#2b472d',
+      sleeveHi: '#426b44',
+      forearmColor: '#3b291c',
+      forearmHi: '#634732',
+      gloveColor: '#3b291c',
+      pantsMain: '#2e382e',
+      pantsHi: '#4a594a',
+      bootMain: '#241810',
+      bootHi: '#473022',
+      bootSole: '#141013',
+      cloakColor: '#263d28',
+      cloakHi: '#3d6140',
+      quiver: true,
+      heldTool: 'bow',
+    });
   }
 
   // Merchant
   if (occupation === 'merchant' || spriteKey === 'merchant') {
-    return {
+    return applyRace({
       skin,
       skinShadow: shadeColor(skin, -26),
       skinHi: shadeColor(skin, 16),
-      eye: '#221c24',
+      eye: raceEye,
       hair,
       hairHi,
-      beard: (h % 3 !== 2) ? hair : undefined,
-      beardHi: (h % 3 !== 2) ? hairHi : undefined,
+      beard: race === 'elf' ? undefined : (h % 3 !== 2) || race === 'dwarf' ? hair : undefined,
+      beardHi: race === 'elf' ? undefined : (h % 3 !== 2) || race === 'dwarf' ? hairHi : undefined,
       headgear: 'merchant_beret',
       headgearMain: '#7a2222',
       headgearHi: '#b53838',
@@ -943,7 +1188,7 @@ export function buildNpcPaperDollSpec(params: {
       cloakColor: '#263852',
       cloakHi: '#3f5a80',
       heldTool: 'ledger',
-    };
+    });
   }
 
   // Townsfolk / Villager fallback (varied tunic colors)
@@ -954,18 +1199,19 @@ export function buildNpcPaperDollSpec(params: {
     ['#38526e', '#567aa1'],
   ];
   const [vtMain, vtHi] = villagerTunics[(h >>> 5) % villagerTunics.length];
-  return {
+  return applyRace({
     skin,
     skinShadow: shadeColor(skin, -26),
     skinHi: shadeColor(skin, 16),
-    eye: '#221c24',
+    eye: raceEye,
     hair,
     hairHi,
     beard: hasBeard ? hair : undefined,
     beardHi: hasBeard ? hairHi : undefined,
-    headgear: 'none',
-    headgearMain: hair,
-    headgearHi: hairHi,
+    headgear: race === 'elf' ? 'elf_circlet' : race === 'ashborn' ? 'ashborn_horns' : 'none',
+    headgearMain: race === 'ashborn' ? '#2c1e26' : hair,
+    headgearHi: race === 'ashborn' ? '#63343d' : hairHi,
+    headgearTrim: '#cfa16b',
     bodyStyle: 'tunic',
     chestMain: vtMain,
     chestHi: vtHi,
@@ -981,7 +1227,7 @@ export function buildNpcPaperDollSpec(params: {
     bootMain: '#291c15',
     bootHi: '#4a3326',
     bootSole: '#141013',
-  };
+  });
 }
 
 // ---------------- PART CANVAS BUILDERS (Cached 1px pixel art) ----------------
@@ -1220,6 +1466,18 @@ function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
         px(15, 5, '#f29d38');
       }
     }
+    if (s.horns && s.headgear !== 'ashborn_horns') {
+      const hMain = '#2c1e26';
+      const hHi = '#63343d';
+      for (const [hx, dir] of [[4, -1], [15, 1]] as const) {
+        px(hx, 6, ink);
+        px(hx + dir, 5, hMain);
+        px(hx + dir, 4, hHi);
+        px(hx + dir * 2, 3, hHi);
+        px(hx + dir * 2, 2, ink);
+        px(hx, 4, ink);
+      }
+    }
   });
 }
 
@@ -1439,6 +1697,18 @@ function getFrontHeadCanvas(s: PaperDollSpec, helmOnly = false): HTMLCanvasEleme
         px(10, 4, '#fff3a1');
         px(9, 5, '#f29d38');
         px(10, 5, '#f29d38');
+      }
+    }
+    if (s.horns && s.headgear !== 'ashborn_horns') {
+      const hMain = '#2c1e26';
+      const hHi = '#63343d';
+      for (const [hx, dir] of [[4, -1], [15, 1]] as const) {
+        px(hx, 6, ink);
+        px(hx + dir, 5, hMain);
+        px(hx + dir, 4, hHi);
+        px(hx + dir * 2, 3, hHi);
+        px(hx + dir * 2, 2, ink);
+        px(hx, 4, ink);
       }
     }
   });
@@ -1840,6 +2110,17 @@ function drawHeldToolInHand(
     ctx.fillRect(-1, -3, 4, 5);
     ctx.fillStyle = '#f7d66d';
     ctx.fillRect(-2, -2, 1, 3);
+  } else if (tool === 'cleaver') {
+    ctx.fillStyle = '#5c3419';
+    ctx.fillRect(0, -3, 2, 7);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-2, -13, 6, 11);
+    ctx.fillStyle = '#bcc5d1';
+    ctx.fillRect(-1, -12, 4, 9);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-1, -12, 1.5, 9);
+    ctx.fillStyle = '#a32929';
+    ctx.fillRect(1, -5, 1.5, 2);
   }
 
   ctx.restore();

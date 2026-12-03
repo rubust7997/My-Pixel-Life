@@ -26,7 +26,7 @@ import {
   drawEnemyPaperDoll,
   drawPaperDoll,
 } from './paperDoll';
-import { getSpriteCanvas, isValidSpriteGrid, NAMED_SPRITES } from './pixelArt';
+import { getSpriteCanvas, isValidSpriteGrid, ITEM_SPRITES, NAMED_SPRITES } from './pixelArt';
 import {
   castVisionRay,
   getEnemyVisionParams,
@@ -40,6 +40,7 @@ export interface RenderState {
   timeOfDay: number;
   weather: WeatherType;
   getTile: (tx: number, ty: number) => TileType;
+  tileHp?: Map<string, { hp: number; maxHp: number }>;
   crops: Map<string, CropPlot>;
   nodes: ResourceNode[];
   drops: WorldDrop[];
@@ -1116,6 +1117,251 @@ function getStaticTileCanvas(tile: TileType, tx: number, ty: number): HTMLCanvas
         px(16, up ? 2 : 27, '#f7d66d');
       });
 
+    case 'woven_rug':
+      return getCachedTileVariant('woven_rug_ovl', (px, ctx) => {
+        ctx.fillStyle = '#3b1518';
+        ctx.fillRect(2, 3, 28, 26);
+        ctx.fillStyle = '#b58d3d';
+        ctx.fillRect(3, 4, 26, 24);
+        ctx.fillStyle = '#7a2224';
+        ctx.fillRect(5, 6, 22, 20);
+        // Fringe tassels
+        for (let y = 5; y < 27; y += 3) {
+          px(1, y, '#e8dec6');
+          px(30, y, '#e8dec6');
+        }
+        // Central gold diamond weave
+        ctx.fillStyle = '#ebd088';
+        ctx.fillRect(12, 12, 8, 8);
+        ctx.fillStyle = '#a83333';
+        ctx.fillRect(14, 14, 4, 4);
+      });
+
+    case 'oak_bench':
+      return getCachedTileVariant('oak_bench_ovl', (px, ctx) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillRect(4, 21, 24, 4);
+        ctx.fillStyle = '#3d2415';
+        ctx.fillRect(5, 16, 4, 7);
+        ctx.fillRect(23, 16, 4, 7);
+        ctx.fillStyle = '#754627';
+        ctx.fillRect(3, 10, 26, 8);
+        ctx.fillStyle = '#b06f43';
+        ctx.fillRect(4, 11, 24, 3);
+        px(6, 15, '#cfa16b');
+        px(25, 15, '#cfa16b');
+      });
+
+    case 'bookshelf':
+      return getCachedTileVariant('bookshelf_ovl', (px, ctx) => {
+        ctx.fillStyle = '#2e1b10';
+        ctx.fillRect(3, 2, 26, 27);
+        ctx.fillStyle = '#693c21';
+        ctx.fillRect(4, 3, 24, 25);
+        const rows = [6, 14, 21];
+        const bookCols = ['#a62b2b', '#2f6e3e', '#2b5980', '#cfa13c', '#73448a', '#b55c33'];
+        for (let r = 0; r < rows.length; r++) {
+          ctx.fillStyle = '#24140c';
+          ctx.fillRect(6, rows[r], 20, 6);
+          for (let x = 7; x < 24; x += 3) {
+            ctx.fillStyle = bookCols[(x + r * 2) % bookCols.length];
+            ctx.fillRect(x, rows[r] + 1, 2, 5);
+            px(x, rows[r] + 1, '#f2e8d5');
+          }
+        }
+      });
+
+    case 'salting_barrel':
+      return getCachedTileVariant('salting_barrel_ovl', (px, ctx) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.fillRect(6, 25, 20, 4);
+        ctx.fillStyle = '#2e1b10';
+        ctx.fillRect(7, 5, 18, 22);
+        ctx.fillStyle = '#784623';
+        ctx.fillRect(8, 6, 16, 20);
+        ctx.fillStyle = '#a36639';
+        ctx.fillRect(10, 7, 10, 18);
+        // Iron barrel hoops + salt brine rim
+        ctx.fillStyle = '#4e5263';
+        ctx.fillRect(7, 9, 18, 2);
+        ctx.fillRect(7, 20, 18, 2);
+        ctx.fillStyle = '#e8e2d5';
+        ctx.fillRect(10, 7, 12, 2);
+        px(13, 14, '#e8e2d5');
+        px(14, 15, '#e8e2d5');
+      });
+
+    case 'smoke_rack':
+      return getCachedTileVariant('smoke_rack_ovl', (px, ctx) => {
+        ctx.fillStyle = '#3b2112';
+        ctx.fillRect(4, 6, 3, 22);
+        ctx.fillRect(25, 6, 3, 22);
+        ctx.fillRect(3, 6, 26, 4);
+        ctx.fillStyle = '#8a522e';
+        ctx.fillRect(4, 7, 24, 2);
+        // Hanging cured haunches & smoked fish
+        for (const hx of [9, 15, 21]) {
+          px(hx, 10, '#a3a8b5');
+          ctx.fillStyle = hx === 15 ? '#99392e' : '#b55440';
+          ctx.fillRect(hx - 1, 11, 3, 8);
+          ctx.fillStyle = '#d98a6c';
+          ctx.fillRect(hx, 12, 1, 3);
+        }
+        ctx.fillStyle = 'rgba(220,220,230,0.22)';
+        ctx.fillRect(9, 22, 14, 3);
+      });
+
+    case 'market_stall':
+      return getCachedTileVariant('market_stall_ovl', (px, ctx) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.32)';
+        ctx.fillRect(2, 26, 28, 4);
+        // Posts & oak counter
+        ctx.fillStyle = '#472c18';
+        ctx.fillRect(3, 5, 3, 23);
+        ctx.fillRect(26, 5, 3, 23);
+        ctx.fillStyle = '#7d4a26';
+        ctx.fillRect(3, 16, 26, 11);
+        ctx.fillStyle = '#ad6d3e';
+        ctx.fillRect(4, 16, 24, 3);
+        // Displayed produce crates (cabbage, garlic, bread)
+        ctx.fillStyle = '#4a8a4b';
+        ctx.fillRect(6, 17, 5, 4);
+        ctx.fillStyle = '#deb54b';
+        ctx.fillRect(13, 17, 6, 4);
+        ctx.fillStyle = '#efe8db';
+        ctx.fillRect(21, 17, 4, 4);
+        // Striped crimson-and-cream medieval canopy
+        for (let x = 2; x < 30; x++) {
+          const isRed = Math.floor((x - 2) / 4) % 2 === 0;
+          ctx.fillStyle = isRed ? '#9e2b2b' : '#ede5d5';
+          ctx.fillRect(x, 3, 1, 9);
+          px(x, 12, isRed ? '#6e1919' : '#bfb5a2');
+        }
+      });
+
+    case 'apothecary_bench':
+      return getCachedTileVariant('apothecary_bench_ovl', (px, ctx) => {
+        ctx.fillStyle = '#3b2415';
+        ctx.fillRect(4, 9, 24, 19);
+        ctx.fillStyle = '#6e4021';
+        ctx.fillRect(5, 10, 22, 14);
+        ctx.fillStyle = '#9c6239';
+        ctx.fillRect(5, 10, 22, 3);
+        // Glass phials, poppy pestle & herb mortar
+        ctx.fillStyle = '#5fa4bd';
+        ctx.fillRect(7, 5, 3, 6);
+        ctx.fillStyle = '#924dc9';
+        ctx.fillRect(12, 4, 4, 7);
+        ctx.fillStyle = '#4d9c5a';
+        ctx.fillRect(18, 6, 3, 5);
+        ctx.fillStyle = '#858aa1';
+        ctx.fillRect(22, 7, 4, 4);
+        px(23, 6, '#e04f4f');
+      });
+
+    case 'weapon_rack':
+      return getCachedTileVariant('weapon_rack_ovl', (px, ctx) => {
+        ctx.fillStyle = '#3b2415';
+        ctx.fillRect(5, 6, 3, 21);
+        ctx.fillRect(24, 6, 3, 21);
+        ctx.fillRect(4, 10, 24, 3);
+        ctx.fillRect(4, 22, 24, 3);
+        // Vertical spears & swords mounted in iron pegs
+        for (const wx of [10, 16, 21]) {
+          ctx.fillStyle = '#9aa4b5';
+          ctx.fillRect(wx, 4, 2, 16);
+          px(wx, 3, '#dce2ed');
+          ctx.fillStyle = '#cfa16b';
+          ctx.fillRect(wx - 1, 16, 4, 2);
+        }
+      });
+
+    case 'carpenter_bench':
+      return getCachedTileVariant('carpenter_bench_ovl', (px, ctx) => {
+        ctx.fillStyle = '#472c18';
+        ctx.fillRect(5, 15, 4, 13);
+        ctx.fillRect(23, 15, 4, 13);
+        ctx.fillRect(3, 10, 26, 9);
+        ctx.fillStyle = '#a66842';
+        ctx.fillRect(4, 11, 24, 6);
+        // Hand saw & sawn plank
+        ctx.fillStyle = '#d4a66a';
+        ctx.fillRect(6, 12, 12, 3);
+        ctx.fillStyle = '#9ba3b0';
+        ctx.fillRect(19, 8, 7, 4);
+        ctx.fillStyle = '#693c21';
+        ctx.fillRect(25, 7, 3, 4);
+      });
+
+    case 'tanning_vat':
+      return getCachedTileVariant('tanning_vat_ovl', (px, ctx) => {
+        ctx.fillStyle = '#2e1b10';
+        ctx.fillRect(3, 6, 26, 20);
+        ctx.fillStyle = '#6e4021';
+        ctx.fillRect(4, 7, 24, 18);
+        ctx.fillStyle = '#874c25';
+        ctx.fillRect(6, 9, 20, 14);
+        ctx.fillStyle = '#b56e3a';
+        ctx.fillRect(8, 11, 14, 7);
+        px(11, 13, '#deb07a');
+        px(18, 15, '#deb07a');
+      });
+
+    case 'grain_sacks':
+      return getCachedTileVariant('grain_sacks_ovl', (px, ctx) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.fillRect(4, 24, 24, 4);
+        ctx.fillStyle = '#634f2f';
+        ctx.fillRect(5, 11, 11, 14);
+        ctx.fillRect(16, 13, 11, 13);
+        ctx.fillStyle = '#b39562';
+        ctx.fillRect(6, 12, 9, 12);
+        ctx.fillRect(17, 14, 9, 11);
+        ctx.fillStyle = '#dec390';
+        ctx.fillRect(7, 13, 6, 4);
+        ctx.fillRect(18, 15, 6, 4);
+        // Tied burlap necks
+        ctx.fillStyle = '#754627';
+        ctx.fillRect(8, 9, 5, 2);
+        ctx.fillRect(19, 11, 5, 2);
+      });
+
+    case 'butcher_block':
+      return getCachedTileVariant('butcher_block_ovl', (px, ctx) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.32)';
+        ctx.fillRect(4, 24, 24, 4);
+        // Sturdy oak block legs
+        ctx.fillStyle = '#472814';
+        ctx.fillRect(6, 17, 4, 9);
+        ctx.fillRect(22, 17, 4, 9);
+        ctx.fillStyle = '#5c351b';
+        ctx.fillRect(7, 17, 2, 8);
+        ctx.fillRect(23, 17, 2, 8);
+        // Thick chopping slab
+        ctx.fillStyle = '#381e0e';
+        ctx.fillRect(4, 7, 24, 12);
+        ctx.fillStyle = '#9c663a';
+        ctx.fillRect(5, 8, 22, 6);
+        ctx.fillStyle = '#b57e4e';
+        ctx.fillRect(6, 8, 20, 3);
+        ctx.fillStyle = '#734422';
+        ctx.fillRect(5, 14, 22, 4);
+        // Bloodstain & meat cut on slab
+        ctx.fillStyle = '#731818';
+        ctx.fillRect(8, 10, 6, 3);
+        ctx.fillStyle = '#ba3838';
+        ctx.fillRect(9, 10, 4, 2);
+        ctx.fillStyle = '#f2d9c9';
+        px(10, 10, '#f2d9c9');
+        // Heavy cleaver embedded on right side
+        ctx.fillStyle = '#b9c4d1';
+        ctx.fillRect(19, 5, 5, 6);
+        ctx.fillStyle = '#e1e8f0';
+        ctx.fillRect(20, 5, 3, 2);
+        ctx.fillStyle = '#543018';
+        ctx.fillRect(22, 2, 4, 4);
+      });
+
     default:
       return null;
   }
@@ -1141,6 +1387,19 @@ const FURNITURE_FLOOR_DEFAULT: Partial<Record<TileType, TileType>> = {
   smelter: 'stone_floor',
   mill: 'stone_floor',
   stronghold_banner: 'grass',
+  candelabra: 'wood_floor',
+  woven_rug: 'wood_floor',
+  oak_bench: 'wood_floor',
+  bookshelf: 'wood_floor',
+  salting_barrel: 'wood_floor',
+  smoke_rack: 'wood_floor',
+  market_stall: 'cobble_path',
+  apothecary_bench: 'wood_floor',
+  weapon_rack: 'stone_floor',
+  carpenter_bench: 'wood_floor',
+  tanning_vat: 'wood_floor',
+  grain_sacks: 'wood_floor',
+  butcher_block: 'wood_floor',
 };
 
 function resolveUnderlyingFloor(
@@ -1359,6 +1618,30 @@ function drawTile(
     ctx.fillRect(px + 13, py + 6 + flicker * 0.2, 6, 5);
     ctx.fillStyle = '#fff3a1';
     ctx.fillRect(px + 14, py + 7, 4, 4);
+  } else if (tile === 'candelabra') {
+    const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'wood_floor');
+    const bg = getStaticTileCanvas(under, tx, ty);
+    if (bg) ctx.drawImage(bg, px, py);
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(px + 11, py + 25, 10, 3);
+    // Brass pedestal & three arms
+    ctx.fillStyle = '#8f6922';
+    ctx.fillRect(px + 11, py + 24, 10, 3);
+    ctx.fillRect(px + 15, py + 12, 2, 13);
+    ctx.fillRect(px + 9, py + 13, 14, 2);
+    ctx.fillStyle = '#d4af37';
+    ctx.fillRect(px + 15, py + 11, 2, 13);
+    ctx.fillRect(px + 9, py + 13, 14, 1);
+    // Wax candles & flickering flames
+    for (const [cxOff, cyOff] of [[9, 9], [15, 7], [21, 9]]) {
+      ctx.fillStyle = '#efe8d8';
+      ctx.fillRect(px + cxOff, py + cyOff, 2, 5);
+      const fl = Math.sin(time * 11 + tx * 2 + cxOff) * 0.8;
+      ctx.fillStyle = '#f29d38';
+      ctx.fillRect(px + cxOff, py + cyOff - 3 + fl * 0.4, 2, 3);
+      ctx.fillStyle = '#fff3a1';
+      ctx.fillRect(px + cxOff, py + cyOff - 2, 2, 2);
+    }
   } else if (tile === 'hearth') {
     const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'stone_floor');
     const bg = getStaticTileCanvas(under, tx, ty);
@@ -1577,6 +1860,125 @@ function drawTile(
   }
 }
 
+const STRUCTURE_DAMAGE_EXEMPT = new Set<TileType>([
+  'grass',
+  'forest_floor',
+  'stone_ground',
+  'ruin_floor',
+  'marsh',
+  'water',
+  'dirt_path',
+  'cobble_path',
+  'tilled_soil',
+  'irrigated_trench',
+  'trench',
+  'wood_floor',
+  'stone_floor',
+  'dungeon_entrance',
+  'hearth',
+]);
+
+function drawStructureDamageOverlay(
+  ctx: CanvasRenderingContext2D,
+  tile: TileType,
+  px: number,
+  py: number,
+  hp: number,
+  maxHp: number,
+  tx: number,
+  ty: number
+) {
+  if (STRUCTURE_DAMAGE_EXEMPT.has(tile) || maxHp <= 0 || maxHp >= 9000 || hp >= maxHp) return;
+  const ratio = Math.max(0, Math.min(1, hp / maxHp));
+  const seed = Math.abs(Math.imul(tx + 97, 73856093) ^ Math.imul(ty + 53, 19349663));
+  const ox = seed % 5;
+  const oy = (seed >> 3) % 5;
+
+  const isWood =
+    tile === 'wood_wall' ||
+    tile === 'wood_roof' ||
+    tile === 'wood_fence' ||
+    tile === 'pen_gate' ||
+    tile === 'gate_closed' ||
+    tile === 'gate_open' ||
+    tile === 'door' ||
+    tile === 'wood_bridge' ||
+    tile === 'torch_post' ||
+    tile === 'bed' ||
+    tile === 'bedroll' ||
+    tile === 'wood_table' ||
+    tile === 'chest' ||
+    tile === 'beast_groomer' ||
+    tile === 'deed_sign' ||
+    tile === 'profession_sign' ||
+    tile === 'stairs_up' ||
+    tile === 'oak_bench' ||
+    tile === 'bookshelf' ||
+    tile === 'salting_barrel' ||
+    tile === 'smoke_rack' ||
+    tile === 'market_stall' ||
+    tile === 'weapon_rack' ||
+    tile === 'carpenter_bench' ||
+    tile === 'tanning_vat' ||
+    tile === 'woven_rug' ||
+    tile === 'grain_sacks' ||
+    tile === 'butcher_block';
+
+  const crackDark = isWood ? '#1f1008' : '#101218';
+  const chipHi = isWood ? '#c99761' : tile === 'brick_wall' ? '#c25b3c' : '#7c8399';
+  const deepGap = isWood ? '#140a05' : '#090a0f';
+
+  // Tier 1 (< 88% HP): hairline cracks & chipped splinters
+  if (ratio < 0.88) {
+    ctx.fillStyle = crackDark;
+    const x1 = px + 6 + ox;
+    const y1 = py + 6 + oy;
+    ctx.fillRect(x1, y1, 2, 3);
+    ctx.fillRect(x1 + 1, y1 + 3, 2, 3);
+    ctx.fillRect(x1 + 2, y1 + 6, 2, 2);
+    ctx.fillStyle = chipHi;
+    ctx.fillRect(x1 + 2, y1 + 1, 1, 2);
+    ctx.fillRect(x1 - 1, y1 + 4, 1, 2);
+  }
+
+  // Tier 2 (< 60% HP): second wide fracture + missing chunks / scorch marks
+  if (ratio < 0.6) {
+    ctx.fillStyle = crackDark;
+    const x2 = px + 18 + (ox % 4);
+    const y2 = py + 11 + (oy % 4);
+    ctx.fillRect(x2, y2, 3, 3);
+    ctx.fillRect(x2 - 2, y2 + 3, 3, 3);
+    ctx.fillRect(x2 - 4, y2 + 6, 3, 3);
+    ctx.fillRect(px + 9 + oy, py + 20, 6, 2);
+    ctx.fillStyle = chipHi;
+    ctx.fillRect(x2 + 2, y2 + 2, 2, 1);
+    ctx.fillRect(px + 10 + oy, py + 19, 3, 1);
+    ctx.fillStyle = 'rgba(18, 12, 10, 0.35)';
+    ctx.fillRect(px + 5, py + 15, 7, 5);
+  }
+
+  // Tier 3 (< 32% HP): severe breach holes, jagged broken timbers/masonry
+  if (ratio < 0.32) {
+    ctx.fillStyle = deepGap;
+    ctx.fillRect(px + 10 + (ox % 3), py + 9 + (oy % 3), 7, 6);
+    ctx.fillRect(px + 13, py + 15, 8, 5);
+    ctx.fillStyle = crackDark;
+    ctx.fillRect(px + 4, py + 22, 9, 3);
+    ctx.fillRect(px + 21, py + 5, 5, 6);
+    ctx.fillStyle = chipHi;
+    ctx.fillRect(px + 9 + (ox % 3), py + 9 + (oy % 3), 1, 4);
+    ctx.fillRect(px + 17 + (ox % 3), py + 11 + (oy % 3), 1, 4);
+  }
+
+  // Compact structure HP bar
+  const barW = 24;
+  const filledW = Math.max(1, Math.round(barW * ratio));
+  ctx.fillStyle = 'rgba(10, 12, 18, 0.85)';
+  ctx.fillRect(px + 4, py + 1, barW, 3);
+  ctx.fillStyle = ratio < 0.34 ? '#e05545' : ratio < 0.68 ? '#f29d38' : '#74c97d';
+  ctx.fillRect(px + 4, py + 1, filledW, 2);
+}
+
 function drawCrop(ctx: CanvasRenderingContext2D, crop: CropPlot, px: number, py: number) {
   if (crop.watered) {
     ctx.fillStyle = 'rgba(42, 76, 98, 0.35)';
@@ -1595,7 +1997,15 @@ function drawCrop(ctx: CanvasRenderingContext2D, crop: CropPlot, px: number, py:
             ? '#9a6bc7'
             : crop.type === 'flax'
               ? '#78b4db'
-              : '#8c6239';
+              : crop.type === 'cabbage'
+                ? '#74c97d'
+                : crop.type === 'garlic'
+                  ? '#efe8db'
+                  : crop.type === 'poppy'
+                    ? '#e05545'
+                    : crop.type === 'mandrake'
+                      ? '#b882eb'
+                      : '#8c6239';
     ctx.fillStyle = '#29150a';
     ctx.fillRect(px + 6, py + 11, 5, 3);
     ctx.fillRect(px + 20, py + 11, 5, 3);
@@ -1607,14 +2017,51 @@ function drawCrop(ctx: CanvasRenderingContext2D, crop: CropPlot, px: number, py:
     return;
   }
 
+  const stageIdx = Math.min(3, crop.stage);
+
+  // Leafy & bulbous low-profile crops get bespoke pixel silhouettes
+  if (crop.type === 'cabbage') {
+    const spots = [[8, 12], [20, 12], [14, 21]];
+    for (const [cx, cy] of spots) {
+      const r = stageIdx === 1 ? 3 : stageIdx === 2 ? 4 : 5;
+      ctx.fillStyle = '#265c34';
+      ctx.fillRect(px + cx - r, py + cy - r + 1, r * 2, r * 2 - 1);
+      ctx.fillStyle = stageIdx === 3 ? '#54a35c' : '#438a4d';
+      ctx.fillRect(px + cx - r + 1, py + cy - r + 1, Math.max(2, r * 2 - 2), Math.max(2, r * 2 - 2));
+      if (stageIdx >= 2) {
+        ctx.fillStyle = '#96d984';
+        ctx.fillRect(px + cx - 1, py + cy - 1, 3, 2);
+      }
+    }
+    return;
+  }
+
+  if (crop.type === 'garlic') {
+    const spots = [8, 16, 24];
+    for (let i = 0; i < spots.length; i++) {
+      const gx = px + spots[i];
+      const gy = py + (i === 1 ? 23 : 19);
+      const h = stageIdx === 1 ? 5 : stageIdx === 2 ? 9 : 12;
+      ctx.fillStyle = '#4e8242';
+      ctx.fillRect(gx - 1, gy - h, 2, h);
+      ctx.fillRect(gx + 1, gy - Math.floor(h * 0.7), 1, Math.floor(h * 0.7));
+      if (stageIdx >= 2) {
+        ctx.fillStyle = stageIdx === 3 ? '#efe8db' : '#cbbba3';
+        ctx.fillRect(gx - 2, gy - 3, 4, 4);
+      }
+    }
+    return;
+  }
+
   const stalkColors: Record<string, string[]> = {
     wheat: ['#6b8e3e', '#99b84f', '#cfa16b', '#f2cf66'],
     sunroot: ['#567d46', '#7ba644', '#d99a26', '#f7d66d'],
     nightshade: ['#384f3a', '#4a3d66', '#6b3e82', '#b678db'],
     flax: ['#4f7842', '#649451', '#78ab64', '#63a6c9'],
     ironbark: ['#4a3423', '#5c4128', '#3c613f', '#58825a'],
+    poppy: ['#4a6b35', '#5da653', '#b82128', '#f05248'],
+    mandrake: ['#385c42', '#477a54', '#59a66b', '#a867e6'],
   };
-  const stageIdx = Math.min(3, crop.stage);
   const palette = stalkColors[crop.type] ?? stalkColors.wheat;
   const stemColor = stageIdx === 1 ? '#7ba644' : palette[stageIdx];
 
@@ -1633,10 +2080,23 @@ function drawCrop(ctx: CanvasRenderingContext2D, crop: CropPlot, px: number, py:
       ctx.fillRect(sx - 1, syBase - height - 2, 4, 4);
     }
     if (stageIdx === 3) {
-      ctx.fillStyle = crop.type === 'nightshade' ? '#e5b8ff' : crop.type === 'flax' ? '#b8e8ff' : '#fff2a6';
+      ctx.fillStyle =
+        crop.type === 'nightshade'
+          ? '#e5b8ff'
+          : crop.type === 'flax'
+            ? '#b8e8ff'
+            : crop.type === 'poppy'
+              ? '#ff6b5c'
+              : crop.type === 'mandrake'
+                ? '#d9a6ff'
+                : '#fff2a6';
       ctx.fillRect(sx, syBase - height - 3, 2, 2);
       ctx.fillRect(sx - 1, syBase - height - 1, 1, 1);
       ctx.fillRect(sx + 2, syBase - height - 1, 1, 1);
+      if (crop.type === 'poppy') {
+        ctx.fillStyle = '#1e1621';
+        ctx.fillRect(sx, syBase - height - 1, 2, 1);
+      }
     }
   }
 }
@@ -1882,6 +2342,13 @@ export function renderGameWorld(
       const py = ty * TILE_SIZE;
       drawTile(ctx, tile, tx, ty, px, py, state.time, state.getTile, state.zoneKind);
 
+      if ((!state.zoneKind || state.zoneKind === 'overworld') && state.tileHp) {
+        const hpObj = state.tileHp.get(`${tx},${ty}`);
+        if (hpObj && hpObj.hp < hpObj.maxHp) {
+          drawStructureDamageOverlay(ctx, tile, px, py, hpObj.hp, hpObj.maxHp, tx, ty);
+        }
+      }
+
       if (!state.zoneKind || state.zoneKind === 'overworld') {
         const crop = state.crops.get(`${tx},${ty}`);
         if (crop) {
@@ -2045,7 +2512,7 @@ export function renderGameWorld(
   const actors: DrawActor[] = [];
 
   for (const npc of state.npcs) {
-    if (npc.recruited || npc.dead) continue;
+    if (npc.recruited || npc.dead || (npc.mineWorkTimer && npc.mineWorkTimer > 0)) continue;
     const ntx = Math.floor(npc.x / TILE_SIZE);
     const nty = Math.floor(npc.y / TILE_SIZE);
     if (ntx < startTx - 3 || ntx > endTx + 3 || nty < startTy - 3 || nty > endTy + 3) continue;
@@ -2066,6 +2533,17 @@ export function renderGameWorld(
           swingDuration: 0.35,
         });
         ctx.restore();
+
+        if (npc.carryItem) {
+          const carryGrid = ITEM_SPRITES[npc.carryItem] || NAMED_SPRITES[npc.carryItem];
+          if (carryGrid) {
+            const carryCanvas = getSpriteCanvas(carryGrid);
+            const cxOff = (npc.facing ?? 1) >= 0 ? 7 : -17;
+            ctx.fillStyle = 'rgba(13, 15, 20, 0.55)';
+            ctx.fillRect(Math.round(npc.x + cxOff - 1), Math.round(npc.y - 12), 12, 12);
+            ctx.drawImage(carryCanvas, Math.round(npc.x + cxOff), Math.round(npc.y - 11), 10, 10);
+          }
+        }
 
         if (npc.hitFlash && npc.hitFlash > 0) {
           ctx.fillStyle = 'rgba(224, 85, 69, 0.5)';
@@ -2216,6 +2694,7 @@ export function renderGameWorld(
           name: col.name,
           spriteKey: col.spriteKey,
           occupation: col.role,
+          race: col.race,
         });
         const moving = Math.hypot(col.vx ?? 0, col.vy ?? 0) > 2;
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
@@ -2600,6 +3079,7 @@ export function renderGameWorld(
           cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 260 + Math.sin(state.time * 6) * 8);
         } else if (
           t === 'torch_post' ||
+          t === 'candelabra' ||
           t === 'watchtower' ||
           t === 'dungeon_entrance' ||
           t === 'stronghold_banner'

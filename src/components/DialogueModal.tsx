@@ -11,6 +11,7 @@ import {
   Backpack,
   BookOpen,
   BedDouble,
+  HeartPulse,
   Lock,
 } from 'lucide-react';
 import {
@@ -84,6 +85,12 @@ interface DialogueModalProps {
     townName: string;
     lockedReason: string | null;
   };
+  doctorInfo?: {
+    available: boolean;
+    cost: number;
+    needsCare: boolean;
+    lockedReason: string | null;
+  };
   onAcceptQuest: (quest: Quest) => void;
   onExecuteTrade: (itemId: string, count: number, costGold: number) => boolean;
   onBuyBackpack: (backpackId: BackpackId, costGold: number) => boolean;
@@ -92,6 +99,7 @@ interface DialogueModalProps {
   onVendorSellEquip?: (kind: 'weapon' | 'shield' | 'armor', equipId: string) => { ok: boolean; message: string };
   onStudyBlueprint?: (blueprintId: string) => { ok: boolean; message: string };
   onRestAtInn?: () => { ok: boolean; message: string };
+  onTreatAtDoctor?: () => { ok: boolean; message: string };
   onDonateFaction?: (factionId: FactionId, goldCost: number, repGain: number) => boolean;
   onPledgeAllegiance?: (factionId: FactionId) => void;
   onRecruit: (npcId: string) => void;
@@ -114,6 +122,7 @@ export function DialogueModal({
   worldContext,
   economyContext,
   innInfo,
+  doctorInfo,
   onAcceptQuest,
   onExecuteTrade,
   onBuyBackpack,
@@ -122,6 +131,7 @@ export function DialogueModal({
   onVendorSellEquip,
   onStudyBlueprint,
   onRestAtInn,
+  onTreatAtDoctor,
   onDonateFaction,
   onPledgeAllegiance,
   onRecruit,
@@ -213,6 +223,7 @@ export function DialogueModal({
                 name={npc.name}
                 spriteKey={npc.spriteKey}
                 occupation={npc.occupation}
+                race={npc.race}
                 guardKind={npc.guardKind}
                 isElder={npc.isElder}
                 size={40}
@@ -221,6 +232,12 @@ export function DialogueModal({
             <div>
               <h2 className="font-display text-lg font-bold text-[#f5efe4]">{npc.name}</h2>
               <p className="text-xs text-[#9fa4b5] flex flex-wrap items-center gap-1.5">
+                {npc.race && (
+                  <>
+                    <span className="capitalize text-[#d4cfc4] font-medium">{npc.race}</span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
                 <span>{npc.roleTitle}</span>
                 <span aria-hidden="true">·</span>
                 <span className={discount.hostile ? 'text-red-400 font-medium' : 'text-emerald-300 font-medium'}>
@@ -822,6 +839,24 @@ export function DialogueModal({
             >
               <BedDouble className="w-3.5 h-3.5" />
               {innInfo.lockedReason ? innInfo.lockedReason : `Rest at Inn Until Dawn (${formatCurrency(innInfo.cost)})`}
+            </button>
+          )}
+          {doctorInfo?.available && onTreatAtDoctor && (
+            <button
+              type="button"
+              disabled={Boolean(doctorInfo.lockedReason) || !doctorInfo.needsCare || playerGold < doctorInfo.cost}
+              onClick={() => {
+                const res = onTreatAtDoctor();
+                setTradeFeedback(res.message);
+              }}
+              className="px-2.5 py-1.5 rounded bg-rose-900/50 hover:bg-rose-800/60 disabled:opacity-50 border border-rose-500/50 text-xs text-rose-100 font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+            >
+              <HeartPulse className="w-3.5 h-3.5 text-rose-300" />
+              {doctorInfo.lockedReason
+                ? doctorInfo.lockedReason
+                : !doctorInfo.needsCare
+                  ? 'Already Hale & Warm'
+                  : `Chirurgeon Care — Full Heal (${formatCurrency(doctorInfo.cost)})`}
             </button>
           )}
           {npc.canTrade && professionCatalog.length > 0 && (

@@ -46,13 +46,14 @@ export function ColonistModal({ colonists, onChangeRole, onClose }: ColonistModa
                         name={col.name}
                         spriteKey={col.spriteKey}
                         occupation={col.role}
+                        race={col.race}
                         size={36}
                       />
                     </div>
                     <div>
                       <div className="text-sm font-semibold text-[#f5efe4]">{col.name}</div>
                       <div className="text-xs text-[#9fa4b5] capitalize">
-                        Task: {col.state} · HP {Math.round(col.hp)}/{col.maxHp}
+                        {col.race ? `${col.race} · ` : ''}Task: {col.state} · HP {Math.round(col.hp)}/{col.maxHp}
                       </div>
                     </div>
                   </div>

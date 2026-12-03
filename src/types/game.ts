@@ -54,7 +54,20 @@ export type TileType =
   | 'stairs_down'
   | 'dungeon_entrance'
   | 'dungeon_chest'
-  | 'stronghold_banner';
+  | 'stronghold_banner'
+  | 'candelabra'
+  | 'woven_rug'
+  | 'oak_bench'
+  | 'bookshelf'
+  | 'salting_barrel'
+  | 'smoke_rack'
+  | 'market_stall'
+  | 'apothecary_bench'
+  | 'weapon_rack'
+  | 'carpenter_bench'
+  | 'tanning_vat'
+  | 'grain_sacks'
+  | 'butcher_block';
 
 export type WorkstationKind =
   | 'smelter'
@@ -98,7 +111,16 @@ export interface ResourceNode {
   quality?: ResourceQuality;
 }
 
-export type CropType = 'wheat' | 'sunroot' | 'nightshade' | 'ironbark' | 'flax';
+export type CropType =
+  | 'wheat'
+  | 'sunroot'
+  | 'nightshade'
+  | 'ironbark'
+  | 'flax'
+  | 'cabbage'
+  | 'garlic'
+  | 'poppy'
+  | 'mandrake';
 
 export interface CropPlot {
   tx: number;
@@ -381,6 +403,7 @@ export interface Colonist {
   attackCooldown: number;
   hitFlash: number;
   spriteKey: string;
+  race?: RaceId;
   personality: string;
   targetId?: string;
 }
@@ -458,6 +481,7 @@ export interface Projectile {
   id: string;
   owner: 'player' | 'colonist' | 'enemy';
   killSource?: 'player' | 'colonist' | 'player_tower' | 'village_tower';
+  hunterNpcId?: string;
   x: number;
   y: number;
   vx: number;
@@ -555,7 +579,24 @@ export interface WorldNPC {
   recruited: boolean;
   faction: 'patron' | 'refugee' | 'merchant' | 'hermit' | 'guild' | 'stablemaster';
   factionId: FactionId;
-  occupation?: 'farmer' | 'blacksmith' | 'miller' | 'guard' | 'elder' | 'merchant' | 'stablemaster' | 'scholar' | 'villager' | 'lumberjack' | 'miner';
+  occupation?:
+    | 'farmer'
+    | 'blacksmith'
+    | 'miller'
+    | 'carpenter'
+    | 'tanner'
+    | 'guard'
+    | 'elder'
+    | 'merchant'
+    | 'stablemaster'
+    | 'scholar'
+    | 'villager'
+    | 'lumberjack'
+    | 'miner'
+    | 'doctor'
+    | 'hunter'
+    | 'butcher';
+  race?: RaceId;
   guardKind?: 'spearman' | 'archer';
   townName?: string;
   attackCooldown?: number;
@@ -585,6 +626,9 @@ export interface WorldNPC {
   vy?: number;
   facing?: number;
   lookAngle?: number;
+  carryItem?: string;
+  mineWorkTimer?: number;
+  repairCooldown?: number;
 }
 
 export interface Quest {
@@ -738,6 +782,7 @@ export interface WorldSave {
   weather: WeatherType;
   weatherTimer: number;
   tileOverrides: TileOverride[];
+  breachedStructures?: Array<{ tx: number; ty: number; tile: TileType; maxHp: number; townName: string }>;
   harvestedNodeIds?: string[];
   depletedNodes?: Record<string, number>;
   crops: CropPlot[];

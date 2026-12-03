@@ -61,6 +61,7 @@ export function MountVendorModal({
                 name={vendor.name}
                 spriteKey={vendor.spriteKey}
                 occupation={vendor.occupation}
+                race={vendor.race}
                 guardKind={vendor.guardKind}
                 isElder={vendor.isElder}
                 size={40}
@@ -69,6 +70,12 @@ export function MountVendorModal({
             <div>
               <h2 className="font-display text-xl font-bold text-[#f5efe4]">{vendor.name}</h2>
               <p className="text-xs text-[#9fa4b5] flex flex-wrap items-center gap-1.5">
+                {vendor.race && (
+                  <>
+                    <span className="capitalize text-[#d4cfc4] font-medium">{vendor.race}</span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
                 <span>{vendor.roleTitle}</span>
                 <span aria-hidden="true">·</span>
                 <span className={discount.hostile ? 'text-red-400 font-medium' : 'text-emerald-300 font-medium'}>

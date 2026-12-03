@@ -1564,6 +1564,7 @@ export default function App() {
       {sim && activeNpc && (() => {
         const activeNpcEcon = sim.getSettlementEconomyForNpc(activeNpc);
         const activeNpcInn = sim.getInnSleepInfo(activeNpc);
+        const activeNpcDoctor = sim.getDoctorTreatmentInfo(activeNpc);
         return (
           <DialogueModal
             npc={activeNpc}
@@ -1588,6 +1589,7 @@ export default function App() {
               weather: sim.worldSave.weather,
             }}
             innInfo={activeNpcInn}
+            doctorInfo={activeNpcDoctor}
             onAcceptQuest={(quest: Quest) => {
               sim.worldSave.quests.push(quest);
               addChronicle(activeNpc.name, `Accepted quest: ${quest.title}`, 'npc');
@@ -1659,6 +1661,14 @@ export default function App() {
               if (res.ok) {
                 persistCurrentProgress();
                 setActiveNpc(null);
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onTreatAtDoctor={() => {
+              const res = sim.treatPlayerAtDoctor(activeNpc);
+              if (res.ok) {
+                persistCurrentProgress();
                 setUiRevision((v) => v + 1);
               }
               return res;

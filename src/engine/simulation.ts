@@ -17,6 +17,7 @@ import {
   Particle,
   Projectile,
   Quest,
+  RaceId,
   RemotePlayer,
   ResourceNode,
   ScriptedEventState,
@@ -66,6 +67,7 @@ import {
   BLUEPRINT_DEFS,
   ensureAllSettlementEconomies,
   getSettlementGuardPlan,
+  getStructureRepairCost,
   quoteItemInSettlement,
   tickSettlementEconomiesForDawn,
 } from './economy';
@@ -199,6 +201,7 @@ export class GameSimulation {
   private overworldReturnPos = { x: HEARTH_TX * TILE_SIZE + 16, y: (HEARTH_TY + 2) * TILE_SIZE + 16 };
   private triggeredDecrees = new Set<string>();
   private openedOverworldChests = new Set<string>();
+  private breachedStructures: Array<{ tx: number; ty: number; tile: TileType; maxHp: number; townName: string }> = [];
   private bloodMoonRaidTimer = 2.0;
   private wildlifeHabitatTimer = 14.0;
 
@@ -452,7 +455,9 @@ export class GameSimulation {
       }
     }
     ensureAllSettlementEconomies(this.worldSave, this.towns);
+    this.backfillLegacyNpcTowns();
     this.ensureTownAndWildAnimals();
+    this.ensureSettlementDoctors();
     this.ensureSettlementGuards();
 
     this.interiorMaps.clear();
@@ -471,6 +476,9 @@ export class GameSimulation {
     }
 
     this.openedOverworldChests = new Set(this.worldSave.openedChests ?? []);
+    this.breachedStructures = Array.isArray(this.worldSave.breachedStructures)
+      ? this.worldSave.breachedStructures.map((b) => ({ ...b }))
+      : [];
 
     this.currentZone = {
       kind: 'overworld',
@@ -1047,6 +1055,29 @@ export class GameSimulation {
     this.callbacks.onSyncTile?.(ov);
   }
 
+  private syncTileHpState(tx: number, ty: number, tile: TileType, hp: number, maxHp: number) {
+    if (this.currentZone.kind !== 'overworld') return;
+    const clamped = Math.max(1, Math.min(maxHp, Math.round(hp)));
+    this.tileHp.set(`${tx},${ty}`, { hp: clamped, maxHp });
+    const ov: TileOverride = { tx, ty, tile, hp: clamped, maxHp };
+    this.worldStore.overrides.set(`${tx},${ty}`, ov);
+    this.tileOverrides.set(`${tx},${ty}`, ov);
+    this.callbacks.onSyncTile?.(ov);
+  }
+
+  private getTownForPoint(tx: number, ty: number, maxTiles = 25): TownInfo | null {
+    let best: TownInfo | null = null;
+    let bestD = maxTiles;
+    for (const t of this.towns) {
+      const d = Math.hypot(t.tx - tx, t.ty - ty);
+      if (d <= bestD) {
+        bestD = d;
+        best = t;
+      }
+    }
+    return best;
+  }
+
   public handleDash() {
     if (this.paused || this.isDead || this.player.dashCooldown > 0) return;
     if (this.getEncumbranceState().overEncumbered) {
@@ -1095,6 +1126,12 @@ export class GameSimulation {
       mirror: 'Standing Mirror',
       beast_groomer: 'Beast Groomer',
       alchemy_altar: 'Arcane Lectern',
+      salting_barrel: 'Cure Rations (Barrel)',
+      smoke_rack: 'Smoke Meat / Fish',
+      apothecary_bench: 'Compound Poultice',
+      bookshelf: 'Read Treatise',
+      market_stall: 'Inspect Market Stall',
+      butcher_block: 'Dress Carcass (Butcher)',
       deed_sign: 'Property Deed Sign',
       stronghold_banner: 'Stronghold Banner',
       bed: 'Sleep in Bed',
@@ -1268,6 +1305,8 @@ export class GameSimulation {
             { title: 'Village Stables', profession: 'Stable Master' },
             { title: 'Alchemist Shop', profession: 'Alchemist' },
             { title: 'Town Farmstead', profession: 'Farmer' },
+            { title: 'Butchery & Meats', profession: 'Butcher' },
+            { title: "Hunter's Post", profession: 'Tracker' },
           ];
           const cur = this.signLabels.get(key);
           const curIdx = presets.findIndex((p) => p.title === cur?.title);
@@ -1319,6 +1358,211 @@ export class GameSimulation {
       }
       if (inter.tile === 'bed' || inter.tile === 'bedroll') {
         this.sleepAtTile(inter.tx, inter.ty, inter.tile);
+        return;
+      }
+      if (inter.tile === 'butcher_block') {
+        const dressTable: Array<{
+          carcassId: string;
+          label: string;
+          yields: Array<{ id: string; count: number; chance?: number }>;
+        }> = [
+          {
+            carcassId: 'deer_carcass',
+            label: 'Stag Carcass',
+            yields: [
+              { id: 'raw_venison', count: 3 },
+              { id: 'wolf_pelt', count: 1 },
+              { id: 'antler_horn', count: 1, chance: 0.65 },
+            ],
+          },
+          {
+            carcassId: 'boar_carcass',
+            label: 'Boar Carcass',
+            yields: [
+              { id: 'raw_pork', count: 3 },
+              { id: 'raw_hide', count: 1 },
+              { id: 'animal_fat', count: 1 },
+            ],
+          },
+          {
+            carcassId: 'beef_carcass',
+            label: 'Beef Carcass',
+            yields: [
+              { id: 'raw_beef', count: 4 },
+              { id: 'raw_hide', count: 2 },
+              { id: 'animal_fat', count: 1 },
+            ],
+          },
+          {
+            carcassId: 'mutton_carcass',
+            label: 'Mutton Carcass',
+            yields: [
+              { id: 'raw_mutton', count: 3 },
+              { id: 'wool', count: 1 },
+              { id: 'raw_hide', count: 1, chance: 0.6 },
+            ],
+          },
+          {
+            carcassId: 'hare_carcass',
+            label: 'Hare Carcass',
+            yields: [
+              { id: 'raw_poultry', count: 2 },
+              { id: 'raw_hide', count: 1 },
+            ],
+          },
+          {
+            carcassId: 'fowl_carcass',
+            label: 'Fowl Carcass',
+            yields: [
+              { id: 'raw_poultry', count: 2 },
+              { id: 'feathers', count: 2 },
+            ],
+          },
+          {
+            carcassId: 'bear_carcass',
+            label: 'Bear Carcass',
+            yields: [
+              { id: 'raw_meat', count: 3 },
+              { id: 'wolf_pelt', count: 2 },
+              { id: 'animal_fat', count: 2 },
+              { id: 'fang_trophy', count: 1 },
+            ],
+          },
+          {
+            carcassId: 'wolf_carcass',
+            label: 'Wolf Carcass',
+            yields: [
+              { id: 'wolf_pelt', count: 2 },
+              { id: 'fang_trophy', count: 1 },
+              { id: 'raw_meat', count: 1 },
+            ],
+          },
+          {
+            carcassId: 'croc_carcass',
+            label: 'Mire Lurker Carcass',
+            yields: [
+              { id: 'raw_meat', count: 2 },
+              { id: 'raw_hide', count: 2 },
+              { id: 'fang_trophy', count: 1 },
+            ],
+          },
+        ];
+        const entry = dressTable.find((d) => this.consumeItem(d.carcassId, 1));
+        if (entry) {
+          for (const y of entry.yields) {
+            if (y.chance !== undefined && Math.random() >= y.chance) continue;
+            this.addItem(y.id, y.count);
+          }
+          sfx.catchFish();
+          this.spawnParticles(inter.x, inter.y, '#c95149', 8, 42);
+          this.spawnFloatingText(inter.x, inter.y - 18, `Dressed ${entry.label}!`, '#e8c49a', 1.05);
+        } else {
+          this.spawnFloatingText(inter.x, inter.y - 16, 'Bring a Hunted Carcass', '#9fa4b5', 0.95);
+        }
+        this.emitHud();
+        return;
+      }
+      if (inter.tile === 'salting_barrel' || inter.tile === 'smoke_rack') {
+        const rawCutIds = ['raw_pork', 'raw_venison', 'raw_beef', 'raw_mutton', 'raw_poultry', 'raw_meat'];
+        if (inter.tile === 'smoke_rack' && this.consumeItem('raw_pork', 1)) {
+          this.addItem('smoked_boar_ham', 1);
+          sfx.catchFish();
+          this.spawnParticles(inter.x, inter.y, '#cfa16b', 6, 36);
+          this.spawnFloatingText(inter.x, inter.y - 16, 'Smoked +1 Boar Ham!', '#e8c49a', 1.0);
+        } else if (rawCutIds.some((id) => this.consumeItem(id, 1))) {
+          this.addItem('salted_rations', 1);
+          sfx.catchFish();
+          this.spawnParticles(inter.x, inter.y, '#cfa16b', 6, 36);
+          this.spawnFloatingText(
+            inter.x,
+            inter.y - 16,
+            inter.tile === 'salting_barrel' ? 'Cured +1 Salted Rations!' : 'Smoked +1 Salted Rations!',
+            '#e8c49a',
+            1.0
+          );
+        } else if (this.consumeItem('raw_fish', 1)) {
+          this.addItem('salted_rations', 1);
+          sfx.catchFish();
+          this.spawnParticles(inter.x, inter.y, '#cfa16b', 6, 36);
+          this.spawnFloatingText(inter.x, inter.y - 16, 'Smoked +1 Salted Rations!', '#e8c49a', 1.0);
+        } else if (inter.tile === 'salting_barrel' && this.consumeItem('winter_cabbage', 1)) {
+          this.addItem('pickled_greens', 1);
+          sfx.catchFish();
+          this.spawnParticles(inter.x, inter.y, '#8cb85c', 6, 36);
+          this.spawnFloatingText(inter.x, inter.y - 16, 'Pickled +1 Jarred Greens!', '#99c94f', 1.0);
+        } else {
+          this.spawnFloatingText(
+            inter.x,
+            inter.y - 16,
+            inter.tile === 'salting_barrel'
+              ? 'Bring Raw Meat, Fish, or Cabbage'
+              : 'Bring Raw Pork, Meat, or Mire Trout',
+            '#9fa4b5',
+            0.95
+          );
+        }
+        this.emitHud();
+        return;
+      }
+      if (inter.tile === 'apothecary_bench') {
+        if (this.getItemCount('crimson_poppy') >= 1 && this.getItemCount('sunleaf_herb') >= 1) {
+          this.consumeItem('crimson_poppy', 1);
+          this.consumeItem('sunleaf_herb', 1);
+          this.addItem('chirurgeon_poultice', 1);
+          sfx.catchFish();
+          this.spawnParticles(inter.x, inter.y, '#e05545', 7, 42);
+          this.spawnFloatingText(inter.x, inter.y - 16, 'Compounded +1 Poultice!', '#e05545', 1.0);
+        } else if (this.getItemCount('garlic_bulb') >= 1 && this.getItemCount('berries') >= 1) {
+          this.consumeItem('garlic_bulb', 1);
+          this.consumeItem('berries', 1);
+          this.addItem('garlic_broth', 1);
+          sfx.catchFish();
+          this.spawnParticles(inter.x, inter.y, '#f7d66d', 7, 42);
+          this.spawnFloatingText(inter.x, inter.y - 16, 'Brewed +1 Garlic Broth!', '#f7d66d', 1.0);
+        } else {
+          this.spawnFloatingText(
+            inter.x,
+            inter.y - 16,
+            'Need Poppy + Sunleaf (or Garlic + Berries)',
+            '#9fa4b5',
+            0.95
+          );
+        }
+        this.emitHud();
+        return;
+      }
+      if (inter.tile === 'bookshelf') {
+        const treatises = [
+          'Herbal Compendium: Crimson poppy paired with sunleaf binds wounds swiftly in the field.',
+          'Granary Ledger: Salt pork & pickled cabbage endure through frost gales without spoiling.',
+          'Physick Notes: Garlic broth wards off damp chill during mist and winter storms.',
+          'Archival Scroll: Nightshade and mandrake root distill potent violet elixirs for battle mages.',
+          'Mason Charter: Oak timbers and stone blocks keep palisades standing against Blood Moon raids.',
+        ];
+        const tip = treatises[Math.abs(inter.tx + inter.ty * 7 + this.worldSave.day) % treatises.length];
+        this.callbacks.onChronicle('Archive Shelf', tip, 'system');
+        this.spawnFloatingText(inter.x, inter.y - 16, 'Consulted Treatise', '#f7d66d', 0.95);
+        return;
+      }
+      if (inter.tile === 'market_stall') {
+        const refTx = this.currentZone.kind === 'overworld' ? inter.tx : this.currentZone.returnTx;
+        const refTy = this.currentZone.kind === 'overworld' ? inter.ty : this.currentZone.returnTy;
+        const nearTown = this.getTownForPoint(refTx, refTy, 28);
+        if (nearTown) {
+          const econ = ensureAllSettlementEconomies(this.worldSave, this.towns)[nearTown.name];
+          const scarce = Object.entries(econ.stock)
+            .filter(([, qty]) => qty <= 2)
+            .slice(0, 3)
+            .map(([id]) => ITEM_CATALOG[id]?.name ?? id);
+          const msg =
+            scarce.length > 0
+              ? `${nearTown.name} Market Ledger — High Demand: ${scarce.join(', ')}. Treasury: ${formatCurrency(econ.treasuryGold)}.`
+              : `${nearTown.name} Market Ledger — Stalls are well-stocked. Treasury: ${formatCurrency(econ.treasuryGold)}.`;
+          this.callbacks.onChronicle(`${nearTown.name} Market`, msg, 'system');
+          this.spawnFloatingText(inter.x, inter.y - 16, `${nearTown.name.split(' ')[0]} Market`, '#f7d66d', 0.95);
+        } else {
+          this.spawnFloatingText(inter.x, inter.y - 16, 'Merchant Stall', '#f7d66d', 0.9);
+        }
         return;
       }
     }
@@ -1388,6 +1632,22 @@ export class GameSimulation {
       this.spawnDrop(cx, cy, 'flax_fiber', 2 + gatherBonus);
       this.spawnDrop(cx, cy, 'flax_seed', 2);
       this.spawnFloatingText(cx, cy - 16, 'Harvested Flax!', '#63a6c9');
+    } else if (crop.type === 'cabbage') {
+      this.spawnDrop(cx, cy, 'winter_cabbage', 2 + gatherBonus);
+      this.spawnDrop(cx, cy, 'cabbage_seed', 2);
+      this.spawnFloatingText(cx, cy - 16, 'Harvested Cabbage!', '#7fb858');
+    } else if (crop.type === 'garlic') {
+      this.spawnDrop(cx, cy, 'garlic_bulb', 2 + gatherBonus);
+      this.spawnDrop(cx, cy, 'garlic_seed', 2);
+      this.spawnFloatingText(cx, cy - 16, 'Harvested Garlic!', '#f2ead8');
+    } else if (crop.type === 'poppy') {
+      this.spawnDrop(cx, cy, 'crimson_poppy', 2 + gatherBonus);
+      this.spawnDrop(cx, cy, 'poppy_seed', 2);
+      this.spawnFloatingText(cx, cy - 16, 'Harvested Poppy!', '#e05545');
+    } else if (crop.type === 'mandrake') {
+      this.spawnDrop(cx, cy, 'mandrake_root', 1 + gatherBonus);
+      this.spawnDrop(cx, cy, 'mandrake_seed', 1);
+      this.spawnFloatingText(cx, cy - 16, 'Harvested Mandrake!', '#9b6bc7');
     } else {
       this.spawnDrop(cx, cy, 'wood', 5 + gatherBonus);
       this.spawnFloatingText(cx, cy - 16, 'Harvested Timber!', '#9c6137');
@@ -1538,16 +1798,21 @@ export class GameSimulation {
         return;
       }
 
-      // Mason Repair Hammer -> repair damaged walls, gates, towers
+      // Mason Repair Hammer -> repair damaged walls, gates, towers using matching materials
       if (item.id === 'repair_hammer' && distToCursor <= 95) {
         this.player.attackCooldown = 0.35;
         const hpObj = this.tileHp.get(`${tx},${ty}`);
+        const tile = this.getTile(tx, ty);
         if (hpObj && hpObj.hp < hpObj.maxHp) {
-          if (this.consumeItem('wood', 1) || this.consumeItem('stone', 1)) {
-            hpObj.hp = Math.min(hpObj.maxHp, hpObj.hp + 40);
+          const cost = getStructureRepairCost(tile);
+          if (this.consumeItem(cost.itemId, cost.count)) {
+            const nextHp = Math.min(hpObj.maxHp, hpObj.hp + cost.repairAmount);
+            this.syncTileHpState(tx, ty, tile, nextHp, hpObj.maxHp);
             sfx.build();
             this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#f7d66d', 6, 45);
-            this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE, 'Repaired!', '#63e6be');
+            this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE, `Repaired (-1 ${cost.label})`, '#63e6be');
+          } else {
+            this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE, `Need ${cost.count} ${cost.label}`, '#e05545', 0.85);
           }
         }
         return;
@@ -1980,7 +2245,7 @@ export class GameSimulation {
           );
           if (angDiff <= arc || dist < 24) {
             const dmg = Math.round((weapon.damage + offhandDmgBonus) * mightBonus);
-            this.damageAnimal(an, dmg);
+            this.damageAnimal(an, dmg, { kind: 'player' });
           }
         }
       }
@@ -2143,15 +2408,20 @@ export class GameSimulation {
         const amt = scaleAmt(3);
         this.spawnDrop(nx, ny, 'berries', amt);
         if (Math.random() < rareChance) this.spawnDrop(nx, ny, 'sunleaf_herb', 1);
+        if (Math.random() < 0.14 + rareChance * 0.5) this.spawnDrop(nx, ny, 'cabbage_seed', 1);
         this.spawnFloatingText(nx, ny - 10, `+${amt} Berries`, '#e05545');
       } else if (node.type === 'sunleaf_herb') {
         const amt = scaleAmt(2);
         this.spawnDrop(nx, ny, 'sunleaf_herb', amt);
         if (Math.random() < rareChance) this.spawnDrop(nx, ny, 'flax_seed', 1);
+        if (Math.random() < 0.22 + rareChance * 0.5) {
+          this.spawnDrop(nx, ny, Math.random() < 0.55 ? 'poppy_seed' : 'garlic_seed', 1);
+        }
         this.spawnFloatingText(nx, ny - 10, `+${amt} Sunleaf Herb`, '#a8e05f');
       } else if (node.type === 'shadow_herb') {
         const amt = scaleAmt(2) * weatherYield;
         this.spawnDrop(nx, ny, 'shadow_herb', amt);
+        if (Math.random() < 0.2 + rareChance * 0.6) this.spawnDrop(nx, ny, 'mandrake_seed', 1);
         this.spawnFloatingText(nx, ny - 10, `+${amt} Night-Moss`, '#b678db');
       } else if (node.type === 'mire_mushroom') {
         const amt = scaleAmt(2);
@@ -2553,6 +2823,7 @@ export class GameSimulation {
         npc.hp = npc.maxHp ?? (npc.occupation === 'guard' ? 140 : 80);
       }
     }
+    this.ensureSettlementDoctors();
     this.ensureSettlementGuards();
     this.checkPositiveDecrees();
   }
@@ -2724,6 +2995,7 @@ export class GameSimulation {
           }
           ensureAllSettlementEconomies(this.worldSave, this.towns);
           this.ensureTownAndWildAnimals();
+          this.ensureSettlementDoctors();
           this.ensureSettlementGuards();
         }
       }
@@ -2731,7 +3003,14 @@ export class GameSimulation {
 
     const currentTile = this.getTile(tx, ty);
     if (currentTile === 'cobble_path') speed *= 1.2;
-    else if (currentTile === 'dirt_path' || currentTile === 'wood_floor' || currentTile === 'stone_floor') speed *= 1.12;
+    else if (
+      currentTile === 'dirt_path' ||
+      currentTile === 'wood_floor' ||
+      currentTile === 'stone_floor' ||
+      currentTile === 'woven_rug'
+    ) {
+      speed *= 1.12;
+    }
     else if (currentTile === 'wood_bridge') speed *= 1.08;
     else if (currentTile === 'trench' || currentTile === 'irrigated_trench') speed *= 0.68;
 
@@ -2944,7 +3223,7 @@ export class GameSimulation {
     for (let dy = -4; dy <= 4; dy++) {
       for (let dx = -4; dx <= 4; dx++) {
         const t = this.getTile(tx + dx, ty + dy);
-        if (t === 'hearth' || t === 'torch_post' || t === 'forge' || t === 'smelter') return true;
+        if (t === 'hearth' || t === 'torch_post' || t === 'forge' || t === 'smelter' || t === 'candelabra') return true;
       }
     }
     return false;
@@ -3029,7 +3308,17 @@ export class GameSimulation {
   }
 
   private getBuildingInfoForDoor(tx: number, ty: number): {
-    kind: 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'house';
+    kind:
+      | 'hall'
+      | 'smithy'
+      | 'millhouse'
+      | 'cottage'
+      | 'sawmill'
+      | 'tannery'
+      | 'storehouse'
+      | 'apothecary'
+      | 'butchery'
+      | 'house';
     zoneId: string;
     label: string;
     width: number;
@@ -3040,11 +3329,17 @@ export class GameSimulation {
     enclosed: boolean;
   } {
     const knownKind = this.worldStore.buildingKinds.get(`${tx},${ty}`);
-    const nearTown = this.towns.find((t) => Math.hypot(t.tx - tx, t.ty - ty) <= 18);
+    const nearTown = this.towns.find((t) => Math.hypot(t.tx - tx, t.ty - ty) <= 26);
 
     if (knownKind) {
       const townPrefix = nearTown ? `${nearTown.name} ` : 'Frontier ';
-      const isStone = knownKind === 'hall' || knownKind === 'smithy';
+      const isStoneWall =
+        knownKind === 'hall' ||
+        knownKind === 'smithy' ||
+        knownKind === 'storehouse' ||
+        knownKind === 'apothecary' ||
+        knownKind === 'butchery';
+      const isStoneFloor = knownKind === 'hall' || knownKind === 'smithy';
       return {
         kind: knownKind,
         zoneId: `${knownKind}_${tx}_${ty}`,
@@ -3055,11 +3350,29 @@ export class GameSimulation {
               ? `${townPrefix}Smithy`
               : knownKind === 'millhouse'
                 ? `${townPrefix}Mill House`
-                : `${townPrefix}Cottage`,
-        width: knownKind === 'hall' ? 13 : knownKind === 'cottage' ? 9 : 11,
-        height: knownKind === 'cottage' ? 7 : 9,
-        wallTile: isStone ? 'stone_wall' : 'wood_wall',
-        floorTile: isStone ? 'stone_floor' : 'wood_floor',
+                : knownKind === 'sawmill'
+                  ? `${townPrefix}Sawmill`
+                  : knownKind === 'tannery'
+                    ? `${townPrefix}Tannery`
+                    : knownKind === 'storehouse'
+                      ? `${townPrefix}Storehouse`
+                      : knownKind === 'apothecary'
+                        ? `${townPrefix}Apothecary`
+                        : knownKind === 'butchery'
+                          ? `${townPrefix}Butchery`
+                          : `${townPrefix}Cottage`,
+        width:
+          knownKind === 'hall'
+            ? 13
+            : knownKind === 'cottage' || knownKind === 'sawmill' || knownKind === 'tannery' || knownKind === 'butchery'
+              ? 9
+              : 11,
+        height:
+          knownKind === 'cottage' || knownKind === 'sawmill' || knownKind === 'tannery' || knownKind === 'butchery'
+            ? 7
+            : 9,
+        wallTile: isStoneWall ? 'stone_wall' : 'wood_wall',
+        floorTile: isStoneFloor ? 'stone_floor' : 'wood_floor',
         isCustom: false,
         enclosed: true,
       };
@@ -3265,13 +3578,19 @@ export class GameSimulation {
         if (col.attackCooldown <= 0) {
           col.attackCooldown = 9;
           this.addItem(Math.random() < 0.6 ? 'wood' : 'stone', 1);
-          // Repair any damaged wall nearby
+          // Repair any damaged wall nearby using matching materials
           for (const [k, hpObj] of this.tileHp.entries()) {
-            if (hpObj.hp < hpObj.maxHp) {
-              hpObj.hp = Math.min(hpObj.maxHp, hpObj.hp + 18);
+            if (hpObj.hp < hpObj.maxHp && hpObj.maxHp < 9000) {
               const [rx, ry] = k.split(',').map(Number);
-              this.spawnParticles(rx * TILE_SIZE + 16, ry * TILE_SIZE + 16, '#f7d66d', 4, 30);
-              break;
+              if (Math.hypot(rx * TILE_SIZE + 16 - col.x, ry * TILE_SIZE + 16 - col.y) > 480) continue;
+              const tile = this.getTile(rx, ry);
+              const cost = getStructureRepairCost(tile);
+              if (this.consumeItem(cost.itemId, cost.count)) {
+                const nextHp = Math.min(hpObj.maxHp, hpObj.hp + Math.round(cost.repairAmount * 0.7));
+                this.syncTileHpState(rx, ry, tile, nextHp, hpObj.maxHp);
+                this.spawnParticles(rx * TILE_SIZE + 16, ry * TILE_SIZE + 16, '#f7d66d', 4, 30);
+                break;
+              }
             }
           }
         }
@@ -3283,11 +3602,9 @@ export class GameSimulation {
         let taskKind: 'harvest' | 'water' | 'plant' | null = null;
         let bestTaskScore = 9999;
 
-        const hasSeedItem =
-          this.character.inventory.find((i) => i.id === 'wheat_seed' && i.count > 0) ||
-          this.character.inventory.find((i) => i.id === 'sunroot_seed' && i.count > 0) ||
-          this.character.inventory.find((i) => i.id === 'flax_seed' && i.count > 0) ||
-          this.character.inventory.find((i) => i.id === 'nightshade_seed' && i.count > 0);
+        const hasSeedItem = this.character.inventory.find(
+          (i) => i.count > 0 && i.category === 'seed' && Boolean(i.cropToPlant)
+        );
 
         for (let dy = -16; dy <= 16; dy++) {
           for (let dx = -16; dx <= 16; dx++) {
@@ -3352,6 +3669,18 @@ export class GameSimulation {
               } else if (crop.type === 'flax') {
                 this.addItem('flax_fiber', 2);
                 this.addItem('flax_seed', 2);
+              } else if (crop.type === 'cabbage') {
+                this.addItem('winter_cabbage', 2);
+                this.addItem('cabbage_seed', 2);
+              } else if (crop.type === 'garlic') {
+                this.addItem('garlic_bulb', 2);
+                this.addItem('garlic_seed', 2);
+              } else if (crop.type === 'poppy') {
+                this.addItem('crimson_poppy', 2);
+                this.addItem('poppy_seed', 2);
+              } else if (crop.type === 'mandrake') {
+                this.addItem('mandrake_root', 1);
+                this.addItem('mandrake_seed', 1);
               } else {
                 this.addItem('wood', 4);
               }
@@ -3364,7 +3693,15 @@ export class GameSimulation {
                       ? 'flax_seed'
                       : crop.type === 'nightshade'
                         ? 'nightshade_seed'
-                        : null;
+                        : crop.type === 'cabbage'
+                          ? 'cabbage_seed'
+                          : crop.type === 'garlic'
+                            ? 'garlic_seed'
+                            : crop.type === 'poppy'
+                              ? 'poppy_seed'
+                              : crop.type === 'mandrake'
+                                ? 'mandrake_seed'
+                                : null;
               if (seedId && this.consumeItem(seedId, 1)) {
                 const replanted: CropPlot = {
                   tx: targetTx,
@@ -3515,11 +3852,31 @@ export class GameSimulation {
       if (npc.workCooldown && npc.workCooldown > 0) {
         npc.workCooldown = Math.max(0, npc.workCooldown - dt);
       }
+      if (npc.repairCooldown && npc.repairCooldown > 0) {
+        npc.repairCooldown = Math.max(0, npc.repairCooldown - dt);
+      }
       if (npc.attackCooldown && npc.attackCooldown > 0) {
         npc.attackCooldown = Math.max(0, npc.attackCooldown - dt);
       }
       if (npc.swingTimer && npc.swingTimer > 0) {
         npc.swingTimer = Math.max(0, npc.swingTimer - dt);
+      }
+
+      // Miner temporarily working underground inside a quarry mine shaft
+      if (npc.mineWorkTimer && npc.mineWorkTimer > 0) {
+        npc.mineWorkTimer = Math.max(0, npc.mineWorkTimer - dt);
+        npc.vx = 0;
+        npc.vy = 0;
+        if (npc.mineWorkTimer <= 0) {
+          npc.carryItem = Math.random() < 0.25 ? 'silver_ore' : Math.random() < 0.7 ? 'iron_ore' : 'coal_ore';
+          if (this.currentZone.kind === 'overworld') {
+            this.spawnParticles(npc.x, npc.y, '#b4b7c4', 5, 32);
+            if (Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 260) {
+              this.spawnFloatingText(npc.x, npc.y - 18, 'Emerged with Ore!', '#b4b7c4', 0.85);
+            }
+          }
+        }
+        continue;
       }
 
       const isActiveGuard = npc.occupation === 'guard' && !npc.canRecruit;
@@ -3551,7 +3908,19 @@ export class GameSimulation {
           npc.scheduleTimer = 5 + Math.random() * 3;
         } else {
           const workChance =
-            npc.occupation === 'farmer' || npc.occupation === 'blacksmith' || npc.occupation === 'miller' ? 0.9 : 0.5;
+            npc.occupation === 'farmer' ||
+            npc.occupation === 'blacksmith' ||
+            npc.occupation === 'miller' ||
+            npc.occupation === 'carpenter' ||
+            npc.occupation === 'tanner' ||
+            npc.occupation === 'lumberjack' ||
+            npc.occupation === 'miner' ||
+            npc.occupation === 'doctor' ||
+            npc.occupation === 'butcher' ||
+            npc.occupation === 'hunter' ||
+            npc.occupation === 'merchant'
+              ? 0.9
+              : 0.5;
           npc.schedulePhase = Math.random() < workChance ? 'work' : 'wander';
           npc.scheduleTimer = 8 + Math.random() * 8;
         }
@@ -3566,7 +3935,13 @@ export class GameSimulation {
           } else if (localSiegeThreat && npc.workDoorTx !== undefined && npc.workDoorTy !== undefined) {
             desiredDoor = { tx: npc.workDoorTx, ty: npc.workDoorTy };
           }
-        } else if (npc.schedulePhase === 'work' && npc.workDoorTx !== undefined && npc.workDoorTy !== undefined) {
+        } else if (
+          npc.schedulePhase === 'work' &&
+          npc.occupation !== 'merchant' &&
+          npc.occupation !== 'hunter' &&
+          npc.workDoorTx !== undefined &&
+          npc.workDoorTy !== undefined
+        ) {
           desiredDoor = { tx: npc.workDoorTx, ty: npc.workDoorTy };
         }
       }
@@ -3621,12 +3996,18 @@ export class GameSimulation {
           continue;
         }
 
-        // Stay inside building: Blacksmith/Miller work at station; residents rest near hearth/bedroll
-        const targetTx =
-          npc.occupation === 'blacksmith' || npc.occupation === 'miller'
-            ? Math.floor(fm.width / 2) + Math.sin(this.simTime * 0.6 + npc.x * 0.01) * 1.4
-            : 2.5 + Math.cos(this.simTime * 0.3 + npc.y * 0.01) * 0.8;
-        const targetTy = npc.occupation === 'blacksmith' || npc.occupation === 'miller' ? 3.2 : 3.2;
+        // Stay inside building: artisans, doctors & butchers work at station; residents rest near hearth/bedroll
+        const isWorkshopNpc =
+          npc.occupation === 'blacksmith' ||
+          npc.occupation === 'miller' ||
+          npc.occupation === 'carpenter' ||
+          npc.occupation === 'tanner' ||
+          npc.occupation === 'doctor' ||
+          npc.occupation === 'butcher';
+        const targetTx = isWorkshopNpc
+          ? Math.floor(fm.width / 2) + Math.sin(this.simTime * 0.6 + npc.x * 0.01) * 1.4
+          : 2.5 + Math.cos(this.simTime * 0.3 + npc.y * 0.01) * 0.8;
+        const targetTy = 3.2;
         const targetX = targetTx * TILE_SIZE + 16;
         const targetY = targetTy * TILE_SIZE + 16;
         const dx = targetX - npc.x;
@@ -3638,38 +4019,142 @@ export class GameSimulation {
           npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.2);
           npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
         } else {
-          // Sweep gaze gently inside room (e.g. glancing toward room/doorway)
           const sweepTarget = Math.PI / 2 + Math.sin(this.simTime * 0.75 + (npc.homeTx ?? 1)) * 0.85;
           npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? Math.PI / 2, sweepTarget, dt * 1.6);
           npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
           if ((npc.workCooldown ?? 0) <= 0) {
+            const { settlement } = this.getSettlementEconomyForNpc(npc);
             if (npc.occupation === 'blacksmith') {
-              const { settlement } = this.getSettlementEconomyForNpc(npc);
-              const useIron = (settlement.stock.iron_ore ?? 0) > 0;
-              if (useIron && (settlement.stock.coal_ore ?? 0) > 0) {
+              if ((settlement.stock.iron_ore ?? 0) > 0 && (settlement.stock.coal_ore ?? 0) > 0) {
                 this.adjustTownEconomyStock(npc, { iron_ore: -1, coal_ore: -1, iron_ingot: 1, arrow_bundle: 2 }, 320);
+              } else if ((settlement.stock.river_clay ?? 0) >= 2 && ((settlement.stock.coal_ore ?? 0) > 0 || (settlement.stock.wood ?? 0) > 0)) {
+                const fuelKey = (settlement.stock.coal_ore ?? 0) > 0 ? 'coal_ore' : 'wood';
+                this.adjustTownEconomyStock(npc, { river_clay: -2, [fuelKey]: -1, fired_brick: 2 }, 220);
               } else if ((settlement.stock.copper_ore ?? 0) > 0) {
                 this.adjustTownEconomyStock(npc, { copper_ore: -1, copper_ingot: 1, arrow_bundle: 1 }, 200);
-              } else {
-                this.adjustTownEconomyStock(npc, { arrow_bundle: 1 }, 110);
+              } else if ((settlement.stock.stone ?? 0) >= 2) {
+                this.adjustTownEconomyStock(npc, { stone: -2, stone_wall: 1 }, 160);
               }
               if (this.currentZone.kind === 'interior' && this.currentZone.id === npc.insideZoneId) {
                 this.spawnParticles(npc.x, npc.y - 6, '#f29d38', 4, 30);
-                this.spawnFloatingText(npc.x, npc.y - 18, 'Forged Wares', '#f29d38', 0.72);
+                this.spawnFloatingText(npc.x, npc.y - 18, 'Forged Wares & Brick', '#f29d38', 0.72);
               }
               npc.workCooldown = 6.2;
             } else if (npc.occupation === 'miller') {
-              const { settlement } = this.getSettlementEconomyForNpc(npc);
               if ((settlement.stock.wheat_grain ?? 0) > 0) {
                 this.adjustTownEconomyStock(npc, { wheat_grain: -1, fine_flour: 1, bread: 1 }, 240);
-              } else {
-                this.adjustTownEconomyStock(npc, { fine_flour: 1 }, 120);
+              } else if ((settlement.stock.milk ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { milk: -1, cheese: 1 }, 180);
               }
               if (this.currentZone.kind === 'interior' && this.currentZone.id === npc.insideZoneId) {
                 this.spawnParticles(npc.x, npc.y - 6, '#f5efe4', 4, 22);
-                this.spawnFloatingText(npc.x, npc.y - 18, 'Milled Flour', '#f5efe4', 0.72);
+                this.spawnFloatingText(npc.x, npc.y - 18, 'Milled Grain', '#f5efe4', 0.72);
               }
               npc.workCooldown = 6.2;
+            } else if (npc.occupation === 'carpenter') {
+              if ((settlement.stock.wood ?? 0) >= 2) {
+                this.adjustTownEconomyStock(npc, { wood: -2, wood_wall: 1, wood_fence: 1 }, 190);
+              } else if ((settlement.stock.softwood_pine ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { softwood_pine: -1, arrow_bundle: 2 }, 150);
+              }
+              if (this.currentZone.kind === 'interior' && this.currentZone.id === npc.insideZoneId) {
+                this.spawnParticles(npc.x, npc.y - 6, '#cfa16b', 4, 24);
+                this.spawnFloatingText(npc.x, npc.y - 18, 'Sawed Timber', '#cfa16b', 0.72);
+              }
+              npc.workCooldown = 6.2;
+            } else if (npc.occupation === 'tanner') {
+              if ((settlement.stock.raw_hide ?? 0) > 0 && (settlement.stock.pine_resin ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { raw_hide: -1, pine_resin: -1, cured_leather: 1 }, 220);
+              } else if ((settlement.stock.wool ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { wool: -1, woven_cloth: 1 }, 180);
+              } else if ((settlement.stock.flax_fiber ?? 0) >= 2) {
+                this.adjustTownEconomyStock(npc, { flax_fiber: -2, woven_cloth: 1 }, 190);
+              }
+              if (this.currentZone.kind === 'interior' && this.currentZone.id === npc.insideZoneId) {
+                this.spawnParticles(npc.x, npc.y - 6, '#d9a066', 4, 24);
+                this.spawnFloatingText(npc.x, npc.y - 18, 'Cured Leather & Cloth', '#d9a066', 0.72);
+              }
+              npc.workCooldown = 6.2;
+            } else if (npc.occupation === 'doctor') {
+              if ((settlement.stock.crimson_poppy ?? 0) > 0 && (settlement.stock.sunleaf_herb ?? 0) > 0) {
+                this.adjustTownEconomyStock(
+                  npc,
+                  { crimson_poppy: -1, sunleaf_herb: -1, chirurgeon_poultice: 1 },
+                  250
+                );
+              } else if ((settlement.stock.mandrake_root ?? 0) > 0 && (settlement.stock.shadow_herb ?? 0) > 0) {
+                this.adjustTownEconomyStock(
+                  npc,
+                  { mandrake_root: -1, shadow_herb: -1, mandrake_elixir: 1 },
+                  300
+                );
+              } else if ((settlement.stock.garlic_bulb ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { garlic_bulb: -1, garlic_broth: 1 }, 180);
+              } else if ((settlement.stock.sunleaf_herb ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { sunleaf_herb: -1, healing_salve: 1 }, 170);
+              }
+              if (this.currentZone.kind === 'interior' && this.currentZone.id === npc.insideZoneId) {
+                this.spawnParticles(npc.x, npc.y - 6, '#e05545', 4, 24);
+                this.spawnFloatingText(npc.x, npc.y - 18, 'Compounded Remedies', '#e05545', 0.72);
+              }
+              npc.workCooldown = 6.5;
+            } else if (npc.occupation === 'butcher') {
+              let dressed = false;
+              if ((settlement.stock.deer_carcass ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { deer_carcass: -1, raw_venison: 3, wolf_pelt: 1, antler_horn: 1 }, 260);
+                dressed = true;
+              } else if ((settlement.stock.boar_carcass ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { boar_carcass: -1, raw_pork: 3, raw_hide: 1, animal_fat: 1 }, 250);
+                dressed = true;
+              } else if ((settlement.stock.beef_carcass ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { beef_carcass: -1, raw_beef: 4, raw_hide: 2, animal_fat: 1 }, 320);
+                dressed = true;
+              } else if ((settlement.stock.mutton_carcass ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { mutton_carcass: -1, raw_mutton: 3, wool: 1, raw_hide: 1 }, 240);
+                dressed = true;
+              } else if ((settlement.stock.hare_carcass ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { hare_carcass: -1, raw_poultry: 2, raw_hide: 1 }, 160);
+                dressed = true;
+              } else if ((settlement.stock.fowl_carcass ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { fowl_carcass: -1, raw_poultry: 2, feathers: 2 }, 150);
+                dressed = true;
+              } else if ((settlement.stock.wolf_carcass ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { wolf_carcass: -1, wolf_pelt: 2, fang_trophy: 1, raw_meat: 1 }, 260);
+                dressed = true;
+              } else if ((settlement.stock.bear_carcass ?? 0) > 0) {
+                this.adjustTownEconomyStock(
+                  npc,
+                  { bear_carcass: -1, raw_meat: 3, wolf_pelt: 2, animal_fat: 2, fang_trophy: 1 },
+                  360
+                );
+                dressed = true;
+              } else if ((settlement.stock.croc_carcass ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { croc_carcass: -1, raw_meat: 2, raw_hide: 2, fang_trophy: 1 }, 290);
+                dressed = true;
+              } else if ((settlement.stock.raw_pork ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { raw_pork: -1, smoked_boar_ham: 1 }, 220);
+              } else if ((settlement.stock.raw_venison ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { raw_venison: -1, roast_venison: 1 }, 220);
+              } else if ((settlement.stock.raw_beef ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { raw_beef: -1, seared_steak: 1 }, 240);
+              } else if ((settlement.stock.raw_mutton ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { raw_mutton: -1, mutton_stew: 1 }, 220);
+              } else if ((settlement.stock.raw_poultry ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { raw_poultry: -1, herb_roast_fowl: 1 }, 190);
+              } else if ((settlement.stock.raw_meat ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { raw_meat: -1, salted_rations: 1 }, 170);
+              }
+              if (this.currentZone.kind === 'interior' && this.currentZone.id === npc.insideZoneId) {
+                this.spawnParticles(npc.x, npc.y - 6, '#c95149', 4, 24);
+                this.spawnFloatingText(
+                  npc.x,
+                  npc.y - 18,
+                  dressed ? 'Dressed Carcass' : 'Smoked & Cured Meats',
+                  '#e8c49a',
+                  0.72
+                );
+              }
+              npc.workCooldown = 6.0;
             }
           }
         }
@@ -3773,6 +4258,123 @@ export class GameSimulation {
                 if (npc.homeDoorTx !== undefined) break;
               }
               sfx.levelUp();
+            }
+            continue;
+          }
+        }
+      }
+
+      // Town Structure Repair & Breach Rebuilding AI (uses settlement stock materials when safe)
+      if (
+        this.currentZone.kind === 'overworld' &&
+        !localSiegeThreat &&
+        !isActiveGuard &&
+        npc.faction !== 'patron' &&
+        !npc.canRecruit &&
+        npc.factionId !== 'ashen_order' &&
+        (npc.occupation === 'carpenter' ||
+          npc.occupation === 'blacksmith' ||
+          npc.occupation === 'villager' ||
+          npc.occupation === 'tanner' ||
+          npc.occupation === 'miller' ||
+          npc.occupation === 'elder')
+      ) {
+        const { town, settlement } = this.getSettlementEconomyForNpc(npc);
+        if (Math.hypot(npc.x - (town.tx * TILE_SIZE + 16), npc.y - (town.ty * TILE_SIZE + 16)) <= 27 * TILE_SIZE) {
+          let repairTarget: {
+            tx: number;
+            ty: number;
+            tile: TileType;
+            isBreach: boolean;
+            maxHp: number;
+          } | null = null;
+          let bestRepairScore = Infinity;
+
+          const rolePrefers = (t: TileType) => {
+            const c = getStructureRepairCost(t);
+            if (npc.occupation === 'carpenter') return c.itemId === 'wood' ? 0 : 120;
+            if (npc.occupation === 'blacksmith') return c.itemId === 'stone' || c.itemId === 'fired_brick' ? 0 : 120;
+            return 45;
+          };
+
+          for (const b of this.breachedStructures) {
+            if (b.townName !== town.name) continue;
+            const cost = getStructureRepairCost(b.tile);
+            if ((settlement.stock[cost.itemId] ?? 0) < cost.rebuildCostCount) continue;
+            const cur = owTile(b.tx, b.ty);
+            if (cur === 'water' || isTileSolid(cur)) continue;
+            const d = Math.hypot(b.tx * TILE_SIZE + 16 - npc.x, b.ty * TILE_SIZE + 16 - npc.y) + rolePrefers(b.tile);
+            if (d < bestRepairScore) {
+              bestRepairScore = d;
+              repairTarget = { tx: b.tx, ty: b.ty, tile: b.tile, isBreach: true, maxHp: b.maxHp };
+            }
+          }
+
+          if (!repairTarget) {
+            for (const [k, hpObj] of this.tileHp.entries()) {
+              if (hpObj.hp >= hpObj.maxHp || hpObj.maxHp >= 9000) continue;
+              const [rtx, rty] = k.split(',').map(Number);
+              if (Math.hypot(rtx - town.tx, rty - town.ty) > 24) continue;
+              const rTile = owTile(rtx, rty);
+              if (rTile === 'grass' || rTile === 'dirt_path' || rTile === 'cobble_path' || rTile === 'stone_ground') continue;
+              const cost = getStructureRepairCost(rTile);
+              if ((settlement.stock[cost.itemId] ?? 0) < cost.count) continue;
+              const d = Math.hypot(rtx * TILE_SIZE + 16 - npc.x, rty * TILE_SIZE + 16 - npc.y) + rolePrefers(rTile);
+              if (d < bestRepairScore) {
+                bestRepairScore = d;
+                repairTarget = { tx: rtx, ty: rty, tile: rTile, isBreach: false, maxHp: hpObj.maxHp };
+              }
+            }
+          }
+
+          if (repairTarget) {
+            const cost = getStructureRepairCost(repairTarget.tile);
+            npc.carryItem = cost.itemId;
+            const rxPx = repairTarget.tx * TILE_SIZE + 16;
+            const ryPx = repairTarget.ty * TILE_SIZE + 16;
+            const rdx = rxPx - npc.x;
+            const rdy = ryPx - npc.y;
+            const rDist = Math.max(1, Math.hypot(rdx, rdy));
+            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(rdy, rdx), dt * 5);
+            npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+            if (rDist > 42) {
+              this.tryMoveEntity(npc, (rdx / rDist) * 46 * dt, (rdy / rDist) * 46 * dt, 9, owTile);
+              npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.78;
+            } else if ((npc.repairCooldown ?? 0) <= 0) {
+              npc.swingTimer = 0.28;
+              npc.repairCooldown = 2.4;
+              if (repairTarget.isBreach) {
+                this.adjustTownEconomyStock(npc, { [cost.itemId]: -cost.rebuildCostCount });
+                this.setTileAndSync(
+                  repairTarget.tx,
+                  repairTarget.ty,
+                  repairTarget.tile,
+                  Math.round(repairTarget.maxHp * 0.65),
+                  repairTarget.maxHp
+                );
+                this.breachedStructures = this.breachedStructures.filter(
+                  (b) => !(b.tx === repairTarget!.tx && b.ty === repairTarget!.ty)
+                );
+                npc.carryItem = undefined;
+                sfx.build();
+                this.spawnParticles(rxPx, ryPx, '#f7d66d', 6, 40);
+                if (Math.hypot(rxPx - this.player.x, ryPx - this.player.y) < 280) {
+                  this.spawnFloatingText(rxPx, ryPx - 14, `Rebuilt (-${cost.rebuildCostCount} ${cost.label})`, '#63e6be', 0.85);
+                }
+              } else {
+                const hpObj = this.tileHp.get(`${repairTarget.tx},${repairTarget.ty}`);
+                if (hpObj && hpObj.hp < hpObj.maxHp) {
+                  this.adjustTownEconomyStock(npc, { [cost.itemId]: -cost.count });
+                  const healed = Math.min(hpObj.maxHp, hpObj.hp + cost.repairAmount);
+                  this.syncTileHpState(repairTarget.tx, repairTarget.ty, repairTarget.tile, healed, hpObj.maxHp);
+                  if (healed >= hpObj.maxHp) npc.carryItem = undefined;
+                  sfx.build();
+                  this.spawnParticles(rxPx, ryPx, '#f7d66d', 5, 34);
+                  if (Math.hypot(rxPx - this.player.x, ryPx - this.player.y) < 260) {
+                    this.spawnFloatingText(rxPx, ryPx - 12, `Repaired (-1 ${cost.label})`, '#63e6be', 0.75);
+                  }
+                }
+              }
             }
             continue;
           }
@@ -3915,7 +4517,17 @@ export class GameSimulation {
           npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
           if ((npc.workCooldown ?? 0) <= 0 && npc.faction !== 'patron' && npc.occupation !== 'guard') {
             const { settlement } = this.getSettlementEconomyForNpc(npc);
-            const mealPool = ['bread', 'roast_meat', 'cheese', 'berries'];
+            const mealPool = [
+              'bread',
+              'roast_venison',
+              'smoked_boar_ham',
+              'seared_steak',
+              'mutton_stew',
+              'herb_roast_fowl',
+              'roast_meat',
+              'cheese',
+              'berries',
+            ];
             const bought = mealPool.find((id) => (settlement.stock[id] ?? 0) > 0);
             if (bought) {
               this.adjustTownEconomyStock(npc, { [bought]: -1 }, 320);
@@ -3944,7 +4556,10 @@ export class GameSimulation {
           npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
           if ((npc.workCooldown ?? 0) <= 0 && (npc.occupation === 'merchant' || npc.occupation === 'villager')) {
             const { settlement } = this.getSettlementEconomyForNpc(npc);
-            const goodsPool = npc.occupation === 'merchant' ? ['iron_ingot', 'fine_flour', 'cured_leather', 'woven_cloth'] : ['woven_cloth', 'torch_post', 'bread'];
+            const goodsPool =
+              npc.occupation === 'merchant'
+                ? ['iron_ingot', 'fine_flour', 'cured_leather', 'woven_cloth', 'smoked_boar_ham', 'roast_venison']
+                : ['woven_cloth', 'torch_post', 'bread', 'mutton_stew'];
             const tradeItem = goodsPool.find((id) => (settlement.stock[id] ?? 0) > 0);
             if (tradeItem) {
               this.adjustTownEconomyStock(npc, { [tradeItem]: -1 }, 480);
@@ -4078,9 +4693,34 @@ export class GameSimulation {
               tendAnimal.produceCooldown = Math.max(0, (tendAnimal.produceCooldown ?? 0) - 20);
               tendAnimal.tendedCooldown = 28;
               npc.workCooldown = 2.6;
-              if (tendAnimal.kind === 'cow') this.adjustTownEconomyStock(npc, { milk: 1 }, 90);
-              else if (tendAnimal.kind === 'sheep') this.adjustTownEconomyStock(npc, { wool: 1 }, 110);
-              else if (tendAnimal.kind === 'chicken') this.adjustTownEconomyStock(npc, { egg: 1 }, 70);
+              if (tendAnimal.kind === 'cow') {
+                const surplusMilk = (this.getSettlementEconomyForNpc(npc).settlement.stock.milk ?? 0) >= 10;
+                this.adjustTownEconomyStock(
+                  npc,
+                  surplusMilk && Math.random() < 0.35 ? { milk: 1, beef_carcass: 1 } : { milk: 1 },
+                  95
+                );
+                npc.carryItem = 'milk';
+              } else if (tendAnimal.kind === 'sheep') {
+                const surplusWool = (this.getSettlementEconomyForNpc(npc).settlement.stock.wool ?? 0) >= 12;
+                this.adjustTownEconomyStock(
+                  npc,
+                  surplusWool && Math.random() < 0.3 ? { wool: 1, mutton_carcass: 1 } : { wool: 1 },
+                  110
+                );
+                npc.carryItem = 'wool';
+              } else if (tendAnimal.kind === 'chicken') {
+                const surplusEgg = (this.getSettlementEconomyForNpc(npc).settlement.stock.egg ?? 0) >= 10;
+                this.adjustTownEconomyStock(
+                  npc,
+                  surplusEgg && Math.random() < 0.3 ? { egg: 1, fowl_carcass: 1 } : { egg: 1, feathers: 1 },
+                  75
+                );
+                npc.carryItem = 'egg';
+              } else if (tendAnimal.kind === 'pig') {
+                this.adjustTownEconomyStock(npc, { boar_carcass: 1 }, 125);
+                npc.carryItem = 'boar_carcass';
+              }
               if (this.currentZone.kind === 'overworld') {
                 this.spawnParticles(tendAnimal.x, tendAnimal.y - 6, '#e89ba3', 4, 24);
                 this.spawnParticles(tendAnimal.x, tendAnimal.y, '#f7d66d', 3, 20);
@@ -4114,10 +4754,31 @@ export class GameSimulation {
                 };
                 this.crops.set(key, replanted);
                 this.callbacks.onSyncCrop?.(replanted, false);
-                if (crop.type === 'wheat') this.adjustTownEconomyStock(npc, { wheat_grain: 2 }, 120);
-                else if (crop.type === 'sunroot') this.adjustTownEconomyStock(npc, { berries: 2, sunleaf_herb: 1 }, 140);
-                else if (crop.type === 'flax') this.adjustTownEconomyStock(npc, { flax_fiber: 2 }, 130);
-                else if (crop.type === 'nightshade') this.adjustTownEconomyStock(npc, { shadow_herb: 1 }, 150);
+                if (crop.type === 'wheat') {
+                  this.adjustTownEconomyStock(npc, { wheat_grain: 2 }, 120);
+                  npc.carryItem = 'wheat_grain';
+                } else if (crop.type === 'sunroot') {
+                  this.adjustTownEconomyStock(npc, { berries: 2, sunleaf_herb: 1 }, 140);
+                  npc.carryItem = 'berries';
+                } else if (crop.type === 'flax') {
+                  this.adjustTownEconomyStock(npc, { flax_fiber: 2 }, 130);
+                  npc.carryItem = 'flax_fiber';
+                } else if (crop.type === 'nightshade') {
+                  this.adjustTownEconomyStock(npc, { shadow_herb: 1 }, 150);
+                  npc.carryItem = 'shadow_herb';
+                } else if (crop.type === 'cabbage') {
+                  this.adjustTownEconomyStock(npc, { winter_cabbage: 2 }, 135);
+                  npc.carryItem = 'winter_cabbage';
+                } else if (crop.type === 'garlic') {
+                  this.adjustTownEconomyStock(npc, { garlic_bulb: 2 }, 140);
+                  npc.carryItem = 'garlic_bulb';
+                } else if (crop.type === 'poppy') {
+                  this.adjustTownEconomyStock(npc, { crimson_poppy: 2 }, 160);
+                  npc.carryItem = 'crimson_poppy';
+                } else if (crop.type === 'mandrake') {
+                  this.adjustTownEconomyStock(npc, { mandrake_root: 1 }, 190);
+                  npc.carryItem = 'mandrake_root';
+                }
                 if (this.currentZone.kind === 'overworld') {
                   if (Math.random() < 0.35 && this.drops.length < 40) {
                     const seedDrop =
@@ -4125,7 +4786,15 @@ export class GameSimulation {
                         ? 'wheat_seed'
                         : crop.type === 'flax'
                           ? 'flax_seed'
-                          : 'sunroot_seed';
+                          : crop.type === 'cabbage'
+                            ? 'cabbage_seed'
+                            : crop.type === 'garlic'
+                              ? 'garlic_seed'
+                              : crop.type === 'poppy'
+                                ? 'poppy_seed'
+                                : crop.type === 'mandrake'
+                                  ? 'mandrake_seed'
+                                  : 'sunroot_seed';
                     this.spawnDrop(txPx, tyPx, seedDrop, 1);
                   }
                   this.spawnParticles(txPx, tyPx, '#f7d66d', 5, 30);
@@ -4142,8 +4811,21 @@ export class GameSimulation {
                 }
                 npc.workCooldown = 2.0;
               } else if (taskKind === 'plant' && !crop) {
-                const mod = Math.abs(targetTx + targetTy * 3) % 6;
-                const cType = mod === 3 ? 'sunroot' : mod === 4 ? 'flax' : mod === 5 ? 'nightshade' : 'wheat';
+                const mod = Math.abs(targetTx + targetTy * 3) % 8;
+                const cType =
+                  mod === 0 || mod === 1
+                    ? 'wheat'
+                    : mod === 2
+                      ? 'cabbage'
+                      : mod === 3
+                        ? 'garlic'
+                        : mod === 4
+                          ? 'sunroot'
+                          : mod === 5
+                            ? 'flax'
+                            : mod === 6
+                              ? 'poppy'
+                              : 'nightshade';
                 const planted: CropPlot = {
                   tx: targetTx,
                   ty: targetTy,
@@ -4161,6 +4843,7 @@ export class GameSimulation {
               }
             }
           } else {
+            npc.carryItem = undefined;
             const angle = (this.simTime * 0.35 + fieldCx) % (Math.PI * 2);
             const targetX = fieldCx * TILE_SIZE + 16 + Math.cos(angle) * 44;
             const targetY = fieldCy * TILE_SIZE + 16 + Math.sin(angle) * 36;
@@ -4175,55 +4858,293 @@ export class GameSimulation {
             }
           }
         } else if (npc.occupation === 'lumberjack' || npc.occupation === 'miner') {
-          const workCx = (npc.workTx ?? npc.homeTx ?? Math.floor(npc.x / TILE_SIZE)) * TILE_SIZE + 16;
-          const workCy = (npc.workTy ?? npc.homeTy ?? Math.floor(npc.y / TILE_SIZE)) * TILE_SIZE + 16;
+          const workTx = npc.workTx ?? npc.homeTx ?? Math.floor(npc.x / TILE_SIZE);
+          const workTy = npc.workTy ?? npc.homeTy ?? Math.floor(npc.y / TILE_SIZE);
+          const workCx = workTx * TILE_SIZE + 16;
+          const workCy = workTy * TILE_SIZE + 16;
           const isWood = npc.occupation === 'lumberjack';
-          let targetNode: ResourceNode | null = null;
-          let bestDist = 420;
-          for (const nd of this.nodes) {
-            const matches = isWood
-              ? nd.type === 'oak_tree' || nd.type === 'pine_tree' || nd.type === 'ironwood_tree' || nd.type === 'marsh_willow'
-              : nd.type === 'stone_outcrop' || nd.type === 'copper_vein' || nd.type === 'iron_vein' || nd.type === 'silver_vein';
-            if (!matches) continue;
-            const nx = nd.tx * TILE_SIZE + 16;
-            const ny = nd.ty * TILE_SIZE + 16;
-            if (Math.hypot(nx - workCx, ny - workCy) > 460) continue;
-            const d = Math.hypot(nx - npc.x, ny - npc.y);
-            if (d < bestDist) {
-              bestDist = d;
-              targetNode = nd;
+
+          // Step 1: Hauling felled logs or mined ore back to camp/smelter stock
+          if (npc.carryItem) {
+            const dx = workCx - npc.x;
+            const dy = workCy - npc.y;
+            const dist = Math.max(1, Math.hypot(dx, dy));
+            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.5);
+            npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+            if (dist > 34) {
+              this.tryMoveEntity(npc, (dx / dist) * 42 * dt, (dy / dist) * 42 * dt, 9, owTile);
+              npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.72;
+            } else {
+              if (isWood) {
+                this.adjustTownEconomyStock(npc, { wood: 2, softwood_pine: 1, pine_resin: Math.random() < 0.45 ? 1 : 0 }, 140);
+                if (this.currentZone.kind === 'overworld') {
+                  this.spawnParticles(workCx, workCy, '#cfa16b', 5, 30);
+                  if (Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 240) {
+                    this.spawnFloatingText(npc.x, npc.y - 18, 'Delivered Timber -> Town Stock', '#cfa16b', 0.78);
+                  }
+                }
+              } else {
+                const rareSilver = npc.carryItem === 'silver_ore' ? 1 : 0;
+                this.adjustTownEconomyStock(
+                  npc,
+                  {
+                    stone: 2,
+                    coal_ore: 1,
+                    copper_ore: 1,
+                    iron_ore: npc.carryItem === 'iron_ore' || Math.random() < 0.55 ? 1 : 0,
+                    river_clay: Math.random() < 0.5 ? 1 : 0,
+                    silver_ore: rareSilver,
+                  },
+                  185
+                );
+                if (this.currentZone.kind === 'overworld') {
+                  this.spawnParticles(workCx, workCy, '#f29d38', 5, 34);
+                  if (Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 240) {
+                    this.spawnFloatingText(npc.x, npc.y - 18, 'Delivered Ore -> Town Stock', '#b4b7c4', 0.78);
+                  }
+                }
+              }
+              npc.carryItem = undefined;
+              npc.workCooldown = 2.0;
             }
-          }
-          const destX = targetNode ? targetNode.tx * TILE_SIZE + 16 : workCx + Math.cos(this.simTime * 0.4 + workCx) * 48;
-          const destY = targetNode ? targetNode.ty * TILE_SIZE + 16 : workCy + Math.sin(this.simTime * 0.4 + workCy) * 48;
-          const dx = destX - npc.x;
-          const dy = destY - npc.y;
-          const dist = Math.max(1, Math.hypot(dx, dy));
-          if (dist > 34) {
-            this.tryMoveEntity(npc, (dx / dist) * 44 * dt, (dy / dist) * 44 * dt, 9, owTile);
-            npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.72;
-            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.2);
-            npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-          } else if ((npc.workCooldown ?? 0) <= 0) {
-            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 5);
-            npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-            npc.swingTimer = 0.22;
-            npc.workCooldown = 4.6;
-            if (isWood) {
-              this.adjustTownEconomyStock(npc, { wood: 2, softwood_pine: 1, pine_resin: Math.random() < 0.4 ? 1 : 0 }, 130);
-              if (this.currentZone.kind === 'overworld') {
-                this.spawnParticles(destX, destY, '#9c6137', 5, 36);
-                if (Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 220) {
-                  this.spawnFloatingText(npc.x, npc.y - 18, 'Felled Timber -> Town Stock', '#cfa16b', 0.72);
+          } else {
+            // Step 2: Locate surface resource node OR nearby quarry mine entrance
+            let targetNodeIdx = -1;
+            let bestDist = 460;
+            for (let i = 0; i < this.nodes.length; i++) {
+              const nd = this.nodes[i];
+              const matches = isWood
+                ? nd.type === 'oak_tree' || nd.type === 'pine_tree' || nd.type === 'ironwood_tree' || nd.type === 'marsh_willow'
+                : nd.type === 'stone_outcrop' || nd.type === 'copper_vein' || nd.type === 'iron_vein' || nd.type === 'silver_vein' || nd.type === 'clay_bank';
+              if (!matches) continue;
+              const nx = nd.tx * TILE_SIZE + 16;
+              const ny = nd.ty * TILE_SIZE + 16;
+              if (Math.hypot(nx - workCx, ny - workCy) > 480) continue;
+              const d = Math.hypot(nx - npc.x, ny - npc.y);
+              if (d < bestDist) {
+                bestDist = d;
+                targetNodeIdx = i;
+              }
+            }
+
+            const nearbyQuarry = !isWood
+              ? this.worldStore.quarryZones.find((q) => Math.hypot(q.tx - workTx, q.ty - workTy) <= 6)
+              : undefined;
+            const preferMineShaft = !isWood && nearbyQuarry && (targetNodeIdx === -1 || Math.sin(this.simTime * 0.25 + workTx) > 0.35);
+
+            if (preferMineShaft && nearbyQuarry) {
+              const entX = nearbyQuarry.entranceTx * TILE_SIZE + 16;
+              const entY = (nearbyQuarry.entranceTy + 1) * TILE_SIZE + 16;
+              const dx = entX - npc.x;
+              const dy = entY - npc.y;
+              const dist = Math.max(1, Math.hypot(dx, dy));
+              npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.5);
+              npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+              if (dist > 22) {
+                this.tryMoveEntity(npc, (dx / dist) * 44 * dt, (dy / dist) * 44 * dt, 9, owTile);
+                npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.72;
+              } else {
+                npc.mineWorkTimer = 4.4;
+                if (this.currentZone.kind === 'overworld' && Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 260) {
+                  this.spawnFloatingText(entX, entY - 22, 'Entered Mine Shaft', '#f7d66d', 0.85);
+                }
+              }
+            } else if (targetNodeIdx !== -1) {
+              const nd = this.nodes[targetNodeIdx];
+              const destX = nd.tx * TILE_SIZE + 16;
+              const destY = nd.ty * TILE_SIZE + 16;
+              const dx = destX - npc.x;
+              const dy = destY - npc.y;
+              const dist = Math.max(1, Math.hypot(dx, dy));
+              npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.5);
+              npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+              if (dist > 34) {
+                this.tryMoveEntity(npc, (dx / dist) * 44 * dt, (dy / dist) * 44 * dt, 9, owTile);
+                npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.72;
+              } else if ((npc.workCooldown ?? 0) <= 0) {
+                npc.swingTimer = 0.24;
+                npc.workCooldown = 2.2;
+                nd.hp -= 16;
+                nd.hitFlash = 0.12;
+                if (this.currentZone.kind === 'overworld') {
+                  this.spawnParticles(destX, destY, isWood ? '#9c6137' : '#9aa0b0', 4, 34);
+                  if (Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 280) {
+                    sfx.chopOrMine(!isWood);
+                  }
+                }
+                if (nd.hp <= 0) {
+                  this.nodes.splice(targetNodeIdx, 1);
+                  const readyDay = this.worldSave.day + this.worldSave.timeOfDay + (isWood ? 2.1 : 2.8);
+                  this.worldStore.depletedNodes.set(nd.id, readyDay);
+                  this.worldStore.nodeMap.delete(`${nd.tx},${nd.ty}`);
+                  this.callbacks.onDepleteNode?.({ nodeId: nd.id, tx: nd.tx, ty: nd.ty, readyDay });
+                  npc.carryItem = isWood
+                    ? 'wood'
+                    : nd.type === 'iron_vein'
+                      ? 'iron_ore'
+                      : nd.type === 'copper_vein'
+                        ? 'copper_ore'
+                        : nd.type === 'silver_vein'
+                          ? 'silver_ore'
+                          : 'stone';
+                  if (this.currentZone.kind === 'overworld' && Math.hypot(destX - this.player.x, destY - this.player.y) < 240) {
+                    this.spawnFloatingText(destX, destY - 14, isWood ? 'Tree Felled!' : 'Vein Mined!', '#f7d66d', 0.78);
+                  }
                 }
               }
             } else {
-              this.adjustTownEconomyStock(npc, { stone: 2, coal_ore: 1, copper_ore: 1, iron_ore: Math.random() < 0.55 ? 1 : 0 }, 175);
+              const angle = (this.simTime * 0.4 + workCx) % (Math.PI * 2);
+              const pxTarget = workCx + Math.cos(angle) * 44;
+              const pyTarget = workCy + Math.sin(angle) * 44;
+              const dx = pxTarget - npc.x;
+              const dy = pyTarget - npc.y;
+              const dist = Math.max(1, Math.hypot(dx, dy));
+              if (dist > 14) {
+                this.tryMoveEntity(npc, (dx / dist) * 38 * dt, (dy / dist) * 38 * dt, 9, owTile);
+                npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.65;
+                npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.0);
+                npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+              }
+            }
+          }
+        } else if (npc.occupation === 'merchant' && npc.workTx !== undefined && npc.workTy !== undefined) {
+          // Distribution Merchant walks between Town Storehouse and Central Plaza stall carrying goods
+          const carryingToPlaza = Boolean(npc.carryItem);
+          const destTx = carryingToPlaza ? (npc.homeTx ?? npc.workTx) : npc.workTx;
+          const destTy = carryingToPlaza ? (npc.homeTy ?? npc.workTy) : npc.workTy;
+          const destX = destTx * TILE_SIZE + 16;
+          const destY = destTy * TILE_SIZE + 16;
+          const dx = destX - npc.x;
+          const dy = destY - npc.y;
+          const dist = Math.max(1, Math.hypot(dx, dy));
+          npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.2);
+          npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+          if (dist > 28) {
+            this.tryMoveEntity(npc, (dx / dist) * 42 * dt, (dy / dist) * 42 * dt, 9, owTile);
+            npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.7;
+          } else if ((npc.workCooldown ?? 0) <= 0) {
+            const { settlement } = this.getSettlementEconomyForNpc(npc);
+            if (carryingToPlaza) {
+              const soldId = npc.carryItem!;
+              if ((settlement.stock[soldId] ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { [soldId]: -1 }, 420);
+              }
+              npc.carryItem = undefined;
+              if (this.currentZone.kind === 'overworld' && Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 220) {
+                this.spawnFloatingText(npc.x, npc.y - 18, 'Distributed Market Goods', '#f7d66d', 0.72);
+              }
+            } else {
+              const distGoods = [
+                'bread',
+                'smoked_boar_ham',
+                'roast_venison',
+                'seared_steak',
+                'cured_leather',
+                'iron_ingot',
+                'woven_cloth',
+                'fired_brick',
+              ];
+              const picked = distGoods.find((id) => (settlement.stock[id] ?? 0) > 1);
+              npc.carryItem = picked ?? 'bread';
+            }
+            npc.workCooldown = 5.5;
+          }
+        } else if (npc.occupation === 'hunter') {
+          const town = this.getTownForNpc(npc);
+          const dropTx = npc.workTx ?? town.tx - 11;
+          const dropTy = npc.workTy ?? town.ty + 14;
+          const dropX = dropTx * TILE_SIZE + 16;
+          const dropY = dropTy * TILE_SIZE + 16;
+
+          // Step 1: Haul claimed carcass/pelt back inside the south gate to the Town Butchery
+          if (npc.carryItem) {
+            const dx = dropX - npc.x;
+            const dy = dropY - npc.y;
+            const dist = Math.max(1, Math.hypot(dx, dy));
+            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 5.0);
+            npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+            if (dist > 34) {
+              this.tryMoveEntity(npc, (dx / dist) * 52 * dt, (dy / dist) * 52 * dt, 9, owTile);
+              npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.85;
+            } else {
+              const deliveredId = npc.carryItem;
+              this.adjustTownEconomyStock(npc, { [deliveredId]: 1 }, 210);
               if (this.currentZone.kind === 'overworld') {
-                this.spawnParticles(destX, destY, '#9aa0b0', 5, 40);
-                if (Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 220) {
-                  this.spawnFloatingText(npc.x, npc.y - 18, 'Quarried Ore -> Town Stock', '#b4b7c4', 0.72);
+                this.spawnParticles(dropX, dropY, '#c95149', 5, 32);
+                if (Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 280) {
+                  this.spawnFloatingText(
+                    npc.x,
+                    npc.y - 18,
+                    `Delivered ${ITEM_CATALOG[deliveredId]?.name ?? 'Carcass'} -> Butchery`,
+                    '#e8c49a',
+                    0.82
+                  );
                 }
+              }
+              npc.carryItem = undefined;
+              npc.workCooldown = 1.8;
+            }
+          } else if (this.currentZone.kind === 'overworld') {
+            // Step 2: Track wild game outside town walls & loose hunting arrows
+            let targetPrey: WorldAnimal | null = null;
+            let bestDist = 580;
+            for (const an of this.animals) {
+              if (an.dead || an.townOwned || an.flying || an.kind === 'rat' || an.kind === 'cat') continue;
+              const d = Math.hypot(an.x - npc.x, an.y - npc.y);
+              if (d < bestDist && Math.hypot(an.x - (town.tx * TILE_SIZE + 16), an.y - (town.ty * TILE_SIZE + 16)) < 1150) {
+                bestDist = d;
+                targetPrey = an;
+              }
+            }
+            if (targetPrey) {
+              const dx = targetPrey.x - npc.x;
+              const dy = targetPrey.y - npc.y;
+              const dist = Math.max(1, Math.hypot(dx, dy));
+              const aimAng = Math.atan2(dy, dx);
+              npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, aimAng, dt * 6.5);
+              npc.facing = dx >= 0 ? 1 : -1;
+              if (dist > 140) {
+                this.tryMoveEntity(npc, (dx / dist) * 54 * dt, (dy / dist) * 54 * dt, 9, owTile);
+                npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.85;
+              }
+              if (dist <= 185 && (npc.attackCooldown ?? 0) <= 0) {
+                npc.attackCooldown = 1.35;
+                npc.swingTimer = 0.24;
+                const spd = 355;
+                this.projectiles.push({
+                  id: `hproj_${Date.now()}_${Math.random()}`,
+                  owner: 'colonist',
+                  hunterNpcId: npc.id,
+                  x: npc.x + Math.cos(aimAng) * 14,
+                  y: npc.y + Math.sin(aimAng) * 14,
+                  vx: Math.cos(aimAng) * spd,
+                  vy: Math.sin(aimAng) * spd,
+                  radius: 4,
+                  damage: 16,
+                  color: '#e8e6e1',
+                  life: 0.9,
+                  maxLife: 0.9,
+                  piercedIds: [],
+                  bouncesLeft: 0,
+                });
+                if (Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 320) {
+                  sfx.swing(true);
+                }
+              }
+            } else {
+              // Patrol hunting grounds outside the south gate
+              const patrolTx = town.tx + Math.sin(this.simTime * 0.22 + town.tx) * 11;
+              const patrolTy = town.ty + 27 + Math.cos(this.simTime * 0.17 + town.ty) * 4;
+              const pxTarget = patrolTx * TILE_SIZE + 16;
+              const pyTarget = patrolTy * TILE_SIZE + 16;
+              const dx = pxTarget - npc.x;
+              const dy = pyTarget - npc.y;
+              const dist = Math.max(1, Math.hypot(dx, dy));
+              if (dist > 16) {
+                this.tryMoveEntity(npc, (dx / dist) * 46 * dt, (dy / dist) * 46 * dt, 9, owTile);
+                npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.72;
+                npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.2);
+                npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
               }
             }
           }
@@ -4951,7 +5872,13 @@ export class GameSimulation {
               bt === 'gate_closed' ||
               bt === 'town_gate' ||
               bt === 'pen_gate' ||
-              bt === 'watchtower'
+              bt === 'watchtower' ||
+              bt === 'door' ||
+              bt === 'torch_post' ||
+              bt === 'smelter' ||
+              bt === 'forge' ||
+              bt === 'mill' ||
+              bt === 'chest'
             ) {
               en.aiState = 'bash';
               en.attackCooldown = en.kind === 'crypt_knight' || en.kind === 'plague_rider' ? 0.9 : 1.25;
@@ -4962,8 +5889,20 @@ export class GameSimulation {
                 this.spawnParticles(checkTx * TILE_SIZE + 16, checkTy * TILE_SIZE + 16, '#9c6137', 5, 60);
                 sfx.chopOrMine(bt === 'stone_wall' || bt === 'brick_wall' || bt === 'town_gate');
                 if (hpObj.hp <= 0) {
+                  const nearTown = this.getTownForPoint(checkTx, checkTy, 24);
+                  if (nearTown && !this.breachedStructures.some((b) => b.tx === checkTx && b.ty === checkTy)) {
+                    this.breachedStructures.push({
+                      tx: checkTx,
+                      ty: checkTy,
+                      tile: bt,
+                      maxHp: hpObj.maxHp,
+                      townName: nearTown.name,
+                    });
+                  }
                   this.setTileAndSync(checkTx, checkTy, this.getBaseTile(checkTx, checkTy));
                   this.spawnFloatingText(checkTx * TILE_SIZE + 16, checkTy * TILE_SIZE, 'Breached!', '#e05545');
+                } else {
+                  this.syncTileHpState(checkTx, checkTy, bt, hpObj.hp, hpObj.maxHp);
                 }
               }
             }
@@ -5005,7 +5944,7 @@ export class GameSimulation {
       const cty = Math.floor(cy / TILE_SIZE);
       const t = this.getTile(ctx, cty);
       const insideWalledTown = this.towns.some(
-        (tw) => ctx >= tw.tx - 16 && ctx <= tw.tx + 13 && cty >= tw.ty - 11 && cty <= tw.ty + 14
+        (tw) => ctx >= tw.tx - 16 && ctx <= tw.tx + 13 && cty >= tw.ty - 11 && cty <= tw.ty + 22
       );
       if (
         !insideWalledTown &&
@@ -5234,26 +6173,35 @@ export class GameSimulation {
             }
           }
         }
-        // Player projectile hits against overworld villagers/Elders & animals
-        if (pr.owner === 'player' && this.currentZone.kind === 'overworld' && this.projectiles[i] === pr) {
+        // Player/Colonist/Hunter projectile hits against overworld villagers/Elders & animals
+        if ((pr.owner === 'player' || pr.owner === 'colonist') && this.currentZone.kind === 'overworld' && this.projectiles[i] === pr) {
           let hitEntity = false;
-          for (const npc of this.npcs) {
-            if (npc.recruited || npc.dead || npc.insideZoneId || npc.faction === 'patron') continue;
-            if (pr.piercedIds.includes(npc.id)) continue;
-            if (Math.hypot(npc.x - pr.x, npc.y - pr.y) <= pr.radius + 13) {
-              pr.piercedIds.push(npc.id);
-              this.damageNpc(npc, pr.damage, false);
-              this.projectiles.splice(i, 1);
-              hitEntity = true;
-              break;
+          if (pr.owner === 'player') {
+            for (const npc of this.npcs) {
+              if (npc.recruited || npc.dead || npc.insideZoneId || npc.faction === 'patron') continue;
+              if (pr.piercedIds.includes(npc.id)) continue;
+              if (Math.hypot(npc.x - pr.x, npc.y - pr.y) <= pr.radius + 13) {
+                pr.piercedIds.push(npc.id);
+                this.damageNpc(npc, pr.damage, false);
+                this.projectiles.splice(i, 1);
+                hitEntity = true;
+                break;
+              }
             }
           }
           if (!hitEntity) {
+            const hunterNpc = pr.hunterNpcId ? this.npcs.find((n) => n.id === pr.hunterNpcId) : undefined;
             for (const an of this.animals) {
               if (an.dead || pr.piercedIds.includes(an.id)) continue;
+              if (pr.owner === 'colonist' && an.townOwned) continue;
               if (Math.hypot(an.x - pr.x, an.y - pr.y) <= pr.radius + 12) {
                 pr.piercedIds.push(an.id);
-                this.damageAnimal(an, pr.damage);
+                const killer = hunterNpc
+                  ? ({ kind: 'hunter', npc: hunterNpc } as const)
+                  : pr.owner === 'colonist'
+                    ? ({ kind: 'colonist' } as const)
+                    : ({ kind: 'player' } as const);
+                this.damageAnimal(an, pr.damage, killer);
                 this.projectiles.splice(i, 1);
                 break;
               }
@@ -5384,6 +6332,7 @@ export class GameSimulation {
     }
     this.worldSave.dungeonMaps = dObj;
     this.worldSave.openedChests = Array.from(this.openedOverworldChests);
+    this.worldSave.breachedStructures = this.breachedStructures.map((b) => ({ ...b }));
     this.worldSave.updatedAt = Date.now();
     return this.worldSave;
   }
@@ -5393,17 +6342,50 @@ export class GameSimulation {
   private buildBuildingFloor(
     zoneId: string,
     floor: number,
-    kind: 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'house',
+    kind:
+      | 'hall'
+      | 'smithy'
+      | 'millhouse'
+      | 'cottage'
+      | 'sawmill'
+      | 'tannery'
+      | 'storehouse'
+      | 'apothecary'
+      | 'butchery'
+      | 'house',
     overrideDims?: { width: number; height: number; wallTile?: TileType; floorTile?: TileType }
   ): FloorMapData {
-    const isStone =
+    const isStoneWall =
       overrideDims?.wallTile === 'stone_wall' ||
-      (overrideDims?.wallTile === undefined && (kind === 'hall' || kind === 'smithy'));
-    const width = overrideDims?.width ?? (kind === 'hall' ? 13 : kind === 'cottage' ? 9 : 11);
-    const height = overrideDims?.height ?? (kind === 'cottage' ? 7 : 9);
-    const floorTile: TileType = overrideDims?.floorTile ?? (isStone ? 'stone_floor' : 'wood_floor');
-    const wall: TileType = overrideDims?.wallTile ?? (isStone ? 'stone_wall' : 'wood_wall');
+      (overrideDims?.wallTile === undefined &&
+        (kind === 'hall' || kind === 'smithy' || kind === 'storehouse' || kind === 'apothecary' || kind === 'butchery'));
+    const isStoneFloor =
+      overrideDims?.floorTile === 'stone_floor' ||
+      (overrideDims?.floorTile === undefined && (kind === 'hall' || kind === 'smithy'));
+    const width =
+      overrideDims?.width ??
+      (kind === 'hall' ? 13 : kind === 'cottage' || kind === 'sawmill' || kind === 'tannery' || kind === 'butchery' ? 9 : 11);
+    const height =
+      overrideDims?.height ?? (kind === 'cottage' || kind === 'sawmill' || kind === 'tannery' || kind === 'butchery' ? 7 : 9);
+    const floorTile: TileType = overrideDims?.floorTile ?? (isStoneFloor ? 'stone_floor' : 'wood_floor');
+    const wall: TileType = overrideDims?.wallTile ?? (isStoneWall ? 'stone_wall' : 'wood_wall');
     const tiles: TileType[] = new Array(width * height).fill(floorTile);
+    const set = (x: number, y: number, tile: TileType) => {
+      if (x > 0 && y > 0 && x < width - 1 && y < height - 1) {
+        tiles[y * width + x] = tile;
+      }
+    };
+    const fillRug = (x0: number, y0: number, x1: number, y1: number) => {
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          if (x > 0 && y > 0 && x < width - 1 && y < height - 1 && tiles[y * width + x] === floorTile) {
+            tiles[y * width + x] = 'woven_rug';
+          }
+        }
+      }
+    };
+    const cx = Math.floor(width / 2);
+
     for (let x = 0; x < width; x++) {
       tiles[x] = wall;
       tiles[(height - 1) * width + x] = wall;
@@ -5412,44 +6394,122 @@ export class GameSimulation {
       tiles[y * width] = wall;
       tiles[y * width + (width - 1)] = wall;
     }
-    tiles[1 * width + 1] = 'torch_post';
-    if (width > 3) tiles[1 * width + (width - 2)] = 'torch_post';
+    const useCandelabra = kind === 'hall' || kind === 'apothecary' || kind === 'cottage';
+    tiles[1 * width + 1] = useCandelabra ? 'candelabra' : 'torch_post';
+    if (width > 3) tiles[1 * width + (width - 2)] = useCandelabra ? 'candelabra' : 'torch_post';
     if (height > 3) tiles[(height - 2) * width + 1] = 'torch_post';
 
     if (floor === 1) {
-      tiles[(height - 1) * width + Math.floor(width / 2)] = 'door';
+      tiles[(height - 1) * width + cx] = 'door';
       if (kind === 'hall') {
-        tiles[2 * width + (width - 3)] = 'stairs_up';
-        tiles[2 * width + Math.floor(width / 2)] = 'hearth';
-        tiles[4 * width + 2] = 'mirror';
-        tiles[4 * width + (width - 3)] = 'chest';
+        fillRug(cx - 1, 3, cx + 1, height - 3);
+        set(2, 2, 'bookshelf');
+        set(3, 2, 'oak_bench');
+        set(cx - 2, 2, 'candelabra');
+        set(cx, 2, 'hearth');
+        set(cx + 2, 2, 'candelabra');
+        set(width - 3, 2, 'stairs_up');
+        set(2, 4, 'mirror');
+        set(2, 5, 'weapon_rack');
+        set(width - 3, 4, 'oak_bench');
+        set(width - 3, 5, 'chest');
       } else if (kind === 'smithy') {
-        tiles[2 * width + 2] = 'smelter';
-        tiles[2 * width + Math.floor(width / 2)] = 'forge';
-        tiles[2 * width + (width - 3)] = 'anvil';
-        tiles[4 * width + (width - 3)] = 'chest';
+        set(2, 2, 'smelter');
+        set(cx, 2, 'forge');
+        set(width - 3, 2, 'anvil');
+        set(2, 4, 'weapon_rack');
+        set(3, 4, 'weapon_rack');
+        set(width - 3, 4, 'salting_barrel');
+        set(width - 3, 5, 'chest');
+        set(2, height - 3, 'oak_bench');
       } else if (kind === 'millhouse') {
-        tiles[2 * width + Math.floor(width / 2)] = 'mill';
-        tiles[2 * width + 2] = 'chest';
-        tiles[2 * width + (width - 3)] = 'stairs_up';
-        tiles[4 * width + 2] = 'chest';
+        fillRug(cx - 1, 4, cx + 1, 5);
+        set(2, 2, 'grain_sacks');
+        set(3, 2, 'grain_sacks');
+        set(cx, 2, 'mill');
+        set(width - 3, 2, 'stairs_up');
+        set(2, 4, 'salting_barrel');
+        set(2, 5, 'chest');
+        set(width - 3, 4, 'wood_table');
+        set(width - 3, 5, 'oak_bench');
+      } else if (kind === 'apothecary') {
+        fillRug(cx - 1, 4, cx + 1, 5);
+        set(2, 2, 'bookshelf');
+        set(3, 2, 'apothecary_bench');
+        set(cx, 2, 'hearth');
+        set(cx + 2, 2, 'alchemy_altar');
+        set(width - 3, 2, 'candelabra');
+        set(2, 4, 'bed');
+        set(3, 4, 'oak_bench');
+        set(width - 4, 4, 'salting_barrel');
+        set(width - 3, 4, 'bed');
+        set(width - 3, 5, 'chest');
+        set(2, 5, 'candelabra');
+      } else if (kind === 'sawmill') {
+        set(2, 2, 'carpenter_bench');
+        set(3, 2, 'carpenter_bench');
+        set(cx, 2, 'hearth');
+        set(width - 3, 2, 'chest');
+        set(2, 4, 'wood_table');
+        set(width - 3, 4, 'oak_bench');
+      } else if (kind === 'tannery') {
+        set(2, 2, 'tanning_vat');
+        set(3, 2, 'beast_groomer');
+        set(cx, 2, 'hearth');
+        set(width - 3, 2, 'smoke_rack');
+        set(2, 4, 'salting_barrel');
+        set(width - 3, 4, 'chest');
+      } else if (kind === 'storehouse') {
+        set(2, 2, 'grain_sacks');
+        set(3, 2, 'salting_barrel');
+        set(cx, 2, 'smoke_rack');
+        set(cx + 2, 2, 'market_stall');
+        set(width - 3, 2, 'stairs_up');
+        set(2, 4, 'chest');
+        set(3, 4, 'grain_sacks');
+        set(width - 4, 4, 'wood_table');
+        set(width - 3, 4, 'chest');
+        set(width - 3, 5, 'chest');
+      } else if (kind === 'butchery') {
+        set(2, 2, 'butcher_block');
+        set(3, 2, 'smoke_rack');
+        set(cx, 2, 'hearth');
+        set(width - 3, 2, 'salting_barrel');
+        set(2, 4, 'wood_table');
+        set(3, 4, 'oak_bench');
+        set(width - 3, 4, 'chest');
       } else if (kind === 'cottage') {
-        tiles[2 * width + 2] = 'bed';
-        tiles[2 * width + Math.floor(width / 2)] = 'hearth';
-        tiles[2 * width + (width - 3)] = 'chest';
+        fillRug(cx - 1, 4, cx + 1, 4);
+        set(2, 2, 'bed');
+        set(3, 2, 'bookshelf');
+        set(cx, 2, 'hearth');
+        set(width - 3, 2, 'chest');
+        set(2, 4, 'salting_barrel');
+        set(width - 3, 4, 'oak_bench');
+      }
+      // Guarantee unobstructed entry spawn tile in front of the door
+      if (tiles[(height - 2) * width + cx] !== 'woven_rug' && tiles[(height - 2) * width + cx] !== floorTile) {
+        tiles[(height - 2) * width + cx] = floorTile;
       }
     } else {
       const stairX = Math.max(1, Math.min(width - 2, width - 3));
       const stairY = Math.max(1, Math.min(height - 2, 2));
       tiles[stairY * width + stairX] = 'stairs_down';
       if (kind !== 'house') {
-        tiles[2 * width + Math.floor(width / 2)] = 'bed';
+        fillRug(cx - 1, 4, cx + 1, 5);
+        set(cx, 2, 'bed');
         if (kind === 'hall' && floor === 2) {
-          tiles[4 * width + 3] = 'mirror';
-          tiles[4 * width + (width - 4)] = 'chest';
-        } else if (kind === 'millhouse') {
-          tiles[2 * width + 2] = 'chest';
-          tiles[4 * width + 2] = 'chest';
+          set(2, 2, 'bookshelf');
+          set(width - 4, 2, 'bookshelf');
+          set(2, 4, 'candelabra');
+          set(3, 4, 'mirror');
+          set(width - 4, 4, 'oak_bench');
+          set(width - 3, 4, 'chest');
+        } else if (kind === 'millhouse' || kind === 'storehouse') {
+          set(2, 2, 'grain_sacks');
+          set(3, 2, 'salting_barrel');
+          set(2, 4, 'chest');
+          set(width - 3, 4, 'smoke_rack');
         }
       }
     }
@@ -5802,15 +6862,35 @@ export class GameSimulation {
         return;
       }
       const key = `${this.currentZone.id}:${nextFloor}`;
-      const zoneKind: 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'house' = this.currentZone.id.startsWith('hall_')
+      const zoneKind:
+        | 'hall'
+        | 'smithy'
+        | 'millhouse'
+        | 'cottage'
+        | 'sawmill'
+        | 'tannery'
+        | 'storehouse'
+        | 'apothecary'
+        | 'butchery'
+        | 'house' = this.currentZone.id.startsWith('hall_')
         ? 'hall'
         : this.currentZone.id.startsWith('millhouse_')
           ? 'millhouse'
           : this.currentZone.id.startsWith('smithy_')
             ? 'smithy'
-            : this.currentZone.id.startsWith('cottage_')
-              ? 'cottage'
-              : 'house';
+            : this.currentZone.id.startsWith('sawmill_')
+              ? 'sawmill'
+              : this.currentZone.id.startsWith('tannery_')
+                ? 'tannery'
+                : this.currentZone.id.startsWith('storehouse_')
+                  ? 'storehouse'
+                  : this.currentZone.id.startsWith('apothecary_')
+                    ? 'apothecary'
+                    : this.currentZone.id.startsWith('butchery_')
+                      ? 'butchery'
+                      : this.currentZone.id.startsWith('cottage_')
+                        ? 'cottage'
+                        : 'house';
       const baseFm =
         this.interiorMaps.get(`${this.currentZone.id}:1`) ??
         this.interiorMaps.get(`${this.currentZone.id}:${this.currentZone.floor}`);
@@ -5989,7 +7069,17 @@ export class GameSimulation {
     isPlayerChest: boolean;
     factionId: FactionId;
     ownerLabel: string;
-    buildingKind: 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'house';
+    buildingKind:
+      | 'hall'
+      | 'smithy'
+      | 'millhouse'
+      | 'cottage'
+      | 'sawmill'
+      | 'tannery'
+      | 'storehouse'
+      | 'apothecary'
+      | 'butchery'
+      | 'house';
   } {
     if (this.currentZone.kind === 'interior') {
       const zid = this.currentZone.id;
@@ -5997,16 +7087,41 @@ export class GameSimulation {
         zid.startsWith('hall_') ||
         zid.startsWith('smithy_') ||
         zid.startsWith('millhouse_') ||
+        zid.startsWith('sawmill_') ||
+        zid.startsWith('tannery_') ||
+        zid.startsWith('storehouse_') ||
+        zid.startsWith('apothecary_') ||
+        zid.startsWith('butchery_') ||
         zid.startsWith('cottage_');
-      const buildingKind: 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'house' = zid.startsWith('hall_')
+      const buildingKind:
+        | 'hall'
+        | 'smithy'
+        | 'millhouse'
+        | 'cottage'
+        | 'sawmill'
+        | 'tannery'
+        | 'storehouse'
+        | 'apothecary'
+        | 'butchery'
+        | 'house' = zid.startsWith('hall_')
         ? 'hall'
         : zid.startsWith('smithy_')
           ? 'smithy'
           : zid.startsWith('millhouse_')
             ? 'millhouse'
-            : zid.startsWith('cottage_')
-              ? 'cottage'
-              : 'house';
+            : zid.startsWith('sawmill_')
+              ? 'sawmill'
+              : zid.startsWith('tannery_')
+                ? 'tannery'
+                : zid.startsWith('storehouse_')
+                  ? 'storehouse'
+                  : zid.startsWith('apothecary_')
+                    ? 'apothecary'
+                    : zid.startsWith('butchery_')
+                      ? 'butchery'
+                      : zid.startsWith('cottage_')
+                        ? 'cottage'
+                        : 'house';
 
       let nearestTown: TownInfo | undefined;
       let bestDist = 26;
@@ -6214,6 +7329,27 @@ export class GameSimulation {
       this.spawnDrop(cx, cy, 'gold_coin', 500);
       this.spawnDrop(cx, cy, 'fine_flour', 2);
       this.spawnDrop(cx, cy, 'wheat_seed', 2);
+    } else if (prop.buildingKind === 'apothecary') {
+      this.spawnDrop(cx, cy, 'gold_coin', 700);
+      this.spawnDrop(cx, cy, 'chirurgeon_poultice', 2);
+      this.spawnDrop(cx, cy, 'mandrake_seed', 1);
+    } else if (prop.buildingKind === 'sawmill') {
+      this.spawnDrop(cx, cy, 'gold_coin', 500);
+      this.spawnDrop(cx, cy, 'wood', 4);
+      this.spawnDrop(cx, cy, 'arrow_bundle', 2);
+    } else if (prop.buildingKind === 'tannery') {
+      this.spawnDrop(cx, cy, 'gold_coin', 550);
+      this.spawnDrop(cx, cy, 'cured_leather', 2);
+      this.spawnDrop(cx, cy, 'woven_cloth', 1);
+    } else if (prop.buildingKind === 'storehouse') {
+      this.spawnDrop(cx, cy, 'gold_coin', 850);
+      this.spawnDrop(cx, cy, 'salted_rations', 2);
+      this.spawnDrop(cx, cy, 'pickled_greens', 1);
+    } else if (prop.buildingKind === 'butchery') {
+      this.spawnDrop(cx, cy, 'gold_coin', 650);
+      this.spawnDrop(cx, cy, 'smoked_boar_ham', 1);
+      this.spawnDrop(cx, cy, 'raw_venison', 2);
+      this.spawnDrop(cx, cy, 'salted_rations', 1);
     } else if (prop.buildingKind === 'hall') {
       this.spawnDrop(cx, cy, 'gold_coin', 1100);
       this.spawnDrop(cx, cy, 'healing_salve', 1);
@@ -6313,7 +7449,20 @@ export class GameSimulation {
             tile === 'bedroll' ||
             tile === 'bed' ||
             tile === 'wood_table' ||
-            tile === 'torch_post'
+            tile === 'torch_post' ||
+            tile === 'candelabra' ||
+            tile === 'woven_rug' ||
+            tile === 'oak_bench' ||
+            tile === 'bookshelf' ||
+            tile === 'salting_barrel' ||
+            tile === 'smoke_rack' ||
+            tile === 'market_stall' ||
+            tile === 'apothecary_bench' ||
+            tile === 'weapon_rack' ||
+            tile === 'carpenter_bench' ||
+            tile === 'tanning_vat' ||
+            tile === 'grain_sacks' ||
+            tile === 'butcher_block'
           ) {
             count += 1;
           }
@@ -6410,44 +7559,68 @@ export class GameSimulation {
     this.emitHud();
   }
 
+  private isNpcResidentOfTown(npc: WorldNPC, town: TownInfo): boolean {
+    if (npc.faction === 'patron') return false;
+    if (npc.townName) return npc.townName === town.name;
+    const refTx = npc.homeTx ?? npc.workTx ?? Math.floor(npc.x / TILE_SIZE);
+    const refTy = npc.homeTy ?? npc.workTy ?? Math.floor(npc.y / TILE_SIZE);
+    return Math.hypot(town.tx - refTx, town.ty - refTy) <= 34;
+  }
+
   private triggerVillageTrial(victim: WorldNPC) {
     let town: TownInfo = this.towns[0] ?? { name: 'Oakhaven Guildhall', tx: 37, ty: 38, kind: 'guild_citadel' };
-    let bestD = Infinity;
-    for (const t of this.towns) {
-      const d = Math.hypot(t.tx * TILE_SIZE - victim.x, t.ty * TILE_SIZE - victim.y);
-      if (d < bestD) {
-        bestD = d;
-        town = t;
+    const namedTown = victim.townName ? this.towns.find((t) => t.name === victim.townName) : undefined;
+    if (namedTown) {
+      town = namedTown;
+    } else {
+      let bestD = Infinity;
+      for (const t of this.towns) {
+        const d = Math.hypot(t.tx * TILE_SIZE - victim.x, t.ty * TILE_SIZE - victim.y);
+        if (d < bestD) {
+          bestD = d;
+          town = t;
+        }
       }
     }
 
+    if (this.currentZone.kind !== 'overworld') {
+      this.exitToOverworld();
+    }
+
     const elder = this.npcs.find(
-      (n) => !n.dead && !n.recruited && n.isElder && n.factionId === victim.factionId
+      (n) => !n.dead && !n.recruited && n.isElder && this.isNpcResidentOfTown(n, town)
     );
     const elderName = elder ? elder.name : `${town.name.split(' ')[0]} Magistrate`;
     const elderSprite = elder ? elder.spriteKey : 'guildmaster';
 
-    // Gather living townfolk & Elder around village plaza for the scripted trial
+    // Gather ONLY living townfolk belonging to this specific village around its plaza
     const centerX = town.tx * TILE_SIZE + 16;
     const centerY = town.ty * TILE_SIZE + 16;
     let witnessCount = 0;
     this.npcs.forEach((n, idx) => {
-      if (n.dead || n.recruited || n.factionId !== victim.factionId) return;
+      if (n.dead || n.recruited || !this.isNpcResidentOfTown(n, town)) return;
       n.insideZoneId = undefined;
       n.insideFloor = undefined;
       witnessCount += 1;
       if (n.isElder) {
-        n.x = centerX;
-        n.y = centerY - 24;
+        const elderSpot = this.worldStore.findNearestWalkableTile(town.tx, town.ty, 3, true);
+        n.x = elderSpot.tx * TILE_SIZE + 16;
+        n.y = elderSpot.ty * TILE_SIZE + 16;
       } else {
         const ang = (idx * 1.1) % (Math.PI * 2);
-        n.x = centerX + Math.cos(ang) * 68;
-        n.y = centerY + Math.sin(ang) * 52;
+        const goalTx = Math.round(town.tx + Math.cos(ang) * 2.2);
+        const goalTy = Math.round(town.ty + Math.sin(ang) * 1.8);
+        const spot = this.worldStore.findNearestWalkableTile(goalTx, goalTy, 4, true);
+        n.x = spot.tx * TILE_SIZE + 16;
+        n.y = spot.ty * TILE_SIZE + 16;
       }
+      n.lookAngle = Math.atan2(centerY + 32 - n.y, centerX - n.x);
+      n.facing = Math.cos(n.lookAngle) >= 0 ? 1 : -1;
     });
 
-    this.player.x = centerX;
-    this.player.y = centerY + 34;
+    const playerSpot = this.worldStore.findNearestWalkableTile(town.tx, town.ty + 1, 3, true);
+    this.player.x = playerSpot.tx * TILE_SIZE + 16;
+    this.player.y = playerSpot.ty * TILE_SIZE + 16;
     this.camera.x = centerX;
     this.camera.y = centerY;
     this.clearInputs();
@@ -6520,7 +7693,7 @@ export class GameSimulation {
       const rep = this.character.factions[fid] ?? 0;
       if (rep >= 80 && !this.triggeredDecrees.has(town.name)) {
         this.triggeredDecrees.add(town.name);
-        const elder = this.npcs.find((n) => !n.dead && n.isElder && n.factionId === fid);
+        const elder = this.npcs.find((n) => !n.dead && n.isElder && this.isNpcResidentOfTown(n, town));
         const rewardGold = 7500;
         this.character.gold += rewardGold;
         this.paused = true;
@@ -6694,6 +7867,7 @@ export class GameSimulation {
       timeOfDay: this.worldSave.timeOfDay,
       weather: this.worldSave.weather,
       getTile: (tx, ty) => this.getTile(tx, ty),
+      tileHp: isOverworld ? this.tileHp : undefined,
       crops: isOverworld ? this.crops : new Map(),
       nodes: isOverworld || this.currentZone.kind === 'dungeon' ? this.getActiveNodes() : [],
       drops: this.drops,
@@ -7018,7 +8192,13 @@ export class GameSimulation {
             if (!initialBurst && Math.hypot(stx - ptx, sty - pty) < 12) continue;
             // Keep wild animals out of Hearth center & settlement walls
             if (Math.hypot(stx - HEARTH_TX, sty - HEARTH_TY) < 12) continue;
-            if (this.towns.some((tw) => Math.hypot(stx - tw.tx, sty - tw.ty) < 16)) continue;
+            if (
+              this.towns.some(
+                (tw) => stx >= tw.tx - 16 && stx <= tw.tx + 13 && sty >= tw.ty - 11 && sty <= tw.ty + 22
+              )
+            ) {
+              continue;
+            }
 
             const tile = this.worldStore.getTile(stx, sty);
             if (isTileSolid(tile) || tile === 'water' || tile === 'wood_floor' || tile === 'stone_floor') continue;
@@ -7107,15 +8287,22 @@ export class GameSimulation {
             : 'guild';
 
       const spearPosts: Array<[number, number, number]> = [
-        [town.tx - 1, town.ty + 12, Math.PI / 2],
+        [town.tx - 1, town.ty + 20, Math.PI / 2],
         [town.tx - 14, town.ty, Math.PI],
         [town.tx + 11, town.ty, 0],
       ];
       const archerPosts: Array<[number, number, number]> = [
         [town.tx, town.ty - 9, -Math.PI / 2],
         [town.tx - 13, town.ty - 8, -Math.PI * 0.75],
-        [town.tx + 10, town.ty + 11, Math.PI * 0.25],
+        [town.tx + 10, town.ty + 19, Math.PI * 0.25],
       ];
+
+      const guardRaces: RaceId[] =
+        town.kind === 'marsh_haven'
+          ? ['ashborn', 'elf', 'human', 'dwarf']
+          : town.kind === 'guild_citadel'
+            ? ['human', 'dwarf', 'elf', 'ashborn']
+            : ['dwarf', 'human', 'elf', 'ashborn'];
 
       for (let i = 0; i < plan.spearmen; i++) {
         const id = `guard_${townSlug}_spear_${i}`;
@@ -7123,6 +8310,7 @@ export class GameSimulation {
         const post = spearPosts[i % spearPosts.length];
         const safe = this.worldStore.findNearestWalkableTile(post[0], post[1], 3, true);
         const name = spearNames[(townIdx * 3 + i) % spearNames.length];
+        const race = guardRaces[(townIdx + i) % guardRaces.length];
         this.npcs.push({
           id,
           name,
@@ -7130,6 +8318,7 @@ export class GameSimulation {
           faction,
           factionId,
           occupation: 'guard',
+          race,
           guardKind: 'spearman',
           townName: town.name,
           x: safe.tx * TILE_SIZE + 16,
@@ -7154,6 +8343,7 @@ export class GameSimulation {
         const post = archerPosts[i % archerPosts.length];
         const safe = this.worldStore.findNearestWalkableTile(post[0], post[1], 3, true);
         const name = archerNames[(townIdx * 3 + i) % archerNames.length];
+        const race = guardRaces[(townIdx + i + 2) % guardRaces.length];
         this.npcs.push({
           id,
           name,
@@ -7161,6 +8351,7 @@ export class GameSimulation {
           faction,
           factionId,
           occupation: 'guard',
+          race,
           guardKind: 'archer',
           townName: town.name,
           x: safe.tx * TILE_SIZE + 16,
@@ -7240,24 +8431,34 @@ export class GameSimulation {
     this.emitHud();
   }
 
-  public damageAnimal(an: WorldAnimal, dmg: number) {
+  public damageAnimal(
+    an: WorldAnimal,
+    dmg: number,
+    killer:
+      | { kind: 'player' }
+      | { kind: 'colonist'; name?: string }
+      | { kind: 'hunter'; npc: WorldNPC }
+      | { kind: 'guard'; npc: WorldNPC }
+      | { kind: 'predator' } = { kind: 'player' }
+  ) {
     if (an.dead) return;
     an.hp -= dmg;
     an.hitFlash = 0.2;
-    sfx.hit(false);
+    if (killer.kind === 'player' || killer.kind === 'colonist' || Math.hypot(an.x - this.player.x, an.y - this.player.y) < 300) {
+      sfx.hit(false);
+    }
     this.spawnParticles(an.x, an.y, '#a62b2b', 6, 70);
     this.spawnFloatingText(an.x, an.y - 14, `-${dmg}`, '#e05545', 0.95);
 
     const isPredatorOrTerritorial =
       an.kind === 'wolf' || an.kind === 'boar' || an.kind === 'bear' || an.kind === 'mire_croc';
 
-    // Aggressive species retaliate unless critically wounded (then they flee!); skittish creatures bolt
-    if (isPredatorOrTerritorial && an.hp > an.maxHp * 0.25) {
+    // Aggressive species retaliate against player/colonists unless critically wounded (then they flee!); skittish creatures bolt
+    if (killer.kind !== 'predator' && killer.kind !== 'hunter' && isPredatorOrTerritorial && an.hp > an.maxHp * 0.25) {
       an.hostile = true;
       an.behaviorState = 'hunt';
       an.targetEntityId = 'player';
       an.behaviorTimer = 8;
-      // Pack alert for nearby wolves
       if (an.kind === 'wolf') {
         for (const packmate of this.animals) {
           if (packmate !== an && !packmate.dead && packmate.kind === 'wolf' && Math.hypot(packmate.x - an.x, packmate.y - an.y) < 170) {
@@ -7268,9 +8469,11 @@ export class GameSimulation {
           }
         }
       }
-    } else {
-      const dx = an.x - this.player.x;
-      const dy = an.y - this.player.y;
+    } else if (killer.kind !== 'predator') {
+      const threatX = killer.kind === 'hunter' || killer.kind === 'guard' ? killer.npc.x : this.player.x;
+      const threatY = killer.kind === 'hunter' || killer.kind === 'guard' ? killer.npc.y : this.player.y;
+      const dx = an.x - threatX;
+      const dy = an.y - threatY;
       const d = Math.max(1, Math.hypot(dx, dy));
       const fleeSpd = an.kind === 'deer' || an.kind === 'rabbit' ? 88 : 68;
       an.vx = (dx / d) * fleeSpd;
@@ -7281,7 +8484,7 @@ export class GameSimulation {
       an.wanderTimer = 2.0;
     }
 
-    if (an.townOwned && an.townName) {
+    if (killer.kind === 'player' && an.townOwned && an.townName) {
       const witness = this.findCrimeWitness();
       if (witness) {
         const town = this.towns.find((t) => t.name === an.townName);
@@ -7301,74 +8504,94 @@ export class GameSimulation {
       const idx = this.animals.indexOf(an);
       if (idx >= 0) this.animals.splice(idx, 1);
 
-      // Update Wildlife Bestiary ledger
-      if (!this.character.wildlifeBestiary) this.character.wildlifeBestiary = {};
-      const prevWild = this.character.wildlifeBestiary[an.kind];
-      const firstLog = !prevWild || prevWild.kills === 0;
-      this.character.wildlifeBestiary[an.kind] = {
-        kills: (prevWild?.kills ?? 0) + 1,
-        firstSeenDay: prevWild?.firstSeenDay ?? this.worldSave.day,
-        highestLevel: 1,
-      };
-      if (firstLog) {
-        const wDef = WILDLIFE_BESTIARY_DEFS[an.kind];
-        this.callbacks.onChronicle('Field Ledger', `Recorded ${wDef.name} (${wDef.habitat}) in Wildlife Guide.`, 'system');
+      const lootList: Array<{ itemId: string; count: number }> = [];
+      if (an.kind === 'cow') {
+        lootList.push({ itemId: 'beef_carcass', count: 1 });
+      } else if (an.kind === 'pig' || an.kind === 'boar') {
+        lootList.push({ itemId: 'boar_carcass', count: 1 });
+      } else if (an.kind === 'sheep') {
+        lootList.push({ itemId: 'mutton_carcass', count: 1 });
+      } else if (an.kind === 'goat') {
+        lootList.push({ itemId: 'mutton_carcass', count: 1 });
+        if (Math.random() < 0.45) lootList.push({ itemId: 'antler_horn', count: 1 });
+      } else if (an.kind === 'chicken') {
+        lootList.push({ itemId: 'fowl_carcass', count: 1 });
+      } else if (an.kind === 'deer') {
+        lootList.push({ itemId: 'deer_carcass', count: 1 });
+        if (Math.random() < 0.45) lootList.push({ itemId: 'antler_horn', count: 1 });
+      } else if (an.kind === 'rabbit') {
+        lootList.push({ itemId: 'hare_carcass', count: 1 });
+      } else if (an.kind === 'wolf') {
+        lootList.push({ itemId: 'wolf_carcass', count: 1 });
+      } else if (an.kind === 'bear') {
+        lootList.push({ itemId: 'bear_carcass', count: 1 });
+      } else if (an.kind === 'mire_croc') {
+        lootList.push({ itemId: 'croc_carcass', count: 1 });
+      } else if (an.kind === 'crow') {
+        lootList.push({ itemId: 'feathers', count: 1 });
+        if (Math.random() < 0.3) lootList.push({ itemId: 'bone_shard', count: 1 });
+      } else if (an.kind === 'bird') {
+        lootList.push({ itemId: 'feathers', count: 1 });
+      } else if (an.kind === 'cat') {
+        lootList.push({ itemId: 'wool', count: 1 });
+      } else if (an.kind === 'rat') {
+        if (Math.random() < 0.55) lootList.push({ itemId: 'bone_shard', count: 1 });
+      } else {
+        lootList.push({ itemId: 'raw_meat', count: 1 });
       }
 
-      // Meaningful, restrained hunting & livestock drops
-      if (an.kind === 'cow') {
-        this.spawnDrop(an.x, an.y, 'raw_meat', 2);
-        this.spawnDrop(an.x, an.y, 'raw_hide', 1);
-        if (Math.random() < 0.6) this.spawnDrop(an.x, an.y, 'animal_fat', 1);
-      } else if (an.kind === 'pig') {
-        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
-        this.spawnDrop(an.x, an.y, 'raw_hide', 1);
-        if (Math.random() < 0.5) this.spawnDrop(an.x, an.y, 'animal_fat', 1);
-      } else if (an.kind === 'sheep') {
-        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
-        this.spawnDrop(an.x, an.y, 'wool', 1);
-        if (Math.random() < 0.55) this.spawnDrop(an.x, an.y, 'raw_hide', 1);
-      } else if (an.kind === 'chicken') {
-        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
-        this.spawnDrop(an.x, an.y, 'feathers', 1);
-      } else if (an.kind === 'deer') {
-        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
-        this.spawnDrop(an.x, an.y, 'wolf_pelt', 1);
-        if (Math.random() < 0.45) this.spawnDrop(an.x, an.y, 'antler_horn', 1);
-      } else if (an.kind === 'boar') {
-        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
-        this.spawnDrop(an.x, an.y, 'raw_hide', 1);
-        if (Math.random() < 0.55) this.spawnDrop(an.x, an.y, 'animal_fat', 1);
-      } else if (an.kind === 'wolf') {
-        this.spawnDrop(an.x, an.y, 'wolf_pelt', 1);
-        if (Math.random() < 0.6) this.spawnDrop(an.x, an.y, 'fang_trophy', 1);
-      } else if (an.kind === 'bear') {
-        this.spawnDrop(an.x, an.y, 'raw_meat', 2);
-        this.spawnDrop(an.x, an.y, 'wolf_pelt', 1);
-        this.spawnDrop(an.x, an.y, 'animal_fat', 1);
-        if (Math.random() < 0.7) this.spawnDrop(an.x, an.y, 'fang_trophy', 1);
-      } else if (an.kind === 'rabbit') {
-        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
-        if (Math.random() < 0.5) this.spawnDrop(an.x, an.y, 'raw_hide', 1);
-      } else if (an.kind === 'goat') {
-        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
-        this.spawnDrop(an.x, an.y, 'wool', 1);
-        if (Math.random() < 0.4) this.spawnDrop(an.x, an.y, 'antler_horn', 1);
-      } else if (an.kind === 'crow') {
-        this.spawnDrop(an.x, an.y, 'feathers', 1);
-        if (Math.random() < 0.3) this.spawnDrop(an.x, an.y, 'bone_shard', 1);
-      } else if (an.kind === 'mire_croc') {
-        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
-        this.spawnDrop(an.x, an.y, 'raw_hide', 1);
-        if (Math.random() < 0.65) this.spawnDrop(an.x, an.y, 'fang_trophy', 1);
-      } else if (an.kind === 'bird') {
-        this.spawnDrop(an.x, an.y, 'feathers', 1);
-      } else if (an.kind === 'cat') {
-        this.spawnDrop(an.x, an.y, 'wool', 1);
-      } else if (an.kind === 'rat') {
-        if (Math.random() < 0.55) this.spawnDrop(an.x, an.y, 'bone_shard', 1);
+      // Loot goes strictly to whoever lands the killing blow!
+      if (killer.kind === 'predator') {
+        if (Math.hypot(an.x - this.player.x, an.y - this.player.y) < 220) {
+          this.spawnFloatingText(an.x, an.y - 16, 'Predator claimed kill', '#9fa4b5', 0.72);
+        }
+      } else if (killer.kind === 'hunter') {
+        const primary = lootList[0];
+        if (primary) {
+          killer.npc.carryItem = primary.itemId;
+        }
+        for (let li = 1; li < lootList.length; li++) {
+          this.adjustTownEconomyStock(killer.npc, { [lootList[li].itemId]: lootList[li].count });
+        }
+        if (primary && Math.hypot(an.x - this.player.x, an.y - this.player.y) < 300) {
+          this.spawnFloatingText(
+            an.x,
+            an.y - 18,
+            `${killer.npc.name.split(' ')[0]} claimed ${ITEM_CATALOG[primary.itemId]?.name ?? 'Carcass'}`,
+            '#e8c49a',
+            0.88
+          );
+        }
+      } else if (killer.kind === 'guard') {
+        for (const entry of lootList) {
+          this.adjustTownEconomyStock(killer.npc, { [entry.itemId]: entry.count });
+        }
       } else {
-        this.spawnDrop(an.x, an.y, 'raw_meat', 1);
+        // Player or party colonist kills award Wildlife Bestiary + direct pack loot (overflows to ground only if pack full)
+        if (!this.character.wildlifeBestiary) this.character.wildlifeBestiary = {};
+        const prevWild = this.character.wildlifeBestiary[an.kind];
+        const firstLog = !prevWild || prevWild.kills === 0;
+        this.character.wildlifeBestiary[an.kind] = {
+          kills: (prevWild?.kills ?? 0) + 1,
+          firstSeenDay: prevWild?.firstSeenDay ?? this.worldSave.day,
+          highestLevel: 1,
+        };
+        if (firstLog) {
+          const wDef = WILDLIFE_BESTIARY_DEFS[an.kind];
+          this.callbacks.onChronicle('Field Ledger', `Recorded ${wDef.name} (${wDef.habitat}) in Wildlife Guide.`, 'system');
+        }
+        for (const entry of lootList) {
+          this.addItem(entry.itemId, entry.count);
+        }
+        if (lootList[0]) {
+          this.spawnFloatingText(
+            an.x,
+            an.y - 18,
+            `+${lootList[0].count} ${ITEM_CATALOG[lootList[0].itemId]?.name ?? lootList[0].itemId}`,
+            '#f7d66d',
+            0.95
+          );
+        }
       }
     }
     this.emitHud();
@@ -7564,7 +8787,7 @@ export class GameSimulation {
           an.vx = (dx / d) * 46;
           an.vy = (dy / d) * 46;
           if (d < 16 && (an.attackCooldown ?? 0) <= 0) {
-            this.damageAnimal(rat, 5);
+            this.damageAnimal(rat, 5, { kind: 'predator' });
             an.attackCooldown = 1.0;
           }
         }
@@ -7585,7 +8808,7 @@ export class GameSimulation {
           an.vx = (dx / d) * 84;
           an.vy = (dy / d) * 84;
           if (d < 18 && (an.attackCooldown ?? 0) <= 0) {
-            this.damageAnimal(prey, 8);
+            this.damageAnimal(prey, 8, { kind: 'predator' });
             an.attackCooldown = 1.4;
           }
         }
@@ -7746,6 +8969,11 @@ export class GameSimulation {
         zid.startsWith('hall_') ||
         zid.startsWith('smithy_') ||
         zid.startsWith('millhouse_') ||
+        zid.startsWith('sawmill_') ||
+        zid.startsWith('tannery_') ||
+        zid.startsWith('storehouse_') ||
+        zid.startsWith('apothecary_') ||
+        zid.startsWith('butchery_') ||
         zid.startsWith('cottage_')
       ) {
         return false;
@@ -7811,7 +9039,166 @@ export class GameSimulation {
     this.emitHud();
   }
 
+  private backfillLegacyNpcTowns() {
+    for (const npc of this.npcs) {
+      if (npc.townName || npc.faction === 'patron') continue;
+      const refTx = npc.homeTx ?? npc.workTx ?? Math.floor(npc.x / TILE_SIZE);
+      const refTy = npc.homeTy ?? npc.workTy ?? Math.floor(npc.y / TILE_SIZE);
+      let best: TownInfo | undefined;
+      let bestD = 28;
+      for (const t of this.towns) {
+        const d = Math.hypot(t.tx - refTx, t.ty - refTy);
+        if (d <= bestD) {
+          bestD = d;
+          best = t;
+        }
+      }
+      if (best) {
+        npc.townName = best.name;
+      }
+    }
+  }
+
+  private ensureSettlementDoctors() {
+    const docNames = [
+      'Chirurgeon Aldric',
+      'Apothecary Lysandra',
+      'Physician Corin',
+      'Herbalist Miriel',
+      'Sawbones Halvard',
+      'Leach-Mistress Vesper',
+    ];
+    const butcherNames = [
+      'Butcher Torvin',
+      'Abattoir Master Gora',
+      'Cleaver-Jack Borin',
+      'Salter Maren',
+      'Sausage-Wright Odo',
+      'Tallow-Master Krag',
+    ];
+    const hunterNames = [
+      'Ranger Corwin',
+      'Tracker Ysolda',
+      'Huntsman Fenric',
+      'Bow-Warden Lyra',
+      'Stalker Bracken',
+      'Fell-Tracker Vane',
+    ];
+    const races: RaceId[] = ['human', 'elf', 'dwarf', 'ashborn'];
+    this.towns.forEach((town, idx) => {
+      const factionId = this.getTownFaction(town);
+      const faction: WorldNPC['faction'] =
+        factionId === 'hearthwardens' ? 'merchant' : factionId === 'ashen_order' ? 'hermit' : 'guild';
+      const townSlug = town.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+
+      // Align legacy doctor Apothecary coordinates with the expanded south layout (tx - 5)
+      const existingDoc = this.npcs.find(
+        (n) => !n.dead && !n.recruited && n.occupation === 'doctor' && this.isNpcResidentOfTown(n, town)
+      );
+      if (existingDoc) {
+        if (existingDoc.workTx === town.tx - 6 && existingDoc.workDoorTx === town.tx - 6) {
+          existingDoc.workTx = town.tx - 5;
+          existingDoc.workDoorTx = town.tx - 5;
+        }
+      } else {
+        const spot = this.worldStore.findNearestWalkableTile(town.tx - 5, town.ty + 14, 4, true);
+        const name = docNames[idx % docNames.length];
+        this.npcs.push({
+          id: `doctor_${townSlug}`,
+          name,
+          roleTitle: `${town.name.split(' ')[0]} Chirurgeon & Apothecary`,
+          faction,
+          factionId,
+          occupation: 'doctor',
+          race: races[(idx + (town.kind === 'marsh_haven' ? 3 : 0)) % races.length],
+          townName: town.name,
+          x: spot.tx * TILE_SIZE + 16,
+          y: spot.ty * TILE_SIZE + 16,
+          homeTx: spot.tx,
+          homeTy: spot.ty,
+          workTx: town.tx - 5,
+          workTy: town.ty + 14,
+          workDoorTx: town.tx - 5,
+          workDoorTy: town.ty + 15,
+          spriteKey: 'doctor',
+          persona: `Tends the infirmary of ${town.name} with poultices, bloodletting tools, and herbal tonics.`,
+          canTrade: true,
+          canRecruit: false,
+          recruited: false,
+          hp: 95,
+          maxHp: 95,
+        });
+      }
+
+      const hasLivingButcher = this.npcs.some(
+        (n) => !n.dead && !n.recruited && n.occupation === 'butcher' && this.isNpcResidentOfTown(n, town)
+      );
+      if (!hasLivingButcher) {
+        const bSpot = this.worldStore.findNearestWalkableTile(town.tx - 11, town.ty + 14, 4, true);
+        this.npcs.push({
+          id: `butcher_${townSlug}`,
+          name: butcherNames[idx % butcherNames.length],
+          roleTitle: `${town.name.split(' ')[0]} Master Butcher`,
+          faction: factionId === 'ashen_order' ? 'hermit' : 'merchant',
+          factionId,
+          occupation: 'butcher',
+          race: races[(idx + 2) % races.length],
+          townName: town.name,
+          x: bSpot.tx * TILE_SIZE + 16,
+          y: bSpot.ty * TILE_SIZE + 16,
+          homeTx: bSpot.tx,
+          homeTy: bSpot.ty,
+          workTx: town.tx - 11,
+          workTy: town.ty + 14,
+          workDoorTx: town.tx - 11,
+          workDoorTy: town.ty + 15,
+          spriteKey: 'butcher',
+          persona: `Dresses hunted carcasses into fresh cuts, smoked boar ham, tallow, and cured hides inside ${town.name}'s Butchery.`,
+          canTrade: true,
+          canRecruit: false,
+          recruited: false,
+          hp: 95,
+          maxHp: 95,
+        });
+      }
+
+      const hasLivingHunter = this.npcs.some(
+        (n) => !n.dead && !n.recruited && n.occupation === 'hunter' && this.isNpcResidentOfTown(n, town)
+      );
+      if (!hasLivingHunter) {
+        const hSpot = this.worldStore.findNearestWalkableTile(town.tx + 9, town.ty + 14, 4, true);
+        this.npcs.push({
+          id: `hunter_${townSlug}`,
+          name: hunterNames[idx % hunterNames.length],
+          roleTitle: `${town.name.split(' ')[0]} Town Hunter`,
+          faction,
+          factionId,
+          occupation: 'hunter',
+          race: races[(idx + 1) % races.length],
+          townName: town.name,
+          x: hSpot.tx * TILE_SIZE + 16,
+          y: hSpot.ty * TILE_SIZE + 16,
+          homeTx: hSpot.tx,
+          homeTy: hSpot.ty,
+          workTx: town.tx - 11,
+          workTy: town.ty + 14,
+          spriteKey: 'hunter',
+          persona: `Stalks stags, wild boars, and wolves beyond ${town.name}'s walls, hauling carcasses straight to the town Butchery.`,
+          canTrade: true,
+          canRecruit: false,
+          recruited: false,
+          hp: 110,
+          maxHp: 110,
+        });
+      }
+    });
+  }
+
   public getTownForNpc(npc: WorldNPC): TownInfo {
+    if (npc.townName) {
+      const exact = this.towns.find((t) => t.name === npc.townName);
+      if (exact) return exact;
+    }
     let best = this.towns[0] ?? { name: 'Oakhaven Guildhall', tx: 37, ty: 38, kind: 'guild_citadel' as const };
     let bestD = Infinity;
     for (const t of this.towns) {
@@ -7867,6 +9254,61 @@ export class GameSimulation {
     const town = this.getTownForNpc(npc);
     this.sleepUntilDawn(1.0, town, info.cost);
     return { ok: true, message: `Lodged in ${town.name} for ${formatCurrency(info.cost)}. Awakened refreshed at Dawn!` };
+  }
+
+  public getDoctorTreatmentInfo(npc: WorldNPC): {
+    available: boolean;
+    cost: number;
+    needsCare: boolean;
+    lockedReason: string | null;
+  } {
+    const role = npc.roleTitle.toLowerCase();
+    const isDoctor =
+      npc.occupation === 'doctor' ||
+      role.includes('doctor') ||
+      role.includes('chirurgeon') ||
+      role.includes('apothecary') ||
+      role.includes('physician');
+    const rep = this.character.factions[npc.factionId] ?? 0;
+    const eff = this.getEffectiveStats();
+    const maxStamina = this.character.stats.maxStamina;
+    const needsCare =
+      this.player.hp < eff.maxHp ||
+      this.player.stamina < maxStamina ||
+      this.player.warmth < 95 ||
+      this.player.wetness > 5;
+    return {
+      available: isDoctor,
+      cost: rep >= 30 ? 800 : 1200,
+      needsCare,
+      lockedReason: rep < 0 ? 'Refused — Unfriendly standing' : null,
+    };
+  }
+
+  public treatPlayerAtDoctor(npc: WorldNPC): { ok: boolean; message: string } {
+    const info = this.getDoctorTreatmentInfo(npc);
+    if (!info.available) return { ok: false, message: 'No infirmary care available here.' };
+    if (info.lockedReason) return { ok: false, message: info.lockedReason };
+    if (!info.needsCare) return { ok: false, message: 'You are already hale, warm, and well-rested.' };
+    if (this.character.gold < info.cost) {
+      return { ok: false, message: `Requires ${formatCurrency(info.cost)} for infirmary treatment.` };
+    }
+    const { settlement } = this.getSettlementEconomyForNpc(npc);
+    const eff = this.getEffectiveStats();
+    this.character.gold -= info.cost;
+    settlement.treasuryGold += info.cost;
+    this.player.hp = eff.maxHp;
+    this.player.stamina = this.character.stats.maxStamina;
+    this.player.warmth = 100;
+    this.player.wetness = 0;
+    sfx.levelUp();
+    this.spawnParticles(this.player.x, this.player.y, '#63e6be', 10, 50);
+    this.spawnFloatingText(this.player.x, this.player.y - 22, 'Mended & Warmed!', '#63e6be', 1.1);
+    this.emitHud();
+    return {
+      ok: true,
+      message: `${npc.name.split(' ')[0]} dressed your wounds and restored warmth for ${formatCurrency(info.cost)}.`,
+    };
   }
 
   public buyItemFromNpcVendor(npc: WorldNPC, itemId: string, count: number): { ok: boolean; message: string } {
