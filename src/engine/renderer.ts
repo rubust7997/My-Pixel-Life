@@ -119,6 +119,28 @@ export interface RenderState {
 // Reusable offscreen lightmap canvas
 let lightCanvas: HTMLCanvasElement | null = null;
 let lightCtx: CanvasRenderingContext2D | null = null;
+const lightStampCache = new Map<number, HTMLCanvasElement>();
+
+function getLightStamp(radius: number): HTMLCanvasElement {
+  let stamp = lightStampCache.get(radius);
+  if (stamp) return stamp;
+
+  stamp = document.createElement('canvas');
+  stamp.width = radius * 2 + 2;
+  stamp.height = radius * 2 + 2;
+  const stampCtx = stamp.getContext('2d');
+  if (stampCtx) {
+    const center = radius + 1;
+    const gradient = stampCtx.createRadialGradient(center, center, radius * 0.15, center, center, radius);
+    gradient.addColorStop(0, 'rgba(0,0,0,1)');
+    gradient.addColorStop(0.6, 'rgba(0,0,0,0.65)');
+    gradient.addColorStop(1, 'rgba(0,0,0,0)');
+    stampCtx.fillStyle = gradient;
+    stampCtx.fillRect(0, 0, stamp.width, stamp.height);
+  }
+  lightStampCache.set(radius, stamp);
+  return stamp;
+}
 
 function ensureLightCanvas(w: number, h: number) {
   if (!lightCanvas) {
@@ -167,6 +189,48 @@ function createPixelCanvas(w: number, h: number, draw: (px: (x: number, y: numbe
 
 const tileArtCache = new Map<string, HTMLCanvasElement>();
 const nodeArtCache = new Map<string, HTMLCanvasElement>();
+
+type HeroPaperDollInputs = Parameters<typeof buildHeroPaperDollSpec>[0];
+let localHeroPaperDollCache: {
+  heroGrid: HeroPaperDollInputs['heroGrid'];
+  race: HeroPaperDollInputs['race'];
+  armorSprites: NonNullable<HeroPaperDollInputs['armorSprites']>;
+  armorDefs: NonNullable<HeroPaperDollInputs['armorDefs']>;
+  spec: ReturnType<typeof buildHeroPaperDollSpec>;
+} | null = null;
+
+function getLocalHeroPaperDollSpec(inputs: HeroPaperDollInputs) {
+  const cached = localHeroPaperDollCache;
+  const sprites = inputs.armorSprites ?? {};
+  const defs = inputs.armorDefs ?? {};
+  if (
+    cached &&
+    cached.heroGrid === inputs.heroGrid &&
+    cached.race === inputs.race &&
+    cached.armorSprites.helm === sprites.helm &&
+    cached.armorSprites.chest === sprites.chest &&
+    cached.armorSprites.legs === sprites.legs &&
+    cached.armorSprites.boots === sprites.boots &&
+    cached.armorSprites.belt === sprites.belt &&
+    cached.armorDefs.helm === defs.helm &&
+    cached.armorDefs.chest === defs.chest &&
+    cached.armorDefs.legs === defs.legs &&
+    cached.armorDefs.boots === defs.boots &&
+    cached.armorDefs.belt === defs.belt
+  ) {
+    return cached.spec;
+  }
+
+  const spec = buildHeroPaperDollSpec(inputs);
+  localHeroPaperDollCache = {
+    heroGrid: inputs.heroGrid,
+    race: inputs.race,
+    armorSprites: { ...sprites },
+    armorDefs: { ...defs },
+    spec,
+  };
+  return spec;
+}
 
 function getCachedTileVariant(
   key: string,
@@ -2537,6 +2601,16 @@ export function renderGameWorld(
   const endTx = Math.ceil((camX + width) / TILE_SIZE) + 1;
   const startTy = Math.floor(camY / TILE_SIZE) - 1;
   const endTy = Math.ceil((camY + height) / TILE_SIZE) + 1;
+  const isInView = (x: number, y: number, padding = 3) => {
+    const tx = Math.floor(x / TILE_SIZE);
+    const ty = Math.floor(y / TILE_SIZE);
+    return (
+      tx >= startTx - padding &&
+      tx <= endTx + padding &&
+      ty >= startTy - padding &&
+      ty <= endTy + padding
+    );
+  };
 
   ctx.save();
   ctx.translate(-camX, -camY);
@@ -2609,6 +2683,7 @@ export function renderGameWorld(
 
   // 2b. Physical Ground Drop Sprites
   for (const drop of state.drops) {
+    if (!isInView(drop.x, drop.y, 1)) continue;
     const bob = Math.sin(state.time * 4.5 + drop.x * 0.1) * 2.5;
     const sprite = getSpriteCanvas(NAMED_SPRITES[drop.spriteKey] || NAMED_SPRITES.gold_coin);
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
@@ -2796,6 +2871,7 @@ export function renderGameWorld(
   }
 
   for (const m of state.mounts) {
+    if (!isInView(m.x, m.y)) continue;
     actors.push({
       y: m.y,
       draw: () => {
@@ -2827,7 +2903,7 @@ export function renderGameWorld(
   }
 
   for (const an of state.animals ?? []) {
-    if (an.dead) continue;
+    if (an.dead || !isInView(an.x, an.y)) continue;
     actors.push({
       y: an.y,
       draw: () => {
@@ -3032,7 +3108,7 @@ export function renderGameWorld(
 
       // Armed Guild Escort guards accompanying this caravan
       for (const esc of caravan.escorts ?? []) {
-        if (esc.downedTimer && esc.downedTimer > 0) continue;
+        if ((esc.downedTimer && esc.downedTimer > 0) || !isInView(esc.x, esc.y)) continue;
         actors.push({
           y: esc.y,
           draw: () => {
@@ -3090,6 +3166,7 @@ export function renderGameWorld(
   }
 
   for (const col of state.colonists) {
+    if (!isInView(col.x, col.y)) continue;
     actors.push({
       y: col.y,
       draw: () => {
@@ -3128,6 +3205,7 @@ export function renderGameWorld(
   }
 
   for (const en of state.enemies) {
+    if (!isInView(en.x, en.y)) continue;
     actors.push({
       y: en.y,
       draw: () => {
@@ -3187,6 +3265,7 @@ export function renderGameWorld(
   }
 
   for (const rp of state.remotePlayers.values()) {
+    if (!isInView(rp.x, rp.y)) continue;
     actors.push({
       y: rp.y,
       draw: () => {
@@ -3219,7 +3298,7 @@ export function renderGameWorld(
     draw: () => {
       const p = state.player;
       const baseGrid = isValidSpriteGrid(p.sprite) ? p.sprite : NAMED_SPRITES.hero;
-      const spec = buildHeroPaperDollSpec({
+      const spec = getLocalHeroPaperDollSpec({
         heroGrid: baseGrid,
         race: p.race,
         armorSprites: p.armorSprites,
@@ -3383,6 +3462,7 @@ export function renderGameWorld(
 
   // 4. Projectiles
   for (const proj of state.projectiles) {
+    if (!isInView(proj.x, proj.y, 1)) continue;
     const elevOffset = proj.elevated ? -4 : 0;
     if (proj.elevated) {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
@@ -3403,6 +3483,7 @@ export function renderGameWorld(
 
   // 5. Particles
   for (const pt of state.particles) {
+    if (!isInView(pt.x, pt.y, 1)) continue;
     ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
     ctx.fillStyle = pt.color;
     ctx.fillRect(Math.round(pt.x), Math.round(pt.y), pt.size, pt.size);
@@ -3445,16 +3526,12 @@ export function renderGameWorld(
     const cutLight = (wx: number, wy: number, radius: number) => {
       const sx = (wx - camX) / 2;
       const sy = (wy - camY) / 2;
-      const sr = radius / 2;
+      // Lightmap pixels are half-resolution; rounding to two pixels keeps the
+      // stamp cache small while preserving the original soft light falloff.
+      const sr = Math.max(1, Math.round(radius / 4) * 2);
       if (sx + sr < 0 || sy + sr < 0 || sx - sr > lc.width || sy - sr > lc.height) return;
-      const grad = lctx.createRadialGradient(sx, sy, sr * 0.15, sx, sy, sr);
-      grad.addColorStop(0, 'rgba(0,0,0,1)');
-      grad.addColorStop(0.6, 'rgba(0,0,0,0.65)');
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      lctx.fillStyle = grad;
-      lctx.beginPath();
-      lctx.arc(sx, sy, sr, 0, Math.PI * 2);
-      lctx.fill();
+      const stamp = getLightStamp(sr);
+      lctx.drawImage(stamp, sx - sr - 1, sy - sr - 1);
     };
 
     const playerLightRadius =
@@ -3676,6 +3753,7 @@ export function renderGameWorld(
   }
 
   for (const ft of state.floatingTexts) {
+    if (!isInView(ft.x, ft.y)) continue;
     ctx.globalAlpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
     ctx.font = `700 ${Math.round(11 * ft.scale)}px "JetBrains Mono", monospace`;
     ctx.textAlign = 'center';

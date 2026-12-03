@@ -510,10 +510,21 @@ export default function App() {
 
     let raf = 0;
     let last = performance.now();
+    let frameAccumulator = 0;
+    const frameInterval = 1000 / 60;
     const loop = (now: number) => {
-      const dt = (now - last) / 1000;
+      const elapsed = now - last;
       last = now;
-      simRef.current?.step(dt, canvasRef.current);
+      if (document.hidden) {
+        frameAccumulator = 0;
+      } else {
+        frameAccumulator += elapsed;
+        if (frameAccumulator >= frameInterval) {
+          const dt = frameAccumulator / 1000;
+          frameAccumulator %= frameInterval;
+          simRef.current?.step(dt, canvasRef.current);
+        }
+      }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
