@@ -40,6 +40,7 @@ import { TILE_SIZE } from './worldGen';
 
 export interface RenderState {
   time: number;
+  npcInterpolationTime?: number;
   timeOfDay: number;
   weather: WeatherType;
   getTile: (tx: number, ty: number) => TileType;
@@ -191,6 +192,7 @@ const tileArtCache = new Map<string, HTMLCanvasElement>();
 const nodeArtCache = new Map<string, HTMLCanvasElement>();
 
 type HeroPaperDollInputs = Parameters<typeof buildHeroPaperDollSpec>[0];
+type NpcPaperDollInputs = Parameters<typeof buildNpcPaperDollSpec>[0];
 let localHeroPaperDollCache: {
   heroGrid: HeroPaperDollInputs['heroGrid'];
   race: HeroPaperDollInputs['race'];
@@ -198,6 +200,10 @@ let localHeroPaperDollCache: {
   armorDefs: NonNullable<HeroPaperDollInputs['armorDefs']>;
   spec: ReturnType<typeof buildHeroPaperDollSpec>;
 } | null = null;
+const npcPaperDollCache = new WeakMap<
+  object,
+  NpcPaperDollInputs & { spec: ReturnType<typeof buildNpcPaperDollSpec> }
+>();
 
 function getLocalHeroPaperDollSpec(inputs: HeroPaperDollInputs) {
   const cached = localHeroPaperDollCache;
@@ -229,6 +235,26 @@ function getLocalHeroPaperDollSpec(inputs: HeroPaperDollInputs) {
     armorDefs: { ...defs },
     spec,
   };
+  return spec;
+}
+
+function getNpcPaperDollSpec(owner: object, inputs: NpcPaperDollInputs) {
+  const cached = npcPaperDollCache.get(owner);
+  if (
+    cached &&
+    cached.id === inputs.id &&
+    cached.name === inputs.name &&
+    cached.spriteKey === inputs.spriteKey &&
+    cached.occupation === inputs.occupation &&
+    cached.race === inputs.race &&
+    cached.guardKind === inputs.guardKind &&
+    cached.isElder === inputs.isElder
+  ) {
+    return cached.spec;
+  }
+
+  const spec = buildNpcPaperDollSpec(inputs);
+  npcPaperDollCache.set(owner, { ...inputs, spec });
   return spec;
 }
 
@@ -2611,6 +2637,10 @@ export function renderGameWorld(
       ty <= endTy + padding
     );
   };
+  const getNpcRenderPosition = (npc: WorldNPC) => ({
+    x: npc.x + (npc.vx ?? 0) * (state.npcInterpolationTime ?? 0),
+    y: npc.y + (npc.vy ?? 0) * (state.npcInterpolationTime ?? 0),
+  });
 
   ctx.save();
   ctx.translate(-camX, -camY);
@@ -2721,15 +2751,16 @@ export function renderGameWorld(
 
     for (const npc of state.npcs) {
       if (npc.recruited || npc.dead || npc.faction === 'patron') continue;
-      if (Math.abs(npc.x - state.player.x) > width * 0.75 || Math.abs(npc.y - state.player.y) > height * 0.75) {
+      const position = getNpcRenderPosition(npc);
+      if (Math.abs(position.x - state.player.x) > width * 0.75 || Math.abs(position.y - state.player.y) > height * 0.75) {
         continue;
       }
       const params = getNpcVisionParams(npc);
       const range = params.range * fogFactor;
       const look = npc.lookAngle ?? ((npc.facing ?? 1) >= 0 ? 0 : Math.PI);
       const spotted = isPointInVisionCone(
-        npc.x,
-        npc.y,
+        position.x,
+        position.y,
         look,
         params.halfAngle,
         range,
@@ -2738,9 +2769,9 @@ export function renderGameWorld(
         state.getTile
       );
       stealthCones.push({
-        ox: npc.x,
-        oy: npc.y,
-        pts: buildConePts(npc.x, npc.y, look, params.halfAngle, range),
+        ox: position.x,
+        oy: position.y,
+        pts: buildConePts(position.x, position.y, look, params.halfAngle, range),
         fill: spotted ? 'rgba(242, 157, 56, 0.25)' : 'rgba(247, 214, 109, 0.12)',
         overlayFill: spotted ? 'rgba(242, 157, 56, 0.12)' : 'rgba(247, 214, 109, 0.05)',
         stroke: spotted ? 'rgba(242, 157, 56, 0.78)' : 'rgba(247, 214, 109, 0.48)',
@@ -2801,23 +2832,34 @@ export function renderGameWorld(
 
   for (const npc of state.npcs) {
     if (npc.recruited || npc.dead || (npc.mineWorkTimer && npc.mineWorkTimer > 0)) continue;
-    const ntx = Math.floor(npc.x / TILE_SIZE);
-    const nty = Math.floor(npc.y / TILE_SIZE);
+    const { x: npcX, y: npcY } = getNpcRenderPosition(npc);
+    const ntx = Math.floor(npcX / TILE_SIZE);
+    const nty = Math.floor(npcY / TILE_SIZE);
     if (ntx < startTx - 3 || ntx > endTx + 3 || nty < startTy - 3 || nty > endTy + 3) continue;
     actors.push({
-      y: npc.y,
+      y: npcY,
       draw: () => {
-        const spec = buildNpcPaperDollSpec(npc);
+        const spec = getNpcPaperDollSpec(npc, {
+          id: npc.id,
+          name: npc.name,
+          spriteKey: npc.spriteKey,
+          occupation: npc.occupation,
+          race: npc.race,
+          guardKind: npc.guardKind,
+          isElder: npc.isElder,
+        });
         const moving = Math.hypot(npc.vx ?? 0, npc.vy ?? 0) > 2;
+        const interpolationTime = state.npcInterpolationTime ?? 0;
+        const walkPhase = (npc.walkPhase ?? 0) + (moving ? interpolationTime * 0.72 : 0);
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
-        ctx.fillRect(npc.x - 10, npc.y + 10, 20, 5);
+        ctx.fillRect(npcX - 10, npcY + 10, 20, 5);
         ctx.save();
-        ctx.translate(Math.round(npc.x), Math.round(npc.y));
+        ctx.translate(Math.round(npcX), Math.round(npcY));
         ctx.scale(npc.facing ?? 1, 1);
         drawPaperDoll(ctx, spec, {
-          walkPhase: npc.walkPhase ?? 0,
+          walkPhase,
           isMoving: moving,
-          swingTimer: npc.swingTimer ?? 0,
+          swingTimer: Math.max(0, (npc.swingTimer ?? 0) - interpolationTime),
           swingDuration: 0.35,
         });
         ctx.restore();
@@ -2828,27 +2870,27 @@ export function renderGameWorld(
             const carryCanvas = getSpriteCanvas(carryGrid);
             const cxOff = (npc.facing ?? 1) >= 0 ? 7 : -17;
             ctx.fillStyle = 'rgba(13, 15, 20, 0.55)';
-            ctx.fillRect(Math.round(npc.x + cxOff - 1), Math.round(npc.y - 12), 12, 12);
-            ctx.drawImage(carryCanvas, Math.round(npc.x + cxOff), Math.round(npc.y - 11), 10, 10);
+            ctx.fillRect(Math.round(npcX + cxOff - 1), Math.round(npcY - 12), 12, 12);
+            ctx.drawImage(carryCanvas, Math.round(npcX + cxOff), Math.round(npcY - 11), 10, 10);
           }
         }
 
         if (npc.hitFlash && npc.hitFlash > 0) {
           ctx.fillStyle = 'rgba(224, 85, 69, 0.5)';
-          ctx.fillRect(npc.x - 12, npc.y - 26, 24, 38);
+          ctx.fillRect(npcX - 12, npcY - 26, 24, 38);
         }
 
         if (npc.hp !== undefined && npc.maxHp && npc.hp < npc.maxHp) {
           ctx.fillStyle = '#141013';
-          ctx.fillRect(npc.x - 14, npc.y - 34, 28, 4);
+          ctx.fillRect(npcX - 14, npcY - 34, 28, 4);
           ctx.fillStyle = '#e05545';
-          ctx.fillRect(npc.x - 13, npc.y - 33, Math.round(26 * Math.max(0, npc.hp / npc.maxHp)), 2);
+          ctx.fillRect(npcX - 13, npcY - 33, Math.round(26 * Math.max(0, npc.hp / npc.maxHp)), 2);
         }
 
         if (state.nearestNpcId === npc.id) {
           ctx.strokeStyle = '#f7d66d';
           ctx.lineWidth = 1.5;
-          ctx.strokeRect(npc.x - 16, npc.y - 28, 32, 42);
+          ctx.strokeRect(npcX - 16, npcY - 28, 32, 42);
           const roleTag =
             npc.isElder
               ? 'Elder '
@@ -2861,10 +2903,10 @@ export function renderGameWorld(
           ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
           const tagW = Math.max(82, ctx.measureText(tagLabel).width + 12);
           ctx.fillStyle = '#0d0f14';
-          ctx.fillRect(Math.round(npc.x - tagW / 2), npc.y - 44, Math.round(tagW), 13);
+          ctx.fillRect(Math.round(npcX - tagW / 2), npcY - 44, Math.round(tagW), 13);
           ctx.fillStyle = '#f7d66d';
           ctx.textAlign = 'center';
-          ctx.fillText(tagLabel, npc.x, npc.y - 34);
+          ctx.fillText(tagLabel, npcX, npcY - 34);
         }
       },
     });
@@ -3118,7 +3160,7 @@ export function renderGameWorld(
                 : esc.kind === 'mounted_warden'
                   ? 'guildmaster'
                   : 'guard_spearman';
-            const spec = buildNpcPaperDollSpec({
+            const spec = getNpcPaperDollSpec(esc, {
               id: esc.id,
               name: esc.name,
               spriteKey,
@@ -3170,7 +3212,7 @@ export function renderGameWorld(
     actors.push({
       y: col.y,
       draw: () => {
-        const spec = buildNpcPaperDollSpec({
+        const spec = getNpcPaperDollSpec(col, {
           id: col.id,
           name: col.name,
           spriteKey: col.spriteKey,
