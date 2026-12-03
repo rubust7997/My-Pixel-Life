@@ -21,6 +21,7 @@ export const REGION_SIZE = 96;
 export const TILE_SIZE = 32;
 export const HEARTH_TX = 48;
 export const HEARTH_TY = 48;
+export const INITIAL_WORLD_PREGENERATE_RADIUS_CHUNKS = 5;
 
 export function createRng(seed: number) {
   let a = seed >>> 0;
@@ -207,7 +208,7 @@ export class InfiniteWorldStore {
   public towns: TownInfo[] = [];
   public mounts: WorldMount[] = [];
   public villageCrops = new Map<string, CropPlot>();
-  public buildingKinds = new Map<string, 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'sawmill' | 'tannery' | 'storehouse' | 'apothecary' | 'butchery'>();
+  public buildingKinds = new Map<string, 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'sawmill' | 'tannery' | 'storehouse' | 'apothecary' | 'butchery' | 'fishery'>();
   public signLabels = new Map<string, { title: string; profession: string }>();
   private stampedTownCenters = new Set<string>();
   private stampedQuarryCenters = new Set<string>();
@@ -247,8 +248,8 @@ export class InfiniteWorldStore {
 
     // Seed starter towns, Hearth, starter NPCs, and starter stables
     this.initStarterSanctuary();
-    // Preload 7x7 chunks around Hearth
-    this.ensureChunksAround(HEARTH_TX, HEARTH_TY, 3);
+    // Preload an 11x11 area around Hearth before gameplay starts.
+    this.ensureChunksAround(HEARTH_TX, HEARTH_TY, INITIAL_WORLD_PREGENERATE_RADIUS_CHUNKS);
     // Apply persisted tile overrides on top of generated chunks
     for (const ov of overrides) {
       this.ensureChunkForTile(ov.tx, ov.ty);
@@ -1087,7 +1088,7 @@ export class InfiniteWorldStore {
     floorTile: TileType,
     doorTx: number,
     doorTy: number,
-    kind: 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'sawmill' | 'tannery' | 'storehouse' | 'apothecary' | 'butchery',
+    kind: 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'sawmill' | 'tannery' | 'storehouse' | 'apothecary' | 'butchery' | 'fishery',
     exteriorProps: Array<{ tx: number; ty: number; tile: TileType; hp?: number }> = []
   ) {
     const wallHp = wallTile === 'stone_wall' ? 240 : 110;
@@ -1388,7 +1389,8 @@ export class InfiniteWorldStore {
     cx: number,
     cy: number,
     isGuildTown: boolean,
-    townKind: TownInfo['kind'] = isGuildTown ? 'guild_citadel' : 'outpost'
+    townKind: TownInfo['kind'] = isGuildTown ? 'guild_citadel' : 'outpost',
+    spawnedNpcs: WorldNPC[] = []
   ) {
     const tKey = `${cx},${cy}`;
     if (this.stampedTownCenters.has(tKey)) return;
@@ -1815,6 +1817,398 @@ export class InfiniteWorldStore {
     this.safeWriteTownTile(cx + 10, cy + 16, 'wood_table', false, 80, 80);
     this.safeWriteTownTile(cx + 9, cy + 17, 'profession_sign', false, 75, 75);
     this.signLabels.set(`${cx + 9},${cy + 17}`, { title: "Hunter's Post", profession: 'Tracker' });
+
+    this.stampWaterfrontFishery(cx, cy, spawnedNpcs);
+  }
+
+  private stampWaterfrontFishery(cx: number, cy: number, spawnedNpcs: WorldNPC[]) {
+    const town = this.towns.find((candidate) => candidate.tx === cx && candidate.ty === cy);
+    if (!town || this.npcs.some((npc) => npc.townName === town.name && npc.occupation === 'fisherman')) return;
+
+    const minX = cx - 15;
+    const maxX = cx + 12;
+    const minY = cy - 10;
+    const maxY = cy + 21;
+    const wallDistance = (tx: number, ty: number) => {
+      const dx = tx < minX ? minX - tx : tx > maxX ? tx - maxX : 0;
+      const dy = ty < minY ? minY - ty : ty > maxY ? ty - maxY : 0;
+      if (dx > 0 || dy > 0) return Math.max(dx, dy);
+      return Math.min(tx - minX, maxX - tx, ty - minY, maxY - ty);
+    };
+    const outsideTown = (tx: number, ty: number) =>
+      tx < minX || tx > maxX || ty < minY || ty > maxY;
+    const gatePads: Array<[number, number]> = [
+      [cx - 1, minY - 1],
+      [cx, minY - 1],
+      [cx - 1, maxY + 1],
+      [cx, maxY + 1],
+      [minX - 1, cy],
+      [minX - 1, cy + 1],
+      [maxX + 1, cy],
+      [maxX + 1, cy + 1],
+    ];
+    const candidates: Array<{
+      x0: number;
+      y0: number;
+      stationTx: number;
+      stationTy: number;
+      doorTx: number;
+      doorTy: number;
+      approachTx: number;
+      approachTy: number;
+      signTx: number;
+      signTy: number;
+      workTx: number;
+      workTy: number;
+      fishingSpotTx: number;
+      fishingSpotTy: number;
+      fishingWaterTx: number;
+      fishingWaterTy: number;
+      score: number;
+    }> = [];
+    const seenFootprints = new Set<string>();
+    const orientations = [
+      { dx: 0, dy: -1, x: (tx: number) => tx - 2, y: (ty: number) => ty + 2, side: 'south' },
+      { dx: 0, dy: 1, x: (tx: number) => tx - 2, y: (ty: number) => ty - 5, side: 'north' },
+      { dx: -1, dy: 0, x: (tx: number) => tx + 2, y: (ty: number) => ty - 1, side: 'east' },
+      { dx: 1, dy: 0, x: (tx: number) => tx - 6, y: (ty: number) => ty - 1, side: 'west' },
+    ] as const;
+    const adjacentOffsets: Array<[number, number]> = [
+      [-1, 0],
+      [1, 0],
+      [0, -1],
+      [0, 1],
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+      [1, 1],
+    ];
+
+    for (let waterTy = minY - 4; waterTy <= maxY + 4; waterTy++) {
+      for (let waterTx = minX - 4; waterTx <= maxX + 4; waterTx++) {
+        if (
+          !outsideTown(waterTx, waterTy) ||
+          wallDistance(waterTx, waterTy) > 4 ||
+          this.getTile(waterTx, waterTy) !== 'water'
+        ) {
+          continue;
+        }
+
+        for (const orientation of orientations) {
+          const x0 = orientation.x(waterTx);
+          const y0 = orientation.y(waterTy);
+          const x1 = x0 + 4;
+          const y1 = y0 + 3;
+          const footprintKey = `${x0},${y0}`;
+          if (seenFootprints.has(footprintKey)) continue;
+          seenFootprints.add(footprintKey);
+
+          let validFootprint = true;
+          for (let ty = y0; ty <= y1 && validFootprint; ty++) {
+            for (let tx = x0; tx <= x1; tx++) {
+              const tile = this.getTile(tx, ty);
+              if (!outsideTown(tx, ty) || tile === 'water' || tile === 'dirt_path' || tile === 'cobble_path' || tile === 'wood_bridge' || isTileSolid(tile)) {
+                validFootprint = false;
+                break;
+              }
+            }
+          }
+          if (!validFootprint) continue;
+
+          const stationTx = waterTx - orientation.dx;
+          const stationTy = waterTy - orientation.dy;
+          const stationTile = this.getTile(stationTx, stationTy);
+          if (
+            !outsideTown(stationTx, stationTy) ||
+            stationTile === 'water' ||
+            stationTile === 'dirt_path' ||
+            stationTile === 'cobble_path' ||
+            stationTile === 'wood_bridge' ||
+            isTileSolid(stationTile)
+          ) {
+            continue;
+          }
+
+          let doorTx = x0 + 2;
+          let doorTy = y0;
+          let approachTx = doorTx;
+          let approachTy = y0 - 1;
+          let signTx = x0 + 3;
+          let signTy = y0 - 1;
+          if (orientation.side === 'south') {
+            doorTy = y1;
+            approachTy = y1 + 1;
+            signTx = doorTx + 1;
+            signTy = approachTy;
+          } else if (orientation.side === 'east') {
+            doorTx = x1;
+            doorTy = y0 + 1;
+            approachTx = x1 + 1;
+            approachTy = doorTy;
+            signTx = approachTx;
+            signTy = doorTy + 1;
+          } else if (orientation.side === 'west') {
+            doorTx = x0;
+            doorTy = y0 + 1;
+            approachTx = x0 - 1;
+            approachTy = doorTy;
+            signTx = approachTx;
+            signTy = doorTy + 1;
+          }
+          const approachTile = this.getTile(approachTx, approachTy);
+          const signTile = this.getTile(signTx, signTy);
+          if (
+            !outsideTown(approachTx, approachTy) ||
+            approachTile === 'water' ||
+            approachTile === 'trench' ||
+            approachTile === 'irrigated_trench' ||
+            isTileSolid(approachTile) ||
+            !outsideTown(signTx, signTy) ||
+            signTile === 'water' ||
+            signTile === 'dirt_path' ||
+            signTile === 'cobble_path' ||
+            signTile === 'wood_bridge' ||
+            isTileSolid(signTile)
+          ) {
+            continue;
+          }
+
+          const workSpot = adjacentOffsets
+            .map(([dx, dy]) => ({ tx: stationTx + dx, ty: stationTy + dy }))
+            .filter(({ tx, ty }) => {
+              const tile = this.getTile(tx, ty);
+              return (
+                outsideTown(tx, ty) &&
+                tile !== 'water' &&
+                tile !== 'trench' &&
+                tile !== 'irrigated_trench' &&
+                !isTileSolid(tile) &&
+                !(tx === signTx && ty === signTy) &&
+                !(tx === approachTx && ty === approachTy) &&
+                !(tx >= x0 && tx <= x1 && ty >= y0 && ty <= y1)
+              );
+            })
+            .sort((a, b) => {
+              const tileA = this.getTile(a.tx, a.ty);
+              const tileB = this.getTile(b.tx, b.ty);
+              const pathA = tileA === 'dirt_path' || tileA === 'cobble_path' ? 0 : 1;
+              const pathB = tileB === 'dirt_path' || tileB === 'cobble_path' ? 0 : 1;
+              return pathA - pathB ||
+                Math.abs(a.tx - approachTx) + Math.abs(a.ty - approachTy) -
+                (Math.abs(b.tx - approachTx) + Math.abs(b.ty - approachTy));
+            })[0];
+          if (!workSpot) continue;
+
+          const fishingSpot = [
+            { tx: waterTx - 1, ty: waterTy },
+            { tx: waterTx + 1, ty: waterTy },
+            { tx: waterTx, ty: waterTy - 1 },
+            { tx: waterTx, ty: waterTy + 1 },
+          ]
+            .filter(({ tx, ty }) => {
+              const tile = this.getTile(tx, ty);
+              return (
+                outsideTown(tx, ty) &&
+                tile !== 'water' &&
+                tile !== 'trench' &&
+                tile !== 'irrigated_trench' &&
+                !isTileSolid(tile) &&
+                !(tx === stationTx && ty === stationTy) &&
+                !(tx === signTx && ty === signTy) &&
+                !(tx === approachTx && ty === approachTy) &&
+                !(tx >= x0 && tx <= x1 && ty >= y0 && ty <= y1)
+              );
+            })
+            .sort(
+              (a, b) =>
+                Math.abs(a.tx - workSpot.tx) + Math.abs(a.ty - workSpot.ty) -
+                (Math.abs(b.tx - workSpot.tx) + Math.abs(b.ty - workSpot.ty))
+            )[0];
+          if (!fishingSpot) continue;
+
+          const nearestGateDistance = Math.min(
+            ...gatePads.map(([gx, gy]) => Math.abs(gx - approachTx) + Math.abs(gy - approachTy))
+          );
+          candidates.push({
+            x0,
+            y0,
+            stationTx,
+            stationTy,
+            doorTx,
+            doorTy,
+            approachTx,
+            approachTy,
+            signTx,
+            signTy,
+            workTx: workSpot.tx,
+            workTy: workSpot.ty,
+            fishingSpotTx: fishingSpot.tx,
+            fishingSpotTy: fishingSpot.ty,
+            fishingWaterTx: waterTx,
+            fishingWaterTy: waterTy,
+            score: wallDistance(waterTx, waterTy) * 100 + nearestGateDistance,
+          });
+        }
+      }
+    }
+
+    const findExteriorPath = (
+      startTx: number,
+      startTy: number,
+      goalTx: number,
+      goalTy: number,
+      blocked: Set<string>
+    ): Array<[number, number]> | null => {
+      const startKey = `${startTx},${startTy}`;
+      const goalKey = `${goalTx},${goalTy}`;
+      const previous = new Map<string, string | null>([[startKey, null]]);
+      const queue: Array<[number, number]> = [[startTx, startTy]];
+      const directions: Array<[number, number]> = [
+        [0, -1],
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+      ];
+      const searchMinX = minX - 40;
+      const searchMaxX = maxX + 40;
+      const searchMinY = minY - 40;
+      const searchMaxY = maxY + 40;
+      for (let head = 0; head < queue.length; head++) {
+        const [tx, ty] = queue[head];
+        const key = `${tx},${ty}`;
+        if (key === goalKey) {
+          const path: Array<[number, number]> = [];
+          let cursor: string | null = key;
+          while (cursor) {
+            const [px, py] = cursor.split(',').map(Number);
+            path.push([px, py]);
+            cursor = previous.get(cursor) ?? null;
+          }
+          return path.reverse();
+        }
+        for (const [dx, dy] of directions) {
+          const nx = tx + dx;
+          const ny = ty + dy;
+          const nextKey = `${nx},${ny}`;
+          if (
+            nx < searchMinX ||
+            nx > searchMaxX ||
+            ny < searchMinY ||
+            ny > searchMaxY ||
+            !outsideTown(nx, ny) ||
+            previous.has(nextKey) ||
+            (blocked.has(nextKey) && nextKey !== goalKey)
+          ) {
+            continue;
+          }
+          const tile = this.getTile(nx, ny);
+          const roadable =
+            tile === 'water' ||
+            tile === 'marsh' ||
+            tile === 'grass' ||
+            tile === 'forest_floor' ||
+            tile === 'stone_ground' ||
+            tile === 'ruin_floor' ||
+            tile === 'dirt_path' ||
+            tile === 'cobble_path' ||
+            tile === 'wood_bridge';
+          if (!roadable || isTileSolid(tile)) continue;
+          previous.set(nextKey, key);
+          queue.push([nx, ny]);
+        }
+      }
+      return null;
+    };
+
+    let bestSite: (typeof candidates)[number] | null = null;
+    let bestPath: Array<[number, number]> | null = null;
+    for (const candidate of candidates.sort((a, b) => a.score - b.score)) {
+      const footprint = new Set<string>();
+      for (let ty = candidate.y0; ty <= candidate.y0 + 3; ty++) {
+        for (let tx = candidate.x0; tx <= candidate.x0 + 4; tx++) {
+          footprint.add(`${tx},${ty}`);
+        }
+      }
+      footprint.add(`${candidate.stationTx},${candidate.stationTy}`);
+      footprint.add(`${candidate.signTx},${candidate.signTy}`);
+      const starts = [...gatePads].sort(
+        ([ax, ay], [bx, by]) =>
+          Math.abs(ax - candidate.approachTx) + Math.abs(ay - candidate.approachTy) -
+          (Math.abs(bx - candidate.approachTx) + Math.abs(by - candidate.approachTy))
+      );
+      for (const [startTx, startTy] of starts) {
+        const path = findExteriorPath(
+          startTx,
+          startTy,
+          candidate.approachTx,
+          candidate.approachTy,
+          footprint
+        );
+        if (path) {
+          bestSite = candidate;
+          bestPath = path;
+          break;
+        }
+      }
+      if (bestSite) break;
+    }
+
+    if (!bestSite || !bestPath) return;
+
+    this.removeNodesInRadius(bestSite.x0 + 2, bestSite.y0 + 1, 4);
+    this.stampBuilding(
+      bestSite.x0,
+      bestSite.y0,
+      bestSite.x0 + 4,
+      bestSite.y0 + 3,
+      'wood_wall',
+      'wood_floor',
+      bestSite.doorTx,
+      bestSite.doorTy,
+      'fishery'
+    );
+    for (let i = 1; i < bestPath.length; i++) {
+      const [x0, y0] = bestPath[i - 1];
+      const [x1, y1] = bestPath[i];
+      this.carveRoad(x0, y0, x1, y1, 'dirt_path');
+    }
+    this.safeWriteTownTile(bestSite.signTx, bestSite.signTy, 'profession_sign', false, 75, 75);
+    this.signLabels.set(`${bestSite.signTx},${bestSite.signTy}`, {
+      title: 'Fishery & Tackle',
+      profession: 'Fisherman',
+    });
+    this.safeWriteTownTile(bestSite.stationTx, bestSite.stationTy, 'fishery', false, 150, 150);
+
+    const id = `npc_v_fisher_${cx}_${cy}`;
+    const factionId = town.kind === 'guild_citadel' ? 'guild' : 'hearthwardens';
+    const fisherman: WorldNPC = {
+      id,
+      name: `Fisher ${this.generateVillagerName(cx, cy, 16).split(' ')[0]}`,
+      roleTitle: `${town.name} Fisherman`,
+      spriteKey: 'fisherman',
+      persona: `Fishes the nearby waters and supplies fresh fish to cooks and taverns in ${town.name}.`,
+      canTrade: true,
+      canRecruit: false,
+      recruited: false,
+      faction: 'merchant',
+      factionId,
+      occupation: 'fisherman',
+      race: this.pickNpcRace(id, 'fisherman', factionId),
+      townName: town.name,
+      workTx: bestSite.workTx,
+      workTy: bestSite.workTy,
+      homeTx: bestSite.workTx,
+      homeTy: bestSite.workTy,
+      fishingSpotTx: bestSite.fishingSpotTx,
+      fishingSpotTy: bestSite.fishingSpotTy,
+      fishingWaterTx: bestSite.fishingWaterTx,
+      fishingWaterTy: bestSite.fishingWaterTy,
+      x: bestSite.workTx * TILE_SIZE + 16,
+      y: bestSite.workTy * TILE_SIZE + 16,
+    };
+    this.ensureNpcWalkable(fisherman);
+    this.npcs.push(fisherman);
+    spawnedNpcs.push(fisherman);
   }
 
   private getTileRawUnsafe(tx: number, ty: number): TileType {
@@ -2054,10 +2448,10 @@ export class InfiniteWorldStore {
     }
     bp.name = townName;
 
-    this.towns.push({ name: bp.name, tx: bp.cx, ty: bp.cy, kind: bp.kind });
-    this.stampTownIntoLoadedChunks(bp.cx, bp.cy, bp.kind === 'guild_citadel', bp.kind);
-
     const createdNpcs: WorldNPC[] = [];
+    this.towns.push({ name: bp.name, tx: bp.cx, ty: bp.cy, kind: bp.kind });
+    this.stampTownIntoLoadedChunks(bp.cx, bp.cy, bp.kind === 'guild_citadel', bp.kind, createdNpcs);
+
     const suffix = `${rx}_${ry}`;
     const elderName =
       bp.factionId === 'guild'
@@ -2499,10 +2893,10 @@ export class InfiniteWorldStore {
       minTx <= HEARTH_TX + 6 && maxTx >= HEARTH_TX - 6 && minTy <= HEARTH_TY + 6 && maxTy >= HEARTH_TY - 6;
 
     if (touchesOakhaven) {
-      this.stampTownIntoLoadedChunks(12, 20, true, 'guild_citadel');
+      this.stampTownIntoLoadedChunks(12, 20, true, 'guild_citadel', newNpcs);
     }
     if (touchesGrimford) {
-      this.stampTownIntoLoadedChunks(104, 84, false, 'outpost');
+      this.stampTownIntoLoadedChunks(104, 84, false, 'outpost', newNpcs);
     }
     if (touchesHearth) {
       this.removeNodesInRadius(HEARTH_TX, HEARTH_TY, 4.5);
@@ -2761,7 +3155,9 @@ export function isTileSolid(tile: TileType): boolean {
     tile === 'bookshelf' ||
     tile === 'salting_barrel' ||
     tile === 'smoke_rack' ||
+    tile === 'drying_rack' ||
     tile === 'market_stall' ||
+    tile === 'fishery' ||
     tile === 'apothecary_bench' ||
     tile === 'weapon_rack' ||
     tile === 'carpenter_bench' ||

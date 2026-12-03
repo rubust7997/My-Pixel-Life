@@ -16,6 +16,7 @@ import {
   TradeCaravan,
   WeaponDef,
   WeatherType,
+  WorldNPC,
   WorldSave,
 } from '../types/game';
 import { getFactionStanding } from './catalog';
@@ -234,9 +235,33 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
     id: 'raw_fish',
     baseValue: 5,
     targetStock: 10,
-    category: 'food',
+    category: 'raw',
     producedBy: ['marsh_apothecary'],
     consumedBy: ['hearth_trade', 'mining_forge'],
+  },
+  raw_pike: {
+    id: 'raw_pike',
+    baseValue: 7,
+    targetStock: 8,
+    category: 'raw',
+    producedBy: [],
+    consumedBy: ['hearth_trade'],
+  },
+  raw_perch: {
+    id: 'raw_perch',
+    baseValue: 6,
+    targetStock: 8,
+    category: 'raw',
+    producedBy: [],
+    consumedBy: ['hearth_trade'],
+  },
+  raw_carp: {
+    id: 'raw_carp',
+    baseValue: 6,
+    targetStock: 8,
+    category: 'raw',
+    producedBy: [],
+    consumedBy: ['hearth_trade'],
   },
   grilled_fish: {
     id: 'grilled_fish',
@@ -245,6 +270,22 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
     category: 'food',
     producedBy: ['marsh_apothecary', 'hearth_trade'],
     consumedBy: ['mining_forge'],
+  },
+  smoked_fish: {
+    id: 'smoked_fish',
+    baseValue: 10,
+    targetStock: 6,
+    category: 'processed',
+    producedBy: [],
+    consumedBy: ['hearth_trade'],
+  },
+  dried_fish: {
+    id: 'dried_fish',
+    baseValue: 9,
+    targetStock: 6,
+    category: 'processed',
+    producedBy: [],
+    consumedBy: ['hearth_trade'],
   },
   raw_meat: {
     id: 'raw_meat',
@@ -521,6 +562,14 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
     targetStock: 3,
     category: 'tool',
     producedBy: ['hearth_trade', 'marsh_apothecary'],
+    consumedBy: [],
+  },
+  fishing_bait: {
+    id: 'fishing_bait',
+    baseValue: 2,
+    targetStock: 12,
+    category: 'processed',
+    producedBy: [],
     consumedBy: [],
   },
   stronghold_banner: {
@@ -1184,7 +1233,8 @@ export function tickSettlementEconomiesForDawn(
   worldSave: WorldSave,
   towns: TownInfo[],
   weather: WeatherType,
-  getTile?: (tx: number, ty: number) => string
+  getTile?: (tx: number, ty: number) => string,
+  npcs: WorldNPC[] = []
 ) {
   const econMap = ensureAllSettlementEconomies(worldSave, towns);
   const weatherDisrupt = weather === 'blood_moon' ? 0.72 : weather === 'frost_gale' ? 0.78 : weather === 'fog' ? 0.85 : 1.0;
@@ -1220,6 +1270,9 @@ export function tickSettlementEconomiesForDawn(
       const isForge = econ.specialization === 'mining_forge';
       const isFarm = econ.specialization === 'agrarian_mill';
       const isMarsh = econ.specialization === 'marsh_apothecary';
+      const hasFisherman = npcs.some(
+        (npc) => npc.townName === town.name && npc.occupation === 'fisherman' && !npc.dead && !npc.recruited
+      );
 
       addStock('wood', Math.max(1, Math.round((isForge ? 2 : 4) * weatherDisrupt)));
       addStock('softwood_pine', Math.max(1, Math.round(2 * weatherDisrupt)));
@@ -1230,6 +1283,18 @@ export function tickSettlementEconomiesForDawn(
       addStock('copper_ore', Math.max(1, Math.round((isForge ? 2 : 1) * weatherDisrupt)));
       addStock('iron_ore', Math.max(1, Math.round((isForge ? 3 : 1) * weatherDisrupt)));
       addStock('wheat_grain', Math.max(1, Math.round((isFarm ? 5 : 3) * weatherDisrupt)));
+      if (hasFisherman) {
+        addStock('raw_fish', Math.max(1, Math.round(2 * weatherDisrupt)));
+        addStock('raw_pike', Math.max(1, Math.round(1 * weatherDisrupt)));
+        addStock('raw_perch', Math.max(1, Math.round(1 * weatherDisrupt)));
+        addStock('raw_carp', Math.max(1, Math.round(1 * weatherDisrupt)));
+        if (takeStock('raw_fish', 1) > 0) addStock('fishing_bait', 2);
+        if ((econ.stock.softwood_pine ?? 0) > 0 && (econ.stock.flax_fiber ?? 0) > 0) {
+          takeStock('softwood_pine', 1);
+          takeStock('flax_fiber', 1);
+          addStock('fishing_rod', 1);
+        }
+      }
       addStock('winter_cabbage', Math.max(1, Math.round((isFarm ? 4 : 2) * weatherDisrupt)));
       addStock('garlic_bulb', Math.max(1, Math.round((isFarm || isMarsh ? 3 : 2) * weatherDisrupt)));
       addStock('crimson_poppy', Math.max(1, Math.round((isMarsh ? 3 : 2) * weatherDisrupt)));
@@ -1363,7 +1428,10 @@ export function tickSettlementEconomiesForDawn(
       // Stage 3: Citizen Upkeep, Market Distribution & Trade Caravans
       for (const [id, meta] of Object.entries(MARKET_ITEM_META)) {
         let qty = econ.stock[id] ?? Math.round(meta.targetStock * 0.6);
-        if (meta.producedBy.includes(econ.specialization)) {
+        if (
+          meta.producedBy.includes(econ.specialization) &&
+          (id !== 'raw_fish' || hasFisherman)
+        ) {
           const bonus = Math.max(0, Math.round(meta.targetStock * 0.12 * weatherDisrupt));
           qty += bonus;
         }
@@ -1393,6 +1461,11 @@ export interface PriceQuote {
   lockedReason: string | null;
 }
 
+export interface SaleBatchQuote {
+  count: number;
+  totalPayout: number;
+}
+
 export function getTownDistanceTiles(a: TownInfo, b: TownInfo): number {
   return Math.hypot(a.tx - b.tx, a.ty - b.ty);
 }
@@ -1404,7 +1477,8 @@ export function quoteItemInSettlement(
   currentTown: TownInfo,
   weather: WeatherType,
   character: CharacterSave,
-  factionId: FactionId
+  factionId: FactionId,
+  freshness = 100
 ): PriceQuote {
   const meta = MARKET_ITEM_META[itemId] ?? {
     id: itemId,
@@ -1466,7 +1540,8 @@ export function quoteItemInSettlement(
   const marketVal = baseCopper * scarcityMult * transportMult * weatherMult;
   const buyPrice = Math.max(50, Math.round(marketVal * repDiscount));
   const sellBonus = demandTag === 'Shortage' ? 0.78 : demandTag === 'Tight' ? 0.66 : demandTag === 'Surplus' ? 0.42 : 0.56;
-  const sellPrice = Math.max(25, Math.round(marketVal * sellBonus));
+  const freshnessMult = freshness < 35 ? 0.55 : freshness < 65 ? 0.8 : 1.0;
+  const sellPrice = Math.max(1, Math.round(Math.max(25, marketVal * sellBonus) * freshnessMult));
 
   let lockedReason: string | null = null;
   if (rep < 0) {
@@ -1497,6 +1572,48 @@ export function computeCraftQuality(forgingSkill: number, bonus = 0): CraftQuali
   if (score >= 5) return 'fine';
   if (score >= 2) return 'standard';
   return 'crude';
+}
+
+export function quoteSaleBatch(
+  itemId: string,
+  requestedCount: number,
+  settlement: SettlementEconomy,
+  towns: TownInfo[],
+  currentTown: TownInfo,
+  weather: WeatherType,
+  character: CharacterSave,
+  factionId: FactionId,
+  freshness = 100
+): SaleBatchQuote {
+  const meta = MARKET_ITEM_META[itemId] ?? { targetStock: 8 };
+  const maxStock = meta.targetStock * 3;
+  const startingStock = settlement.stock[itemId] ?? 0;
+  const countLimit = Math.min(
+    Math.max(0, Math.floor(requestedCount)),
+    Math.max(0, maxStock - startingStock)
+  );
+  const simulatedSettlement = { ...settlement, stock: { ...settlement.stock } };
+  let totalPayout = 0;
+  let count = 0;
+
+  while (count < countLimit) {
+    const quote = quoteItemInSettlement(
+      itemId,
+      simulatedSettlement,
+      towns,
+      currentTown,
+      weather,
+      character,
+      factionId,
+      freshness
+    );
+    if (totalPayout + quote.sellPrice > settlement.treasuryGold) break;
+    totalPayout += quote.sellPrice;
+    simulatedSettlement.stock[itemId] = (simulatedSettlement.stock[itemId] ?? 0) + 1;
+    count += 1;
+  }
+
+  return { count, totalPayout };
 }
 
 export function getQualityLabel(q?: CraftQuality): { label: string; statMult: number; priceMult: number; color: string } {

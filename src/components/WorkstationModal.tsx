@@ -67,8 +67,13 @@ const STATION_META: Record<ModalStationKey, { title: string; desc: string; verb:
   },
   smoke_rack: {
     title: 'Timber Smoke Rack',
-    desc: 'Slow-smoke pork, meat, and fish over hickory embers into long-keeping travel rations.',
+    desc: 'Smoke pork, meat, and every freshwater catch over wood fuel into long-keeping food.',
     verb: 'Smoke',
+  },
+  drying_rack: {
+    title: 'Timber Drying Rack',
+    desc: 'Air-dry every freshwater catch into light, long-keeping travel food without fuel.',
+    verb: 'Dry',
   },
   salting_barrel: {
     title: 'Brine Preservation Barrel',
@@ -191,6 +196,7 @@ export function WorkstationModal({
             {stationKey === 'carpenter_bench' && <Wrench className="w-5 h-5 text-amber-400" />}
             {stationKey === 'anvil' && <Palette className="w-5 h-5 text-amber-400" />}
             {stationKey === 'mill' && <CircleDot className="w-5 h-5 text-amber-400" />}
+            {stationKey === 'drying_rack' && <CircleDot className="w-5 h-5 text-amber-400" />}
             {stationKey === 'butcher_block' && <Utensils className="w-5 h-5 text-amber-400" />}
             {(stationKey === 'apothecary_bench' ||
               stationKey === 'tanning_vat' ||

@@ -111,6 +111,17 @@ export function getProfessionTradeCatalog(npc: {
     ];
   }
 
+  if (occ === 'fisherman' || role.includes('fisherman') || role.includes('fisher')) {
+    return [
+      { id: 'raw_fish', label: 'Fresh Mire Trout', baseCost: 500, defaultCount: 2, maxCount: 6, summary: 'Fresh-caught local fish' },
+      { id: 'raw_pike', label: 'River Pike', baseCost: 700, defaultCount: 1, maxCount: 4, summary: 'Fresh-caught river fish' },
+      { id: 'raw_perch', label: 'Silver Perch', baseCost: 600, defaultCount: 1, maxCount: 4, summary: 'Fresh-caught freshwater fish' },
+      { id: 'raw_carp', label: 'Marsh Carp', baseCost: 600, defaultCount: 1, maxCount: 4, summary: 'Fresh-caught marsh fish' },
+      { id: 'fishing_bait', label: 'Worm Bait', baseCost: 200, defaultCount: 3, maxCount: 8, summary: 'Widens the fishing strike zone' },
+      { id: 'fishing_rod', label: 'Ashwood Rod', baseCost: 1200, defaultCount: 1, maxCount: 2, summary: 'A practical rod for catching fish' },
+    ];
+  }
+
   if (occ === 'blacksmith' || role.includes('blacksmith') || role.includes('smith')) {
     return [
       { id: 'copper_ore', label: 'Raw Copper Ore', baseCost: 500, defaultCount: 3, maxCount: 6, summary: 'Early bronze/copper ore' },

@@ -429,16 +429,64 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     restoreFood: 28,
     perishDays: 1.5,
   },
+  raw_pike: {
+    id: 'raw_pike',
+    name: 'River Pike',
+    category: 'consumable',
+    description: 'A lean, toothy river catch. Restores 20 HP and 30 Food. Spoils in ~1.5 days.',
+    healHp: 20,
+    restoreFood: 30,
+    perishDays: 1.5,
+  },
+  raw_perch: {
+    id: 'raw_perch',
+    name: 'Silver Perch',
+    category: 'consumable',
+    description: 'A mild-scaled freshwater catch. Restores 18 HP and 28 Food. Spoils in ~1.5 days.',
+    healHp: 18,
+    restoreFood: 28,
+    perishDays: 1.5,
+  },
+  raw_carp: {
+    id: 'raw_carp',
+    name: 'Marsh Carp',
+    category: 'consumable',
+    description: 'A hearty fish from reed-choked waters. Restores 22 HP and 32 Food. Spoils in ~1.5 days.',
+    healHp: 22,
+    restoreFood: 32,
+    perishDays: 1.5,
+  },
   grilled_fish: {
     id: 'grilled_fish',
-    name: 'Fire-Roasted Trout',
+    name: 'Grilled Fish',
     category: 'consumable',
     weight: 0.4,
-    description: 'Charred over campfire coals. Restores 36 HP, 50 Food, and 22 Warmth. Keeps ~4 days.',
+    description: 'Freshwater catch charred over campfire coals. Restores 36 HP, 50 Food, and 22 Warmth. Keeps ~4 days.',
     healHp: 36,
     restoreFood: 50,
     restoreWarmth: 22,
     perishDays: 4.0,
+  },
+  smoked_fish: {
+    id: 'smoked_fish',
+    name: 'Smoked Fish',
+    category: 'consumable',
+    weight: 0.4,
+    description: 'Fish cured slowly over a smoke rack. Restores 30 HP, 46 Food, and 12 Warmth. Keeps ~12 days.',
+    healHp: 30,
+    restoreFood: 46,
+    restoreWarmth: 12,
+    perishDays: 12,
+  },
+  dried_fish: {
+    id: 'dried_fish',
+    name: 'Dried Fish',
+    category: 'consumable',
+    weight: 0.3,
+    description: 'Wind-dried fish for a long journey. Restores 24 HP and 42 Food. Keeps ~20 days.',
+    healHp: 24,
+    restoreFood: 42,
+    perishDays: 20,
   },
   deer_carcass: {
     id: 'deer_carcass',
@@ -873,7 +921,14 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     id: 'fishing_rod',
     name: 'Ashwood Rod',
     category: 'tool',
-    description: 'Cast into water tiles to fish for Mire Trout and sunken runestones.',
+    description: 'Cast into water tiles to catch freshwater fish and sunken runestones.',
+  },
+  fishing_bait: {
+    id: 'fishing_bait',
+    name: 'Worm Bait',
+    category: 'resource',
+    weight: 0.1,
+    description: 'A bundle of river worms and larvae. Use it while fishing to widen the strike zone.',
   },
   hoe: {
     id: 'hoe',
@@ -1226,11 +1281,19 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
   },
   smoke_rack: {
     id: 'smoke_rack',
-    name: 'Timber Drying & Smoke Rack',
+    name: 'Timber Smoke Rack',
     category: 'structure',
     weight: 1.6,
-    description: 'Hanging frame for curing meats & herbs. Press E to smoke raw meat or fish into rations.',
+    description: 'Hanging frame for curing meats & fish. Press E to smoke fresh catches into long-keeping food.',
     tileToPlace: 'smoke_rack',
+  },
+  drying_rack: {
+    id: 'drying_rack',
+    name: 'Timber Drying Rack',
+    category: 'structure',
+    weight: 1.5,
+    description: 'Open timber frame for air-drying fresh fish into long-keeping travel food.',
+    tileToPlace: 'drying_rack',
   },
   market_stall: {
     id: 'market_stall',
@@ -1290,6 +1353,13 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
   },
 };
 
+export const FISH_SPECIES = ['raw_fish', 'raw_pike', 'raw_perch', 'raw_carp'] as const;
+export type FishSpeciesId = (typeof FISH_SPECIES)[number];
+
+export function getRandomFishSpecies(random: () => number = Math.random): FishSpeciesId {
+  return FISH_SPECIES[Math.min(FISH_SPECIES.length - 1, Math.floor(random() * FISH_SPECIES.length))];
+}
+
 export type CraftingStationId =
   | 'campfire'
   | 'smelter'
@@ -1300,6 +1370,7 @@ export type CraftingStationId =
   | 'tanning_vat'
   | 'butcher_block'
   | 'smoke_rack'
+  | 'drying_rack'
   | 'salting_barrel'
   | 'apothecary_bench';
 
@@ -1335,6 +1406,7 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_tanning_vat', outputId: 'tanning_vat', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 5 }, { id: 'pine_resin', count: 1 }] },
   { id: 'r_butcher_block', outputId: 'butcher_block', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_smoke_rack', outputId: 'smoke_rack', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'stone', count: 1 }] },
+  { id: 'r_drying_rack', outputId: 'drying_rack', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 3 }, { id: 'flax_fiber', count: 1 }] },
   { id: 'r_salting_barrel', outputId: 'salting_barrel', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 1 }] },
   { id: 'r_apothecary_bench', outputId: 'apothecary_bench', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'stone', count: 2 }, { id: 'crimson_poppy', count: 1 }] },
   { id: 'r_mirror', outputId: 'mirror', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 3 }, { id: 'iron_ingot', count: 1 }] },
@@ -1456,6 +1528,9 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   // Campfire & Hearth Cooking Recipes
   { id: 'r_roast_meat', outputId: 'roast_meat', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_meat', count: 1 }, { id: 'wood', count: 1 }] },
   { id: 'r_roast_fish', outputId: 'grilled_fish', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_fish', count: 1 }, { id: 'wood', count: 1 }] },
+  { id: 'r_roast_pike', outputId: 'grilled_fish', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_pike', count: 1 }, { id: 'wood', count: 1 }] },
+  { id: 'r_roast_perch', outputId: 'grilled_fish', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_perch', count: 1 }, { id: 'wood', count: 1 }] },
+  { id: 'r_roast_carp', outputId: 'grilled_fish', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_carp', count: 1 }, { id: 'wood', count: 1 }] },
   { id: 'r_roast_venison', outputId: 'roast_venison', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_venison', count: 1 }, { id: 'wood', count: 1 }] },
   { id: 'r_seared_steak', outputId: 'seared_steak', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_beef', count: 1 }, { id: 'wood', count: 1 }] },
   { id: 'r_herb_roast_fowl', outputId: 'herb_roast_fowl', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_poultry', count: 1 }, { id: 'sunleaf_herb', count: 1 }] },
@@ -1469,7 +1544,14 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   // Smoke Rack & Brine Barrel Food Preservation
   { id: 'r_smoked_boar_ham', outputId: 'smoked_boar_ham', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_pork', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_cured_jerky', outputId: 'cured_jerky', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_meat', count: 2 }, { id: 'animal_fat', count: 1 }, { id: 'wood', count: 1 }] },
-  { id: 'r_smoke_fish', outputId: 'salted_rations', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_fish', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_smoke_fish', outputId: 'smoked_fish', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_fish', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_smoke_pike', outputId: 'smoked_fish', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_pike', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_smoke_perch', outputId: 'smoked_fish', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_perch', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_smoke_carp', outputId: 'smoked_fish', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_carp', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_dry_fish', outputId: 'dried_fish', outputCount: 2, category: 'survival', station: 'drying_rack', ingredients: [{ id: 'raw_fish', count: 2 }] },
+  { id: 'r_dry_pike', outputId: 'dried_fish', outputCount: 2, category: 'survival', station: 'drying_rack', ingredients: [{ id: 'raw_pike', count: 2 }] },
+  { id: 'r_dry_perch', outputId: 'dried_fish', outputCount: 2, category: 'survival', station: 'drying_rack', ingredients: [{ id: 'raw_perch', count: 2 }] },
+  { id: 'r_dry_carp', outputId: 'dried_fish', outputCount: 2, category: 'survival', station: 'drying_rack', ingredients: [{ id: 'raw_carp', count: 2 }] },
   { id: 'r_salted_meat', outputId: 'salted_rations', outputCount: 2, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'raw_meat', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_salted_fish', outputId: 'salted_rations', outputCount: 2, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'raw_fish', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_pickled_greens', outputId: 'pickled_greens', outputCount: 2, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'winter_cabbage', count: 2 }, { id: 'garlic_bulb', count: 1 }] },
@@ -1646,6 +1728,7 @@ export const STRUCTURE_HP: Partial<Record<TileType, number>> = {
   bookshelf: 95,
   salting_barrel: 95,
   smoke_rack: 85,
+  drying_rack: 85,
   market_stall: 120,
   apothecary_bench: 110,
   weapon_rack: 105,

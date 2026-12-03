@@ -161,12 +161,11 @@ interface SpriteContentBounds {
   rightBounds: SubBoxBounds | null;
 }
 
-const spriteBoundsCache = new Map<string, SpriteContentBounds | null>();
+const spriteBoundsCache = new WeakMap<PixelGrid16, SpriteContentBounds | null>();
 
 function getSpriteContentBounds(grid: PixelGrid16 | null | undefined): SpriteContentBounds | null {
   if (!isValidSpriteGrid(grid)) return null;
-  const key = grid.join('|');
-  if (spriteBoundsCache.has(key)) return spriteBoundsCache.get(key) ?? null;
+  if (spriteBoundsCache.has(grid)) return spriteBoundsCache.get(grid) ?? null;
 
   const dim = grid.length === 1024 ? 32 : 16;
   const half = dim / 2;
@@ -223,8 +222,7 @@ function getSpriteContentBounds(grid: PixelGrid16 | null | undefined): SpriteCon
               : null,
         };
 
-  if (spriteBoundsCache.size > 600) spriteBoundsCache.clear();
-  spriteBoundsCache.set(key, res);
+  spriteBoundsCache.set(grid, res);
   return res;
 }
 

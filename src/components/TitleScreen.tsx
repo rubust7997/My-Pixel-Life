@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import {
   Users,
+  Copy,
+  Wifi,
   Plus,
   Globe,
   Shield,
@@ -14,6 +16,7 @@ import {
 } from 'lucide-react';
 import { CharacterSave, RaceId, WorldSave } from '../types/game';
 import { RACES } from '../engine/catalog';
+import { buildWebSocketUrl } from '../engine/multiplayer';
 import { LayeredHeroIcon, RacePaperDollPreview } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
 import titleBackdropImg from '../assets/images/pixel_life_title_backdrop_1795957833842.jpg';
@@ -29,7 +32,12 @@ interface TitleScreenProps {
   onSelectWorld: (id: string | 'new') => void;
   onDeleteWorld: (id: string) => void;
   onStartSolo: (newWorldName: string, newSeed?: number) => void;
-  onStartCoop: (roomCode: string, seed?: number) => void;
+  onStartCoop: (roomCode: string, seed?: number, serverAddress?: string) => void;
+  lanHostingAvailable: boolean;
+  lanHosting: { addresses: string[]; port: number } | null;
+  lanHostingBusy: boolean;
+  lanHostingError: string | null;
+  onSetLanHosting: (enabled: boolean) => void;
   onOpenPixelStudioOnTitle: () => void;
   musicEnabled: boolean;
   onToggleMusic: () => void;
@@ -48,6 +56,11 @@ export function TitleScreen({
   onDeleteWorld,
   onStartSolo,
   onStartCoop,
+  lanHostingAvailable,
+  lanHosting,
+  lanHostingBusy,
+  lanHostingError,
+  onSetLanHosting,
   onOpenPixelStudioOnTitle,
   musicEnabled,
   onToggleMusic,
@@ -60,7 +73,12 @@ export function TitleScreen({
   const [newWorldName, setNewWorldName] = useState('Ashen Bastion');
   const [seedInput, setSeedInput] = useState('');
   const [coopMode, setCoopMode] = useState(false);
-  const [roomCode, setRoomCode] = useState('ASHEN-42');
+  const [roomCode, setRoomCode] = useState(
+    () => new URLSearchParams(window.location.search).get('room')?.trim().toUpperCase().slice(0, 16) || 'ASHEN-42'
+  );
+  const [serverAddress, setServerAddress] = useState('');
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState('');
   const [imgFailed, setImgFailed] = useState(false);
   const [confirmDeleteWorldId, setConfirmDeleteWorldId] = useState<string | null>(null);
   const [confirmDeleteCharId, setConfirmDeleteCharId] = useState<string | null>(null);
@@ -72,9 +90,25 @@ export function TitleScreen({
     onMenuInteract();
     const parsedSeed = seedInput.trim() ? Number(seedInput.trim()) || undefined : undefined;
     if (coopMode) {
-      onStartCoop(roomCode || 'ASHEN-42', parsedSeed);
+      try {
+        buildWebSocketUrl(serverAddress, window.location);
+      } catch (error) {
+        setConnectionError(error instanceof Error ? error.message : 'Enter a valid multiplayer server address.');
+        return;
+      }
+      setConnectionError(null);
+      onStartCoop(roomCode.trim().toUpperCase().slice(0, 16) || 'ASHEN-42', parsedSeed, serverAddress.trim() || undefined);
     } else {
       onStartSolo(newWorldName || 'Ashen Bastion', parsedSeed);
+    }
+  };
+
+  const copyInvite = async (inviteUrl: string, address: string) => {
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopyStatus(`Invite copied for ${address}.`);
+    } catch {
+      setCopyStatus('Copy was blocked. Share the host address and room code above instead.');
     }
   };
 
@@ -297,27 +331,95 @@ export function TitleScreen({
                     )}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[11px] text-[#9fa4b5] mb-1">Co-op Room Code</label>
-                      <input
-                        type="text"
-                        value={roomCode}
-                        onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-                        placeholder="ASHEN-42"
-                        className="w-full bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-1.5 text-xs font-mono-tabular text-amber-300 focus:outline-none focus:border-amber-500"
-                      />
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] text-[#9fa4b5] mb-1" htmlFor="coop-room-code">Co-op Room Code</label>
+                        <input
+                          id="coop-room-code"
+                          type="text"
+                          value={roomCode}
+                          maxLength={16}
+                          onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+                          placeholder="ASHEN-42"
+                          className="w-full bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-1.5 text-xs font-mono-tabular text-amber-300 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-[#9fa4b5] mb-1" htmlFor="coop-world-seed">World Seed (if Host)</label>
+                        <input
+                          id="coop-world-seed"
+                          type="text"
+                          value={seedInput}
+                          onChange={(e) => setSeedInput(e.target.value)}
+                          placeholder="Auto"
+                          className="w-full bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-1.5 text-xs font-mono-tabular text-[#f5efe4] focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
                     </div>
                     <div>
-                      <label className="block text-[11px] text-[#9fa4b5] mb-1">World Seed (if Host)</label>
+                      <label className="block text-[11px] text-[#9fa4b5] mb-1" htmlFor="coop-server-address">
+                        Server address <span className="text-[#7c8296]">(optional)</span>
+                      </label>
                       <input
+                        id="coop-server-address"
                         type="text"
-                        value={seedInput}
-                        onChange={(e) => setSeedInput(e.target.value)}
-                        placeholder="Auto"
+                        value={serverAddress}
+                        onChange={(e) => {
+                          setServerAddress(e.target.value);
+                          setConnectionError(null);
+                        }}
+                        placeholder="Leave blank for this server · 192.168.1.25:3000"
+                        autoComplete="url"
+                        spellCheck={false}
                         className="w-full bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-1.5 text-xs font-mono-tabular text-[#f5efe4] focus:outline-none focus:border-amber-500"
                       />
                     </div>
+                    {connectionError && <p role="alert" className="text-xs text-red-300">{connectionError}</p>}
+                    {lanHostingAvailable && (
+                      <div className="space-y-2 border-t border-[#2c3140] pt-2">
+                        <button
+                          type="button"
+                          disabled={lanHostingBusy}
+                          onClick={() => onSetLanHosting(!lanHosting)}
+                          className="inline-flex items-center gap-2 rounded border border-[#465064] bg-[#1a1f2c] px-3 py-1.5 text-xs font-semibold text-[#e5e1d8] hover:bg-[#252c3b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400 disabled:cursor-wait disabled:opacity-60"
+                        >
+                          <Wifi className="h-3.5 w-3.5 text-teal-300" />
+                          {lanHostingBusy ? 'Updating LAN host…' : lanHosting ? 'Stop LAN hosting' : 'Host on LAN'}
+                        </button>
+                        {!lanHosting && (
+                          <p className="text-[11px] leading-relaxed text-[#9fa4b5]">
+                            The game listens only on this device until you start LAN hosting.
+                          </p>
+                        )}
+                        {lanHosting && (
+                          <div role="status" className="space-y-2 text-[11px] text-[#c5c9d4]">
+                            <p>
+                              LAN hosting is active. Room code: <strong className="font-mono-tabular text-amber-300">{roomCode.trim().toUpperCase().slice(0, 16) || 'ASHEN-42'}</strong>
+                            </p>
+                            {lanHosting.addresses.length > 0 ? lanHosting.addresses.map((address) => {
+                              const inviteUrl = `http://${address}:${lanHosting.port}/?room=${encodeURIComponent(roomCode.trim().toUpperCase().slice(0, 16) || 'ASHEN-42')}`;
+                              return (
+                                <div key={address} className="flex min-w-0 items-center gap-2">
+                                  <code className="min-w-0 flex-1 truncate text-teal-200">{address}:{lanHosting.port}</code>
+                                  <button
+                                    type="button"
+                                    onClick={() => void copyInvite(inviteUrl, address)}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded bg-[#252c3b] px-2 py-1 text-[#e5e1d8] hover:bg-[#30394b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400"
+                                  >
+                                    <Copy className="h-3 w-3" />
+                                    Copy invite
+                                  </button>
+                                </div>
+                              );
+                            }) : <p>No LAN address was found on this device.</p>}
+                            <p>Allow inbound TCP port {lanHosting.port} on your private network firewall.</p>
+                            {copyStatus && <p aria-live="polite" className="text-teal-200">{copyStatus}</p>}
+                          </div>
+                        )}
+                        {lanHostingError && <p role="alert" className="text-xs text-red-300">{lanHostingError}</p>}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

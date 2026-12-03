@@ -26,6 +26,7 @@ const STATION_LABELS: Record<CraftingStationId, string> = {
   tanning_vat: 'Tanning Vat',
   butcher_block: 'Butcher Block',
   smoke_rack: 'Smoke Rack',
+  drying_rack: 'Drying Rack',
   salting_barrel: 'Brine Barrel',
   apothecary_bench: 'Apothecary Bench',
 };

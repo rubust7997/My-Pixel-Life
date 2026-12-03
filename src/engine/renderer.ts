@@ -45,7 +45,8 @@ export interface RenderState {
   getTile: (tx: number, ty: number) => TileType;
   tileHp?: Map<string, { hp: number; maxHp: number }>;
   crops: Map<string, CropPlot>;
-  nodes: ResourceNode[];
+  nodes?: ResourceNode[];
+  nodeMap?: Map<string, ResourceNode>;
   drops: WorldDrop[];
   npcs: WorldNPC[];
   colonists: Colonist[];
@@ -119,6 +120,7 @@ export interface RenderState {
 // Reusable offscreen lightmap canvas
 let lightCanvas: HTMLCanvasElement | null = null;
 let lightCtx: CanvasRenderingContext2D | null = null;
+let lastLightmapUpdate = Number.NEGATIVE_INFINITY;
 
 function ensureLightCanvas(w: number, h: number) {
   if (!lightCanvas) {
@@ -130,6 +132,7 @@ function ensureLightCanvas(w: number, h: number) {
   if (lightCanvas.width !== lw || lightCanvas.height !== lh) {
     lightCanvas.width = lw;
     lightCanvas.height = lh;
+    lastLightmapUpdate = Number.NEGATIVE_INFINITY;
   }
   return { lightCanvas, lightCtx };
 }
@@ -1290,7 +1293,27 @@ function getStaticTileCanvas(tile: TileType, tx: number, ty: number): HTMLCanvas
         ctx.fillRect(9, 22, 14, 3);
       });
 
+    case 'drying_rack':
+      return getCachedTileVariant('drying_rack_ovl', (px, ctx) => {
+        ctx.fillStyle = '#3b2112';
+        ctx.fillRect(4, 6, 3, 22);
+        ctx.fillRect(25, 6, 3, 22);
+        ctx.fillRect(3, 6, 26, 4);
+        ctx.fillStyle = '#8a6236';
+        ctx.fillRect(4, 7, 24, 2);
+        ctx.fillStyle = '#d9c48e';
+        ctx.fillRect(8, 11, 16, 1);
+        for (const fx of [10, 16, 22]) {
+          ctx.fillStyle = '#8b6b47';
+          ctx.fillRect(fx - 1, 12, 3, 7);
+          px(fx, 13, '#e8d2a7');
+          px(fx - 1, 15, '#c5a06a');
+          px(fx + 1, 15, '#c5a06a');
+        }
+      });
+
     case 'market_stall':
+    case 'fishery':
       return getCachedTileVariant('market_stall_ovl', (px, ctx) => {
         ctx.fillStyle = 'rgba(0,0,0,0.32)';
         ctx.fillRect(2, 26, 28, 4);
@@ -1472,6 +1495,7 @@ const FURNITURE_FLOOR_DEFAULT: Partial<Record<TileType, TileType>> = {
   bookshelf: 'wood_floor',
   salting_barrel: 'wood_floor',
   smoke_rack: 'wood_floor',
+  drying_rack: 'wood_floor',
   market_stall: 'cobble_path',
   apothecary_bench: 'wood_floor',
   weapon_rack: 'stone_floor',
@@ -2128,7 +2152,9 @@ function drawStructureDamageOverlay(
     tile === 'bookshelf' ||
     tile === 'salting_barrel' ||
     tile === 'smoke_rack' ||
+    tile === 'drying_rack' ||
     tile === 'market_stall' ||
+    tile === 'fishery' ||
     tile === 'weapon_rack' ||
     tile === 'carpenter_bench' ||
     tile === 'tanning_vat' ||
@@ -2537,6 +2563,11 @@ export function renderGameWorld(
   const endTx = Math.ceil((camX + width) / TILE_SIZE) + 1;
   const startTy = Math.floor(camY / TILE_SIZE) - 1;
   const endTy = Math.ceil((camY + height) / TILE_SIZE) + 1;
+  const isInViewport = (x: number, y: number, padding = 48) =>
+    x >= camX - padding &&
+    x <= camX + width + padding &&
+    y >= camY - padding &&
+    y <= camY + height + padding;
 
   ctx.save();
   ctx.translate(-camX, -camY);
@@ -2601,14 +2632,24 @@ export function renderGameWorld(
   }
 
   // 2. Render Resource Nodes in View
-  for (const node of state.nodes) {
-    if (node.tx >= startTx - 1 && node.tx <= endTx + 1 && node.ty >= startTy - 1 && node.ty <= endTy + 1) {
-      drawResourceNode(ctx, node, state.time);
+  if (state.nodeMap) {
+    for (let ty = startTy - 1; ty <= endTy + 1; ty++) {
+      for (let tx = startTx - 1; tx <= endTx + 1; tx++) {
+        const node = state.nodeMap.get(`${tx},${ty}`);
+        if (node) drawResourceNode(ctx, node, state.time);
+      }
+    }
+  } else {
+    for (const node of state.nodes ?? []) {
+      if (node.tx >= startTx - 1 && node.tx <= endTx + 1 && node.ty >= startTy - 1 && node.ty <= endTy + 1) {
+        drawResourceNode(ctx, node, state.time);
+      }
     }
   }
 
   // 2b. Physical Ground Drop Sprites
   for (const drop of state.drops) {
+    if (!isInViewport(drop.x, drop.y, 18)) continue;
     const bob = Math.sin(state.time * 4.5 + drop.x * 0.1) * 2.5;
     const sprite = getSpriteCanvas(NAMED_SPRITES[drop.spriteKey] || NAMED_SPRITES.gold_coin);
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
@@ -2747,6 +2788,39 @@ export function renderGameWorld(
         });
         ctx.restore();
 
+        if (
+          npc.occupation === 'fisherman' &&
+          (npc.fishingTimer ?? 0) > 0 &&
+          npc.fishingWaterTx !== undefined &&
+          npc.fishingWaterTy !== undefined
+        ) {
+          ctx.save();
+          const waterX = npc.fishingWaterTx * TILE_SIZE + 16;
+          const waterY = npc.fishingWaterTy * TILE_SIZE + 16;
+          const baseX = npc.x + (npc.facing ?? 1) * 2;
+          const baseY = npc.y - 8;
+          const dx = waterX - baseX;
+          const dy = waterY - baseY;
+          const distance = Math.max(1, Math.hypot(dx, dy));
+          const tipX = baseX + (dx / distance) * 18;
+          const tipY = baseY + (dy / distance) * 18;
+          ctx.strokeStyle = '#6f4729';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(baseX, baseY);
+          ctx.lineTo(tipX, tipY);
+          ctx.stroke();
+          ctx.strokeStyle = '#d9e8e8';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(tipX, tipY);
+          ctx.lineTo(waterX, waterY);
+          ctx.stroke();
+          ctx.fillStyle = '#63a6c9';
+          ctx.fillRect(waterX - 2, waterY, 5, 1);
+          ctx.restore();
+        }
+
         if (npc.carryItem) {
           const carryGrid = ITEM_SPRITES[npc.carryItem] || NAMED_SPRITES[npc.carryItem];
           if (carryGrid) {
@@ -2796,6 +2870,7 @@ export function renderGameWorld(
   }
 
   for (const m of state.mounts) {
+    if (!isInViewport(m.x, m.y)) continue;
     actors.push({
       y: m.y,
       draw: () => {
@@ -2828,6 +2903,7 @@ export function renderGameWorld(
 
   for (const an of state.animals ?? []) {
     if (an.dead) continue;
+    if (!isInViewport(an.x, an.y, 40)) continue;
     actors.push({
       y: an.y,
       draw: () => {
@@ -2908,9 +2984,8 @@ export function renderGameWorld(
   // Merchants' Guild Trade Caravans (Overworld)
   if (!state.zoneKind || state.zoneKind === 'overworld') {
     for (const caravan of state.caravans ?? []) {
-      const ctxTx = Math.floor(caravan.x / TILE_SIZE);
-      const ctxTy = Math.floor(caravan.y / TILE_SIZE);
-      if (ctxTx < startTx - 5 || ctxTx > endTx + 5 || ctxTy < startTy - 5 || ctxTy > endTy + 5) continue;
+      if (caravan.virtualized) continue;
+      if (!isInViewport(caravan.x, caravan.y, 64)) continue;
       actors.push({
         y: caravan.y,
         draw: () => {
@@ -3033,6 +3108,7 @@ export function renderGameWorld(
       // Armed Guild Escort guards accompanying this caravan
       for (const esc of caravan.escorts ?? []) {
         if (esc.downedTimer && esc.downedTimer > 0) continue;
+        if (!isInViewport(esc.x, esc.y)) continue;
         actors.push({
           y: esc.y,
           draw: () => {
@@ -3090,6 +3166,7 @@ export function renderGameWorld(
   }
 
   for (const col of state.colonists) {
+    if (!isInViewport(col.x, col.y)) continue;
     actors.push({
       y: col.y,
       draw: () => {
@@ -3128,6 +3205,7 @@ export function renderGameWorld(
   }
 
   for (const en of state.enemies) {
+    if (!isInViewport(en.x, en.y, 56)) continue;
     actors.push({
       y: en.y,
       draw: () => {
@@ -3187,6 +3265,7 @@ export function renderGameWorld(
   }
 
   for (const rp of state.remotePlayers.values()) {
+    if (!isInViewport(rp.x, rp.y)) continue;
     actors.push({
       y: rp.y,
       draw: () => {
@@ -3383,6 +3462,7 @@ export function renderGameWorld(
 
   // 4. Projectiles
   for (const proj of state.projectiles) {
+    if (!isInViewport(proj.x, proj.y, proj.radius + 12)) continue;
     const elevOffset = proj.elevated ? -4 : 0;
     if (proj.elevated) {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
@@ -3403,6 +3483,7 @@ export function renderGameWorld(
 
   // 5. Particles
   for (const pt of state.particles) {
+    if (!isInViewport(pt.x, pt.y, pt.size)) continue;
     ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
     ctx.fillStyle = pt.color;
     ctx.fillRect(Math.round(pt.x), Math.round(pt.y), pt.size, pt.size);
@@ -3413,7 +3494,7 @@ export function renderGameWorld(
 
   // 6. Project Zomboid-Inspired Dynamic Darkness & Fog-of-War Lightmap
   const { lightCanvas: lc, lightCtx: lctx } = ensureLightCanvas(width, height);
-  if (lctx) {
+  if (lctx && state.time - lastLightmapUpdate >= 1 / 30) {
     let darkness = 0.08;
     if (state.zoneKind === 'interior') {
       darkness = 0.18;
@@ -3505,12 +3586,14 @@ export function renderGameWorld(
 
     if (!state.zoneKind || state.zoneKind === 'overworld') {
       for (const caravan of state.caravans ?? []) {
+        if (caravan.virtualized) continue;
         cutLight(caravan.x, caravan.y - 4, caravan.status === 'loading' ? 95 : 135);
       }
     }
 
-    ctx.drawImage(lc, 0, 0, width, height);
+    lastLightmapUpdate = state.time;
   }
+  if (lctx) ctx.drawImage(lc, 0, 0, width, height);
 
   // 7. Persistent Weather Overlay (Overworld only: Rain / Fog / Frost / Blood Moon)
   if (!state.zoneKind || state.zoneKind === 'overworld') {
@@ -3619,6 +3702,7 @@ export function renderGameWorld(
       const t = Math.max(0, Math.min(1, bird.progress));
       const bx = bird.fromX + (bird.toX - bird.fromX) * t;
       const by = bird.fromY + (bird.toY - bird.fromY) * t;
+      if (!isInViewport(bx, by, 68)) continue;
       const arcZ = Math.sin(t * Math.PI) * 34 + 18;
       const dir = bird.toX >= bird.fromX ? 1 : -1;
       const flap = Math.sin(state.time * 17 + bird.fromX * 0.03) * 5;
@@ -3676,6 +3760,7 @@ export function renderGameWorld(
   }
 
   for (const ft of state.floatingTexts) {
+    if (!isInViewport(ft.x, ft.y, 32)) continue;
     ctx.globalAlpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
     ctx.font = `700 ${Math.round(11 * ft.scale)}px "JetBrains Mono", monospace`;
     ctx.textAlign = 'center';

@@ -4,13 +4,15 @@ import { WeatherType } from '../types/game';
 
 interface FishingMinigameProps {
   weather: WeatherType;
-  onComplete: (caught: boolean, bonusRunestone: boolean) => void;
+  baitAvailable: boolean;
+  onComplete: (caught: boolean, bonusRunestone: boolean, baitUsed: boolean) => void;
   onCancel: () => void;
 }
 
-export function FishingMinigame({ weather, onComplete, onCancel }: FishingMinigameProps) {
+export function FishingMinigame({ weather, baitAvailable, onComplete, onCancel }: FishingMinigameProps) {
   const [cursor, setCursor] = useState(50);
   const [zoneCenter] = useState(() => 35 + Math.random() * 30);
+  const [useBait, setUseBait] = useState(baitAvailable);
   const dirRef = useRef(1);
   const cursorRef = useRef(50);
 
@@ -36,11 +38,13 @@ export function FishingMinigame({ weather, onComplete, onCancel }: FishingMiniga
   }, []);
 
   const handleReel = () => {
-    const halfWidth = weather === 'rain' ? 14 : 11;
+    const baitUsed = baitAvailable && useBait;
+    const halfWidth = (weather === 'rain' ? 14 : 11) + (baitUsed ? 4 : 0);
     const hit = Math.abs(cursorRef.current - zoneCenter) <= halfWidth;
     const bonus = weather === 'rain' && Math.random() < 0.45;
-    onComplete(hit, bonus);
+    onComplete(hit, bonus, baitUsed);
   };
+  const halfWidth = (weather === 'rain' ? 14 : 11) + (baitAvailable && useBait ? 4 : 0);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
@@ -60,12 +64,24 @@ export function FishingMinigame({ weather, onComplete, onCancel }: FishingMiniga
           {weather === 'rain' && <span className="text-sky-300">Rain widens the bite zone!</span>}
         </p>
 
+        <button
+          type="button"
+          aria-pressed={useBait && baitAvailable}
+          disabled={!baitAvailable}
+          onClick={() => setUseBait((enabled) => !enabled)}
+          className="w-full rounded-md border border-[#354052] bg-[#171d29] px-3 py-2 text-left text-xs text-[#d7e0d9] enabled:hover:bg-[#202a38] disabled:text-[#778092]"
+        >
+          {baitAvailable
+            ? `Worm bait ${useBait ? 'on · consumed on reel' : 'off'}`
+            : 'No worm bait in your pack'}
+        </button>
+
         <div className="relative h-8 bg-[#090b10] border border-[#2e3547] rounded-md overflow-hidden">
           <div
             className="absolute top-0 bottom-0 bg-emerald-500/35 border-x border-emerald-400"
             style={{
-              left: `${zoneCenter - (weather === 'rain' ? 14 : 11)}%`,
-              width: `${(weather === 'rain' ? 14 : 11) * 2}%`,
+              left: `${zoneCenter - halfWidth}%`,
+              width: `${halfWidth * 2}%`,
             }}
           />
           <div

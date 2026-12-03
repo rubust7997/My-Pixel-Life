@@ -64,7 +64,9 @@ export type TileType =
   | 'bookshelf'
   | 'salting_barrel'
   | 'smoke_rack'
+  | 'drying_rack'
   | 'market_stall'
+  | 'fishery'
   | 'apothecary_bench'
   | 'weapon_rack'
   | 'carpenter_bench'
@@ -83,6 +85,7 @@ export type WorkstationKind =
   | 'tanning_vat'
   | 'butcher_block'
   | 'smoke_rack'
+  | 'drying_rack'
   | 'salting_barrel'
   | 'apothecary_bench'
   | 'guild_board'
@@ -598,6 +601,7 @@ export interface WorldNPC {
   factionId: FactionId;
   occupation?:
     | 'farmer'
+    | 'fisherman'
     | 'blacksmith'
     | 'miller'
     | 'carpenter'
@@ -644,6 +648,11 @@ export interface WorldNPC {
   facing?: number;
   lookAngle?: number;
   carryItem?: string;
+  fishingSpotTx?: number;
+  fishingSpotTy?: number;
+  fishingWaterTx?: number;
+  fishingWaterTy?: number;
+  fishingTimer?: number;
   mineWorkTimer?: number;
   repairCooldown?: number;
 }
@@ -827,6 +836,10 @@ export interface TradeCaravan {
   activeRequestId?: string;
   lastDepartDay?: number;
   escorts?: CaravanEscort[];
+  virtualized?: boolean;
+  virtualUpdateTimer?: number;
+  virtualBlockX?: number;
+  virtualBlockY?: number;
 }
 
 export interface SupplyRequest {

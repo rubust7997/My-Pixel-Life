@@ -1,5 +1,6 @@
-const { app, BrowserWindow, Menu } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain } = require('electron');
 const http = require('http');
+const os = require('os');
 const path = require('path');
 const express = require('express');
 const { WebSocketServer, WebSocket } = require('ws');
@@ -7,9 +8,13 @@ const { WebSocketServer, WebSocket } = require('ws');
 let mainWindow = null;
 let httpServer = null;
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT || 3000);
+const LOCAL_BIND_ADDRESS = 'localhost';
 
 const rooms = new Map();
+let webSocketServer = null;
+let lanHosting = false;
+let serverBindAddress = LOCAL_BIND_ADDRESS;
 
 function getOrCreateRoom(code, seed) {
   const normalized = (code || '').trim().toUpperCase().slice(0, 16) || 'ASHEN-1';
@@ -24,6 +29,7 @@ function getOrCreateRoom(code, seed) {
       hostId: null,
       tileOverrides: new Map(),
       crops: new Map(),
+      depletedNodes: new Map(),
       players: new Map(),
     };
     rooms.set(normalized, room);
@@ -41,8 +47,73 @@ function broadcastRoom(room, payload, excludeId) {
   }
 }
 
+function listenHttpServer(host) {
+  return new Promise((resolve, reject) => {
+    const onError = (error) => {
+      httpServer.removeListener('listening', onListening);
+      reject(error);
+    };
+    const onListening = () => {
+      httpServer.removeListener('error', onError);
+      resolve();
+    };
+    httpServer.once('error', onError);
+    httpServer.once('listening', onListening);
+    httpServer.listen(PORT, host);
+  });
+}
+
+async function setLanHosting(enabled) {
+  if (lanHosting === enabled) return;
+  const desiredHost = enabled ? '0.0.0.0' : LOCAL_BIND_ADDRESS;
+  const previousHost = serverBindAddress;
+
+  if (!enabled && webSocketServer) {
+    for (const client of webSocketServer.clients) {
+      client.close(1001, 'LAN hosting stopped');
+    }
+  }
+
+  if (httpServer.listening) {
+    await new Promise((resolve, reject) => {
+      httpServer.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
+
+  try {
+    await listenHttpServer(desiredHost);
+    serverBindAddress = desiredHost;
+  } catch (error) {
+    try {
+      await listenHttpServer(previousHost);
+    } catch {
+      // The original listen error is more useful to the UI.
+    }
+    if (httpServer.listening) {
+      serverBindAddress = previousHost;
+    } else {
+      lanHosting = false;
+    }
+    throw error;
+  }
+
+  lanHosting = enabled;
+}
+
+function getLanAddresses() {
+  const addresses = [];
+  for (const interfaces of Object.values(os.networkInterfaces())) {
+    for (const network of interfaces || []) {
+      if (!network.internal && (network.family === 'IPv4' || network.family === 4)) {
+        addresses.push(network.address);
+      }
+    }
+  }
+  return [...new Set(addresses)].sort();
+}
+
 function startGameServer() {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const serverApp = express();
     serverApp.use(express.json({ limit: '1mb' }));
 
@@ -54,9 +125,9 @@ function startGameServer() {
 
     httpServer = http.createServer(serverApp);
 
-    const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+    webSocketServer = new WebSocketServer({ server: httpServer, path: '/ws' });
 
-    wss.on('connection', (ws) => {
+    webSocketServer.on('connection', (ws) => {
       let currentRoom = null;
       let currentPlayerId = null;
 
@@ -68,6 +139,51 @@ function startGameServer() {
           if (type === 'room:join') {
             const room = getOrCreateRoom(msg.roomCode || 'ASHEN-1', msg.seed);
             const pid = String(msg.playerId || `p_${Math.random().toString(36).slice(2, 9)}`);
+
+            if (!room.hostId && msg.sharedWorld && typeof msg.sharedWorld === 'object') {
+              const sharedWorld = msg.sharedWorld;
+              if (typeof sharedWorld.day === 'number' && Number.isFinite(sharedWorld.day)) room.day = sharedWorld.day;
+              if (typeof sharedWorld.timeOfDay === 'number' && Number.isFinite(sharedWorld.timeOfDay)) {
+                room.timeOfDay = sharedWorld.timeOfDay;
+              }
+              if (typeof sharedWorld.weather === 'string') room.weather = sharedWorld.weather;
+              if (Array.isArray(sharedWorld.tileOverrides)) {
+                for (const override of sharedWorld.tileOverrides) {
+                  if (!Number.isFinite(Number(override?.tx)) || !Number.isFinite(Number(override?.ty))) continue;
+                  const tx = Math.floor(Number(override.tx));
+                  const ty = Math.floor(Number(override.ty));
+                  room.tileOverrides.set(`${tx},${ty}`, {
+                    tx,
+                    ty,
+                    tile: String(override.tile),
+                    hp: Number.isFinite(Number(override.hp)) ? Number(override.hp) : undefined,
+                    maxHp: Number.isFinite(Number(override.maxHp)) ? Number(override.maxHp) : undefined,
+                  });
+                }
+              }
+              if (Array.isArray(sharedWorld.crops)) {
+                for (const crop of sharedWorld.crops) {
+                  if (!Number.isFinite(Number(crop?.tx)) || !Number.isFinite(Number(crop?.ty))) continue;
+                  const tx = Math.floor(Number(crop.tx));
+                  const ty = Math.floor(Number(crop.ty));
+                  room.crops.set(`${tx},${ty}`, {
+                    tx,
+                    ty,
+                    type: String(crop.type || 'wheat'),
+                    stage: Number(crop.stage) || 0,
+                    growthProgress: Number(crop.growthProgress) || 0,
+                    watered: Boolean(crop.watered),
+                  });
+                }
+              }
+              if (sharedWorld.depletedNodes && typeof sharedWorld.depletedNodes === 'object') {
+                for (const [nodeId, readyDay] of Object.entries(sharedWorld.depletedNodes)) {
+                  if (typeof readyDay === 'number' && Number.isFinite(readyDay)) {
+                    room.depletedNodes.set(nodeId, readyDay);
+                  }
+                }
+              }
+            }
 
             if (currentRoom && currentPlayerId) {
               currentRoom.players.delete(currentPlayerId);
@@ -110,6 +226,7 @@ function startGameServer() {
               weather: room.weather,
               tileOverrides: Array.from(room.tileOverrides.values()),
               crops: Array.from(room.crops.values()),
+              depletedNodes: Object.fromEntries(room.depletedNodes),
               players: otherPlayers,
             }));
 
@@ -187,6 +304,20 @@ function startGameServer() {
                 weather: currentRoom.weather,
               }, currentPlayerId);
             }
+          } else if (type === 'node:deplete') {
+            const nodeId = String(msg.nodeId || '');
+            const tx = Math.floor(Number(msg.tx));
+            const ty = Math.floor(Number(msg.ty));
+            const readyDay = Number(msg.readyDay);
+            if (!nodeId || !Number.isFinite(readyDay)) return;
+            currentRoom.depletedNodes.set(nodeId, readyDay);
+            broadcastRoom(currentRoom, {
+              type: 'node:deplete',
+              nodeId,
+              tx,
+              ty,
+              readyDay,
+            }, currentPlayerId);
           } else if (type === 'chat:send') {
             const text = String(msg.text || '').trim().slice(0, 200);
             if (!text) return;
@@ -196,6 +327,29 @@ function startGameServer() {
               sender: p ? p.name : 'Traveler',
               text,
             });
+          } else if (type === 'bird:send') {
+            const text = String(msg.text || '').trim().slice(0, 280);
+            if (!text) return;
+            const sender = currentRoom.players.get(currentPlayerId);
+            const targetId = msg.targetPlayerId ? String(msg.targetPlayerId) : undefined;
+            const targetPlayer = targetId ? currentRoom.players.get(targetId) : undefined;
+            const birdKind = msg.birdKind === 'pigeon' ? 'pigeon' : 'raven';
+            const payload = {
+              type: 'bird:deliver',
+              id: `bird_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+              fromId: currentPlayerId,
+              fromName: sender?.name || 'Traveler',
+              targetPlayerId: targetPlayer?.id,
+              targetName: targetPlayer?.name || 'All Allies',
+              fromX: Number.isFinite(Number(msg.fromX)) ? Number(msg.fromX) : sender?.x ?? 48 * 32,
+              fromY: Number.isFinite(Number(msg.fromY)) ? Number(msg.fromY) : sender?.y ?? 48 * 32,
+              toX: targetPlayer ? targetPlayer.x : sender?.x ?? 48 * 32,
+              toY: targetPlayer ? targetPlayer.y : sender?.y ?? 48 * 32,
+              birdKind,
+              text,
+              sentAt: Date.now(),
+            };
+            broadcastRoom(currentRoom, payload, currentPlayerId);
           }
         } catch {
           // Ignore malformed packets
@@ -223,12 +377,47 @@ function startGameServer() {
       });
     });
 
-    httpServer.listen(PORT, '0.0.0.0', () => {
+    httpServer.once('error', reject);
+    httpServer.listen(PORT, LOCAL_BIND_ADDRESS, () => {
+      httpServer.removeListener('error', reject);
       console.log(`My Pixel Life game server running on port ${PORT}`);
       resolve();
     });
   });
 }
+
+ipcMain.handle('lan-hosting:set', async (event, enabled) => {
+  const frameUrl = event.senderFrame?.url || '';
+  if (
+    !mainWindow ||
+    event.sender !== mainWindow.webContents ||
+    !frameUrl.startsWith(`http://${LOCAL_BIND_ADDRESS}:${PORT}/`)
+  ) {
+    return { ok: false, enabled: lanHosting, port: PORT, addresses: [], error: 'LAN hosting is unavailable.' };
+  }
+  if (typeof enabled !== 'boolean') {
+    return { ok: false, enabled: lanHosting, port: PORT, addresses: [], error: 'Invalid LAN hosting request.' };
+  }
+
+  try {
+    await setLanHosting(enabled);
+    return {
+      ok: true,
+      enabled: lanHosting,
+      port: PORT,
+      addresses: lanHosting ? getLanAddresses() : [],
+    };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      enabled: lanHosting,
+      port: PORT,
+      addresses: lanHosting ? getLanAddresses() : [],
+      error: `Could not ${enabled ? 'start' : 'stop'} LAN hosting on port ${PORT}: ${detail}`,
+    };
+  }
+});
 
 function createWindow() {
   Menu.setApplicationMenu(null);
@@ -245,6 +434,7 @@ function createWindow() {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      preload: path.join(__dirname, 'preload.cjs'),
     },
   });
 

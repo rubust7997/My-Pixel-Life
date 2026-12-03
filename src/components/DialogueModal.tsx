@@ -44,6 +44,7 @@ import {
   getQualityLabel,
   MARKET_ITEM_META,
   quoteItemInSettlement,
+  quoteSaleBatch,
 } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { generateDialogue, getProfessionTradeCatalog } from '../engine/offlineDM';
@@ -552,7 +553,8 @@ export function DialogueModal({
                           economyContext.town,
                           economyContext.weather,
                           character,
-                          npc.factionId
+                          npc.factionId,
+                          it.perishDays ? it.freshness ?? 100 : 100
                         )
                       : null;
                     const rawBase = MARKET_ITEM_META[it.id]?.baseValue ?? 4;
@@ -561,8 +563,26 @@ export function DialogueModal({
                       ? quote.sellPrice
                       : Math.max(50, Math.round(copperBase * 0.5));
                     const treasury = economyContext?.settlement.treasuryGold ?? 250000;
-                    const canBuyOne = !discount.hostile && treasury >= unitSell;
-                    const bulkCount = Math.min(it.count, Math.floor(treasury / Math.max(1, unitSell)));
+                    const bulkOffer = economyContext
+                      ? quoteSaleBatch(
+                          it.id,
+                          it.count,
+                          economyContext.settlement,
+                          economyContext.towns,
+                          economyContext.town,
+                          economyContext.weather,
+                          character,
+                          npc.factionId,
+                          it.perishDays ? it.freshness ?? 100 : 100
+                        )
+                      : null;
+                    const canBuyOne =
+                      !discount.hostile &&
+                      (bulkOffer ? bulkOffer.count > 0 : treasury >= unitSell);
+                    const bulkCount =
+                      bulkOffer?.count ?? Math.min(it.count, Math.floor(treasury / Math.max(1, unitSell)));
+                    const bulkPayout =
+                      bulkOffer?.totalPayout ?? bulkCount * unitSell;
 
                     return (
                       <div
@@ -588,6 +608,7 @@ export function DialogueModal({
                               >
                                 {quote?.demandTag ?? 'Standard'} Demand
                               </span>
+                              {it.perishDays && ` · ${Math.round(it.freshness ?? 100)}% fresh`}
                             </div>
                           </div>
                         </div>
@@ -618,7 +639,7 @@ export function DialogueModal({
                               }}
                               className="px-2 py-1 rounded bg-[#1b202e] hover:bg-[#262d40] border border-[#323a50] text-[11px] font-semibold font-mono-tabular text-amber-300 cursor-pointer"
                             >
-                              x{bulkCount} ({formatCurrency(bulkCount * unitSell)})
+                              x{bulkCount} ({formatCurrency(bulkPayout)})
                             </button>
                           )}
                         </div>

@@ -9,6 +9,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || '127.0.0.1';
 
 interface RoomPlayer {
   id: string;
@@ -95,6 +96,51 @@ async function startServer() {
         if (type === 'room:join') {
           const room = getOrCreateRoom(msg.roomCode || 'ASHEN-1', msg.seed);
           const pid = String(msg.playerId || `p_${Math.random().toString(36).slice(2, 9)}`);
+
+          if (!room.hostId && msg.sharedWorld && typeof msg.sharedWorld === 'object') {
+            const sharedWorld = msg.sharedWorld;
+            if (typeof sharedWorld.day === 'number' && Number.isFinite(sharedWorld.day)) room.day = sharedWorld.day;
+            if (typeof sharedWorld.timeOfDay === 'number' && Number.isFinite(sharedWorld.timeOfDay)) {
+              room.timeOfDay = sharedWorld.timeOfDay;
+            }
+            if (typeof sharedWorld.weather === 'string') room.weather = sharedWorld.weather;
+            if (Array.isArray(sharedWorld.tileOverrides)) {
+              for (const override of sharedWorld.tileOverrides) {
+                if (!Number.isFinite(Number(override?.tx)) || !Number.isFinite(Number(override?.ty))) continue;
+                const tx = Math.floor(Number(override.tx));
+                const ty = Math.floor(Number(override.ty));
+                room.tileOverrides.set(`${tx},${ty}`, {
+                  tx,
+                  ty,
+                  tile: String(override.tile),
+                  hp: Number.isFinite(Number(override.hp)) ? Number(override.hp) : undefined,
+                  maxHp: Number.isFinite(Number(override.maxHp)) ? Number(override.maxHp) : undefined,
+                });
+              }
+            }
+            if (Array.isArray(sharedWorld.crops)) {
+              for (const crop of sharedWorld.crops) {
+                if (!Number.isFinite(Number(crop?.tx)) || !Number.isFinite(Number(crop?.ty))) continue;
+                const tx = Math.floor(Number(crop.tx));
+                const ty = Math.floor(Number(crop.ty));
+                room.crops.set(`${tx},${ty}`, {
+                  tx,
+                  ty,
+                  type: String(crop.type || 'wheat'),
+                  stage: Number(crop.stage) || 0,
+                  growthProgress: Number(crop.growthProgress) || 0,
+                  watered: Boolean(crop.watered),
+                });
+              }
+            }
+            if (sharedWorld.depletedNodes && typeof sharedWorld.depletedNodes === 'object') {
+              for (const [nodeId, readyDay] of Object.entries(sharedWorld.depletedNodes)) {
+                if (typeof readyDay === 'number' && Number.isFinite(readyDay)) {
+                  room.depletedNodes.set(nodeId, readyDay);
+                }
+              }
+            }
+          }
 
           if (currentRoom && currentPlayerId) {
             currentRoom.players.delete(currentPlayerId);
@@ -328,8 +374,8 @@ async function startServer() {
     });
   }
 
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`My Pixel Life server running on http://0.0.0.0:${PORT}`);
+  server.listen(PORT, HOST, () => {
+    console.log(`My Pixel Life server running on http://${HOST}:${PORT}`);
   });
 }
 

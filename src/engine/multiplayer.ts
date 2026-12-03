@@ -1,4 +1,26 @@
-import { CropPlot, PixelGrid16, RemotePlayer, TileOverride, WeatherType } from '../types/game';
+import { CropPlot, PixelGrid16, RemotePlayer, TileOverride, WeatherType, WorldSave } from '../types/game';
+
+export interface SharedWorldSnapshot {
+  day: number;
+  timeOfDay: number;
+  weather: WeatherType;
+  tileOverrides: TileOverride[];
+  crops: CropPlot[];
+  depletedNodes: Record<string, number>;
+}
+
+export function createSharedWorldSnapshot(
+  world: Pick<WorldSave, 'day' | 'timeOfDay' | 'weather' | 'tileOverrides' | 'crops' | 'depletedNodes'>
+): SharedWorldSnapshot {
+  return {
+    day: world.day,
+    timeOfDay: world.timeOfDay,
+    weather: world.weather,
+    tileOverrides: world.tileOverrides.map((override) => ({ ...override })),
+    crops: world.crops.map((crop) => ({ ...crop })),
+    depletedNodes: { ...(world.depletedNodes ?? {}) },
+  };
+}
 
 export interface MultiplayerHandlers {
   onRoomInit: (data: {
@@ -38,16 +60,57 @@ export interface MultiplayerHandlers {
     sentAt: number;
   }) => void;
   onStatusChange: (connected: boolean, roomCode: string | null) => void;
+  onConnectionError?: (error: string | null) => void;
+}
+
+export function buildWebSocketUrl(
+  serverAddress: string | null | undefined,
+  currentLocation: Pick<Location, 'protocol' | 'host'>
+): string {
+  const address = serverAddress?.trim();
+  if (!address) {
+    if (!currentLocation.host) {
+      throw new Error('This page does not have a server address to connect to.');
+    }
+    const protocol = currentLocation.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${protocol}//${currentLocation.host}/ws`;
+  }
+
+  let serverUrl: URL;
+  try {
+    const withProtocol = /^[a-z][a-z\d+.-]*:\/\//i.test(address) ? address : `http://${address}`;
+    serverUrl = new URL(withProtocol);
+  } catch {
+    throw new Error('Enter a valid server address, such as 192.168.1.25:3000.');
+  }
+
+  if (!['http:', 'https:', 'ws:', 'wss:'].includes(serverUrl.protocol)) {
+    throw new Error('Server addresses must use http, https, ws, or wss.');
+  }
+  if (!serverUrl.hostname || serverUrl.username || serverUrl.password) {
+    throw new Error('Enter a server address without a username or password.');
+  }
+  if (serverUrl.search || serverUrl.hash || (serverUrl.pathname !== '/' && serverUrl.pathname !== '/ws')) {
+    throw new Error('Enter only the server address and port; the WebSocket path is added automatically.');
+  }
+
+  const protocol = serverUrl.protocol === 'https:' || serverUrl.protocol === 'wss:' ? 'wss:' : 'ws:';
+  if (currentLocation.protocol === 'https:' && protocol !== 'wss:') {
+    throw new Error('This secure page can only connect to a secure WebSocket server (wss://).');
+  }
+  return `${protocol}//${serverUrl.host}/ws`;
 }
 
 export class MultiplayerClient {
   private ws: WebSocket | null = null;
   private handlers: MultiplayerHandlers;
   private roomCode: string | null = null;
+  private serverAddress: string | null = null;
   private joinPayload: {
     playerId: string;
     name: string;
     seed?: number;
+    sharedWorld?: SharedWorldSnapshot;
     x: number;
     y: number;
     hp: number;
@@ -56,6 +119,8 @@ export class MultiplayerClient {
   } | null = null;
   private shouldReconnect = false;
   private reconnectTimer: number | null = null;
+  private connectionFailureReported = false;
+  private hasConnected = false;
 
   constructor(handlers: MultiplayerHandlers) {
     this.handlers = handlers;
@@ -67,28 +132,45 @@ export class MultiplayerClient {
       playerId: string;
       name: string;
       seed?: number;
+      sharedWorld?: SharedWorldSnapshot;
       x: number;
       y: number;
       hp: number;
       maxHp: number;
       sprite: PixelGrid16;
-    }
+    },
+    serverAddress?: string
   ) {
     this.disconnect();
     this.roomCode = roomCode.trim().toUpperCase() || 'ASHEN-1';
     this.joinPayload = payload;
+    this.serverAddress = serverAddress?.trim() || null;
     this.shouldReconnect = true;
+    this.connectionFailureReported = false;
+    this.hasConnected = false;
     this.openSocket();
   }
 
   private openSocket() {
     if (!this.roomCode || !this.joinPayload) return;
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${proto}//${window.location.host}/ws`;
+    let url: string;
+    try {
+      url = buildWebSocketUrl(this.serverAddress, window.location);
+    } catch (error) {
+      this.shouldReconnect = false;
+      this.handlers.onStatusChange(false, this.roomCode);
+      this.handlers.onConnectionError?.(
+        error instanceof Error ? error.message : 'The multiplayer server address is invalid.'
+      );
+      return;
+    }
     const ws = new WebSocket(url);
     this.ws = ws;
 
     ws.onopen = () => {
+      this.hasConnected = true;
+      this.connectionFailureReported = false;
+      this.handlers.onConnectionError?.(null);
       this.handlers.onStatusChange(true, this.roomCode);
       ws.send(
         JSON.stringify({
@@ -177,12 +259,32 @@ export class MultiplayerClient {
       }
     };
 
+    ws.onerror = () => {
+      if (!this.shouldReconnect) return;
+      this.reportConnectionFailure(
+        this.hasConnected
+          ? 'Connection lost. Reconnecting to the multiplayer server…'
+          : 'Could not reach the multiplayer server. Check the address, port, and host firewall.'
+      );
+    };
+
     ws.onclose = () => {
       this.handlers.onStatusChange(false, this.roomCode);
       if (this.shouldReconnect) {
+        this.reportConnectionFailure(
+          this.hasConnected
+            ? 'Connection lost. Reconnecting to the multiplayer server…'
+            : 'Could not reach the multiplayer server. Check the address, port, and host firewall.'
+        );
         this.reconnectTimer = window.setTimeout(() => this.openSocket(), 2500);
       }
     };
+  }
+
+  private reportConnectionFailure(message: string) {
+    if (this.connectionFailureReported) return;
+    this.connectionFailureReported = true;
+    this.handlers.onConnectionError?.(message);
   }
 
   public send(data: Record<string, unknown>) {
@@ -193,6 +295,8 @@ export class MultiplayerClient {
 
   public disconnect() {
     this.shouldReconnect = false;
+    this.connectionFailureReported = false;
+    this.hasConnected = false;
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

@@ -473,6 +473,18 @@ export const SPRITE_FARMER: PixelGrid16 = parseSprite32(
   }
 );
 
+export const SPRITE_FISHERMAN: PixelGrid16 = SPRITE_FARMER.map((color, index) => {
+  const x = index % 32;
+  const y = Math.floor(index / 32);
+  if (x === 27 && y >= 3 && y <= 16) return '#693c21';
+  if (x === 28 && y >= 2 && y <= 5) return '#9c6137';
+  if (color === '#b88642') return '#2d5980';
+  if (color === '#f7d66d') return '#63a6c9';
+  if (color === '#3f6e34') return '#1b334d';
+  if (color === '#629c52') return '#2d5980';
+  return color;
+});
+
 export const SPRITE_MERCHANT: PixelGrid16 = parseSprite32(
   [
     '........oooooooooooooooo........',
@@ -2302,6 +2314,138 @@ export const SPRITE_ITEM_FISH: PixelGrid16 = parseSprite16(
     '................',
   ],
   { o: '#141013', C: '#2d5980', c: '#63a6c9', W: '#e8e6e1' }
+);
+
+export const SPRITE_ITEM_PIKE: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCccccoo...',
+    '..ooCccWccccCo..',
+    '.oCCccccccccCCo.',
+    '.oCcoCccccccCCo.',
+    '..ooCcccccccCo..',
+    '....ooCccccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#506448', c: '#94a66d', W: '#e8e6e1' }
+);
+
+export const SPRITE_ITEM_PERCH: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCccccoo...',
+    '..ooCccWccccCo..',
+    '.oCCccccccccCCo.',
+    '.oCcoCccccccCCo.',
+    '..ooCcccccccCo..',
+    '....ooCccccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#8b633d', c: '#d9a25f', W: '#e8e6e1' }
+);
+
+export const SPRITE_ITEM_CARP: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCccccoo...',
+    '..ooCccWccccCo..',
+    '.oCCccccccccCCo.',
+    '.oCcoCccccccCCo.',
+    '..ooCcccccccCo..',
+    '....ooCccccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#7a4c38', c: '#bb7950', W: '#e8e6e1' }
+);
+
+export const SPRITE_ITEM_SMOKED_FISH: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCccccoo...',
+    '..ooCccWccccCo..',
+    '.oCCccccccccCCo.',
+    '.oCcoCccccccCCo.',
+    '..ooCcccccccCo..',
+    '....ooCccccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#68402f', c: '#a66b47', W: '#d9b786' }
+);
+
+export const SPRITE_ITEM_DRIED_FISH: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCccccoo...',
+    '..ooCccWccccCo..',
+    '.oCCccccccccCCo.',
+    '.oCcoCccccccCCo.',
+    '..ooCcccccccCo..',
+    '....ooCccccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#8b6b47', c: '#c5a06a', W: '#e8d2a7' }
+);
+
+export const SPRITE_ITEM_FISHING_BAIT: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......oooo......',
+    '.....oYyyYo.....',
+    '....oYyooYyo....',
+    '...oYyo..oYyo...',
+    '...oYYo..oYYo...',
+    '....oYooooYo....',
+    '.....oooooo.....',
+    '......oBBBo.....',
+    '.......ooo......',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', Y: '#bd8b45', y: '#e1b96d', B: '#855333' }
 );
 
 export const SPRITE_ITEM_BREAD: PixelGrid16 = parseSprite16(
@@ -4845,6 +4989,28 @@ export const SPRITE_ITEM_SMOKE_RACK: PixelGrid16 = parseSprite16(
   { o: '#141013', B: '#7d4a26', R: '#99392e' }
 );
 
+export const SPRITE_ITEM_DRYING_RACK: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '.oooooooooooooo.',
+    '.oBBBBBBBBBBBBo.',
+    '..oBBo....oBBo..',
+    '..oBBo....oBBo..',
+    '..oBBo....oBBo..',
+    '..oBBooooooBBo..',
+    '..oBBo....oBBo..',
+    '...oo......oo...',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#8a6236' }
+);
+
 export const SPRITE_ITEM_MARKET_STALL: PixelGrid16 = parseSprite16(
   [
     '................',
@@ -5457,6 +5623,12 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   woven_cloth: SPRITE_ITEM_CLOTH,
   berries: SPRITE_ITEM_BERRIES,
   raw_fish: SPRITE_ITEM_FISH,
+  raw_pike: SPRITE_ITEM_PIKE,
+  raw_perch: SPRITE_ITEM_PERCH,
+  raw_carp: SPRITE_ITEM_CARP,
+  smoked_fish: SPRITE_ITEM_SMOKED_FISH,
+  dried_fish: SPRITE_ITEM_DRIED_FISH,
+  fishing_bait: SPRITE_ITEM_FISHING_BAIT,
   raw_meat: SPRITE_ITEM_RAW_MEAT,
   roast_meat: SPRITE_ITEM_ROAST_MEAT,
   egg: SPRITE_ITEM_EGG,
@@ -5569,6 +5741,7 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   bookshelf: SPRITE_ITEM_BOOKSHELF,
   salting_barrel: SPRITE_ITEM_SALTING_BARREL,
   smoke_rack: SPRITE_ITEM_SMOKE_RACK,
+  drying_rack: SPRITE_ITEM_DRYING_RACK,
   market_stall: SPRITE_ITEM_MARKET_STALL,
   apothecary_bench: SPRITE_ITEM_APOTHECARY_BENCH,
   weapon_rack: SPRITE_ITEM_WEAPON_RACK,
@@ -5606,11 +5779,19 @@ export const ITEM_SPRITES: Record<string, PixelGrid16> = Object.fromEntries(
 
 // Sprite offscreen canvas cache (supports both 16x16 legacy and 32x32 HD quartered-pixel grids)
 const spriteCache = new Map<string, HTMLCanvasElement>();
+const spriteCacheByGrid = new WeakMap<PixelGrid16, HTMLCanvasElement>();
+const rectSpriteCacheByGrid = new WeakMap<PixelGrid16, Map<string, HTMLCanvasElement>>();
 
 export function getSpriteCanvas(grid: PixelGrid16): HTMLCanvasElement {
+  const cachedByGrid = spriteCacheByGrid.get(grid);
+  if (cachedByGrid) return cachedByGrid;
+
   const key = grid.join('|');
   const existing = spriteCache.get(key);
-  if (existing) return existing;
+  if (existing) {
+    spriteCacheByGrid.set(grid, existing);
+    return existing;
+  }
 
   const dim = grid.length === 1024 ? 32 : 16;
   const canvas = document.createElement('canvas');
@@ -5627,6 +5808,7 @@ export function getSpriteCanvas(grid: PixelGrid16): HTMLCanvasElement {
     }
   }
   spriteCache.set(key, canvas);
+  spriteCacheByGrid.set(grid, canvas);
   return canvas;
 }
 
@@ -5635,9 +5817,21 @@ export function getRectSpriteCanvas(
   w = PAPER_DOLL_W,
   h = PAPER_DOLL_H
 ): HTMLCanvasElement {
+  const sizeKey = `${w}x${h}`;
+  const cachedByGrid = rectSpriteCacheByGrid.get(grid)?.get(sizeKey);
+  if (cachedByGrid) return cachedByGrid;
+
   const key = `${w}x${h}|${grid.join('|')}`;
   const existing = spriteCache.get(key);
-  if (existing) return existing;
+  if (existing) {
+    let sizeCache = rectSpriteCacheByGrid.get(grid);
+    if (!sizeCache) {
+      sizeCache = new Map();
+      rectSpriteCacheByGrid.set(grid, sizeCache);
+    }
+    sizeCache.set(sizeKey, existing);
+    return existing;
+  }
 
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -5653,6 +5847,12 @@ export function getRectSpriteCanvas(
     }
   }
   spriteCache.set(key, canvas);
+  let sizeCache = rectSpriteCacheByGrid.get(grid);
+  if (!sizeCache) {
+    sizeCache = new Map();
+    rectSpriteCacheByGrid.set(grid, sizeCache);
+  }
+  sizeCache.set(sizeKey, canvas);
   return canvas;
 }
 
@@ -5705,6 +5905,7 @@ export const NAMED_SPRITES: Record<string, PixelGrid16> = {
   acolyte: SPRITE_ACOLYTE,
   artisan: SPRITE_ARTISAN,
   farmer: SPRITE_FARMER,
+  fisherman: SPRITE_FISHERMAN,
   merchant: SPRITE_MERCHANT,
   guildmaster: SPRITE_GUILDMASTER,
   guard_spearman: SPRITE_GUARD_SPEAR,

@@ -2,8 +2,9 @@
   "name": "my-pixel-life",
   "private": true,
   "version": "1.0.0",
+  "homepage": "https://github.com/rubust7997/My-Pixel-Life",
   "type": "module",
-  "main": "electron/main.js",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
@@ -11,10 +12,11 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "test": "tsx --test src/engine/multiplayer.test.ts src/engine/caravanSimulation.test.ts src/engine/combatRewards.test.ts src/engine/floorNavigation.test.ts src/engine/worldGen.test.ts src/engine/economy.test.ts",
     "electron:dev": "vite build && electron .",
-    "electron:build": "vite build && electron-builder",
-    "electron:linux": "vite build && electron-builder --linux",
-    "electron:win": "vite build && electron-builder --win"
+    "electron:build": "vite build && electron-builder --publish never",
+    "electron:linux": "vite build && electron-builder --linux --publish never",
+    "electron:win": "vite build && electron-builder --win --publish never"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
@@ -47,10 +49,10 @@
     "directories": {
       "output": "release"
     },
+    "publish": null,
     "files": [
       "dist/**/*",
       "electron/**/*",
-      "server.js",
       "package.json"
     ],
     "linux": {
@@ -65,12 +67,14 @@
       "target": [
         "nsis",
         "portable"
-      ],
-      "icon": "electron/icon.png"
+      ]
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
     }
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
   }
 }

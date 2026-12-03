@@ -33,6 +33,7 @@ import {
   CraftingStationId,
   createDefaultCharacter,
   FACTION_META,
+  getRandomFishSpecies,
   getArmorGridSize,
   isArmorEquipped,
   isTwoHandedWeapon,
@@ -44,7 +45,7 @@ import {
 } from './engine/catalog';
 import { appraiseEquipmentValue, BLUEPRINT_DEFS, ensureAllSettlementEconomies } from './engine/economy';
 import { generateOfflineQuests } from './engine/questGen';
-import { MultiplayerClient } from './engine/multiplayer';
+import { createSharedWorldSnapshot, MultiplayerClient } from './engine/multiplayer';
 import { GameSimulation, HudSnapshot } from './engine/simulation';
 import {
   createNewWorldSave,
@@ -116,6 +117,10 @@ export default function App() {
   const [musicEnabled, setMusicEnabled] = useState(true);
   const [coopConnected, setCoopConnected] = useState(false);
   const [coopRoomCode, setCoopRoomCode] = useState<string | null>(null);
+  const [coopConnectionError, setCoopConnectionError] = useState<string | null>(null);
+  const [lanHostingInfo, setLanHostingInfo] = useState<{ addresses: string[]; port: number } | null>(null);
+  const [lanHostingBusy, setLanHostingBusy] = useState(false);
+  const [lanHostingError, setLanHostingError] = useState<string | null>(null);
   const [chronicles, setChronicles] = useState<ChronicleEntry[]>([
     {
       id: 'init_1',
@@ -205,10 +210,29 @@ export default function App() {
     }
   }, [coopRoomCode]);
 
+  const setLanHosting = useCallback(async (enabled: boolean) => {
+    if (!window.myPixelLifeDesktop) return;
+    setLanHostingBusy(true);
+    setLanHostingError(null);
+    try {
+      const result = await window.myPixelLifeDesktop.setLanHosting(enabled);
+      if (!result.ok) {
+        setLanHostingError(result.error || 'Could not change LAN hosting.');
+        return;
+      }
+      setLanHostingInfo(result.enabled ? { addresses: result.addresses, port: result.port } : null);
+    } catch (error) {
+      setLanHostingError(error instanceof Error ? error.message : 'Could not change LAN hosting.');
+    } finally {
+      setLanHostingBusy(false);
+    }
+  }, []);
+
   const launchSimulation = useCallback(
-    (char: CharacterSave, world: WorldSave, roomToJoin?: string) => {
+    (char: CharacterSave, world: WorldSave, roomToJoin?: string, serverAddress?: string) => {
       mpRef.current?.disconnect();
       setCoopRoomCode(roomToJoin || null);
+      setCoopConnectionError(null);
       sfx.startMusic('day');
 
       const mp = new MultiplayerClient({
@@ -216,18 +240,21 @@ export default function App() {
           setCoopConnected(connected);
           setCoopRoomCode(code);
         },
+        onConnectionError: setCoopConnectionError,
         onRoomInit: (data) => {
           const sim = simRef.current;
           if (!sim) return;
           sim.isMultiplayerHost = data.isHost;
-          sim.worldSave.seed = data.seed;
-          sim.worldSave.day = data.day;
-          sim.worldSave.timeOfDay = data.timeOfDay;
-          sim.worldSave.weather = data.weather;
-          sim.worldSave.tileOverrides = data.tileOverrides;
-          sim.worldSave.crops = data.crops;
-          sim.worldSave.depletedNodes = data.depletedNodes ?? {};
-          sim.initFromSaves();
+          if (!data.isHost) {
+            sim.worldSave.seed = data.seed;
+            sim.worldSave.day = data.day;
+            sim.worldSave.timeOfDay = data.timeOfDay;
+            sim.worldSave.weather = data.weather;
+            sim.worldSave.tileOverrides = data.tileOverrides;
+            sim.worldSave.crops = data.crops;
+            sim.worldSave.depletedNodes = data.depletedNodes ?? {};
+            sim.initFromSaves();
+          }
           sim.remotePlayers.clear();
           for (const rp of data.players) {
             sim.remotePlayers.set(rp.id, rp);
@@ -379,12 +406,13 @@ export default function App() {
           playerId: char.id,
           name: char.name,
           seed: world.seed,
+          sharedWorld: createSharedWorldSnapshot(world),
           x: sim.player.x,
           y: sim.player.y,
           hp: sim.player.hp,
           maxHp: char.stats.maxHp,
           sprite: char.sprite,
-        });
+        }, serverAddress);
       }
     },
     [addChronicle, persistCurrentProgress]
@@ -586,10 +614,15 @@ export default function App() {
             }
             launchSimulation(activeTitleChar, world);
           }}
-          onStartCoop={(roomCode, seed) => {
+          onStartCoop={(roomCode, seed, serverAddress) => {
             const world = createNewWorldSave(`Co-op ${roomCode}`, seed);
-            launchSimulation(activeTitleChar, world, roomCode);
+            launchSimulation(activeTitleChar, world, roomCode, serverAddress);
           }}
+          lanHostingAvailable={Boolean(window.myPixelLifeDesktop)}
+          lanHosting={lanHostingInfo}
+          lanHostingBusy={lanHostingBusy}
+          lanHostingError={lanHostingError}
+          onSetLanHosting={(enabled) => void setLanHosting(enabled)}
           onOpenPixelStudioOnTitle={() => {
             setStudioTarget(undefined);
             setTitlePixelOpen(true);
@@ -726,6 +759,7 @@ export default function App() {
         tanning_vat: 'Tanning Vat',
         butcher_block: 'Butcher Block',
         smoke_rack: 'Smoke Rack',
+        drying_rack: 'Drying Rack',
         salting_barrel: 'Brine Barrel',
         apothecary_bench: 'Apothecary Bench',
       };
@@ -856,6 +890,7 @@ export default function App() {
           musicEnabled={musicEnabled}
           coopConnected={coopConnected}
           coopRoomCode={coopRoomCode}
+          coopConnectionError={coopConnectionError}
           onToggleMute={() => {
             sfx.muted = !sfx.muted;
             setMuted(sfx.muted);
@@ -1766,13 +1801,18 @@ export default function App() {
       {sim && fishingOpen && (
         <FishingMinigame
           weather={sim.worldSave.weather}
-          onComplete={(caught, bonusRunestone) => {
+          baitAvailable={sim.getItemCount('fishing_bait') > 0}
+          onComplete={(caught, bonusRunestone, baitUsed) => {
             setFishingOpen(false);
+            if (baitUsed && !sim.consumeItem('fishing_bait', 1)) {
+              sim.spawnFloatingText(sim.player.x, sim.player.y - 34, 'No bait remained for the cast.', '#e7a46d');
+            }
             if (caught) {
-              sim.addItem('raw_fish', 1);
+              const fishId = getRandomFishSpecies();
+              sim.addItem(fishId, 1);
               sim.addXp(14);
               sfx.catchFish();
-              sim.spawnFloatingText(sim.player.x, sim.player.y - 18, '+1 Mire Trout', '#63a6c9', 1.1);
+              sim.spawnFloatingText(sim.player.x, sim.player.y - 18, `+1 ${ITEM_CATALOG[fishId].name}`, '#63a6c9', 1.1);
               if (bonusRunestone) {
                 sim.addItem('runestone', 1);
                 sim.spawnFloatingText(sim.player.x, sim.player.y - 34, '+1 Sunken Runestone!', '#f7d66d', 1.1);

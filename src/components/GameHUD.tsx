@@ -36,6 +36,7 @@ interface GameHUDProps {
   musicEnabled: boolean;
   coopConnected: boolean;
   coopRoomCode: string | null;
+  coopConnectionError: string | null;
   onToggleMute: () => void;
   onToggleMusic: () => void;
   onToggleMount: () => void;
@@ -53,6 +54,7 @@ export function GameHUD({
   musicEnabled,
   coopConnected,
   coopRoomCode,
+  coopConnectionError,
   onToggleMute,
   onToggleMusic,
   onToggleMount,
@@ -283,9 +285,18 @@ export function GameHUD({
               <span className={hud.enemyCount > 0 ? 'text-red-400' : ''}>Threats {hud.enemyCount}</span>
             </div>
             {coopRoomCode && (
-              <div className="text-[11px] font-mono-tabular text-teal-300 inline-flex items-center gap-1 justify-end w-full">
-                <Wifi className="w-3 h-3" />
-                <span>Room {coopRoomCode} {coopConnected ? 'Synced' : 'Reconnecting'}</span>
+              <div className="w-full text-right">
+                <div className={`text-[11px] font-mono-tabular inline-flex items-center gap-1 justify-end w-full ${
+                  coopConnectionError ? 'text-red-300' : 'text-teal-300'
+                }`}>
+                  <Wifi className="w-3 h-3" />
+                  <span>Room {coopRoomCode} {coopConnected ? 'Synced' : 'Reconnecting'}</span>
+                </div>
+                {coopConnectionError && (
+                  <p role="alert" className="mt-1 max-w-[32rem] text-[11px] leading-snug text-red-200">
+                    {coopConnectionError}
+                  </p>
+                )}
               </div>
             )}
           </div>

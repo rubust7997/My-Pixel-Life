@@ -45,6 +45,13 @@ import {
   ZoneLocation,
 } from '../types/game';
 import { sfx } from './audio';
+import { isPlayerKillSource, type EnemyKillSource } from './combatRewards';
+import {
+  advanceVirtualCaravanPosition,
+  CARAVAN_VIRTUAL_UPDATE_SECONDS,
+  getNearbyCaravanToMaterialize,
+  getCaravanVirtualBlock,
+} from './caravanSimulation';
 import {
   BACKPACK_DEFS,
   BESTIARY_DEFS,
@@ -54,6 +61,8 @@ import {
   computeArmorStats,
   detectFightingStyle,
   FACTION_META,
+  FISH_SPECIES,
+  getRandomFishSpecies,
   getArmorGridSize,
   getCarryCapacity,
   getEquippedArmorList,
@@ -74,18 +83,21 @@ import {
   ensureCaravanEscorts,
   ensureSettlementCaravans,
   getCaravanCargoTotal,
+  MARKET_ITEM_META,
   getSettlementGuardPlan,
   getStructureRepairCost,
   getTownRoadAnchor,
   getTownShortages,
   getTownSurpluses,
   quoteItemInSettlement,
+  quoteSaleBatch,
   settleCaravanArrivalAtTarget,
   settleCaravanReturnHome,
   stageAndTryLaunchCaravan,
   tickSettlementEconomiesForDawn,
 } from './economy';
 import { formatCurrency } from './currency';
+import { findNearestWalkableAdjacentTile } from './floorNavigation';
 import { generateDialogue } from './offlineDM';
 import { NAMED_SPRITES } from './pixelArt';
 import { renderGameWorld, RenderState } from './renderer';
@@ -308,8 +320,17 @@ export class GameSimulation {
   public mouse = { screenX: 0, screenY: 0, worldX: 0, worldY: 0, leftDown: false, rightDown: false };
 
   private simTime = 0;
+  private renderTargetsRefreshedAt = Number.NEGATIVE_INFINITY;
+  private renderTargetsZoneKey = '';
+  private renderNearestNpc: WorldNPC | null = null;
+  private renderNearestMount: WorldMount | null = null;
+  private renderNearestAnimal: WorldAnimal | null = null;
+  private renderNearestStation: { label: string; x: number; y: number } | null = null;
+  private renderVisibleNpcs: WorldNPC[] = [];
   private hitstopTimer = 0;
   private hudThrottle = 0;
+  private aiTickAccumulator = 0;
+  private readonly aiTickInterval = 1 / 20;
   private syncThrottle = 0;
   private saveThrottle = 0;
   private spawnTimer = 2;
@@ -327,14 +348,26 @@ export class GameSimulation {
   private playerNoiseTimer = 0;
   private playerNoiseRadius = 48;
   private caravanPaths = new Map<string, Array<{ tx: number; ty: number }>>();
+  private caravanPathRetryAt = new Map<string, number>();
   private caravanStuckTimers = new Map<string, number>();
   private caravanLastPos = new Map<string, { x: number; y: number }>();
+  private readonly enemySpatialCellSize = 280;
+  private enemySpatialIndex = new Map<string, Enemy[]>();
+  private enemySpatialCells = new Map<Enemy, string>();
   private npcDoorCooldowns = new Map<string, number>();
   private npcSiegeHoldTimers = new Map<string, number>();
   private npcPaths = new Map<
     string,
-    { goalKey: string; path: Array<{ tx: number; ty: number }>; stuckTimer: number; lastX: number; lastY: number }
+    {
+      goalKey: string;
+      path: Array<{ tx: number; ty: number }>;
+      stuckTimer: number;
+      retryAt: number;
+      lastX: number;
+      lastY: number;
+    }
   >();
+  private npcLineChecks = new Map<string, { goalKey: string; clear: boolean; checkAgainAt: number }>();
   private npcWanderGoals = new Map<string, { tx: number; ty: number; pauseTimer: number }>();
 
   private emitPlayerNoise(radius: number, duration = 1.6) {
@@ -487,13 +520,18 @@ export class GameSimulation {
     ensureAllSettlementEconomies(this.worldSave, this.towns);
     const syncedCaravans = ensureSettlementCaravans(this.worldSave, this.towns, TILE_SIZE);
     this.caravanPaths.clear();
+    this.caravanPathRetryAt.clear();
     this.caravanStuckTimers.clear();
     this.caravanLastPos.clear();
     this.npcDoorCooldowns.clear();
     this.npcSiegeHoldTimers.clear();
     this.npcPaths.clear();
+    this.npcLineChecks.clear();
     this.npcWanderGoals.clear();
     for (const c of syncedCaravans) {
+      c.virtualized = false;
+      c.virtualUpdateTimer = 0;
+      this.updateCaravanVirtualBlock(c);
       this.relocateCaravanToWalkable(c);
     }
     this.backfillLegacyNpcTowns();
@@ -1191,9 +1229,11 @@ export class GameSimulation {
       raven_coop: 'Raven & Pigeon Coop',
       salting_barrel: 'Use Brine Barrel',
       smoke_rack: 'Use Smoke Rack',
+      drying_rack: 'Use Drying Rack',
       apothecary_bench: 'Use Apothecary Bench',
       bookshelf: 'Read Treatise',
       market_stall: 'Inspect Market Stall',
+      fishery: 'Inspect Fishery',
       butcher_block: 'Use Butcher Block',
       deed_sign: 'Property Deed Sign',
       stronghold_banner: 'Stronghold Banner',
@@ -1221,6 +1261,7 @@ export class GameSimulation {
       'tanning_vat',
       'butcher_block',
       'smoke_rack',
+      'drying_rack',
       'salting_barrel',
       'apothecary_bench',
       'guild_board',
@@ -1445,18 +1486,83 @@ export class GameSimulation {
         this.spawnFloatingText(inter.x, inter.y - 16, 'Consulted Treatise', '#f7d66d', 0.95);
         return;
       }
+      if (inter.tile === 'fishery') {
+        const refTx = this.currentZone.kind === 'overworld' ? inter.tx : this.currentZone.returnTx;
+        const refTy = this.currentZone.kind === 'overworld' ? inter.ty : this.currentZone.returnTy;
+        const nearTown = this.getTownForPoint(refTx, refTy, 32);
+        const econ = nearTown ? ensureAllSettlementEconomies(this.worldSave, this.towns)[nearTown.name] : null;
+        const fishStock = econ?.stock.raw_fish ?? 0;
+        const fisher = nearTown
+          ? this.npcs.find(
+              (npc) =>
+                npc.townName === nearTown.name &&
+                npc.occupation === 'fisherman' &&
+                !npc.dead &&
+                !npc.recruited
+            )
+          : null;
+        this.callbacks.onChronicle(
+          nearTown ? `${nearTown.name} Fishery` : 'Fishery',
+          fisher
+            ? `${fisher.name} supplies the settlement. Local stock: ${fishStock} raw fish.`
+            : `No active fisherman is assigned here. Local fish stock: ${fishStock}.`,
+          'system'
+        );
+        return;
+      }
       if (inter.tile === 'market_stall') {
         const refTx = this.currentZone.kind === 'overworld' ? inter.tx : this.currentZone.returnTx;
         const refTy = this.currentZone.kind === 'overworld' ? inter.ty : this.currentZone.returnTy;
         const nearTown = this.getTownForPoint(refTx, refTy, 28);
         if (nearTown) {
           const econ = ensureAllSettlementEconomies(this.worldSave, this.towns)[nearTown.name];
+          const breadCount = this.getItemCount('bread');
+          const inventoryBread = this.character.inventory.find((item) => item.id === 'bread');
+          const freshness = inventoryBread?.perishDays ? inventoryBread.freshness ?? 100 : 100;
+          if (breadCount > 0) {
+            if ((this.character.factions.guild ?? 0) < 0) {
+              this.callbacks.onChronicle(
+                `${nearTown.name} Market`,
+                'The merchants refuse your bread while your guild standing is Unfriendly.',
+                'system'
+              );
+              return;
+            }
+            const sale = quoteSaleBatch(
+              'bread',
+              breadCount,
+              econ,
+              this.towns,
+              nearTown,
+              this.worldSave.weather,
+              this.character,
+              'guild',
+              freshness
+            );
+            if (sale.count > 0) {
+              this.consumeItem('bread', sale.count);
+              this.character.gold += sale.totalPayout;
+              econ.treasuryGold -= sale.totalPayout;
+              econ.stock.bread = (econ.stock.bread ?? 0) + sale.count;
+              this.emitHud();
+              const staleNote = freshness < 65 ? ' Freshness reduced the offer.' : '';
+              this.callbacks.onChronicle(
+                `${nearTown.name} Bakery Stall`,
+                `Sold ${sale.count} fresh-baked bread to local buyers for ${formatCurrency(sale.totalPayout)}.${staleNote}`,
+                'system'
+              );
+              this.spawnFloatingText(inter.x, inter.y - 16, `Sold ${sale.count} Bread`, '#f7d66d', 0.95);
+              return;
+            }
+          }
           const scarce = Object.entries(econ.stock)
             .filter(([, qty]) => qty <= 2)
             .slice(0, 3)
             .map(([id]) => ITEM_CATALOG[id]?.name ?? id);
           const msg =
-            scarce.length > 0
+            breadCount > 0
+              ? `The ${nearTown.name} market cannot buy your bread right now; local stock or treasury limits have been reached.`
+              : scarce.length > 0
               ? `${nearTown.name} Market Ledger — High Demand: ${scarce.join(', ')}. Treasury: ${formatCurrency(econ.treasuryGold)}.`
               : `${nearTown.name} Market Ledger — Stalls are well-stocked. Treasury: ${formatCurrency(econ.treasuryGold)}.`;
           this.callbacks.onChronicle(`${nearTown.name} Market`, msg, 'system');
@@ -2404,7 +2510,7 @@ export class GameSimulation {
     isCrit: boolean,
     knockX = 0,
     knockY = 0,
-    source: 'player' | 'colonist' | 'player_tower' | 'village_tower' = 'player',
+    source: EnemyKillSource = 'player',
     options?: { bypassShield?: boolean; isArmorBreaker?: boolean; isRanged?: boolean; attackerX?: number; attackerY?: number }
   ) {
     let finalDmg = dmg;
@@ -2465,6 +2571,7 @@ export class GameSimulation {
     } else {
       this.tryMoveEntity(en, finalKnockX * 0.08, finalKnockY * 0.08, 9, undefined, true);
     }
+    this.updateEnemySpatialIndex(en);
     en.aiState = 'hunt';
     en.alertTimer = 4.5;
     en.lastKnownX = options?.attackerX ?? this.player.x;
@@ -2495,12 +2602,10 @@ export class GameSimulation {
     if (en.hp <= 0) {
       const idx = this.enemies.indexOf(en);
       if (idx >= 0) this.enemies.splice(idx, 1);
+      this.removeEnemyFromSpatialIndex(en);
       this.worldSave.killsTotal += 1;
 
-      const isVillageTowerKill = source === 'village_tower';
-
-      if (!isVillageTowerKill) {
-        // Bestiary progression
+      if (isPlayerKillSource(source)) {
         if (!this.character.bestiary) this.character.bestiary = {};
         const prevEntry = this.character.bestiary[en.kind];
         const isNewDiscovery = !prevEntry || prevEntry.kills === 0;
@@ -2548,9 +2653,9 @@ export class GameSimulation {
         if (en.kind === 'necromancer') this.spawnDrop(en.x, en.y, 'runestone', 1);
       }
 
-      // Town defense standing, XP, and kill quests apply only when player/allies/player-built towers get the kill
-      if (!isVillageTowerKill) {
-        if (source === 'player' && this.character.allegianceFaction === 'ashen_order') {
+      // Player progression belongs to player-attributed kills, not autonomous kills.
+      if (isPlayerKillSource(source)) {
+        if (this.character.allegianceFaction === 'ashen_order') {
           this.character.factions.ashen_order = (this.character.factions.ashen_order ?? 0) - 8;
           this.callbacks.onChronicle('Ashen Coven', 'Slaying Coven forces angered your allies (-8 Ashen Order Rep).', 'omen');
         } else {
@@ -2651,10 +2756,16 @@ export class GameSimulation {
       this.updateClockAndWeather(dt);
       this.updatePlayer(dt, canvas);
       this.updateCrops(dt);
-      this.updateColonists(dt);
-      this.updateNpcs(dt);
-      this.updateAnimals(dt);
-      this.updateCaravans(dt);
+      this.aiTickAccumulator += dt;
+      if (this.aiTickAccumulator >= this.aiTickInterval) {
+        const aiDt = this.aiTickAccumulator;
+        this.aiTickAccumulator = 0;
+        this.rebuildEnemySpatialIndex();
+        this.updateColonists(aiDt);
+        this.updateNpcs(aiDt);
+        this.updateAnimals(aiDt);
+        this.updateCaravans(aiDt);
+      }
       this.updateMessengerBirds(dt);
       this.updateWatchtowers(dt);
       this.updateEnemies(dt);
@@ -2713,7 +2824,8 @@ export class GameSimulation {
       this.worldSave,
       this.towns,
       this.worldSave.weather,
-      (x, y) => this.worldStore.getTile(x, y)
+      (x, y) => this.worldStore.getTile(x, y),
+      this.npcs
     );
 
     // Collect daily rent funded by settlement treasuries
@@ -3280,6 +3392,7 @@ export class GameSimulation {
       | 'storehouse'
       | 'apothecary'
       | 'butchery'
+      | 'fishery'
       | 'house';
     zoneId: string;
     label: string;
@@ -3322,15 +3435,17 @@ export class GameSimulation {
                         ? `${townPrefix}Apothecary`
                         : knownKind === 'butchery'
                           ? `${townPrefix}Butchery`
+                          : knownKind === 'fishery'
+                            ? `${townPrefix}Fishery`
                           : `${townPrefix}Cottage`,
         width:
           knownKind === 'hall'
             ? 13
-            : knownKind === 'cottage' || knownKind === 'sawmill' || knownKind === 'tannery' || knownKind === 'butchery'
+            : knownKind === 'cottage' || knownKind === 'sawmill' || knownKind === 'tannery' || knownKind === 'butchery' || knownKind === 'fishery'
               ? 9
               : 11,
         height:
-          knownKind === 'cottage' || knownKind === 'sawmill' || knownKind === 'tannery' || knownKind === 'butchery'
+          knownKind === 'cottage' || knownKind === 'sawmill' || knownKind === 'tannery' || knownKind === 'butchery' || knownKind === 'fishery'
             ? 7
             : 9,
         wallTile: isStoneWall ? 'stone_wall' : 'wood_wall',
@@ -3433,9 +3548,96 @@ export class GameSimulation {
     }
   }
 
+  private rebuildEnemySpatialIndex() {
+    this.enemySpatialIndex.clear();
+    this.enemySpatialCells.clear();
+    for (const enemy of this.enemies) {
+      this.addEnemyToSpatialIndex(enemy);
+    }
+  }
+
+  private addEnemyToSpatialIndex(enemy: Enemy) {
+    const cellX = Math.floor(enemy.x / this.enemySpatialCellSize);
+    const cellY = Math.floor(enemy.y / this.enemySpatialCellSize);
+    const key = `${cellX},${cellY}`;
+    const bucket = this.enemySpatialIndex.get(key);
+    if (bucket) bucket.push(enemy);
+    else this.enemySpatialIndex.set(key, [enemy]);
+    this.enemySpatialCells.set(enemy, key);
+  }
+
+  private updateEnemySpatialIndex(enemy: Enemy) {
+    const cellX = Math.floor(enemy.x / this.enemySpatialCellSize);
+    const cellY = Math.floor(enemy.y / this.enemySpatialCellSize);
+    const nextKey = `${cellX},${cellY}`;
+    const previousKey = this.enemySpatialCells.get(enemy);
+    if (previousKey === nextKey) return;
+
+    if (previousKey) {
+      const previousBucket = this.enemySpatialIndex.get(previousKey);
+      if (previousBucket) {
+        const index = previousBucket.indexOf(enemy);
+        if (index >= 0) previousBucket.splice(index, 1);
+        if (previousBucket.length === 0) this.enemySpatialIndex.delete(previousKey);
+      }
+    }
+    this.addEnemyToSpatialIndex(enemy);
+  }
+
+  private removeEnemyFromSpatialIndex(enemy: Enemy) {
+    const key = this.enemySpatialCells.get(enemy);
+    if (!key) return;
+    const bucket = this.enemySpatialIndex.get(key);
+    if (bucket) {
+      const index = bucket.indexOf(enemy);
+      if (index >= 0) bucket.splice(index, 1);
+      if (bucket.length === 0) this.enemySpatialIndex.delete(key);
+    }
+    this.enemySpatialCells.delete(enemy);
+  }
+
+  private findNearestEnemy(
+    x: number,
+    y: number,
+    radius: number,
+    isEligible: (enemy: Enemy) => boolean = () => true
+  ): Enemy | null {
+    const minCellX = Math.floor((x - radius) / this.enemySpatialCellSize);
+    const maxCellX = Math.floor((x + radius) / this.enemySpatialCellSize);
+    const minCellY = Math.floor((y - radius) / this.enemySpatialCellSize);
+    const maxCellY = Math.floor((y + radius) / this.enemySpatialCellSize);
+    const radiusSquared = radius * radius;
+    let nearest: Enemy | null = null;
+    let nearestDistanceSquared = radiusSquared;
+
+    for (let cellY = minCellY; cellY <= maxCellY; cellY++) {
+      for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
+        const bucket = this.enemySpatialIndex.get(`${cellX},${cellY}`);
+        if (!bucket) continue;
+        for (const enemy of bucket) {
+          if (!isEligible(enemy)) continue;
+          const dx = enemy.x - x;
+          const dy = enemy.y - y;
+          const distanceSquared = dx * dx + dy * dy;
+          if (distanceSquared < nearestDistanceSquared) {
+            nearest = enemy;
+            nearestDistanceSquared = distanceSquared;
+          }
+        }
+      }
+    }
+
+    return nearest;
+  }
+
+  private hasEnemyWithin(x: number, y: number, radius: number): boolean {
+    return this.findNearestEnemy(x, y, radius, (enemy) => enemy.hp > 0) !== null;
+  }
+
   private updateColonists(dt: number) {
     const hearthX = HEARTH_TX * TILE_SIZE + 16;
     const hearthY = HEARTH_TY * TILE_SIZE + 16;
+    const covenAllied = this.isPlayerAlliedWithAshenCoven();
 
     for (const col of this.colonists) {
       const prevColX = col.x;
@@ -3458,17 +3660,12 @@ export class GameSimulation {
       }
 
       // Find nearest hostile enemy within 260px (colonists hold fire on Coven units if player is Coven-allied unless provoked)
-      const covenAllied = this.isPlayerAlliedWithAshenCoven();
-      let nearestEnemy: Enemy | null = null;
-      let bestDist = 260;
-      for (const en of this.enemies) {
-        if (covenAllied && !en.aggroedByPlayer && en.raidTownName !== 'Hearth') continue;
-        const d = Math.hypot(en.x - col.x, en.y - col.y);
-        if (d < bestDist) {
-          bestDist = d;
-          nearestEnemy = en;
-        }
-      }
+      const nearestEnemy = this.findNearestEnemy(
+        col.x,
+        col.y,
+        260,
+        (enemy) => !covenAllied || enemy.aggroedByPlayer || enemy.raidTownName === 'Hearth'
+      );
 
       if (nearestEnemy) {
         col.state = 'combat';
@@ -3482,7 +3679,7 @@ export class GameSimulation {
             this.tryMoveEntity(col, (dx / dist) * 88 * dt, (dy / dist) * 88 * dt, 9);
           } else if (col.attackCooldown <= 0) {
             col.attackCooldown = 0.85;
-            this.damageEnemy(nearestEnemy, 18, false, (dx / dist) * 90, (dy / dist) * 90);
+            this.damageEnemy(nearestEnemy, 18, false, (dx / dist) * 90, (dy / dist) * 90, 'colonist');
           }
         } else if (col.role === 'ranger' || col.role === 'acolyte') {
           if (dist < 110) {
@@ -3517,7 +3714,7 @@ export class GameSimulation {
           // Artisan fights lightly only when very close
           if (dist < 42 && col.attackCooldown <= 0) {
             col.attackCooldown = 1.2;
-            this.damageEnemy(nearestEnemy, 10, false);
+            this.damageEnemy(nearestEnemy, 10, false, 0, 0, 'colonist');
           }
         }
       } else if (col.warmth < 35) {
@@ -3755,11 +3952,12 @@ export class GameSimulation {
   private isTileBlockedForNpc(
     tx: number,
     ty: number,
-    tileLookup?: (tx: number, ty: number) => TileType
+    tileLookup?: (tx: number, ty: number) => TileType,
+    checkBlockingNodes = !tileLookup
   ): boolean {
     const t = tileLookup ? tileLookup(tx, ty) : this.worldStore.getTile(tx, ty);
     if (isTileSolid(t) || t === 'trench' || t === 'irrigated_trench') return true;
-    if (!tileLookup && this.isBlockingNodeAt(tx, ty)) return true;
+    if (checkBlockingNodes && this.isBlockingNodeAt(tx, ty)) return true;
     return false;
   }
 
@@ -3789,14 +3987,15 @@ export class GameSimulation {
     tx: number,
     ty: number,
     tileLookup?: (tx: number, ty: number) => TileType,
-    maxRadius = 4
+    maxRadius = 4,
+    checkBlockingNodes = !tileLookup
   ): { tx: number; ty: number } {
-    if (!this.isTileBlockedForNpc(tx, ty, tileLookup)) return { tx, ty };
+    if (!this.isTileBlockedForNpc(tx, ty, tileLookup, checkBlockingNodes)) return { tx, ty };
     for (let r = 1; r <= maxRadius; r++) {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
-          if (!this.isTileBlockedForNpc(tx + dx, ty + dy, tileLookup)) {
+          if (!this.isTileBlockedForNpc(tx + dx, ty + dy, tileLookup, checkBlockingNodes)) {
             return { tx: tx + dx, ty: ty + dy };
           }
         }
@@ -3812,7 +4011,23 @@ export class GameSimulation {
     rawGoalTy: number,
     tileLookup?: (tx: number, ty: number) => TileType
   ): Array<{ tx: number; ty: number }> {
-    const goal = this.findClosestWalkableNpcTile(rawGoalTx, rawGoalTy, tileLookup, 3);
+    const tileCache = new Map<string, TileType>();
+    const cachedTileLookup = (tx: number, ty: number): TileType => {
+      const key = `${tx},${ty}`;
+      const cached = tileCache.get(key);
+      if (cached !== undefined) return cached;
+      const tile = tileLookup ? tileLookup(tx, ty) : this.worldStore.getTile(tx, ty);
+      tileCache.set(key, tile);
+      return tile;
+    };
+    const checkBlockingNodes = !tileLookup;
+    const goal = this.findClosestWalkableNpcTile(
+      rawGoalTx,
+      rawGoalTy,
+      cachedTileLookup,
+      3,
+      checkBlockingNodes
+    );
     const sx = startTx;
     const sy = startTy;
     const gx = goal.tx;
@@ -3903,16 +4118,16 @@ export class GameSimulation {
         if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue;
         const nk = `${nx},${ny}`;
         if (closed.has(nk)) continue;
-        if (this.isTileBlockedForNpc(nx, ny, tileLookup)) continue;
+        if (this.isTileBlockedForNpc(nx, ny, cachedTileLookup, checkBlockingNodes)) continue;
         if (dx !== 0 && dy !== 0) {
           if (
-            this.isTileBlockedForNpc(cur.x + dx, cur.y, tileLookup) ||
-            this.isTileBlockedForNpc(cur.x, cur.y + dy, tileLookup)
+            this.isTileBlockedForNpc(cur.x + dx, cur.y, cachedTileLookup, checkBlockingNodes) ||
+            this.isTileBlockedForNpc(cur.x, cur.y + dy, cachedTileLookup, checkBlockingNodes)
           ) {
             continue;
           }
         }
-        const tt = tileLookup ? tileLookup(nx, ny) : this.worldStore.getTile(nx, ny);
+        const tt = cachedTileLookup(nx, ny);
         const terrainCost =
           tt === 'cobble_path' ||
           tt === 'wood_bridge' ||
@@ -3965,6 +4180,7 @@ export class GameSimulation {
     const dist = Math.hypot(targetX - npc.x, targetY - npc.y);
     if (dist <= reachDist) {
       this.npcPaths.delete(npc.id);
+      this.npcLineChecks.delete(npc.id);
       return true;
     }
 
@@ -3975,15 +4191,30 @@ export class GameSimulation {
     const goalTy = Math.floor(targetY / TILE_SIZE);
     const goalKey = `${goalTx},${goalTy}`;
 
-    const directClear =
-      !this.isTileBlockedForNpc(goalTx, goalTy, tileLookup) &&
-      this.hasClearNpcLine(npc.x, npc.y, targetX, targetY, tileLookup);
+    const cachedLineCheck = this.npcLineChecks.get(npc.id);
+    let directClear: boolean;
+    if (cachedLineCheck?.goalKey === goalKey && cachedLineCheck.checkAgainAt > this.simTime) {
+      directClear = cachedLineCheck.clear;
+    } else {
+      directClear =
+        !this.isTileBlockedForNpc(goalTx, goalTy, tileLookup) &&
+        this.hasClearNpcLine(npc.x, npc.y, targetX, targetY, tileLookup);
+      this.npcLineChecks.set(npc.id, {
+        goalKey,
+        clear: directClear,
+        checkAgainAt: this.simTime + 0.25,
+      });
+    }
 
     if (directClear) {
       this.npcPaths.delete(npc.id);
     } else {
       let state = this.npcPaths.get(npc.id);
-      if (!state || state.goalKey !== goalKey || state.path.length === 0 || state.stuckTimer > 0.45) {
+      if (
+        !state ||
+        state.goalKey !== goalKey ||
+        (this.simTime >= state.retryAt && (state.path.length === 0 || state.stuckTimer > 0.45))
+      ) {
         const startTx = Math.floor(npc.x / TILE_SIZE);
         const startTy = Math.floor(npc.y / TILE_SIZE);
         const path = this.findNpcGridPath(startTx, startTy, goalTx, goalTy, tileLookup);
@@ -3991,6 +4222,7 @@ export class GameSimulation {
           goalKey,
           path,
           stuckTimer: 0,
+          retryAt: this.simTime + 0.8,
           lastX: npc.x,
           lastY: npc.y,
         };
@@ -4139,7 +4371,10 @@ export class GameSimulation {
     const openListings = this.buildings.filter((b) => b.mode === 'for_sale' || b.mode === 'for_rent');
 
     for (const npc of this.npcs) {
-      if (npc.recruited || npc.dead) continue;
+      if (npc.recruited || npc.dead) {
+        this.npcLineChecks.delete(npc.id);
+        continue;
+      }
       if (npc.downedTimer && npc.downedTimer > 0) {
         npc.downedTimer = Math.max(0, npc.downedTimer - dt);
         if (npc.downedTimer <= 0) {
@@ -4163,7 +4398,10 @@ export class GameSimulation {
       // Initialize schedule fields while preserving assigned cottage homeTx/homeTy
       if (!npc.schedulePhase) {
         npc.schedulePhase =
-          npc.occupation === 'farmer' || npc.occupation === 'blacksmith' || npc.occupation === 'miller'
+          npc.occupation === 'farmer' ||
+          npc.occupation === 'fisherman' ||
+          npc.occupation === 'blacksmith' ||
+          npc.occupation === 'miller'
             ? 'work'
             : 'wander';
         npc.scheduleTimer = 10 + Math.random() * 12;
@@ -4216,8 +4454,7 @@ export class GameSimulation {
         npc.faction !== 'patron' &&
         !npc.canRecruit &&
         npc.factionId !== 'ashen_order' &&
-        (underBloodMoon ||
-          this.enemies.some((e) => e.hp > 0 && Math.hypot(e.x - npc.x, e.y - npc.y) < 280));
+        (underBloodMoon || this.hasEnemyWithin(npc.x, npc.y, 280));
       let siegeHold = this.npcSiegeHoldTimers.get(npc.id) ?? 0;
       if (rawThreat) {
         siegeHold = 18.0;
@@ -4237,6 +4474,9 @@ export class GameSimulation {
           // Town guards patrol gates & ramparts round the clock
           npc.schedulePhase = Math.random() < 0.75 ? 'work' : 'wander';
           npc.scheduleTimer = 12 + Math.random() * 10;
+        } else if (npc.occupation === 'fisherman' && ((npc.fishingTimer ?? 0) > 0 || npc.carryItem)) {
+          npc.schedulePhase = 'work';
+          npc.scheduleTimer = 8;
         } else if (phase === 'Night') {
           npc.schedulePhase = 'rest';
           npc.scheduleTimer = 14 + Math.random() * 10;
@@ -4249,6 +4489,7 @@ export class GameSimulation {
         } else {
           const workChance =
             npc.occupation === 'farmer' ||
+            npc.occupation === 'fisherman' ||
             npc.occupation === 'blacksmith' ||
             npc.occupation === 'miller' ||
             npc.occupation === 'carpenter' ||
@@ -4835,6 +5076,13 @@ export class GameSimulation {
               'mutton_stew',
               'herb_roast_fowl',
               'roast_meat',
+              'raw_fish',
+              'raw_pike',
+              'raw_perch',
+              'raw_carp',
+              'grilled_fish',
+              'smoked_fish',
+              'dried_fish',
               'cheese',
               'berries',
             ];
@@ -4883,7 +5131,58 @@ export class GameSimulation {
           }
         }
       } else if (npc.schedulePhase === 'work') {
-        if (npc.occupation === 'farmer') {
+        if (npc.occupation === 'fisherman') {
+          const fishingSpotTx = npc.fishingSpotTx ?? npc.workTx ?? npc.homeTx ?? Math.floor(npc.x / TILE_SIZE);
+          const fishingSpotTy = npc.fishingSpotTy ?? npc.workTy ?? npc.homeTy ?? Math.floor(npc.y / TILE_SIZE);
+          const fishingX = fishingSpotTx * TILE_SIZE + 16;
+          const fishingY = fishingSpotTy * TILE_SIZE + 16;
+          const waterX = (npc.fishingWaterTx ?? fishingSpotTx) * TILE_SIZE + 16;
+          const waterY = (npc.fishingWaterTy ?? fishingSpotTy) * TILE_SIZE + 16;
+          const faceWater = () => {
+            const aim = Math.atan2(waterY - npc.y, waterX - npc.x);
+            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? aim, aim, dt * 5);
+            npc.facing = Math.cos(aim) >= 0 ? 1 : -1;
+          };
+
+          if (npc.carryItem) {
+            const fishId = FISH_SPECIES.find((id) => id === npc.carryItem);
+            if (!fishId) {
+              npc.carryItem = undefined;
+            } else {
+              const shopX = (npc.homeTx ?? npc.workTx ?? fishingSpotTx) * TILE_SIZE + 16;
+              const shopY = (npc.homeTy ?? npc.workTy ?? fishingSpotTy) * TILE_SIZE + 16;
+              const arrivedAtFishery = this.moveNpcToward(npc, shopX, shopY, 42, dt, 28, owTile, 0.72);
+              if (arrivedAtFishery) {
+                this.adjustTownEconomyStock(npc, { [fishId]: 1 });
+                npc.carryItem = undefined;
+                if (this.currentZone.kind === 'overworld' && Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 240) {
+                  this.spawnFloatingText(npc.x, npc.y - 18, `Delivered ${ITEM_CATALOG[fishId]?.name} to the Fishery`, '#63a6c9', 0.78);
+                }
+              }
+            }
+          } else if ((npc.fishingTimer ?? 0) > 0) {
+            npc.fishingTimer = Math.max(0, (npc.fishingTimer ?? 0) - dt);
+            npc.vx = 0;
+            npc.vy = 0;
+            faceWater();
+            if (npc.fishingTimer <= 0) {
+              npc.carryItem = getRandomFishSpecies();
+              this.spawnParticles(waterX, waterY, '#63a6c9', 5, 28);
+              if (this.currentZone.kind === 'overworld' && Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 260) {
+                this.spawnFloatingText(npc.x, npc.y - 18, `Caught ${ITEM_CATALOG[npc.carryItem]?.name}`, '#63a6c9', 0.78);
+              }
+            }
+          } else {
+            const arrivedAtShore = this.moveNpcToward(npc, fishingX, fishingY, 38, dt, 16, owTile, 0.65);
+            if (arrivedAtShore) {
+              faceWater();
+              if ((npc.workCooldown ?? 0) <= 0) {
+                npc.fishingTimer = 3.5;
+                npc.workCooldown = 15 + Math.random() * 6;
+              }
+            }
+          }
+        } else if (npc.occupation === 'farmer') {
           const fieldCx = npc.workTx ?? npc.homeTx ?? Math.floor(npc.x / TILE_SIZE);
           const fieldCy = npc.workTy ?? npc.homeTy ?? Math.floor(npc.y / TILE_SIZE);
           let targetTx: number | null = null;
@@ -6197,6 +6496,7 @@ export class GameSimulation {
               bt === 'tanning_vat' ||
               bt === 'butcher_block' ||
               bt === 'smoke_rack' ||
+              bt === 'drying_rack' ||
               bt === 'salting_barrel' ||
               bt === 'apothecary_bench' ||
               bt === 'chest'
@@ -6693,6 +6993,7 @@ export class GameSimulation {
       | 'storehouse'
       | 'apothecary'
       | 'butchery'
+      | 'fishery'
       | 'house',
     overrideDims?: { width: number; height: number; wallTile?: TileType; floorTile?: TileType }
   ): FloorMapData {
@@ -6705,9 +7006,9 @@ export class GameSimulation {
       (overrideDims?.floorTile === undefined && (kind === 'hall' || kind === 'smithy'));
     const width =
       overrideDims?.width ??
-      (kind === 'hall' ? 13 : kind === 'cottage' || kind === 'sawmill' || kind === 'tannery' || kind === 'butchery' ? 9 : 11);
+      (kind === 'hall' ? 13 : kind === 'cottage' || kind === 'sawmill' || kind === 'tannery' || kind === 'butchery' || kind === 'fishery' ? 9 : 11);
     const height =
-      overrideDims?.height ?? (kind === 'cottage' || kind === 'sawmill' || kind === 'tannery' || kind === 'butchery' ? 7 : 9);
+      overrideDims?.height ?? (kind === 'cottage' || kind === 'sawmill' || kind === 'tannery' || kind === 'butchery' || kind === 'fishery' ? 7 : 9);
     const floorTile: TileType = overrideDims?.floorTile ?? (isStoneFloor ? 'stone_floor' : 'wood_floor');
     const wall: TileType = overrideDims?.wallTile ?? (isStoneWall ? 'stone_wall' : 'wood_wall');
     const tiles: TileType[] = new Array(width * height).fill(floorTile);
@@ -6819,6 +7120,13 @@ export class GameSimulation {
         set(2, 4, 'wood_table');
         set(3, 4, 'oak_bench');
         set(width - 3, 4, 'chest');
+      } else if (kind === 'fishery') {
+        set(2, 2, 'fishery');
+        set(3, 2, 'wood_table');
+        set(cx, 2, 'salting_barrel');
+        set(width - 3, 2, 'chest');
+        set(2, 4, 'smoke_rack');
+        set(width - 3, 4, 'oak_bench');
       } else if (kind === 'cottage') {
         fillRug(cx - 1, 4, cx + 1, 4);
         set(2, 2, 'bed');
@@ -7168,6 +7476,53 @@ export class GameSimulation {
     this.emitHud();
   }
 
+  private getWalkableFloorArrival(
+    floor: FloorMapData,
+    stairTx: number,
+    stairTy: number
+  ): { tx: number; ty: number } {
+    const blockingNodes = new Set(
+      (floor.nodes ?? [])
+        .filter(
+          (node) =>
+            node.type !== 'berry_bush' &&
+            node.type !== 'shadow_herb' &&
+            node.type !== 'sunleaf_herb' &&
+            node.type !== 'mire_mushroom' &&
+            node.type !== 'glowcap_shroom'
+        )
+        .map((node) => `${node.tx},${node.ty}`)
+    );
+    const arrival = findNearestWalkableAdjacentTile(floor, stairTx, stairTy, (tile, x, y) => {
+      return (
+        isTileSolid(tile) ||
+        tile === 'water' ||
+        tile === 'trench' ||
+        tile === 'irrigated_trench' ||
+        tile === 'stairs_up' ||
+        tile === 'stairs_down' ||
+        blockingNodes.has(`${x},${y}`)
+      );
+    });
+    if (!arrival) {
+      throw new Error(`No walkable arrival tile found near stairs at ${stairTx},${stairTy}.`);
+    }
+    return arrival;
+  }
+
+  private findFloorStair(
+    floor: FloorMapData,
+    stairTile: TileType,
+    fallback: { tx: number; ty: number }
+  ): { tx: number; ty: number } {
+    for (let y = 1; y < floor.height - 1; y++) {
+      for (let x = 1; x < floor.width - 1; x++) {
+        if (floor.tiles[y * floor.width + x] === stairTile) return { tx: x, ty: y };
+      }
+    }
+    return fallback;
+  }
+
   public useStairs(dir: 'up' | 'down', tx: number, ty: number) {
     if (this.currentZone.kind === 'dungeon') {
       const nextDepth = dir === 'down' ? this.currentZone.floor + 1 : this.currentZone.floor - 1;
@@ -7184,10 +7539,15 @@ export class GameSimulation {
           ? this.buildMineFloor(this.currentZone.id, nextDepth, curFm?.zoneTheme === 'mine')
           : this.buildDungeonFloor(this.currentZone.id, nextDepth));
       this.currentZone = { ...this.currentZone, floor: nextDepth };
-      const spawnTx = dir === 'down' ? 4 : 18;
-      const spawnTy = 9;
-      this.player.x = spawnTx * TILE_SIZE + 16;
-      this.player.y = spawnTy * TILE_SIZE + 16;
+      const arrivalStair = dir === 'down' ? 'stairs_up' : 'stairs_down';
+      const stair = this.findFloorStair(
+        fm,
+        arrivalStair,
+        { tx: dir === 'down' ? 3 : 19, ty: 9 }
+      );
+      const spawn = this.getWalkableFloorArrival(fm, stair.tx, stair.ty);
+      this.player.x = spawn.tx * TILE_SIZE + 16;
+      this.player.y = spawn.ty * TILE_SIZE + 16;
       this.camera.x = this.player.x;
       this.camera.y = this.player.y;
       this.populateDungeonFloor(nextDepth, fm);
@@ -7213,6 +7573,7 @@ export class GameSimulation {
         | 'storehouse'
         | 'apothecary'
         | 'butchery'
+        | 'fishery'
         | 'house' = this.currentZone.id.startsWith('hall_')
         ? 'hall'
         : this.currentZone.id.startsWith('millhouse_')
@@ -7229,6 +7590,8 @@ export class GameSimulation {
                     ? 'apothecary'
                     : this.currentZone.id.startsWith('butchery_')
                       ? 'butchery'
+                      : this.currentZone.id.startsWith('fishery_')
+                        ? 'fishery'
                       : this.currentZone.id.startsWith('cottage_')
                         ? 'cottage'
                         : 'house';
@@ -7262,20 +7625,14 @@ export class GameSimulation {
         fm.tiles[downTy * fm.width + downTx] = 'stairs_down';
       }
       this.currentZone = { ...this.currentZone, floor: nextFloor };
-      // Place player beside matching stairs
-      let foundX = Math.floor(fm.width / 2);
-      let foundY = Math.floor(fm.height / 2);
       const lookFor: TileType = dir === 'up' ? 'stairs_down' : 'stairs_up';
-      for (let y = 1; y < fm.height - 1; y++) {
-        for (let x = 1; x < fm.width - 1; x++) {
-          if (fm.tiles[y * fm.width + x] === lookFor) {
-            foundX = x > 2 ? x - 1 : x + 1;
-            foundY = y;
-          }
-        }
-      }
-      this.player.x = foundX * TILE_SIZE + 16;
-      this.player.y = foundY * TILE_SIZE + 16;
+      const stair = this.findFloorStair(fm, lookFor, {
+        tx: Math.floor(fm.width / 2),
+        ty: Math.floor(fm.height / 2),
+      });
+      const spawn = this.getWalkableFloorArrival(fm, stair.tx, stair.ty);
+      this.player.x = spawn.tx * TILE_SIZE + 16;
+      this.player.y = spawn.ty * TILE_SIZE + 16;
       this.camera.x = this.player.x;
       this.camera.y = this.player.y;
       sfx.build();
@@ -7292,6 +7649,8 @@ export class GameSimulation {
     const fm =
       this.dungeonMaps.get(`${dungeonId}:1`) ??
       (quarry ? this.buildMineFloor(dungeonId, 1, quarry.isDeepMine) : this.buildDungeonFloor(dungeonId, 1));
+    const stair = this.findFloorStair(fm, 'stairs_up', { tx: 3, ty: 9 });
+    const spawn = this.getWalkableFloorArrival(fm, stair.tx, stair.ty);
     this.currentZone = {
       kind: 'dungeon',
       id: dungeonId,
@@ -7300,8 +7659,8 @@ export class GameSimulation {
       returnTx: tx,
       returnTy: ty,
     };
-    this.player.x = 4 * TILE_SIZE + 16;
-    this.player.y = 9 * TILE_SIZE + 16;
+    this.player.x = spawn.tx * TILE_SIZE + 16;
+    this.player.y = spawn.ty * TILE_SIZE + 16;
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
     this.populateDungeonFloor(1, fm);
@@ -7420,6 +7779,7 @@ export class GameSimulation {
       | 'storehouse'
       | 'apothecary'
       | 'butchery'
+      | 'fishery'
       | 'house';
   } {
     if (this.currentZone.kind === 'interior') {
@@ -7433,6 +7793,7 @@ export class GameSimulation {
         zid.startsWith('storehouse_') ||
         zid.startsWith('apothecary_') ||
         zid.startsWith('butchery_') ||
+        zid.startsWith('fishery_') ||
         zid.startsWith('cottage_');
       const buildingKind:
         | 'hall'
@@ -7444,6 +7805,7 @@ export class GameSimulation {
         | 'storehouse'
         | 'apothecary'
         | 'butchery'
+        | 'fishery'
         | 'house' = zid.startsWith('hall_')
         ? 'hall'
         : zid.startsWith('smithy_')
@@ -7460,6 +7822,8 @@ export class GameSimulation {
                     ? 'apothecary'
                     : zid.startsWith('butchery_')
                       ? 'butchery'
+                      : zid.startsWith('fishery_')
+                        ? 'fishery'
                       : zid.startsWith('cottage_')
                         ? 'cottage'
                         : 'house';
@@ -7797,6 +8161,7 @@ export class GameSimulation {
             tile === 'bookshelf' ||
             tile === 'salting_barrel' ||
             tile === 'smoke_rack' ||
+            tile === 'drying_rack' ||
             tile === 'market_stall' ||
             tile === 'apothecary_bench' ||
             tile === 'weapon_rack' ||
@@ -8180,16 +8545,31 @@ export class GameSimulation {
     const isOverworld = this.currentZone.kind === 'overworld';
     const isInterior = this.currentZone.kind === 'interior';
     const fm = this.getActiveFloorMap();
-    const nearest = isOverworld || isInterior ? this.getNearestNpc(68) : null;
-    const nearestMount = isOverworld ? this.getNearestMount(72, false) : null;
-    const nearestAnimal = isOverworld && !nearest ? this.getNearestAnimal(54) : null;
-    const interactTile = this.getNearestInteractTile();
+    const renderZoneKey = `${this.currentZone.kind}:${this.currentZone.id}:${this.currentZone.floor}`;
+    if (this.simTime - this.renderTargetsRefreshedAt >= 0.1 || renderZoneKey !== this.renderTargetsZoneKey) {
+      this.renderTargetsRefreshedAt = this.simTime;
+      this.renderTargetsZoneKey = renderZoneKey;
+      this.renderNearestNpc = isOverworld || isInterior ? this.getNearestNpc(68) : null;
+      this.renderNearestMount = isOverworld ? this.getNearestMount(72, false) : null;
+      this.renderNearestAnimal =
+        isOverworld && !this.renderNearestNpc ? this.getNearestAnimal(54) : null;
+      this.renderNearestStation = this.getNearestInteractTile();
+      this.renderVisibleNpcs = isOverworld
+        ? this.npcs.filter((npc) => !npc.insideZoneId)
+        : isInterior
+          ? this.npcs.filter(
+              (npc) =>
+                npc.insideZoneId === this.currentZone.id &&
+                (npc.insideFloor ?? 1) === this.currentZone.floor
+            )
+          : [];
+    }
+    const nearest = this.renderNearestNpc;
+    const nearestMount = this.renderNearestMount;
+    const nearestAnimal = this.renderNearestAnimal;
+    const interactTile = this.renderNearestStation;
     const eff = this.getEffectiveStats();
-    const visibleNpcs = isOverworld
-      ? this.npcs.filter((n) => !n.insideZoneId)
-      : isInterior
-        ? this.npcs.filter((n) => n.insideZoneId === this.currentZone.id && (n.insideFloor ?? 1) === this.currentZone.floor)
-        : [];
+    const visibleNpcs = this.renderVisibleNpcs;
     const helmArmor = this.character.armors.find((a) => a.id === this.character.equippedArmor.helm);
     const chestArmor = this.character.armors.find((a) => a.id === this.character.equippedArmor.chest);
     const legsArmor = this.character.armors.find((a) => a.id === this.character.equippedArmor.legs);
@@ -8210,7 +8590,8 @@ export class GameSimulation {
       getTile: (tx, ty) => this.getTile(tx, ty),
       tileHp: isOverworld ? this.tileHp : undefined,
       crops: isOverworld ? this.crops : new Map(),
-      nodes: isOverworld || this.currentZone.kind === 'dungeon' ? this.getActiveNodes() : [],
+      nodes: this.currentZone.kind === 'dungeon' ? this.getActiveNodes() : undefined,
+      nodeMap: isOverworld ? this.worldStore.nodeMap : undefined,
       drops: this.drops,
       npcs: visibleNpcs,
       colonists: isOverworld ? this.colonists : [],
@@ -9072,19 +9453,25 @@ export class GameSimulation {
           this.adjustTownEconomyStock(killer.npc, { [entry.itemId]: entry.count });
         }
       } else {
-        // Player or party colonist kills award Wildlife Bestiary + direct pack loot (overflows to ground only if pack full)
-        if (!this.character.wildlifeBestiary) this.character.wildlifeBestiary = {};
-        const prevWild = this.character.wildlifeBestiary[an.kind];
-        const firstLog = !prevWild || prevWild.kills === 0;
-        this.character.wildlifeBestiary[an.kind] = {
-          kills: (prevWild?.kills ?? 0) + 1,
-          firstSeenDay: prevWild?.firstSeenDay ?? this.worldSave.day,
-          highestLevel: 1,
-        };
-        if (firstLog) {
-          const wDef = WILDLIFE_BESTIARY_DEFS[an.kind];
-          this.callbacks.onChronicle('Field Ledger', `Recorded ${wDef.name} (${wDef.habitat}) in Wildlife Guide.`, 'system');
+        if (isPlayerKillSource(killer.kind)) {
+          if (!this.character.wildlifeBestiary) this.character.wildlifeBestiary = {};
+          const prevWild = this.character.wildlifeBestiary[an.kind];
+          const firstLog = !prevWild || prevWild.kills === 0;
+          this.character.wildlifeBestiary[an.kind] = {
+            kills: (prevWild?.kills ?? 0) + 1,
+            firstSeenDay: prevWild?.firstSeenDay ?? this.worldSave.day,
+            highestLevel: 1,
+          };
+          if (firstLog) {
+            const wDef = WILDLIFE_BESTIARY_DEFS[an.kind];
+            this.callbacks.onChronicle(
+              'Field Ledger',
+              `Recorded ${wDef.name} (${wDef.habitat}) in Wildlife Guide.`,
+              'system'
+            );
+          }
         }
+        // Player and party-colonist kills still send wildlife loot to the pack.
         for (const entry of lootList) {
           this.addItem(entry.itemId, entry.count);
         }
@@ -10026,17 +10413,52 @@ export class GameSimulation {
   }
 
   public sellItemToNpcVendor(npc: WorldNPC, itemId: string, count: number): { ok: boolean; message: string } {
+    if (!Number.isSafeInteger(count) || count <= 0) {
+      return { ok: false, message: 'Choose a valid quantity to sell.' };
+    }
     const have = this.getItemCount(itemId);
     if (have < count) return { ok: false, message: 'Not enough in pack.' };
     const { town, settlement, towns } = this.getSettlementEconomyForNpc(npc);
     if ((this.character.factions[npc.factionId] ?? 0) < 0) {
       return { ok: false, message: 'Refused due to Unfriendly faction standing.' };
     }
-    const quote = quoteItemInSettlement(itemId, settlement, towns, town, this.worldSave.weather, this.character, npc.factionId);
-    const totalPayout = quote.sellPrice * count;
-    if (settlement.treasuryGold < totalPayout) {
-      return { ok: false, message: `${town.name} treasury only holds ${formatCurrency(settlement.treasuryGold)} right now.` };
+    const inventoryItem = this.character.inventory.find((item) => item.id === itemId);
+    const freshness = inventoryItem?.perishDays ? inventoryItem.freshness ?? 100 : 100;
+    const quote = quoteItemInSettlement(
+      itemId,
+      settlement,
+      towns,
+      town,
+      this.worldSave.weather,
+      this.character,
+      npc.factionId,
+      freshness
+    );
+    const sale = quoteSaleBatch(
+      itemId,
+      count,
+      settlement,
+      towns,
+      town,
+      this.worldSave.weather,
+      this.character,
+      npc.factionId,
+      freshness
+    );
+    if (sale.count !== count) {
+      if (sale.count === 0 && settlement.treasuryGold < quote.sellPrice) {
+        return { ok: false, message: `${town.name} treasury cannot afford this item right now.` };
+      }
+      const capacity = Math.max(0, (MARKET_ITEM_META[itemId]?.targetStock ?? 8) * 3 - quote.stock);
+      return {
+        ok: false,
+        message:
+          capacity < count
+            ? `${town.name} can only take ${capacity} more at current stock.`
+            : `${town.name} can only afford ${sale.count} at current demand.`,
+      };
     }
+    const totalPayout = sale.totalPayout;
     this.consumeItem(itemId, count);
     this.character.gold += totalPayout;
     settlement.treasuryGold -= totalPayout;
@@ -10045,7 +10467,9 @@ export class GameSimulation {
     this.emitHud();
     return {
       ok: true,
-      message: `Sold ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} for ${formatCurrency(totalPayout)}.`,
+      message: `Sold ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} for ${formatCurrency(totalPayout)}${
+        inventoryItem?.perishDays && freshness < 65 ? ' (reduced for freshness)' : ''
+      }.`,
     };
   }
 
@@ -10321,6 +10745,30 @@ export class GameSimulation {
     const maxX = Math.max(sx, gx) + pad;
     const minY = Math.min(sy, gy) - pad;
     const maxY = Math.max(sy, gy) + pad;
+    const gridWidth = maxX - minX + 1;
+    const tileCache = new Map<number, { tile: TileType; blocked: boolean }>();
+    const generatedChunks = new Set<string>();
+    const getTileInfo = (tx: number, ty: number) => {
+      const key = (ty - minY) * gridWidth + tx - minX;
+      const cached = tileCache.get(key);
+      if (cached) return cached;
+
+      const chunkX = Math.floor(tx / CHUNK_SIZE);
+      const chunkY = Math.floor(ty / CHUNK_SIZE);
+      const chunkKey = `${chunkX},${chunkY}`;
+      if (!generatedChunks.has(chunkKey)) {
+        this.worldStore.generateChunk(chunkX, chunkY);
+        generatedChunks.add(chunkKey);
+      }
+
+      const tile = this.worldStore.getTile(tx, ty);
+      const info = {
+        tile,
+        blocked: isTileSolid(tile) || tile === 'trench' || tile === 'irrigated_trench' || this.isBlockingNodeAt(tx, ty),
+      };
+      tileCache.set(key, info);
+      return info;
+    };
 
     const startKey = `${sx},${sy}`;
     const goalKey = `${gx},${gy}`;
@@ -10402,14 +10850,14 @@ export class GameSimulation {
         if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue;
         const nk = `${nx},${ny}`;
         if (closed.has(nk)) continue;
-        if (this.isTileImpassableForCaravan(nx, ny)) continue;
+        if (getTileInfo(nx, ny).blocked) continue;
         // Prevent diagonal corner clipping through solid tiles/water
         if (dx !== 0 && dy !== 0) {
-          if (this.isTileImpassableForCaravan(cur.x + dx, cur.y) || this.isTileImpassableForCaravan(cur.x, cur.y + dy)) {
+          if (getTileInfo(cur.x + dx, cur.y).blocked || getTileInfo(cur.x, cur.y + dy).blocked) {
             continue;
           }
         }
-        const tileType = this.worldStore.getTile(nx, ny);
+        const tileType = getTileInfo(nx, ny).tile;
         const stepCost = distMult * this.getCaravanTileCost(tileType);
         const tentG = curG + stepCost;
         if (tentG < (gScore.get(nk) ?? Infinity)) {
@@ -10473,16 +10921,17 @@ export class GameSimulation {
       }
 
       // Defend against hostile enemies near the caravan or escort
-      let target: Enemy | null = null;
-      let bestScore = esc.kind === 'archer' ? 280 : 220;
-      for (const en of this.enemies) {
-        if (en.hp <= 0) continue;
-        const dWagon = Math.hypot(en.x - caravan.x, en.y - caravan.y);
-        const dEsc = Math.hypot(en.x - esc.x, en.y - esc.y);
-        if (dWagon > 265 || dEsc > bestScore) continue;
-        bestScore = dEsc;
-        target = en;
-      }
+      const target = this.findNearestEnemy(
+        esc.x,
+        esc.y,
+        esc.kind === 'archer' ? 280 : 220,
+        (enemy) => {
+          if (enemy.hp <= 0) return false;
+          const dx = enemy.x - caravan.x;
+          const dy = enemy.y - caravan.y;
+          return dx * dx + dy * dy <= 265 * 265;
+        }
+      );
 
       if (target) {
         const dx = target.x - esc.x;
@@ -10564,9 +11013,55 @@ export class GameSimulation {
     }
   }
 
+  private updateCaravanVirtualBlock(caravan: TradeCaravan) {
+    const block = getCaravanVirtualBlock(caravan.x, caravan.y);
+    caravan.virtualBlockX = block.x;
+    caravan.virtualBlockY = block.y;
+  }
+
+  private updateVirtualCaravan(caravan: TradeCaravan, dt: number, weatherMult: number) {
+    caravan.virtualUpdateTimer = (caravan.virtualUpdateTimer ?? 0) + dt;
+    if (caravan.virtualUpdateTimer < CARAVAN_VIRTUAL_UPDATE_SECONDS) return;
+
+    const elapsed = caravan.virtualUpdateTimer;
+    caravan.virtualUpdateTimer = 0;
+    const goalX = caravan.targetTx * TILE_SIZE + 16;
+    const goalY = caravan.targetTy * TILE_SIZE + 16;
+    const position = advanceVirtualCaravanPosition(
+      caravan.x,
+      caravan.y,
+      goalX,
+      goalY,
+      50 * weatherMult * elapsed
+    );
+    caravan.x = position.x;
+    caravan.y = position.y;
+    this.updateCaravanVirtualBlock(caravan);
+    if (!position.arrived) return;
+
+    if (caravan.status === 'traveling_outbound') {
+      const settled = settleCaravanArrivalAtTarget(this.worldSave, caravan, this.towns);
+      this.callbacks.onChronicle("Merchants' Guild", settled.summary, 'system');
+      if (settled.fulfilledRequest) {
+        this.callbacks.onChronicle(
+          'Supply Order Fulfilled',
+          `${settled.fulfilledRequest.toTownName} received ${settled.fulfilledRequest.count}x ${ITEM_CATALOG[settled.fulfilledRequest.itemId]?.name ?? settled.fulfilledRequest.itemId} from ${settled.fulfilledRequest.fromTownName}.`,
+          'npc'
+        );
+      }
+    } else {
+      settleCaravanReturnHome(this.worldSave, caravan, this.towns);
+    }
+
+    this.updateCaravanVirtualBlock(caravan);
+  }
+
   private updateCaravans(dt: number) {
-    if (this.currentZone.kind !== 'overworld') return;
-    const caravans = ensureSettlementCaravans(this.worldSave, this.towns, TILE_SIZE);
+    const caravans = this.worldSave.caravans ?? [];
+    const canMaterializeCaravans = this.currentZone.kind === 'overworld';
+    const materializedCaravanId = canMaterializeCaravans
+      ? getNearbyCaravanToMaterialize(caravans, this.player.x, this.player.y)
+      : null;
 
     this.caravanStageTimer -= dt;
     if (this.caravanStageTimer <= 0) {
@@ -10575,7 +11070,10 @@ export class GameSimulation {
         if (c.status !== 'loading') continue;
         const res = stageAndTryLaunchCaravan(this.worldSave, c, this.towns, TILE_SIZE);
         if (res.departed && res.destinationName) {
+          c.virtualUpdateTimer = 0;
+          this.updateCaravanVirtualBlock(c);
           this.caravanPaths.delete(c.id);
+          this.caravanPathRetryAt.delete(c.id);
           this.caravanStuckTimers.delete(c.id);
           this.callbacks.onChronicle(
             "Merchants' Guild",
@@ -10597,6 +11095,36 @@ export class GameSimulation {
           : 1.0;
 
     for (const c of caravans) {
+      const nearPlayer =
+        canMaterializeCaravans && c.id === materializedCaravanId;
+      if (!nearPlayer) {
+        if (!c.virtualized) {
+          c.virtualized = true;
+          this.caravanPaths.delete(c.id);
+          this.caravanPathRetryAt.delete(c.id);
+          this.caravanStuckTimers.delete(c.id);
+          this.caravanLastPos.delete(c.id);
+        }
+        this.updateCaravanVirtualBlock(c);
+        if (c.status === 'traveling_outbound' || c.status === 'traveling_return') {
+          this.updateVirtualCaravan(c, dt, weatherMult);
+        } else {
+          c.virtualUpdateTimer = 0;
+        }
+        continue;
+      }
+
+      if (c.virtualized) {
+        c.virtualized = false;
+        c.virtualUpdateTimer = 0;
+        this.caravanPaths.delete(c.id);
+        this.caravanPathRetryAt.delete(c.id);
+        this.caravanStuckTimers.delete(c.id);
+        this.caravanLastPos.delete(c.id);
+        this.relocateCaravanToWalkable(c);
+      }
+      this.updateCaravanVirtualBlock(c);
+
       if (c.status !== 'traveling_outbound' && c.status !== 'traveling_return') {
         this.updateCaravanEscorts(c, false, dt);
         continue;
@@ -10610,6 +11138,7 @@ export class GameSimulation {
 
       if (goalDist <= 34) {
         this.caravanPaths.delete(c.id);
+        this.caravanPathRetryAt.delete(c.id);
         this.caravanStuckTimers.delete(c.id);
         if (c.status === 'traveling_outbound') {
           const settled = settleCaravanArrivalAtTarget(this.worldSave, c, this.towns);
@@ -10643,7 +11172,10 @@ export class GameSimulation {
 
       // Compute / maintain road-preferring A* path across loaded chunks
       let path = this.caravanPaths.get(c.id);
-      if (!path || path.length === 0) {
+      if (
+        !path ||
+        (path.length === 0 && this.simTime >= (this.caravanPathRetryAt.get(c.id) ?? 0))
+      ) {
         path = this.computeCaravanRoadPathSegment(
           Math.floor(c.x / TILE_SIZE),
           Math.floor(c.y / TILE_SIZE),
@@ -10651,7 +11183,9 @@ export class GameSimulation {
           c.targetTy
         );
         this.caravanPaths.set(c.id, path);
+        this.caravanPathRetryAt.set(c.id, this.simTime + (path.length === 0 ? 1 : 0));
       }
+      path ??= [];
 
       while (path.length > 0) {
         const wpx = path[0].tx * TILE_SIZE + 16;
@@ -10726,12 +11260,14 @@ export class GameSimulation {
         if (stuckT >= 0.95) {
           this.caravanStuckTimers.set(c.id, 0);
           this.caravanPaths.delete(c.id);
+          this.caravanPathRetryAt.delete(c.id);
         }
       } else {
         this.caravanStuckTimers.set(c.id, 0);
         this.caravanLastPos.set(c.id, { x: c.x, y: c.y });
       }
 
+      this.updateCaravanVirtualBlock(c);
       this.updateCaravanEscorts(c, true, dt);
     }
   }
