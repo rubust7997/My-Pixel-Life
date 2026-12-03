@@ -2612,6 +2612,94 @@ export const SPRITE_ITEM_STRUCTURE: PixelGrid16 = parseSprite16(
   { o: '#141013', B: '#693c21', b: '#9c6137' }
 );
 
+export const SPRITE_ITEM_WOOD_WALL: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '..oooooooooooo..',
+    '.oPBbbbbbbbbBPo.',
+    '.oPBbbbbbbbbBPo.',
+    '.oPooooooooooPo.',
+    '.oPBBBBbbBBBBPo.',
+    '.oPooooooooooPo.',
+    '.oPBbbBBBBbbBPo.',
+    '.oPooooooooooPo.',
+    '.oSSSSSSSSSSSSo.',
+    '..oooooooooooo..',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', P: '#4f2c16', B: '#7d4a29', b: '#a86b3e', S: '#585c6b' }
+);
+
+export const SPRITE_ITEM_PALISADE: PixelGrid16 = parseSprite16(
+  [
+    '...oo..oo..oo...',
+    '..obBoobBoobBo..',
+    '..oBboBboBboBo..',
+    '..oBboBboBboBo..',
+    '.oooooooooooooo.',
+    '.oLbbbbLLbbbbLo.',
+    '..oBboBboBboBo..',
+    '..oBboBboBboBo..',
+    '..oBboBboBboBo..',
+    '.oooooooooooooo.',
+    '.oLbbbbLLbbbbLo.',
+    '..oBboBboBboBo..',
+    '..oBboBboBboBo..',
+    '..oooo.oo.oooo..',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#5e351c', b: '#9c6137', L: '#c9a675' }
+);
+
+export const SPRITE_ITEM_CAMPFIRE: PixelGrid16 = parseSprite16(
+  [
+    '......oo........',
+    '.....oYYo..o....',
+    '....oYRRRoYYo...',
+    '....oRYYRRYRo...',
+    '.....oRYRYRo....',
+    '...oooRRRRYoo...',
+    '..oBbooYYoobBo..',
+    '..oBboooooobBo..',
+    '.oSSooooooooSSo.',
+    '.oSsoBBBBBBosSo.',
+    '..oSsSSSSSSsSo..',
+    '...oooooooooo...',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', Y: '#fff099', R: '#e05545', B: '#693c21', b: '#9c6137', S: '#585c6b', s: '#858aa1' }
+);
+
+export const SPRITE_ITEM_GRILLED_FISH: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '................',
+    '.......ooooo....',
+    '....oooGGGGgo...',
+    '..ooGGgBBBBGgo..',
+    '.oGGgBBooBBgGGoo',
+    '.oGGgBBBBBBgGggo',
+    '..ooGGgBBgGGoo..',
+    '....ooGGGGoo....',
+    '......oooo......',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', G: '#b8763e', g: '#e0a463', B: '#4f2814' }
+);
+
 export const SPRITE_ITEM_TORCH: PixelGrid16 = parseSprite16(
   [
     '......oooo......',
@@ -5329,6 +5417,28 @@ export const SPRITE_ITEM_ROAST_FOWL: PixelGrid16 = parseSprite16(
   { o: '#141013', G: '#a66024', g: '#d48a3b', E: '#4a7d39', W: '#f2ece2' }
 );
 
+export const SPRITE_ITEM_RAVEN_COOP: PixelGrid16 = parseSprite16(
+  [
+    '.......oo.......',
+    '.....ooSSoo.....',
+    '...ooSsSSsSoo...',
+    '..oSSSSSSSSSSo..',
+    '..oBBBBBBBBBBoo.',
+    '..oBBoBBBBooBBo.',
+    '..oBBoBBBBooBBo.',
+    '.ooBBBBBBBBBBbo.',
+    '.oYooWWooBBoBbo.',
+    '...ooBBBBBBBBbo.',
+    '...oBbooooBbbbo.',
+    '...oBbo..oBbbbo.',
+    '...oBbo..oBbbbo.',
+    '..ooSSooooSSSoo.',
+    '..oSSSSSSSSSSSo.',
+    '..ooooooooooooo.',
+  ],
+  { o: '#141013', S: '#4e586e', s: '#7683a1', B: '#6b4022', b: '#8f5830', W: '#f0ece1', Y: '#f2b84b' }
+);
+
 const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   gold_coin: SPRITE_ITEM_GOLD,
   soul_shard: SPRITE_ITEM_SOUL_SHARD,
@@ -5367,14 +5477,18 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   dirt_path: SPRITE_ITEM_PATH,
   cobble_path: SPRITE_ITEM_PATH,
   wood_bridge: SPRITE_ITEM_BRIDGE,
-  wood_wall: SPRITE_ITEM_STRUCTURE,
+  wood_wall: SPRITE_ITEM_WOOD_WALL,
+  wood_palisade: SPRITE_ITEM_PALISADE,
   stone_wall: SPRITE_ITEM_STONE,
   wood_roof: SPRITE_ITEM_WOOD_ROOF,
   stone_roof: SPRITE_ITEM_STONE_ROOF,
   gate_closed: SPRITE_ITEM_STRUCTURE,
   wood_floor: SPRITE_ITEM_BRIDGE,
   torch_post: SPRITE_ITEM_TORCH,
+  campfire: SPRITE_ITEM_CAMPFIRE,
+  grilled_fish: SPRITE_ITEM_GRILLED_FISH,
   watchtower: SPRITE_ITEM_STONE,
+  raven_coop: SPRITE_ITEM_RAVEN_COOP,
   bedroll: SPRITE_ITEM_STRUCTURE,
   bed: SPRITE_ITEM_BED,
   wood_table: SPRITE_ITEM_TABLE,

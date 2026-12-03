@@ -23,6 +23,7 @@ export type TileType =
   | 'wood_floor'
   | 'stone_floor'
   | 'wood_wall'
+  | 'wood_palisade'
   | 'stone_wall'
   | 'brick_wall'
   | 'wood_roof'
@@ -34,6 +35,7 @@ export type TileType =
   | 'gate_open'
   | 'profession_sign'
   | 'torch_post'
+  | 'campfire'
   | 'hearth'
   | 'forge'
   | 'anvil'
@@ -42,6 +44,7 @@ export type TileType =
   | 'guild_board'
   | 'alchemy_altar'
   | 'watchtower'
+  | 'raven_coop'
   | 'bedroll'
   | 'bed'
   | 'wood_table'
@@ -70,14 +73,23 @@ export type TileType =
   | 'butcher_block';
 
 export type WorkstationKind =
+  | 'campfire'
+  | 'hearth'
   | 'smelter'
   | 'forge'
   | 'anvil'
   | 'mill'
+  | 'carpenter_bench'
+  | 'tanning_vat'
+  | 'butcher_block'
+  | 'smoke_rack'
+  | 'salting_barrel'
+  | 'apothecary_bench'
   | 'guild_board'
   | 'mirror'
   | 'beast_groomer'
-  | 'alchemy_altar';
+  | 'alchemy_altar'
+  | 'raven_coop';
 
 export type ResourceNodeType =
   | 'oak_tree'
@@ -546,6 +558,11 @@ export interface WorldAnimal {
   penBounds?: { minTx: number; maxTx: number; minTy: number; maxTy: number };
   townName?: string;
   townOwned?: boolean;
+  sex?: 'male' | 'female';
+  ageStage?: 'young' | 'adult';
+  growthTimer?: number;
+  breedCooldown?: number;
+  excessSlaughterMarked?: boolean;
   produceCooldown?: number;
   tendedCooldown?: number;
   wanderTimer: number;
@@ -773,6 +790,101 @@ export interface SettlementEconomy {
   lastTickDay: number;
 }
 
+export type TradeCaravanStatus = 'loading' | 'traveling_outbound' | 'unloading' | 'traveling_return';
+
+export interface CaravanEscort {
+  id: string;
+  name: string;
+  kind: 'spearman' | 'archer' | 'mounted_warden';
+  x: number;
+  y: number;
+  facing: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  attackCooldown: number;
+  swingTimer: number;
+  downedTimer?: number;
+}
+
+export interface TradeCaravan {
+  id: string;
+  homeTownName: string;
+  guildOverseerName: string;
+  status: TradeCaravanStatus;
+  targetKind: 'town' | 'stronghold';
+  targetId?: string;
+  targetName: string;
+  targetTx: number;
+  targetTy: number;
+  x: number;
+  y: number;
+  facing: number;
+  cargo: Record<string, number>;
+  capacity: number;
+  goldCarried: number;
+  waitTimer: number;
+  activeRequestId?: string;
+  lastDepartDay?: number;
+  escorts?: CaravanEscort[];
+}
+
+export interface SupplyRequest {
+  id: string;
+  fromTownName: string;
+  fromElderName: string;
+  toTownName: string;
+  toElderName: string;
+  targetKind: 'town' | 'stronghold';
+  targetStrongholdId?: string;
+  itemId: string;
+  count: number;
+  deliveredCount: number;
+  status: 'pending' | 'loading' | 'in_transit' | 'fulfilled';
+  createdDay: number;
+  autoIssued?: boolean;
+}
+
+export interface MessengerBirdFlight {
+  id: string;
+  birdKind: 'raven' | 'pigeon';
+  kindType: 'elder_chat' | 'supply_request' | 'player_missive';
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  x: number;
+  y: number;
+  progress: number;
+  duration: number;
+  senderName: string;
+  recipientName: string;
+  summary: string;
+  targetTownName?: string;
+  pendingSupplyRequest?: {
+    fromTownName: string;
+    fromElderName: string;
+    toTownName: string;
+    toElderName: string;
+    targetKind: 'town' | 'stronghold';
+    targetStrongholdId?: string;
+    itemId: string;
+    count: number;
+  };
+}
+
+export interface RemoteMissive {
+  id: string;
+  day: number;
+  timestamp: string;
+  birdKind: 'raven' | 'pigeon';
+  kindType: 'elder_chat' | 'supply_request' | 'player_missive';
+  senderName: string;
+  recipientName: string;
+  message: string;
+  reply?: string;
+}
+
 export interface WorldSave {
   id: string;
   name: string;
@@ -793,6 +905,10 @@ export interface WorldSave {
   guildContracts: Quest[];
   buildings?: VillageBuilding[];
   strongholds?: StrongholdMarker[];
+  strongholdSupplies?: Record<string, Record<string, number>>;
+  caravans?: TradeCaravan[];
+  supplyRequests?: SupplyRequest[];
+  missives?: RemoteMissive[];
   interiorMaps?: Record<string, FloorMapData>;
   dungeonMaps?: Record<string, FloorMapData>;
   openedChests?: string[];

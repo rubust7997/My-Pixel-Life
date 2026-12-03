@@ -30,12 +30,14 @@ import {
   canFitItemInPack,
   canFitRectInPack,
   CRAFTING_RECIPES,
+  CraftingStationId,
   createDefaultCharacter,
   FACTION_META,
   getArmorGridSize,
   isArmorEquipped,
   isTwoHandedWeapon,
   isWeaponEquipped,
+  ITEM_CATALOG,
   LEVEL10_SPECIALIZATIONS,
   solveBackpackLayout,
   UNIQUE_ITEMS,
@@ -70,6 +72,7 @@ import { BestiaryModal } from './components/BestiaryModal';
 import { DeedSignModal } from './components/DeedSignModal';
 import { VillageTrialModal } from './components/VillageTrialModal';
 import { StrongholdBannerModal } from './components/StrongholdBannerModal';
+import { MessengerModal, MessengerTab } from './components/MessengerModal';
 
 type ActiveModal =
   | 'pixel'
@@ -80,6 +83,7 @@ type ActiveModal =
   | 'character'
   | 'guild'
   | 'bestiary'
+  | 'messenger'
   | null;
 
 export default function App() {
@@ -92,6 +96,7 @@ export default function App() {
   );
 
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [messengerTab, setMessengerTab] = useState<MessengerTab>('elders');
   const [studioMode, setStudioMode] = useState<StudioMode>('full');
   const [studioTarget, setStudioTarget] = useState<StudioEditTarget | undefined>(undefined);
   const [studioAnvilOnly, setStudioAnvilOnly] = useState(false);
@@ -270,6 +275,10 @@ export default function App() {
         onChatMsg: (sender, text) => {
           addChronicle(sender, text, 'coop');
         },
+        onBirdDeliver: (data) => {
+          simRef.current?.receiveCoopBirdFlight(data);
+          setUiRevision((v) => v + 1);
+        },
       });
       mpRef.current = mp;
 
@@ -305,6 +314,9 @@ export default function App() {
               setStudioAnvilOnly(false);
               setStudioTarget({ tab: 'spell' });
               setActiveModal('pixel');
+            } else if (kind === 'raven_coop') {
+              setMessengerTab('elders');
+              setActiveModal('messenger');
             } else {
               setActiveStation(kind);
             }
@@ -465,6 +477,7 @@ export default function App() {
       if (k === 'm') { setActiveModal('quests'); return; }
       if (k === 'i') { setActiveModal('character'); return; }
       if (k === 'b') { setActiveModal('guild'); return; }
+      if (k === 'n') { setMessengerTab('elders'); setActiveModal('messenger'); return; }
       if (k === 'u') { setActiveModal('bestiary'); return; }
       if (k === 'v') {
         sim.toggleMount();
@@ -697,10 +710,32 @@ export default function App() {
     sim.consumeItem('runestone', cost.runestone);
   };
 
-  const craftRecipeById = (recipeId: string): boolean => {
+  const craftRecipeById = (recipeId: string, fromStation?: WorkstationKind): boolean => {
     if (!sim) return false;
     const rec = CRAFTING_RECIPES.find((r) => r.id === recipeId);
     if (!rec) return false;
+    const effectiveStation = fromStation === 'hearth' ? 'campfire' : fromStation;
+    if (rec.station && rec.station !== effectiveStation) {
+      const stationNames: Record<CraftingStationId, string> = {
+        campfire: 'Campfire or Hearth',
+        smelter: 'Stone Smelter',
+        forge: 'Bastion Forge',
+        anvil: 'Runic Anvil',
+        mill: 'Granite Millstone',
+        carpenter_bench: 'Carpenter Bench',
+        tanning_vat: 'Tanning Vat',
+        butcher_block: 'Butcher Block',
+        smoke_rack: 'Smoke Rack',
+        salting_barrel: 'Brine Barrel',
+        apothecary_bench: 'Apothecary Bench',
+      };
+      addChronicle(
+        'Workstation Required',
+        `Use a ${stationNames[rec.station]} (press E nearby) to craft ${rec.outputArmor?.name ?? ITEM_CATALOG[rec.outputId]?.name ?? rec.outputId}.`,
+        'system'
+      );
+      return false;
+    }
     if (rec.requiredBlueprint && !(sim.character.knownBlueprints ?? []).includes(rec.requiredBlueprint)) {
       const bpName = BLUEPRINT_DEFS[rec.requiredBlueprint]?.name ?? rec.requiredBlueprint;
       addChronicle('Blueprint Required', `Study "${bpName}" from a village mentor before crafting this.`, 'system');
@@ -758,6 +793,12 @@ export default function App() {
     }
     rec.ingredients.forEach((ing) => sim.consumeItem(ing.id, ing.count));
     sim.addItem(rec.outputId, rec.outputCount);
+    if (rec.bonusOutputs) {
+      for (const b of rec.bonusOutputs) {
+        if (b.chance !== undefined && Math.random() >= b.chance) continue;
+        sim.addItem(b.id, b.count);
+      }
+    }
     sfx.build();
     persistCurrentProgress();
     sim.emitHud();
@@ -830,6 +871,7 @@ export default function App() {
             sim.emitHud();
           }}
           onOpenModal={(m) => {
+            if (m === 'messenger') setMessengerTab('elders');
             setActiveModal(m);
           }}
           onSendChat={(text) => {
@@ -1368,16 +1410,20 @@ export default function App() {
             setUiRevision((v) => v + 1);
             return true;
           }}
+          onOpenMessenger={() => {
+            setMessengerTab('caravans');
+            setActiveModal('messenger');
+          }}
           onClose={() => setActiveModal(null)}
         />
       )}
 
-      {/* Functional Workstation Modal (Smelter, Forge, Anvil, Millstone) */}
+      {/* Functional Workstation Modal */}
       {sim && activeStation && (
         <WorkstationModal
           kind={activeStation}
           character={sim.character}
-          onCraftRecipe={craftRecipeById}
+          onCraftRecipe={(id) => craftRecipeById(id, activeStation)}
           onHardenEquipped={(kind, id) => {
             if (sim.getItemCount('iron_ingot') < 1 || sim.getItemCount('wood') < 1) {
               return { ok: false, message: 'Requires 1 Iron Ingot and 1 Wood to harden equipped gear.' };
@@ -1451,11 +1497,11 @@ export default function App() {
         />
       )}
 
-      {/* Crafting & Arsenal Modal */}
+      {/* Field Crafting & Arsenal Modal */}
       {sim && activeModal === 'craft' && (
         <CraftingBuildModal
           character={sim.character}
-          onCraft={craftRecipeById}
+          onCraft={(id) => craftRecipeById(id)}
           onAssignHotbar={(slotIdx, slot: HotbarSlot) => {
             sim.character.hotbar[slotIdx] = slot;
             persistCurrentProgress();
@@ -1706,6 +1752,11 @@ export default function App() {
                 persistCurrentProgress();
               }
             }}
+            onOpenMessenger={() => {
+              setActiveNpc(null);
+              setMessengerTab('elders');
+              setActiveModal('messenger');
+            }}
             onClose={() => setActiveNpc(null)}
           />
         );
@@ -1757,22 +1808,90 @@ export default function App() {
       })()}
 
       {/* Stronghold Banner Modal */}
-      {sim && activeStrongholdBanner && (
-        <StrongholdBannerModal
-          marker={activeStrongholdBanner}
-          colonistCount={sim.colonists.length}
-          onRename={(id, newName) => {
-            sim.renameStronghold(id, newName);
-            setActiveStrongholdBanner((prev) => (prev ? { ...prev, name: newName } : null));
+      {sim && activeStrongholdBanner && (() => {
+        const snapshot = sim.getMessengerNetworkSnapshot();
+        const supplies = snapshot.strongholdSupplies[activeStrongholdBanner.id] ?? {};
+        const inboundCaravans = snapshot.caravans.filter(
+          (c) =>
+            c.status === 'traveling_outbound' &&
+            c.targetKind === 'stronghold' &&
+            c.targetId === activeStrongholdBanner.id
+        );
+        return (
+          <StrongholdBannerModal
+            marker={activeStrongholdBanner}
+            colonistCount={sim.colonists.length}
+            supplies={supplies}
+            inboundCaravans={inboundCaravans}
+            onRename={(id, newName) => {
+              sim.renameStronghold(id, newName);
+              setActiveStrongholdBanner((prev) => (prev ? { ...prev, name: newName } : null));
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }}
+            onRallyColonists={(id) => {
+              sim.rallyColonistsToStronghold(id);
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }}
+            onWithdrawSupply={(itemId, count) => {
+              const res = sim.withdrawStrongholdSupply(activeStrongholdBanner.id, itemId, count);
+              if (res.ok) {
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onOpenMessenger={() => {
+              setActiveStrongholdBanner(null);
+              setMessengerTab('caravans');
+              setActiveModal('messenger');
+            }}
+            onClose={() => setActiveStrongholdBanner(null)}
+          />
+        );
+      })()}
+
+      {/* Messenger Birds & Merchants' Guild Caravan Modal */}
+      {sim && activeModal === 'messenger' && (
+        <MessengerModal
+          snapshot={sim.getMessengerNetworkSnapshot()}
+          playerName={sim.character.name}
+          coopConnected={coopConnected}
+          coopRoomCode={coopRoomCode}
+          initialTab={messengerTab}
+          onSendToElder={(townName, message, birdKind) => {
+            const res = sim.sendMessengerBirdToElder(townName, message, birdKind);
+            if (res.ok) {
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
+            return res;
+          }}
+          onCreateSupplyRequest={(opts) => {
+            const res = sim.createElderSupplyRequest(opts);
+            if (res.ok) {
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
+            return res;
+          }}
+          onSendToPlayer={(text, targetPlayerId, birdKind) => {
+            sim.launchCoopBirdFlight(text, targetPlayerId, birdKind);
+            const target = targetPlayerId ? sim.remotePlayers.get(targetPlayerId) : undefined;
+            mpRef.current?.send({
+              type: 'bird:send',
+              text,
+              birdKind,
+              targetPlayerId,
+              targetName: target?.name,
+              fromX: sim.player.x,
+              fromY: sim.player.y,
+            });
             persistCurrentProgress();
             setUiRevision((v) => v + 1);
           }}
-          onRallyColonists={(id) => {
-            sim.rallyColonistsToStronghold(id);
-            persistCurrentProgress();
-            setUiRevision((v) => v + 1);
-          }}
-          onClose={() => setActiveStrongholdBanner(null)}
+          onClose={() => setActiveModal(null)}
         />
       )}
 

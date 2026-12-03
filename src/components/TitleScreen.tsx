@@ -16,6 +16,7 @@ import { CharacterSave, RaceId, WorldSave } from '../types/game';
 import { RACES } from '../engine/catalog';
 import { LayeredHeroIcon, RacePaperDollPreview } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
+import titleBackdropImg from '../assets/images/pixel_life_title_backdrop_1795957833842.jpg';
 
 interface TitleScreenProps {
   characters: CharacterSave[];
@@ -86,9 +87,8 @@ export function TitleScreen({
       <div className="absolute inset-0">
         {!imgFailed ? (
           <img
-            src="/src/assets/images/pixel_life_title_backdrop_1795957833842.jpg"
+            src={titleBackdropImg}
             alt="My Pixel Life fortified medieval bastion in fog"
-            referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
             className="w-full h-full object-cover object-center opacity-75"
           />

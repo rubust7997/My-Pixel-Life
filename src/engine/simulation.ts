@@ -3,6 +3,7 @@ import {
   ArmorDef,
   ArmorSlot,
   BiomeType,
+  CaravanEscort,
   CharacterSave,
   Colonist,
   CropPlot,
@@ -12,21 +13,25 @@ import {
   FloatingText,
   FloorMapData,
   HotbarSlot,
+  MessengerBirdFlight,
   MountId,
   PaperDollView,
   Particle,
   Projectile,
   Quest,
   RaceId,
+  RemoteMissive,
   RemotePlayer,
   ResourceNode,
   ScriptedEventState,
   SettlementEconomy,
   SpellDef,
   StrongholdMarker,
+  SupplyRequest,
   TileOverride,
   TileType,
   TownInfo,
+  TradeCaravan,
   VillageBuilding,
   WeaponKind,
   WeaponMaterial,
@@ -66,12 +71,22 @@ import {
   appraiseEquipmentValue,
   BLUEPRINT_DEFS,
   ensureAllSettlementEconomies,
+  ensureCaravanEscorts,
+  ensureSettlementCaravans,
+  getCaravanCargoTotal,
   getSettlementGuardPlan,
   getStructureRepairCost,
+  getTownRoadAnchor,
+  getTownShortages,
+  getTownSurpluses,
   quoteItemInSettlement,
+  settleCaravanArrivalAtTarget,
+  settleCaravanReturnHome,
+  stageAndTryLaunchCaravan,
   tickSettlementEconomiesForDawn,
 } from './economy';
 import { formatCurrency } from './currency';
+import { generateDialogue } from './offlineDM';
 import { NAMED_SPRITES } from './pixelArt';
 import { renderGameWorld, RenderState } from './renderer';
 import {
@@ -204,6 +219,11 @@ export class GameSimulation {
   private breachedStructures: Array<{ tx: number; ty: number; tile: TileType; maxHp: number; townName: string }> = [];
   private bloodMoonRaidTimer = 2.0;
   private wildlifeHabitatTimer = 14.0;
+  private animalBreedTickTimer = 6.0;
+  private husbandryTickTimer = 9.0;
+  private caravanStageTimer = 2.5;
+  private elderDiplomacyTimer = 22.0;
+  public messengerBirds: MessengerBirdFlight[] = [];
 
   public get tileHp() {
     return this.worldStore.tileHp;
@@ -306,6 +326,16 @@ export class GameSimulation {
   private freshnessDecayTimer = 0;
   private playerNoiseTimer = 0;
   private playerNoiseRadius = 48;
+  private caravanPaths = new Map<string, Array<{ tx: number; ty: number }>>();
+  private caravanStuckTimers = new Map<string, number>();
+  private caravanLastPos = new Map<string, { x: number; y: number }>();
+  private npcDoorCooldowns = new Map<string, number>();
+  private npcSiegeHoldTimers = new Map<string, number>();
+  private npcPaths = new Map<
+    string,
+    { goalKey: string; path: Array<{ tx: number; ty: number }>; stuckTimer: number; lastX: number; lastY: number }
+  >();
+  private npcWanderGoals = new Map<string, { tx: number; ty: number; pauseTimer: number }>();
 
   private emitPlayerNoise(radius: number, duration = 1.6) {
     if (this.player.stealthing) {
@@ -455,8 +485,33 @@ export class GameSimulation {
       }
     }
     ensureAllSettlementEconomies(this.worldSave, this.towns);
+    const syncedCaravans = ensureSettlementCaravans(this.worldSave, this.towns, TILE_SIZE);
+    this.caravanPaths.clear();
+    this.caravanStuckTimers.clear();
+    this.caravanLastPos.clear();
+    this.npcDoorCooldowns.clear();
+    this.npcSiegeHoldTimers.clear();
+    this.npcPaths.clear();
+    this.npcWanderGoals.clear();
+    for (const c of syncedCaravans) {
+      this.relocateCaravanToWalkable(c);
+    }
     this.backfillLegacyNpcTowns();
+    for (const npc of this.npcs) {
+      if (npc.dead || npc.recruited || npc.insideZoneId) continue;
+      const owTile = (tx: number, ty: number) => this.worldStore.getTile(tx, ty);
+      if (npc.homeDoorTx !== undefined && npc.homeDoorTy !== undefined) {
+        const outside = this.getDoorOutsideTile(npc.homeDoorTx, npc.homeDoorTy);
+        const curHome = npc.homeTx !== undefined && npc.homeTy !== undefined ? owTile(npc.homeTx, npc.homeTy) : 'stone_wall';
+        if (isTileSolid(curHome) || curHome === 'wood_floor' || curHome === 'stone_floor') {
+          npc.homeTx = outside.tx;
+          npc.homeTy = outside.ty;
+        }
+      }
+      this.ensureNotStuck(npc, 9, owTile);
+    }
     this.ensureTownAndWildAnimals();
+    this.ensureSettlementCoops();
     this.ensureSettlementDoctors();
     this.ensureSettlementGuards();
 
@@ -896,6 +951,9 @@ export class GameSimulation {
         if (q.objectiveType !== type) continue;
         const matches =
           q.targetKey === targetKey ||
+          (q.id === 'q_starter_hearth' &&
+            type === 'build' &&
+            (targetKey === 'wood_palisade' || targetKey === 'wood_wall')) ||
           (type === 'kill' && q.targetKey === 'any_undead');
         if (matches) {
           q.progress = Math.min(q.targetCount, q.progress + amount);
@@ -1118,20 +1176,25 @@ export class GameSimulation {
     const ptx = Math.floor(this.player.x / TILE_SIZE);
     const pty = Math.floor(this.player.y / TILE_SIZE);
     const labels: Partial<Record<TileType, string>> = {
+      campfire: 'Cook at Campfire',
+      hearth: 'Cook at Hearth',
       smelter: 'Use Smelter',
       forge: 'Use Forge',
       anvil: 'Use Anvil',
       mill: 'Use Millstone',
+      carpenter_bench: 'Use Carpenter Bench',
+      tanning_vat: 'Use Tanning Vat',
       guild_board: 'Guild Board',
       mirror: 'Standing Mirror',
       beast_groomer: 'Beast Groomer',
       alchemy_altar: 'Arcane Lectern',
-      salting_barrel: 'Cure Rations (Barrel)',
-      smoke_rack: 'Smoke Meat / Fish',
-      apothecary_bench: 'Compound Poultice',
+      raven_coop: 'Raven & Pigeon Coop',
+      salting_barrel: 'Use Brine Barrel',
+      smoke_rack: 'Use Smoke Rack',
+      apothecary_bench: 'Use Apothecary Bench',
       bookshelf: 'Read Treatise',
       market_stall: 'Inspect Market Stall',
-      butcher_block: 'Dress Carcass (Butcher)',
+      butcher_block: 'Use Butcher Block',
       deed_sign: 'Property Deed Sign',
       stronghold_banner: 'Stronghold Banner',
       bed: 'Sleep in Bed',
@@ -1148,14 +1211,23 @@ export class GameSimulation {
       dungeon_chest: 'Open Crypt Chest',
     };
     const stationKinds = new Set<WorkstationKind>([
+      'campfire',
+      'hearth',
       'smelter',
       'forge',
       'anvil',
       'mill',
+      'carpenter_bench',
+      'tanning_vat',
+      'butcher_block',
+      'smoke_rack',
+      'salting_barrel',
+      'apothecary_bench',
       'guild_board',
       'mirror',
       'beast_groomer',
       'alchemy_altar',
+      'raven_coop',
     ]);
 
     for (let dy = -1; dy <= 1; dy++) {
@@ -1358,177 +1430,6 @@ export class GameSimulation {
       }
       if (inter.tile === 'bed' || inter.tile === 'bedroll') {
         this.sleepAtTile(inter.tx, inter.ty, inter.tile);
-        return;
-      }
-      if (inter.tile === 'butcher_block') {
-        const dressTable: Array<{
-          carcassId: string;
-          label: string;
-          yields: Array<{ id: string; count: number; chance?: number }>;
-        }> = [
-          {
-            carcassId: 'deer_carcass',
-            label: 'Stag Carcass',
-            yields: [
-              { id: 'raw_venison', count: 3 },
-              { id: 'wolf_pelt', count: 1 },
-              { id: 'antler_horn', count: 1, chance: 0.65 },
-            ],
-          },
-          {
-            carcassId: 'boar_carcass',
-            label: 'Boar Carcass',
-            yields: [
-              { id: 'raw_pork', count: 3 },
-              { id: 'raw_hide', count: 1 },
-              { id: 'animal_fat', count: 1 },
-            ],
-          },
-          {
-            carcassId: 'beef_carcass',
-            label: 'Beef Carcass',
-            yields: [
-              { id: 'raw_beef', count: 4 },
-              { id: 'raw_hide', count: 2 },
-              { id: 'animal_fat', count: 1 },
-            ],
-          },
-          {
-            carcassId: 'mutton_carcass',
-            label: 'Mutton Carcass',
-            yields: [
-              { id: 'raw_mutton', count: 3 },
-              { id: 'wool', count: 1 },
-              { id: 'raw_hide', count: 1, chance: 0.6 },
-            ],
-          },
-          {
-            carcassId: 'hare_carcass',
-            label: 'Hare Carcass',
-            yields: [
-              { id: 'raw_poultry', count: 2 },
-              { id: 'raw_hide', count: 1 },
-            ],
-          },
-          {
-            carcassId: 'fowl_carcass',
-            label: 'Fowl Carcass',
-            yields: [
-              { id: 'raw_poultry', count: 2 },
-              { id: 'feathers', count: 2 },
-            ],
-          },
-          {
-            carcassId: 'bear_carcass',
-            label: 'Bear Carcass',
-            yields: [
-              { id: 'raw_meat', count: 3 },
-              { id: 'wolf_pelt', count: 2 },
-              { id: 'animal_fat', count: 2 },
-              { id: 'fang_trophy', count: 1 },
-            ],
-          },
-          {
-            carcassId: 'wolf_carcass',
-            label: 'Wolf Carcass',
-            yields: [
-              { id: 'wolf_pelt', count: 2 },
-              { id: 'fang_trophy', count: 1 },
-              { id: 'raw_meat', count: 1 },
-            ],
-          },
-          {
-            carcassId: 'croc_carcass',
-            label: 'Mire Lurker Carcass',
-            yields: [
-              { id: 'raw_meat', count: 2 },
-              { id: 'raw_hide', count: 2 },
-              { id: 'fang_trophy', count: 1 },
-            ],
-          },
-        ];
-        const entry = dressTable.find((d) => this.consumeItem(d.carcassId, 1));
-        if (entry) {
-          for (const y of entry.yields) {
-            if (y.chance !== undefined && Math.random() >= y.chance) continue;
-            this.addItem(y.id, y.count);
-          }
-          sfx.catchFish();
-          this.spawnParticles(inter.x, inter.y, '#c95149', 8, 42);
-          this.spawnFloatingText(inter.x, inter.y - 18, `Dressed ${entry.label}!`, '#e8c49a', 1.05);
-        } else {
-          this.spawnFloatingText(inter.x, inter.y - 16, 'Bring a Hunted Carcass', '#9fa4b5', 0.95);
-        }
-        this.emitHud();
-        return;
-      }
-      if (inter.tile === 'salting_barrel' || inter.tile === 'smoke_rack') {
-        const rawCutIds = ['raw_pork', 'raw_venison', 'raw_beef', 'raw_mutton', 'raw_poultry', 'raw_meat'];
-        if (inter.tile === 'smoke_rack' && this.consumeItem('raw_pork', 1)) {
-          this.addItem('smoked_boar_ham', 1);
-          sfx.catchFish();
-          this.spawnParticles(inter.x, inter.y, '#cfa16b', 6, 36);
-          this.spawnFloatingText(inter.x, inter.y - 16, 'Smoked +1 Boar Ham!', '#e8c49a', 1.0);
-        } else if (rawCutIds.some((id) => this.consumeItem(id, 1))) {
-          this.addItem('salted_rations', 1);
-          sfx.catchFish();
-          this.spawnParticles(inter.x, inter.y, '#cfa16b', 6, 36);
-          this.spawnFloatingText(
-            inter.x,
-            inter.y - 16,
-            inter.tile === 'salting_barrel' ? 'Cured +1 Salted Rations!' : 'Smoked +1 Salted Rations!',
-            '#e8c49a',
-            1.0
-          );
-        } else if (this.consumeItem('raw_fish', 1)) {
-          this.addItem('salted_rations', 1);
-          sfx.catchFish();
-          this.spawnParticles(inter.x, inter.y, '#cfa16b', 6, 36);
-          this.spawnFloatingText(inter.x, inter.y - 16, 'Smoked +1 Salted Rations!', '#e8c49a', 1.0);
-        } else if (inter.tile === 'salting_barrel' && this.consumeItem('winter_cabbage', 1)) {
-          this.addItem('pickled_greens', 1);
-          sfx.catchFish();
-          this.spawnParticles(inter.x, inter.y, '#8cb85c', 6, 36);
-          this.spawnFloatingText(inter.x, inter.y - 16, 'Pickled +1 Jarred Greens!', '#99c94f', 1.0);
-        } else {
-          this.spawnFloatingText(
-            inter.x,
-            inter.y - 16,
-            inter.tile === 'salting_barrel'
-              ? 'Bring Raw Meat, Fish, or Cabbage'
-              : 'Bring Raw Pork, Meat, or Mire Trout',
-            '#9fa4b5',
-            0.95
-          );
-        }
-        this.emitHud();
-        return;
-      }
-      if (inter.tile === 'apothecary_bench') {
-        if (this.getItemCount('crimson_poppy') >= 1 && this.getItemCount('sunleaf_herb') >= 1) {
-          this.consumeItem('crimson_poppy', 1);
-          this.consumeItem('sunleaf_herb', 1);
-          this.addItem('chirurgeon_poultice', 1);
-          sfx.catchFish();
-          this.spawnParticles(inter.x, inter.y, '#e05545', 7, 42);
-          this.spawnFloatingText(inter.x, inter.y - 16, 'Compounded +1 Poultice!', '#e05545', 1.0);
-        } else if (this.getItemCount('garlic_bulb') >= 1 && this.getItemCount('berries') >= 1) {
-          this.consumeItem('garlic_bulb', 1);
-          this.consumeItem('berries', 1);
-          this.addItem('garlic_broth', 1);
-          sfx.catchFish();
-          this.spawnParticles(inter.x, inter.y, '#f7d66d', 7, 42);
-          this.spawnFloatingText(inter.x, inter.y - 16, 'Brewed +1 Garlic Broth!', '#f7d66d', 1.0);
-        } else {
-          this.spawnFloatingText(
-            inter.x,
-            inter.y - 16,
-            'Need Poppy + Sunleaf (or Garlic + Berries)',
-            '#9fa4b5',
-            0.95
-          );
-        }
-        this.emitHud();
         return;
       }
       if (inter.tile === 'bookshelf') {
@@ -1963,10 +1864,18 @@ export class GameSimulation {
     const ptx = Math.floor(this.player.x / TILE_SIZE);
     const pty = Math.floor(this.player.y / TILE_SIZE);
     if (this.currentZone.kind === 'interior') {
-      if (tileToPlace === 'stronghold_banner') return false;
+      if (tileToPlace === 'stronghold_banner' || tileToPlace === 'wood_palisade' || tileToPlace === 'campfire') return false;
       const fm = this.getActiveFloorMap();
       if (!fm || tx <= 0 || ty <= 0 || tx >= fm.width - 1 || ty >= fm.height - 1) return false;
-      if (t === 'door' || t === 'stairs_up' || t === 'stairs_down' || t === 'wood_wall' || t === 'stone_wall' || t === 'brick_wall') {
+      if (
+        t === 'door' ||
+        t === 'stairs_up' ||
+        t === 'stairs_down' ||
+        t === 'wood_wall' ||
+        t === 'wood_palisade' ||
+        t === 'stone_wall' ||
+        t === 'brick_wall'
+      ) {
         return false;
       }
       if (tx === ptx && ty === pty) return false;
@@ -1976,7 +1885,16 @@ export class GameSimulation {
       return t === 'water' || t === 'marsh' || t === 'trench' || t === 'irrigated_trench';
     }
     if (tileToPlace === 'dirt_path' || tileToPlace === 'cobble_path') {
-      if (t === 'water' || t === 'hearth' || t === 'wood_wall' || t === 'stone_wall' || t === 'brick_wall' || t === 'watchtower') {
+      if (
+        t === 'water' ||
+        t === 'hearth' ||
+        t === 'campfire' ||
+        t === 'wood_wall' ||
+        t === 'wood_palisade' ||
+        t === 'stone_wall' ||
+        t === 'brick_wall' ||
+        t === 'watchtower'
+      ) {
         return false;
       }
       return !this.nodes.some((n) => n.tx === tx && n.ty === ty);
@@ -1986,7 +1904,9 @@ export class GameSimulation {
       t === 'trench' ||
       t === 'irrigated_trench' ||
       t === 'hearth' ||
+      t === 'campfire' ||
       t === 'wood_wall' ||
+      t === 'wood_palisade' ||
       t === 'stone_wall' ||
       t === 'brick_wall' ||
       t === 'watchtower' ||
@@ -2466,6 +2386,18 @@ export class GameSimulation {
     }
   }
 
+  private damageEscortFromEnemy(esc: CaravanEscort, dmg: number) {
+    if ((esc.downedTimer ?? 0) > 0) return;
+    esc.hp -= dmg;
+    esc.hitFlash = 0.2;
+    this.spawnParticles(esc.x, esc.y, '#a62b2b', 5, 65);
+    if (esc.hp <= 0) {
+      esc.hp = 0;
+      esc.downedTimer = 32;
+      this.spawnFloatingText(esc.x, esc.y - 16, 'Escort Down!', '#e05545', 0.85);
+    }
+  }
+
   public damageEnemy(
     en: Enemy,
     dmg: number,
@@ -2722,6 +2654,8 @@ export class GameSimulation {
       this.updateColonists(dt);
       this.updateNpcs(dt);
       this.updateAnimals(dt);
+      this.updateCaravans(dt);
+      this.updateMessengerBirds(dt);
       this.updateWatchtowers(dt);
       this.updateEnemies(dt);
       this.updateProjectiles(dt);
@@ -2825,6 +2759,9 @@ export class GameSimulation {
     }
     this.ensureSettlementDoctors();
     this.ensureSettlementGuards();
+    this.reconcileVillageBreedingPairs();
+    this.runVillageHusbandryCycle(true);
+    this.runAutonomousElderSupplyCheck();
     this.checkPositiveDecrees();
   }
 
@@ -2995,6 +2932,7 @@ export class GameSimulation {
           }
           ensureAllSettlementEconomies(this.worldSave, this.towns);
           this.ensureTownAndWildAnimals();
+          this.ensureSettlementCoops();
           this.ensureSettlementDoctors();
           this.ensureSettlementGuards();
         }
@@ -3223,7 +3161,15 @@ export class GameSimulation {
     for (let dy = -4; dy <= 4; dy++) {
       for (let dx = -4; dx <= 4; dx++) {
         const t = this.getTile(tx + dx, ty + dy);
-        if (t === 'hearth' || t === 'torch_post' || t === 'forge' || t === 'smelter' || t === 'candelabra') return true;
+        if (
+          t === 'hearth' ||
+          t === 'campfire' ||
+          t === 'torch_post' ||
+          t === 'forge' ||
+          t === 'smelter' ||
+          t === 'candelabra'
+        )
+          return true;
       }
     }
     return false;
@@ -3300,9 +3246,25 @@ export class GameSimulation {
       [doorTx - 1, doorTy],
       [doorTx + 1, doorTy],
     ];
+    const isInteriorFloor = (t: TileType) =>
+      t === 'wood_floor' || t === 'stone_floor' || t === 'woven_rug' || t === 'ruin_floor';
     for (const [cx, cy] of candidates) {
       const t = this.worldStore.getTile(cx, cy);
-      if (!isTileSolid(t)) return { tx: cx, ty: cy };
+      if (
+        !isTileSolid(t) &&
+        t !== 'trench' &&
+        t !== 'irrigated_trench' &&
+        !isInteriorFloor(t) &&
+        !this.isBlockingNodeAt(cx, cy)
+      ) {
+        return { tx: cx, ty: cy };
+      }
+    }
+    for (const [cx, cy] of candidates) {
+      const t = this.worldStore.getTile(cx, cy);
+      if (!isTileSolid(t) && t !== 'trench' && t !== 'irrigated_trench') {
+        return { tx: cx, ty: cy };
+      }
     }
     return { tx: doorTx, ty: doorTy + 1 };
   }
@@ -3790,6 +3752,369 @@ export class GameSimulation {
   private npcGreetTimer = 0;
   private hasGreetedOnEntry = false;
 
+  private isTileBlockedForNpc(
+    tx: number,
+    ty: number,
+    tileLookup?: (tx: number, ty: number) => TileType
+  ): boolean {
+    const t = tileLookup ? tileLookup(tx, ty) : this.worldStore.getTile(tx, ty);
+    if (isTileSolid(t) || t === 'trench' || t === 'irrigated_trench') return true;
+    if (!tileLookup && this.isBlockingNodeAt(tx, ty)) return true;
+    return false;
+  }
+
+  private hasClearNpcLine(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    tileLookup?: (tx: number, ty: number) => TileType
+  ): boolean {
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    if (dist > 320) return false;
+    const steps = Math.max(2, Math.ceil(dist / 12));
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps;
+      const sx = x1 + (x2 - x1) * t;
+      const sy = y1 + (y2 - y1) * t;
+      if (this.collidesAt(sx, sy, 8, tileLookup)) return false;
+      if (!tileLookup && this.isBlockingNodeAt(Math.floor(sx / TILE_SIZE), Math.floor(sy / TILE_SIZE))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private findClosestWalkableNpcTile(
+    tx: number,
+    ty: number,
+    tileLookup?: (tx: number, ty: number) => TileType,
+    maxRadius = 4
+  ): { tx: number; ty: number } {
+    if (!this.isTileBlockedForNpc(tx, ty, tileLookup)) return { tx, ty };
+    for (let r = 1; r <= maxRadius; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          if (!this.isTileBlockedForNpc(tx + dx, ty + dy, tileLookup)) {
+            return { tx: tx + dx, ty: ty + dy };
+          }
+        }
+      }
+    }
+    return { tx, ty };
+  }
+
+  private findNpcGridPath(
+    startTx: number,
+    startTy: number,
+    rawGoalTx: number,
+    rawGoalTy: number,
+    tileLookup?: (tx: number, ty: number) => TileType
+  ): Array<{ tx: number; ty: number }> {
+    const goal = this.findClosestWalkableNpcTile(rawGoalTx, rawGoalTy, tileLookup, 3);
+    const sx = startTx;
+    const sy = startTy;
+    const gx = goal.tx;
+    const gy = goal.ty;
+    if (sx === gx && sy === gy) return [];
+
+    const pad = 16;
+    const minX = Math.min(sx, gx) - pad;
+    const maxX = Math.max(sx, gx) + pad;
+    const minY = Math.min(sy, gy) - pad;
+    const maxY = Math.max(sy, gy) + pad;
+
+    const startKey = `${sx},${sy}`;
+    const goalKey = `${gx},${gy}`;
+    const gScore = new Map<string, number>([[startKey, 0]]);
+    const cameFrom = new Map<string, { x: number; y: number }>();
+    const closed = new Set<string>();
+    const heap: Array<{ x: number; y: number; f: number; k: string }> = [
+      { x: sx, y: sy, f: Math.hypot(gx - sx, gy - sy), k: startKey },
+    ];
+    const pushHeap = (node: { x: number; y: number; f: number; k: string }) => {
+      heap.push(node);
+      let idx = heap.length - 1;
+      while (idx > 0) {
+        const parent = (idx - 1) >> 1;
+        if (heap[parent].f <= heap[idx].f) break;
+        const tmp = heap[parent];
+        heap[parent] = heap[idx];
+        heap[idx] = tmp;
+        idx = parent;
+      }
+    };
+    const popHeap = () => {
+      const top = heap[0];
+      const last = heap.pop()!;
+      if (heap.length > 0) {
+        heap[0] = last;
+        let idx = 0;
+        while (true) {
+          const left = idx * 2 + 1;
+          const right = left + 1;
+          let smallest = idx;
+          if (left < heap.length && heap[left].f < heap[smallest].f) smallest = left;
+          if (right < heap.length && heap[right].f < heap[smallest].f) smallest = right;
+          if (smallest === idx) break;
+          const tmp = heap[idx];
+          heap[idx] = heap[smallest];
+          heap[smallest] = tmp;
+          idx = smallest;
+        }
+      }
+      return top;
+    };
+
+    const dirs = [
+      [1, 0, 1],
+      [-1, 0, 1],
+      [0, 1, 1],
+      [0, -1, 1],
+      [1, 1, 1.414],
+      [1, -1, 1.414],
+      [-1, 1, 1.414],
+      [-1, -1, 1.414],
+    ];
+    let bestClosest = { x: sx, y: sy, h: Math.hypot(gx - sx, gy - sy) };
+    let expansions = 0;
+    let reached = false;
+
+    while (heap.length > 0 && expansions < 650) {
+      const cur = popHeap();
+      if (cur.k === goalKey) {
+        reached = true;
+        break;
+      }
+      if (closed.has(cur.k)) continue;
+      closed.add(cur.k);
+      expansions++;
+
+      const curH = Math.hypot(gx - cur.x, gy - cur.y);
+      if (curH < bestClosest.h && !(cur.x === sx && cur.y === sy)) {
+        bestClosest = { x: cur.x, y: cur.y, h: curH };
+      }
+
+      const curG = gScore.get(cur.k) ?? Infinity;
+      for (const [dx, dy, distMult] of dirs) {
+        const nx = cur.x + dx;
+        const ny = cur.y + dy;
+        if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue;
+        const nk = `${nx},${ny}`;
+        if (closed.has(nk)) continue;
+        if (this.isTileBlockedForNpc(nx, ny, tileLookup)) continue;
+        if (dx !== 0 && dy !== 0) {
+          if (
+            this.isTileBlockedForNpc(cur.x + dx, cur.y, tileLookup) ||
+            this.isTileBlockedForNpc(cur.x, cur.y + dy, tileLookup)
+          ) {
+            continue;
+          }
+        }
+        const tt = tileLookup ? tileLookup(nx, ny) : this.worldStore.getTile(nx, ny);
+        const terrainCost =
+          tt === 'cobble_path' ||
+          tt === 'wood_bridge' ||
+          tt === 'town_gate' ||
+          tt === 'pen_gate' ||
+          tt === 'gate_open' ||
+          tt === 'wood_floor' ||
+          tt === 'stone_floor'
+            ? 1.0
+            : tt === 'dirt_path'
+              ? 1.1
+              : tt === 'grass' || tt === 'tilled_soil'
+                ? 1.3
+                : 1.5;
+        const tentG = curG + distMult * terrainCost;
+        if (tentG < (gScore.get(nk) ?? Infinity)) {
+          gScore.set(nk, tentG);
+          cameFrom.set(nk, { x: cur.x, y: cur.y });
+          pushHeap({ x: nx, y: ny, f: tentG + Math.hypot(gx - nx, gy - ny), k: nk });
+        }
+      }
+    }
+
+    const endPt = reached ? { x: gx, y: gy } : { x: bestClosest.x, y: bestClosest.y };
+    const rev: Array<{ tx: number; ty: number }> = [];
+    let traceKey = `${endPt.x},${endPt.y}`;
+    let guard = 0;
+    while (traceKey !== startKey && guard < 180) {
+      const [px, py] = traceKey.split(',').map(Number);
+      rev.push({ tx: px, ty: py });
+      const prev = cameFrom.get(traceKey);
+      if (!prev) break;
+      traceKey = `${prev.x},${prev.y}`;
+      guard++;
+    }
+    rev.reverse();
+    return rev;
+  }
+
+  private moveNpcToward(
+    npc: WorldNPC,
+    targetX: number,
+    targetY: number,
+    speed: number,
+    dt: number,
+    reachDist: number,
+    tileLookup?: (tx: number, ty: number) => TileType,
+    walkAnimRate = 0.72
+  ): boolean {
+    const dist = Math.hypot(targetX - npc.x, targetY - npc.y);
+    if (dist <= reachDist) {
+      this.npcPaths.delete(npc.id);
+      return true;
+    }
+
+    let stepTargetX = targetX;
+    let stepTargetY = targetY;
+
+    const goalTx = Math.floor(targetX / TILE_SIZE);
+    const goalTy = Math.floor(targetY / TILE_SIZE);
+    const goalKey = `${goalTx},${goalTy}`;
+
+    const directClear =
+      !this.isTileBlockedForNpc(goalTx, goalTy, tileLookup) &&
+      this.hasClearNpcLine(npc.x, npc.y, targetX, targetY, tileLookup);
+
+    if (directClear) {
+      this.npcPaths.delete(npc.id);
+    } else {
+      let state = this.npcPaths.get(npc.id);
+      if (!state || state.goalKey !== goalKey || state.path.length === 0 || state.stuckTimer > 0.45) {
+        const startTx = Math.floor(npc.x / TILE_SIZE);
+        const startTy = Math.floor(npc.y / TILE_SIZE);
+        const path = this.findNpcGridPath(startTx, startTy, goalTx, goalTy, tileLookup);
+        state = {
+          goalKey,
+          path,
+          stuckTimer: 0,
+          lastX: npc.x,
+          lastY: npc.y,
+        };
+        this.npcPaths.set(npc.id, state);
+      }
+      while (state.path.length > 0) {
+        const wpx = state.path[0].tx * TILE_SIZE + 16;
+        const wpy = state.path[0].ty * TILE_SIZE + 16;
+        if (Math.hypot(wpx - npc.x, wpy - npc.y) <= 10) {
+          state.path.shift();
+        } else {
+          break;
+        }
+      }
+      if (state.path.length > 0) {
+        stepTargetX = state.path[0].tx * TILE_SIZE + 16;
+        stepTargetY = state.path[0].ty * TILE_SIZE + 16;
+      }
+    }
+
+    const dx = stepTargetX - npc.x;
+    const dy = stepTargetY - npc.y;
+    const sDist = Math.max(0.001, Math.hypot(dx, dy));
+    const step = Math.min(sDist, speed * dt);
+    const prevX = npc.x;
+    const prevY = npc.y;
+
+    this.tryMoveEntity(npc, (dx / sDist) * step, (dy / sDist) * step, 9, tileLookup);
+
+    const moved = Math.hypot(npc.x - prevX, npc.y - prevY);
+    const cached = this.npcPaths.get(npc.id);
+    if (moved < 0.2 * step) {
+      // Gentle perpendicular corner slide before forcing repath
+      const slideSign = npc.id.charCodeAt(npc.id.length - 1) % 2 === 0 ? 1 : -1;
+      this.tryMoveEntity(
+        npc,
+        (-dy / sDist) * speed * 0.55 * dt * slideSign,
+        (dx / sDist) * speed * 0.55 * dt * slideSign,
+        9,
+        tileLookup
+      );
+    }
+
+    const totalMoved = Math.hypot(npc.x - prevX, npc.y - prevY);
+    if (cached) {
+      if (totalMoved < 0.25 * step) {
+        cached.stuckTimer += dt;
+        if (cached.stuckTimer > 0.5) {
+          this.npcWanderGoals.delete(npc.id);
+        }
+      } else {
+        cached.stuckTimer = 0;
+        cached.lastX = npc.x;
+        cached.lastY = npc.y;
+      }
+    }
+
+    if (totalMoved > 0.05) {
+      npc.walkPhase = (npc.walkPhase ?? 0) + dt * walkAnimRate;
+      npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.8);
+      npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+    }
+
+    return Math.hypot(targetX - npc.x, targetY - npc.y) <= reachDist;
+  }
+
+  private pickNpcWanderGoal(
+    npc: WorldNPC,
+    anchorTx: number,
+    anchorTy: number,
+    minR: number,
+    maxR: number,
+    tileLookup?: (tx: number, ty: number) => TileType
+  ): { tx: number; ty: number } {
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = minR + Math.random() * (maxR - minR);
+      const tx = Math.round(anchorTx + Math.cos(ang) * rad);
+      const ty = Math.round(anchorTy + Math.sin(ang) * rad);
+      if (this.isTileBlockedForNpc(tx, ty, tileLookup)) continue;
+      const t = tileLookup ? tileLookup(tx, ty) : this.worldStore.getTile(tx, ty);
+      if (t === 'pen_gate' && npc.occupation !== 'farmer') continue;
+      if (!this.collidesAt(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 9, tileLookup)) {
+        return { tx, ty };
+      }
+    }
+    return this.findClosestWalkableNpcTile(anchorTx, anchorTy, tileLookup, 3);
+  }
+
+  private findWalkableInteriorSpot(
+    fm: FloorMapData,
+    npc: WorldNPC,
+    isWorkshopNpc: boolean
+  ): { tx: number; ty: number } {
+    let h = 0;
+    for (let i = 0; i < npc.id.length; i++) h = (h * 31 + npc.id.charCodeAt(i)) | 0;
+    const baseTx = isWorkshopNpc
+      ? Math.max(2, Math.min(fm.width - 3, Math.floor(fm.width / 2) + ((Math.abs(h) % 3) - 1)))
+      : Math.max(2, Math.min(fm.width - 3, 2 + (Math.abs(h) % Math.max(1, fm.width - 4))));
+    const baseTy = Math.max(2, Math.min(fm.height - 3, 3 + (Math.abs(h >> 3) % Math.max(1, fm.height - 5))));
+
+    const interiorRead = (tx: number, ty: number): TileType => {
+      if (tx < 0 || ty < 0 || tx >= fm.width || ty >= fm.height) return 'stone_wall';
+      return fm.tiles[ty * fm.width + tx] ?? 'stone_wall';
+    };
+    const safeTile = (tx: number, ty: number) => {
+      const t = interiorRead(tx, ty);
+      return !isTileSolid(t) && t !== 'door' && t !== 'stairs_up' && t !== 'stairs_down';
+    };
+    if (safeTile(baseTx, baseTy)) return { tx: baseTx, ty: baseTy };
+    for (let r = 1; r <= 4; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const cx = baseTx + dx;
+          const cy = baseTy + dy;
+          if (cx >= 1 && cx < fm.width - 1 && cy >= 1 && cy < fm.height - 1 && safeTile(cx, cy)) {
+            return { tx: cx, ty: cy };
+          }
+        }
+      }
+    }
+    return { tx: Math.floor(fm.width / 2), ty: Math.max(2, fm.height - 3) };
+  }
+
   private updateNpcs(dt: number) {
     const phase = this.getPhase();
     const timeOfDay = this.worldSave.timeOfDay;
@@ -3830,13 +4155,18 @@ export class GameSimulation {
         npc.hitFlash = Math.max(0, npc.hitFlash - dt);
       }
 
+      const prevDoorCd = this.npcDoorCooldowns.get(npc.id) ?? 0;
+      if (prevDoorCd > 0) {
+        this.npcDoorCooldowns.set(npc.id, Math.max(0, prevDoorCd - dt));
+      }
+
       // Initialize schedule fields while preserving assigned cottage homeTx/homeTy
       if (!npc.schedulePhase) {
         npc.schedulePhase =
           npc.occupation === 'farmer' || npc.occupation === 'blacksmith' || npc.occupation === 'miller'
             ? 'work'
             : 'wander';
-        npc.scheduleTimer = 4 + Math.random() * 6;
+        npc.scheduleTimer = 10 + Math.random() * 12;
         npc.walkPhase = 0;
         npc.vx = 0;
         npc.vy = 0;
@@ -3881,31 +4211,41 @@ export class GameSimulation {
 
       const isActiveGuard = npc.occupation === 'guard' && !npc.canRecruit;
       const underBloodMoon = this.worldSave.weather === 'blood_moon';
-      const localSiegeThreat =
+      const rawThreat =
         !isActiveGuard &&
         npc.faction !== 'patron' &&
         !npc.canRecruit &&
         npc.factionId !== 'ashen_order' &&
         (underBloodMoon ||
           this.enemies.some((e) => e.hp > 0 && Math.hypot(e.x - npc.x, e.y - npc.y) < 280));
+      let siegeHold = this.npcSiegeHoldTimers.get(npc.id) ?? 0;
+      if (rawThreat) {
+        siegeHold = 18.0;
+      } else if (siegeHold > 0) {
+        siegeHold = Math.max(0, siegeHold - dt);
+      }
+      this.npcSiegeHoldTimers.set(npc.id, siegeHold);
+      const localSiegeThreat = siegeHold > 0;
 
       npc.scheduleTimer = (npc.scheduleTimer ?? 0) - dt;
       if (localSiegeThreat) {
         npc.schedulePhase = 'rest';
       } else if ((npc.scheduleTimer ?? 0) <= 0) {
+        this.npcWanderGoals.delete(npc.id);
+        this.npcPaths.delete(npc.id);
         if (isActiveGuard) {
           // Town guards patrol gates & ramparts round the clock
-          npc.schedulePhase = Math.random() < 0.72 ? 'work' : 'wander';
-          npc.scheduleTimer = 6 + Math.random() * 5;
+          npc.schedulePhase = Math.random() < 0.75 ? 'work' : 'wander';
+          npc.scheduleTimer = 12 + Math.random() * 10;
         } else if (phase === 'Night') {
           npc.schedulePhase = 'rest';
-          npc.scheduleTimer = 8 + Math.random() * 6;
+          npc.scheduleTimer = 14 + Math.random() * 10;
         } else if (phase === 'Dawn' || (timeOfDay >= 0.08 && timeOfDay < 0.12)) {
           npc.schedulePhase = 'eat';
-          npc.scheduleTimer = 5 + Math.random() * 4;
+          npc.scheduleTimer = 10 + Math.random() * 6;
         } else if (phase === 'Dusk') {
           npc.schedulePhase = 'eat';
-          npc.scheduleTimer = 5 + Math.random() * 3;
+          npc.scheduleTimer = 10 + Math.random() * 6;
         } else {
           const workChance =
             npc.occupation === 'farmer' ||
@@ -3920,9 +4260,10 @@ export class GameSimulation {
             npc.occupation === 'hunter' ||
             npc.occupation === 'merchant'
               ? 0.9
-              : 0.5;
-          npc.schedulePhase = Math.random() < workChance ? 'work' : 'wander';
-          npc.scheduleTimer = 8 + Math.random() * 8;
+              : 0.52;
+          const nextPhase = Math.random() < workChance ? 'work' : 'wander';
+          npc.schedulePhase = nextPhase;
+          npc.scheduleTimer = nextPhase === 'work' ? 24 + Math.random() * 14 : 12 + Math.random() * 10;
         }
       }
 
@@ -3945,7 +4286,10 @@ export class GameSimulation {
           desiredDoor = { tx: npc.workDoorTx, ty: npc.workDoorTy };
         }
       }
-      const desiredBuilding = desiredDoor ? this.getBuildingInfoForDoor(desiredDoor.tx, desiredDoor.ty) : null;
+      const rawDesiredBuilding = desiredDoor ? this.getBuildingInfoForDoor(desiredDoor.tx, desiredDoor.ty) : null;
+      const desiredBuilding =
+        rawDesiredBuilding && (!rawDesiredBuilding.isCustom || rawDesiredBuilding.enclosed) ? rawDesiredBuilding : null;
+      const doorOnCooldown = (this.npcDoorCooldowns.get(npc.id) ?? 0) > 0;
 
       // 1. NPC is currently INSIDE a building interior instance
       if (npc.insideZoneId) {
@@ -3954,6 +4298,7 @@ export class GameSimulation {
         if (!fm) {
           npc.insideZoneId = undefined;
           npc.insideFloor = undefined;
+          this.npcPaths.delete(npc.id);
           continue;
         }
         const interiorTile = (tx: number, ty: number): TileType => {
@@ -3963,17 +4308,10 @@ export class GameSimulation {
         const exitDoorX = Math.floor(fm.width / 2) * TILE_SIZE + 16;
         const exitDoorY = (fm.height - 2) * TILE_SIZE + 16;
 
-        // If NPC should no longer be in this building, walk to the interior door and exit to overworld
-        if (!desiredBuilding || desiredBuilding.zoneId !== npc.insideZoneId) {
-          const dx = exitDoorX - npc.x;
-          const dy = exitDoorY - npc.y;
-          const dist = Math.max(1, Math.hypot(dx, dy));
-          if (dist > 14) {
-            this.tryMoveEntity(npc, (dx / dist) * 44 * dt, (dy / dist) * 44 * dt, 9, interiorTile);
-            npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.7;
-            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.5);
-            npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-          } else {
+        // Only exit when door cooldown has elapsed so NPCs never ping-pong back and forth through the same door
+        if ((!desiredBuilding || desiredBuilding.zoneId !== npc.insideZoneId) && !doorOnCooldown) {
+          const arrivedExit = this.moveNpcToward(npc, exitDoorX, exitDoorY, 44, dt, 14, interiorTile, 0.7);
+          if (arrivedExit) {
             // Step out through the exterior door onto the overworld doorstep
             const doorMatch = npc.insideZoneId.match(/_(-?\d+)_(-?\d+)$/);
             const dTx = doorMatch ? Number(doorMatch[1]) : (npc.homeDoorTx ?? npc.homeTx ?? HEARTH_TX);
@@ -3989,6 +4327,9 @@ export class GameSimulation {
             npc.y = outside.ty * TILE_SIZE + 16;
             npc.lookAngle = Math.PI / 2;
             npc.facing = 1;
+            this.npcDoorCooldowns.set(npc.id, 14.0);
+            this.npcPaths.delete(npc.id);
+            this.npcWanderGoals.delete(npc.id);
             if (this.currentZone.kind === 'overworld' && Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 220) {
               this.spawnParticles(npc.x, npc.y, '#cfa16b', 4, 24);
             }
@@ -3996,7 +4337,7 @@ export class GameSimulation {
           continue;
         }
 
-        // Stay inside building: artisans, doctors & butchers work at station; residents rest near hearth/bedroll
+        // Stay inside building at a static verified walkable interior spot (no self-referential sin oscillation!)
         const isWorkshopNpc =
           npc.occupation === 'blacksmith' ||
           npc.occupation === 'miller' ||
@@ -4004,23 +4345,13 @@ export class GameSimulation {
           npc.occupation === 'tanner' ||
           npc.occupation === 'doctor' ||
           npc.occupation === 'butcher';
-        const targetTx = isWorkshopNpc
-          ? Math.floor(fm.width / 2) + Math.sin(this.simTime * 0.6 + npc.x * 0.01) * 1.4
-          : 2.5 + Math.cos(this.simTime * 0.3 + npc.y * 0.01) * 0.8;
-        const targetTy = 3.2;
-        const targetX = targetTx * TILE_SIZE + 16;
-        const targetY = targetTy * TILE_SIZE + 16;
-        const dx = targetX - npc.x;
-        const dy = targetY - npc.y;
-        const dist = Math.max(1, Math.hypot(dx, dy));
-        if (dist > 10) {
-          this.tryMoveEntity(npc, (dx / dist) * 32 * dt, (dy / dist) * 32 * dt, 9, interiorTile);
-          npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.5;
-          npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.2);
-          npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-        } else {
-          const sweepTarget = Math.PI / 2 + Math.sin(this.simTime * 0.75 + (npc.homeTx ?? 1)) * 0.85;
-          npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? Math.PI / 2, sweepTarget, dt * 1.6);
+        const spot = this.findWalkableInteriorSpot(fm, npc, isWorkshopNpc);
+        const targetX = spot.tx * TILE_SIZE + 16;
+        const targetY = spot.ty * TILE_SIZE + 16;
+        const arrivedSpot = this.moveNpcToward(npc, targetX, targetY, 34, dt, 10, interiorTile, 0.5);
+        if (arrivedSpot) {
+          const sweepTarget = Math.PI / 2 + Math.sin(this.simTime * 0.55 + (npc.homeTx ?? 1)) * 0.7;
+          npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? Math.PI / 2, sweepTarget, dt * 1.3);
           npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
           if ((npc.workCooldown ?? 0) <= 0) {
             const { settlement } = this.getSettlementEconomyForNpc(npc);
@@ -4053,7 +4384,7 @@ export class GameSimulation {
               npc.workCooldown = 6.2;
             } else if (npc.occupation === 'carpenter') {
               if ((settlement.stock.wood ?? 0) >= 2) {
-                this.adjustTownEconomyStock(npc, { wood: -2, wood_wall: 1, wood_fence: 1 }, 190);
+                this.adjustTownEconomyStock(npc, { wood: -2, wood_wall: 1, wood_palisade: 1, wood_fence: 1 }, 190);
               } else if ((settlement.stock.softwood_pine ?? 0) > 0) {
                 this.adjustTownEconomyStock(npc, { softwood_pine: -1, arrow_bundle: 2 }, 150);
               }
@@ -4179,15 +4510,8 @@ export class GameSimulation {
           if (targetBuilding) {
             const sx = targetBuilding.signTx * TILE_SIZE + 16;
             const sy = targetBuilding.signTy * TILE_SIZE + 16;
-            const dx = sx - npc.x;
-            const dy = sy - npc.y;
-            const dist = Math.hypot(dx, dy);
-            if (dist > 36) {
-              this.tryMoveEntity(npc, (dx / dist) * 52 * dt, (dy / dist) * 52 * dt, 9, owTile);
-              npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.5);
-              npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-              npc.walkPhase = (npc.walkPhase ?? 0) + dt;
-            } else {
+            const arrivedSign = this.moveNpcToward(npc, sx, sy, 52, dt, 36, owTile, 1.0);
+            if (arrivedSign) {
               // Claim property only if town treasury & appraised fair price allow it
               const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
               const econ = econMap[targetBuilding.townName];
@@ -4332,46 +4656,45 @@ export class GameSimulation {
             npc.carryItem = cost.itemId;
             const rxPx = repairTarget.tx * TILE_SIZE + 16;
             const ryPx = repairTarget.ty * TILE_SIZE + 16;
-            const rdx = rxPx - npc.x;
-            const rdy = ryPx - npc.y;
-            const rDist = Math.max(1, Math.hypot(rdx, rdy));
-            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(rdy, rdx), dt * 5);
-            npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-            if (rDist > 42) {
-              this.tryMoveEntity(npc, (rdx / rDist) * 46 * dt, (rdy / rDist) * 46 * dt, 9, owTile);
-              npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.78;
-            } else if ((npc.repairCooldown ?? 0) <= 0) {
-              npc.swingTimer = 0.28;
-              npc.repairCooldown = 2.4;
-              if (repairTarget.isBreach) {
-                this.adjustTownEconomyStock(npc, { [cost.itemId]: -cost.rebuildCostCount });
-                this.setTileAndSync(
-                  repairTarget.tx,
-                  repairTarget.ty,
-                  repairTarget.tile,
-                  Math.round(repairTarget.maxHp * 0.65),
-                  repairTarget.maxHp
-                );
-                this.breachedStructures = this.breachedStructures.filter(
-                  (b) => !(b.tx === repairTarget!.tx && b.ty === repairTarget!.ty)
-                );
-                npc.carryItem = undefined;
-                sfx.build();
-                this.spawnParticles(rxPx, ryPx, '#f7d66d', 6, 40);
-                if (Math.hypot(rxPx - this.player.x, ryPx - this.player.y) < 280) {
-                  this.spawnFloatingText(rxPx, ryPx - 14, `Rebuilt (-${cost.rebuildCostCount} ${cost.label})`, '#63e6be', 0.85);
-                }
-              } else {
-                const hpObj = this.tileHp.get(`${repairTarget.tx},${repairTarget.ty}`);
-                if (hpObj && hpObj.hp < hpObj.maxHp) {
-                  this.adjustTownEconomyStock(npc, { [cost.itemId]: -cost.count });
-                  const healed = Math.min(hpObj.maxHp, hpObj.hp + cost.repairAmount);
-                  this.syncTileHpState(repairTarget.tx, repairTarget.ty, repairTarget.tile, healed, hpObj.maxHp);
-                  if (healed >= hpObj.maxHp) npc.carryItem = undefined;
+            const arrivedRepair = this.moveNpcToward(npc, rxPx, ryPx, 46, dt, 42, owTile, 0.78);
+            if (arrivedRepair) {
+              const rdx = rxPx - npc.x;
+              const rdy = ryPx - npc.y;
+              npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(rdy, rdx), dt * 5);
+              npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+              if ((npc.repairCooldown ?? 0) <= 0) {
+                npc.swingTimer = 0.28;
+                npc.repairCooldown = 2.4;
+                if (repairTarget.isBreach) {
+                  this.adjustTownEconomyStock(npc, { [cost.itemId]: -cost.rebuildCostCount });
+                  this.setTileAndSync(
+                    repairTarget.tx,
+                    repairTarget.ty,
+                    repairTarget.tile,
+                    Math.round(repairTarget.maxHp * 0.65),
+                    repairTarget.maxHp
+                  );
+                  this.breachedStructures = this.breachedStructures.filter(
+                    (b) => !(b.tx === repairTarget!.tx && b.ty === repairTarget!.ty)
+                  );
+                  npc.carryItem = undefined;
                   sfx.build();
-                  this.spawnParticles(rxPx, ryPx, '#f7d66d', 5, 34);
-                  if (Math.hypot(rxPx - this.player.x, ryPx - this.player.y) < 260) {
-                    this.spawnFloatingText(rxPx, ryPx - 12, `Repaired (-1 ${cost.label})`, '#63e6be', 0.75);
+                  this.spawnParticles(rxPx, ryPx, '#f7d66d', 6, 40);
+                  if (Math.hypot(rxPx - this.player.x, ryPx - this.player.y) < 280) {
+                    this.spawnFloatingText(rxPx, ryPx - 14, `Rebuilt (-${cost.rebuildCostCount} ${cost.label})`, '#63e6be', 0.85);
+                  }
+                } else {
+                  const hpObj = this.tileHp.get(`${repairTarget.tx},${repairTarget.ty}`);
+                  if (hpObj && hpObj.hp < hpObj.maxHp) {
+                    this.adjustTownEconomyStock(npc, { [cost.itemId]: -cost.count });
+                    const healed = Math.min(hpObj.maxHp, hpObj.hp + cost.repairAmount);
+                    this.syncTileHpState(repairTarget.tx, repairTarget.ty, repairTarget.tile, healed, hpObj.maxHp);
+                    if (healed >= hpObj.maxHp) npc.carryItem = undefined;
+                    sfx.build();
+                    this.spawnParticles(rxPx, ryPx, '#f7d66d', 5, 34);
+                    if (Math.hypot(rxPx - this.player.x, ryPx - this.player.y) < 260) {
+                      this.spawnFloatingText(rxPx, ryPx - 12, `Repaired (-1 ${cost.label})`, '#63e6be', 0.75);
+                    }
                   }
                 }
               }
@@ -4381,20 +4704,13 @@ export class GameSimulation {
         }
       }
 
-      // If NPC wants to enter a building via its front door, walk to outside doorstep & step through the door!
-      if (desiredDoor && desiredBuilding) {
+      // If NPC wants to enter a building via its front door (and door is not on cooldown), path to outside doorstep & enter!
+      if (desiredDoor && desiredBuilding && !doorOnCooldown) {
         const outside = this.getDoorOutsideTile(desiredDoor.tx, desiredDoor.ty);
         const outX = outside.tx * TILE_SIZE + 16;
         const outY = outside.ty * TILE_SIZE + 16;
-        const dx = outX - npc.x;
-        const dy = outY - npc.y;
-        const dist = Math.max(1, Math.hypot(dx, dy));
-        if (dist > 20) {
-          this.tryMoveEntity(npc, (dx / dist) * 46 * dt, (dy / dist) * 46 * dt, 9, owTile);
-          npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.7;
-          npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.5);
-          npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-        } else {
+        const arrivedDoor = this.moveNpcToward(npc, outX, outY, 46, dt, 18, owTile, 0.7);
+        if (arrivedDoor) {
           // Use the door to enter the building interior map instance
           const fm =
             this.interiorMaps.get(`${desiredBuilding.zoneId}:1`) ??
@@ -4407,6 +4723,9 @@ export class GameSimulation {
           npc.x = Math.floor(fm.width / 2) * TILE_SIZE + 16;
           npc.y = (fm.height - 2) * TILE_SIZE + 16;
           npc.lookAngle = -Math.PI / 2;
+          this.npcDoorCooldowns.set(npc.id, 14.0);
+          this.npcPaths.delete(npc.id);
+          this.npcWanderGoals.delete(npc.id);
           if (this.currentZone.kind === 'interior' && this.currentZone.id === desiredBuilding.zoneId) {
             this.spawnParticles(npc.x, npc.y, '#cfa16b', 4, 24);
             sfx.build();
@@ -4415,8 +4734,14 @@ export class GameSimulation {
         continue;
       }
 
-      const homeX = (npc.homeTx ?? Math.floor(npc.x / TILE_SIZE)) * TILE_SIZE + 16;
-      const homeY = (npc.homeTy ?? Math.floor(npc.y / TILE_SIZE)) * TILE_SIZE + 16;
+      const homeTile = this.findClosestWalkableNpcTile(
+        npc.homeTx ?? Math.floor(npc.x / TILE_SIZE),
+        npc.homeTy ?? Math.floor(npc.y / TILE_SIZE),
+        owTile,
+        3
+      );
+      const homeX = homeTile.tx * TILE_SIZE + 16;
+      const homeY = homeTile.ty * TILE_SIZE + 16;
 
       // Active settlement guard defense against nearby hostile enemies
       if (this.currentZone.kind === 'overworld' && npc.occupation === 'guard' && this.enemies.length > 0) {
@@ -4474,8 +4799,7 @@ export class GameSimulation {
           } else {
             const distFromPost = Math.hypot(npc.x - homeX, npc.y - homeY);
             if (dist > 40 && distFromPost < leashDist) {
-              this.tryMoveEntity(npc, (dx / dist) * 68 * dt, (dy / dist) * 68 * dt, 9, owTile);
-              npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.95;
+              this.moveNpcToward(npc, target.x, target.y, 68, dt, 38, owTile, 0.95);
             }
             if (dist <= 44 && (npc.attackCooldown ?? 0) <= 0) {
               npc.attackCooldown = 1.0;
@@ -4489,29 +4813,15 @@ export class GameSimulation {
       }
 
       if (npc.schedulePhase === 'rest') {
-        const dx = homeX - npc.x;
-        const dy = homeY - npc.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > 24) {
-          this.tryMoveEntity(npc, (dx / dist) * 26 * dt, (dy / dist) * 26 * dt, 9, owTile);
-          npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.35;
-          npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 3.5);
-          npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-        } else {
+        const arrivedHome = this.moveNpcToward(npc, homeX, homeY, 32, dt, 22, owTile, 0.45);
+        if (arrivedHome) {
           const restGaze = Math.sin(this.simTime * 0.35 + (npc.homeTx ?? 0)) * 0.7;
           npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, restGaze, dt * 1.1);
           npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
         }
       } else if (npc.schedulePhase === 'eat') {
-        const dx = homeX - npc.x;
-        const dy = homeY - npc.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > 20) {
-          this.tryMoveEntity(npc, (dx / dist) * 40 * dt, (dy / dist) * 40 * dt, 9, owTile);
-          npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.5;
-          npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.2);
-          npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-        } else {
+        const arrivedEat = this.moveNpcToward(npc, homeX, homeY, 40, dt, 20, owTile, 0.55);
+        if (arrivedEat) {
           const eatGaze = Math.PI / 2 + Math.sin(this.simTime * 0.6 + (npc.homeTy ?? 0)) * 0.8;
           npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, eatGaze, dt * 1.4);
           npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
@@ -4539,20 +4849,15 @@ export class GameSimulation {
           }
         }
       } else if (npc.schedulePhase === 'wander') {
-        const wanderRadius = 56;
-        const angle = (this.simTime * 0.25 + (npc.homeTx ?? 0) * 1.7 + (npc.homeTy ?? 0)) % (Math.PI * 2);
-        const targetX = homeX + Math.cos(angle) * wanderRadius;
-        const targetY = homeY + Math.sin(angle) * wanderRadius;
-        const dx = targetX - npc.x;
-        const dy = targetY - npc.y;
-        const dist = Math.max(1, Math.hypot(dx, dy));
-        if (dist > 14) {
-          this.tryMoveEntity(npc, (dx / dist) * 32 * dt, (dy / dist) * 32 * dt, 9, owTile);
-          npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.6;
-          npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 3.8);
-          npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-        } else {
-          npc.lookAngle = normalizeAngle((npc.lookAngle ?? 0) + dt * 0.7);
+        let wg = this.npcWanderGoals.get(npc.id);
+        if (!wg) {
+          const picked = this.pickNpcWanderGoal(npc, homeTile.tx, homeTile.ty, 1.5, 4.5, owTile);
+          wg = { tx: picked.tx, ty: picked.ty, pauseTimer: 0 };
+          this.npcWanderGoals.set(npc.id, wg);
+        }
+        if (wg.pauseTimer > 0) {
+          wg.pauseTimer -= dt;
+          npc.lookAngle = normalizeAngle((npc.lookAngle ?? 0) + dt * 0.55);
           npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
           if ((npc.workCooldown ?? 0) <= 0 && (npc.occupation === 'merchant' || npc.occupation === 'villager')) {
             const { settlement } = this.getSettlementEconomyForNpc(npc);
@@ -4565,6 +4870,16 @@ export class GameSimulation {
               this.adjustTownEconomyStock(npc, { [tradeItem]: -1 }, 480);
             }
             npc.workCooldown = 16;
+          }
+          if (wg.pauseTimer <= 0) {
+            this.npcWanderGoals.delete(npc.id);
+          }
+        } else {
+          const targetX = wg.tx * TILE_SIZE + 16;
+          const targetY = wg.ty * TILE_SIZE + 16;
+          const arrived = this.moveNpcToward(npc, targetX, targetY, 34, dt, 10, owTile, 0.6);
+          if (arrived) {
+            wg.pauseTimer = 2.5 + Math.random() * 3.0;
           }
         }
       } else if (npc.schedulePhase === 'work') {
@@ -4635,93 +4950,54 @@ export class GameSimulation {
           }
 
           if (tendAnimal) {
-            const dxA = tendAnimal.x - npc.x;
-            const dyA = tendAnimal.y - npc.y;
-            const distA = Math.max(1, Math.hypot(dxA, dyA));
-            if (distA > 32) {
-              // Steer through nearest pen_gate if direct path hits a fence
-              let steerX = tendAnimal.x;
-              let steerY = tendAnimal.y;
-              const midTx = Math.floor(((npc.x + tendAnimal.x) * 0.5) / TILE_SIZE);
-              const midTy = Math.floor(((npc.y + tendAnimal.y) * 0.5) / TILE_SIZE);
-              const npcTile = owTile(Math.floor(npc.x / TILE_SIZE), Math.floor(npc.y / TILE_SIZE));
-              const anTx = Math.floor(tendAnimal.x / TILE_SIZE);
-              const anTy = Math.floor(tendAnimal.y / TILE_SIZE);
-              const inSamePen =
-                tendAnimal.penBounds &&
-                Math.floor(npc.x / TILE_SIZE) >= tendAnimal.penBounds.minTx &&
-                Math.floor(npc.x / TILE_SIZE) <= tendAnimal.penBounds.maxTx &&
-                Math.floor(npc.y / TILE_SIZE) >= tendAnimal.penBounds.minTy &&
-                Math.floor(npc.y / TILE_SIZE) <= tendAnimal.penBounds.maxTy;
-              if (tendAnimal.penBounds && !inSamePen && npcTile !== 'pen_gate') {
-                let bestGateDist = Infinity;
-                for (let gy = tendAnimal.penBounds.minTy - 1; gy <= tendAnimal.penBounds.maxTy + 1; gy++) {
-                  for (let gx = tendAnimal.penBounds.minTx - 1; gx <= tendAnimal.penBounds.maxTx + 1; gx++) {
-                    if (owTile(gx, gy) === 'pen_gate') {
-                      const gpx = gx * TILE_SIZE + 16;
-                      const gpy = gy * TILE_SIZE + 16;
-                      const gd = Math.hypot(gpx - npc.x, gpy - npc.y);
-                      if (gd < bestGateDist) {
-                        bestGateDist = gd;
-                        steerX = gpx;
-                        steerY = gpy;
-                      }
-                    }
-                  }
-                }
-              } else if (owTile(midTx, midTy) === 'wood_fence' || (anTx === midTx && anTy === midTy)) {
-                steerX = tendAnimal.x;
-                steerY = tendAnimal.y;
-              }
-              const sdx = steerX - npc.x;
-              const sdy = steerY - npc.y;
-              const sdist = Math.max(1, Math.hypot(sdx, sdy));
-              npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(sdy, sdx), dt * 4.5);
-              npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-              const prevX = npc.x;
-              const prevY = npc.y;
-              this.tryMoveEntity(npc, (sdx / sdist) * 48 * dt, (sdy / sdist) * 48 * dt, 9, owTile);
-              if (Math.hypot(npc.x - prevX, npc.y - prevY) < 0.15) {
-                // Slide perpendicular around obstacles
-                this.tryMoveEntity(npc, (-sdy / sdist) * 42 * dt, (sdx / sdist) * 42 * dt, 9, owTile);
-              }
-              npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.75;
-            } else if ((npc.workCooldown ?? 0) <= 0) {
+            const arrivedAnimal = this.moveNpcToward(npc, tendAnimal.x, tendAnimal.y, 48, dt, 32, owTile, 0.75);
+            if (arrivedAnimal && (npc.workCooldown ?? 0) <= 0) {
+              const dxA = tendAnimal.x - npc.x;
+              const dyA = tendAnimal.y - npc.y;
               npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dyA, dxA), dt * 5);
               npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
               tendAnimal.hp = Math.min(tendAnimal.maxHp, tendAnimal.hp + 12);
               tendAnimal.produceCooldown = Math.max(0, (tendAnimal.produceCooldown ?? 0) - 20);
               tendAnimal.tendedCooldown = 28;
               npc.workCooldown = 2.6;
-              if (tendAnimal.kind === 'cow') {
-                const surplusMilk = (this.getSettlementEconomyForNpc(npc).settlement.stock.milk ?? 0) >= 10;
-                this.adjustTownEconomyStock(
-                  npc,
-                  surplusMilk && Math.random() < 0.35 ? { milk: 1, beef_carcass: 1 } : { milk: 1 },
-                  95
-                );
+              if (tendAnimal.excessSlaughterMarked && tendAnimal.ageStage !== 'young') {
+                // Slaughter excess adult beyond the protected breeding pair into town's economic chain
+                const carcassId =
+                  tendAnimal.kind === 'cow'
+                    ? 'beef_carcass'
+                    : tendAnimal.kind === 'sheep'
+                      ? 'mutton_carcass'
+                      : tendAnimal.kind === 'pig'
+                        ? 'boar_carcass'
+                        : 'fowl_carcass';
+                tendAnimal.dead = true;
+                this.adjustTownEconomyStock(npc, { [carcassId]: 1 }, 240);
+                npc.carryItem = carcassId;
+                if (this.currentZone.kind === 'overworld') {
+                  this.spawnParticles(tendAnimal.x, tendAnimal.y, '#c95149', 7, 36);
+                  if (Math.hypot(tendAnimal.x - this.player.x, tendAnimal.y - this.player.y) < 260) {
+                    this.spawnFloatingText(
+                      tendAnimal.x,
+                      tendAnimal.y - 18,
+                      `Husbandry Cull -> ${ITEM_CATALOG[carcassId]?.name ?? carcassId}`,
+                      '#e8c49a',
+                      0.82
+                    );
+                  }
+                }
+              } else if (tendAnimal.kind === 'cow') {
+                this.adjustTownEconomyStock(npc, { milk: 1 }, 95);
                 npc.carryItem = 'milk';
               } else if (tendAnimal.kind === 'sheep') {
-                const surplusWool = (this.getSettlementEconomyForNpc(npc).settlement.stock.wool ?? 0) >= 12;
-                this.adjustTownEconomyStock(
-                  npc,
-                  surplusWool && Math.random() < 0.3 ? { wool: 1, mutton_carcass: 1 } : { wool: 1 },
-                  110
-                );
+                this.adjustTownEconomyStock(npc, { wool: 1 }, 110);
                 npc.carryItem = 'wool';
               } else if (tendAnimal.kind === 'chicken') {
-                const surplusEgg = (this.getSettlementEconomyForNpc(npc).settlement.stock.egg ?? 0) >= 10;
-                this.adjustTownEconomyStock(
-                  npc,
-                  surplusEgg && Math.random() < 0.3 ? { egg: 1, fowl_carcass: 1 } : { egg: 1, feathers: 1 },
-                  75
-                );
+                this.adjustTownEconomyStock(npc, { egg: 1, feathers: 1 }, 75);
                 npc.carryItem = 'egg';
               } else if (tendAnimal.kind === 'pig') {
-                this.adjustTownEconomyStock(npc, { boar_carcass: 1 }, 125);
-                npc.carryItem = 'boar_carcass';
+                this.adjustTownEconomyStock(npc, { truffle_mushroom: 0 }, 50);
               }
-              if (this.currentZone.kind === 'overworld') {
+              if (!tendAnimal.dead && this.currentZone.kind === 'overworld') {
                 this.spawnParticles(tendAnimal.x, tendAnimal.y - 6, '#e89ba3', 4, 24);
                 this.spawnParticles(tendAnimal.x, tendAnimal.y, '#f7d66d', 3, 20);
                 if (Math.hypot(tendAnimal.x - this.player.x, tendAnimal.y - this.player.y) < 220) {
@@ -4732,15 +5008,12 @@ export class GameSimulation {
           } else if (targetTx !== null && targetTy !== null && taskKind) {
             const txPx = targetTx * TILE_SIZE + 16;
             const tyPx = targetTy * TILE_SIZE + 16;
-            const dx = txPx - npc.x;
-            const dy = tyPx - npc.y;
-            const dist = Math.max(1, Math.hypot(dx, dy));
-            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.5);
-            npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-            if (dist > 28) {
-              this.tryMoveEntity(npc, (dx / dist) * 48 * dt, (dy / dist) * 48 * dt, 9, owTile);
-              npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.75;
-            } else if ((npc.workCooldown ?? 0) <= 0) {
+            const arrivedCrop = this.moveNpcToward(npc, txPx, tyPx, 48, dt, 26, owTile, 0.75);
+            if (arrivedCrop && (npc.workCooldown ?? 0) <= 0) {
+              const dx = txPx - npc.x;
+              const dy = tyPx - npc.y;
+              npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.5);
+              npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
               const key = `${targetTx},${targetTy}`;
               const crop = this.crops.get(key);
               if (taskKind === 'harvest' && crop && crop.stage >= 3) {
@@ -4844,37 +5117,41 @@ export class GameSimulation {
             }
           } else {
             npc.carryItem = undefined;
-            const angle = (this.simTime * 0.35 + fieldCx) % (Math.PI * 2);
-            const targetX = fieldCx * TILE_SIZE + 16 + Math.cos(angle) * 44;
-            const targetY = fieldCy * TILE_SIZE + 16 + Math.sin(angle) * 36;
-            const dx = targetX - npc.x;
-            const dy = targetY - npc.y;
-            const dist = Math.max(1, Math.hypot(dx, dy));
-            if (dist > 12) {
-              this.tryMoveEntity(npc, (dx / dist) * 38 * dt, (dy / dist) * 38 * dt, 9, owTile);
-              npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.65;
-              npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.0);
-              npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+            let fg = this.npcWanderGoals.get(npc.id);
+            if (!fg) {
+              const picked = this.pickNpcWanderGoal(npc, fieldCx, fieldCy, 1.0, 3.0, owTile);
+              fg = { tx: picked.tx, ty: picked.ty, pauseTimer: 0 };
+              this.npcWanderGoals.set(npc.id, fg);
+            }
+            if (fg.pauseTimer > 0) {
+              fg.pauseTimer -= dt;
+              if (fg.pauseTimer <= 0) this.npcWanderGoals.delete(npc.id);
+            } else {
+              const arrivedF = this.moveNpcToward(
+                npc,
+                fg.tx * TILE_SIZE + 16,
+                fg.ty * TILE_SIZE + 16,
+                38,
+                dt,
+                10,
+                owTile,
+                0.65
+              );
+              if (arrivedF) fg.pauseTimer = 2.2 + Math.random() * 2.5;
             }
           }
         } else if (npc.occupation === 'lumberjack' || npc.occupation === 'miner') {
           const workTx = npc.workTx ?? npc.homeTx ?? Math.floor(npc.x / TILE_SIZE);
           const workTy = npc.workTy ?? npc.homeTy ?? Math.floor(npc.y / TILE_SIZE);
-          const workCx = workTx * TILE_SIZE + 16;
-          const workCy = workTy * TILE_SIZE + 16;
+          const workSpot = this.findClosestWalkableNpcTile(workTx, workTy, owTile, 3);
+          const workCx = workSpot.tx * TILE_SIZE + 16;
+          const workCy = workSpot.ty * TILE_SIZE + 16;
           const isWood = npc.occupation === 'lumberjack';
 
           // Step 1: Hauling felled logs or mined ore back to camp/smelter stock
           if (npc.carryItem) {
-            const dx = workCx - npc.x;
-            const dy = workCy - npc.y;
-            const dist = Math.max(1, Math.hypot(dx, dy));
-            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.5);
-            npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-            if (dist > 34) {
-              this.tryMoveEntity(npc, (dx / dist) * 42 * dt, (dy / dist) * 42 * dt, 9, owTile);
-              npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.72;
-            } else {
+            const arrivedCamp = this.moveNpcToward(npc, workCx, workCy, 42, dt, 30, owTile, 0.72);
+            if (arrivedCamp) {
               if (isWood) {
                 this.adjustTownEconomyStock(npc, { wood: 2, softwood_pine: 1, pine_resin: Math.random() < 0.45 ? 1 : 0 }, 140);
                 if (this.currentZone.kind === 'overworld') {
@@ -4935,15 +5212,8 @@ export class GameSimulation {
             if (preferMineShaft && nearbyQuarry) {
               const entX = nearbyQuarry.entranceTx * TILE_SIZE + 16;
               const entY = (nearbyQuarry.entranceTy + 1) * TILE_SIZE + 16;
-              const dx = entX - npc.x;
-              const dy = entY - npc.y;
-              const dist = Math.max(1, Math.hypot(dx, dy));
-              npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.5);
-              npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-              if (dist > 22) {
-                this.tryMoveEntity(npc, (dx / dist) * 44 * dt, (dy / dist) * 44 * dt, 9, owTile);
-                npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.72;
-              } else {
+              const arrivedMine = this.moveNpcToward(npc, entX, entY, 44, dt, 22, owTile, 0.72);
+              if (arrivedMine) {
                 npc.mineWorkTimer = 4.4;
                 if (this.currentZone.kind === 'overworld' && Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 260) {
                   this.spawnFloatingText(entX, entY - 22, 'Entered Mine Shaft', '#f7d66d', 0.85);
@@ -4953,15 +5223,12 @@ export class GameSimulation {
               const nd = this.nodes[targetNodeIdx];
               const destX = nd.tx * TILE_SIZE + 16;
               const destY = nd.ty * TILE_SIZE + 16;
-              const dx = destX - npc.x;
-              const dy = destY - npc.y;
-              const dist = Math.max(1, Math.hypot(dx, dy));
-              npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.5);
-              npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-              if (dist > 34) {
-                this.tryMoveEntity(npc, (dx / dist) * 44 * dt, (dy / dist) * 44 * dt, 9, owTile);
-                npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.72;
-              } else if ((npc.workCooldown ?? 0) <= 0) {
+              const arrivedNode = this.moveNpcToward(npc, destX, destY, 44, dt, 36, owTile, 0.72);
+              if (arrivedNode && (npc.workCooldown ?? 0) <= 0) {
+                const dx = destX - npc.x;
+                const dy = destY - npc.y;
+                npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.5);
+                npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
                 npc.swingTimer = 0.24;
                 npc.workCooldown = 2.2;
                 nd.hp -= 16;
@@ -4993,36 +5260,40 @@ export class GameSimulation {
                 }
               }
             } else {
-              const angle = (this.simTime * 0.4 + workCx) % (Math.PI * 2);
-              const pxTarget = workCx + Math.cos(angle) * 44;
-              const pyTarget = workCy + Math.sin(angle) * 44;
-              const dx = pxTarget - npc.x;
-              const dy = pyTarget - npc.y;
-              const dist = Math.max(1, Math.hypot(dx, dy));
-              if (dist > 14) {
-                this.tryMoveEntity(npc, (dx / dist) * 38 * dt, (dy / dist) * 38 * dt, 9, owTile);
-                npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.65;
-                npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.0);
-                npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+              let wg = this.npcWanderGoals.get(npc.id);
+              if (!wg) {
+                const picked = this.pickNpcWanderGoal(npc, workSpot.tx, workSpot.ty, 1.0, 2.8, owTile);
+                wg = { tx: picked.tx, ty: picked.ty, pauseTimer: 0 };
+                this.npcWanderGoals.set(npc.id, wg);
+              }
+              if (wg!.pauseTimer > 0) {
+                wg!.pauseTimer -= dt;
+                if (wg!.pauseTimer <= 0) this.npcWanderGoals.delete(npc.id);
+              } else {
+                const arrived = this.moveNpcToward(
+                  npc,
+                  wg!.tx * TILE_SIZE + 16,
+                  wg!.ty * TILE_SIZE + 16,
+                  38,
+                  dt,
+                  10,
+                  owTile,
+                  0.65
+                );
+                if (arrived) wg!.pauseTimer = 2.0 + Math.random() * 2.5;
               }
             }
           }
         } else if (npc.occupation === 'merchant' && npc.workTx !== undefined && npc.workTy !== undefined) {
           // Distribution Merchant walks between Town Storehouse and Central Plaza stall carrying goods
           const carryingToPlaza = Boolean(npc.carryItem);
-          const destTx = carryingToPlaza ? (npc.homeTx ?? npc.workTx) : npc.workTx;
-          const destTy = carryingToPlaza ? (npc.homeTy ?? npc.workTy) : npc.workTy;
-          const destX = destTx * TILE_SIZE + 16;
-          const destY = destTy * TILE_SIZE + 16;
-          const dx = destX - npc.x;
-          const dy = destY - npc.y;
-          const dist = Math.max(1, Math.hypot(dx, dy));
-          npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.2);
-          npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-          if (dist > 28) {
-            this.tryMoveEntity(npc, (dx / dist) * 42 * dt, (dy / dist) * 42 * dt, 9, owTile);
-            npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.7;
-          } else if ((npc.workCooldown ?? 0) <= 0) {
+          const rawDestTx = carryingToPlaza ? (npc.homeTx ?? npc.workTx) : npc.workTx;
+          const rawDestTy = carryingToPlaza ? (npc.homeTy ?? npc.workTy) : npc.workTy;
+          const destTile = this.findClosestWalkableNpcTile(rawDestTx, rawDestTy, owTile, 3);
+          const destX = destTile.tx * TILE_SIZE + 16;
+          const destY = destTile.ty * TILE_SIZE + 16;
+          const arrivedMerch = this.moveNpcToward(npc, destX, destY, 42, dt, 24, owTile, 0.7);
+          if (arrivedMerch && (npc.workCooldown ?? 0) <= 0) {
             const { settlement } = this.getSettlementEconomyForNpc(npc);
             if (carryingToPlaza) {
               const soldId = npc.carryItem!;
@@ -5051,22 +5322,19 @@ export class GameSimulation {
           }
         } else if (npc.occupation === 'hunter') {
           const town = this.getTownForNpc(npc);
-          const dropTx = npc.workTx ?? town.tx - 11;
-          const dropTy = npc.workTy ?? town.ty + 14;
-          const dropX = dropTx * TILE_SIZE + 16;
-          const dropY = dropTy * TILE_SIZE + 16;
+          const dropSpot = this.findClosestWalkableNpcTile(
+            npc.workTx ?? town.tx - 11,
+            npc.workTy ?? town.ty + 14,
+            owTile,
+            3
+          );
+          const dropX = dropSpot.tx * TILE_SIZE + 16;
+          const dropY = dropSpot.ty * TILE_SIZE + 16;
 
           // Step 1: Haul claimed carcass/pelt back inside the south gate to the Town Butchery
           if (npc.carryItem) {
-            const dx = dropX - npc.x;
-            const dy = dropY - npc.y;
-            const dist = Math.max(1, Math.hypot(dx, dy));
-            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 5.0);
-            npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-            if (dist > 34) {
-              this.tryMoveEntity(npc, (dx / dist) * 52 * dt, (dy / dist) * 52 * dt, 9, owTile);
-              npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.85;
-            } else {
+            const arrivedDrop = this.moveNpcToward(npc, dropX, dropY, 52, dt, 32, owTile, 0.85);
+            if (arrivedDrop) {
               const deliveredId = npc.carryItem;
               this.adjustTownEconomyStock(npc, { [deliveredId]: 1 }, 210);
               if (this.currentZone.kind === 'overworld') {
@@ -5104,8 +5372,7 @@ export class GameSimulation {
               npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, aimAng, dt * 6.5);
               npc.facing = dx >= 0 ? 1 : -1;
               if (dist > 140) {
-                this.tryMoveEntity(npc, (dx / dist) * 54 * dt, (dy / dist) * 54 * dt, 9, owTile);
-                npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.85;
+                this.moveNpcToward(npc, targetPrey.x, targetPrey.y, 54, dt, 138, owTile, 0.85);
               }
               if (dist <= 185 && (npc.attackCooldown ?? 0) <= 0) {
                 npc.attackCooldown = 1.35;
@@ -5132,39 +5399,56 @@ export class GameSimulation {
                 }
               }
             } else {
-              // Patrol hunting grounds outside the south gate
-              const patrolTx = town.tx + Math.sin(this.simTime * 0.22 + town.tx) * 11;
-              const patrolTy = town.ty + 27 + Math.cos(this.simTime * 0.17 + town.ty) * 4;
-              const pxTarget = patrolTx * TILE_SIZE + 16;
-              const pyTarget = patrolTy * TILE_SIZE + 16;
-              const dx = pxTarget - npc.x;
-              const dy = pyTarget - npc.y;
-              const dist = Math.max(1, Math.hypot(dx, dy));
-              if (dist > 16) {
-                this.tryMoveEntity(npc, (dx / dist) * 46 * dt, (dy / dist) * 46 * dt, 9, owTile);
-                npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.72;
-                npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.2);
-                npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+              // Patrol hunting grounds outside the south gate using discrete reachable waypoints
+              let hg = this.npcWanderGoals.get(npc.id);
+              if (!hg) {
+                const picked = this.pickNpcWanderGoal(npc, town.tx, town.ty + 26, 2.0, 9.0, owTile);
+                hg = { tx: picked.tx, ty: picked.ty, pauseTimer: 0 };
+                this.npcWanderGoals.set(npc.id, hg);
+              }
+              if (hg.pauseTimer > 0) {
+                hg.pauseTimer -= dt;
+                if (hg.pauseTimer <= 0) this.npcWanderGoals.delete(npc.id);
+              } else {
+                const arrivedH = this.moveNpcToward(
+                  npc,
+                  hg.tx * TILE_SIZE + 16,
+                  hg.ty * TILE_SIZE + 16,
+                  46,
+                  dt,
+                  14,
+                  owTile,
+                  0.72
+                );
+                if (arrivedH) hg.pauseTimer = 2.0 + Math.random() * 2.5;
               }
             }
           }
         } else {
-          const workRadius = 70;
-          const angle = (this.simTime * 0.3 + (npc.homeTx ?? 0) * 0.5) % (Math.PI * 2);
-          const targetX = homeX + Math.cos(angle) * workRadius;
-          const targetY = homeY + Math.sin(angle) * workRadius;
-          const dx = targetX - npc.x;
-          const dy = targetY - npc.y;
-          const dist = Math.max(1, Math.hypot(dx, dy));
-          if (dist > 12) {
-            this.tryMoveEntity(npc, (dx / dist) * 44 * dt, (dy / dist) * 44 * dt, 9, owTile);
-            npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.7;
-            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, Math.atan2(dy, dx), dt * 4.2);
+          let wg = this.npcWanderGoals.get(npc.id);
+          if (!wg) {
+            const picked = this.pickNpcWanderGoal(npc, homeTile.tx, homeTile.ty, 1.5, 4.5, owTile);
+            wg = { tx: picked.tx, ty: picked.ty, pauseTimer: 0 };
+            this.npcWanderGoals.set(npc.id, wg);
+          }
+          if (wg.pauseTimer > 0) {
+            wg.pauseTimer -= dt;
+            const guardSweep = Math.sin(this.simTime * 0.65 + (npc.homeTx ?? 0)) * 0.85;
+            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, guardSweep, dt * 1.2);
             npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+            if (wg.pauseTimer <= 0) this.npcWanderGoals.delete(npc.id);
           } else {
-            const guardSweep = Math.sin(this.simTime * 0.7 + (npc.homeTx ?? 0)) * 0.9;
-            npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, guardSweep, dt * 1.4);
-            npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
+            const arrivedW = this.moveNpcToward(
+              npc,
+              wg.tx * TILE_SIZE + 16,
+              wg.ty * TILE_SIZE + 16,
+              42,
+              dt,
+              12,
+              owTile,
+              0.7
+            );
+            if (arrivedW) wg.pauseTimer = 3.0 + Math.random() * 3.5;
           }
         }
       }
@@ -5500,9 +5784,10 @@ export class GameSimulation {
       // Determine target based on vision cones + LoS + noise + Blood Moon raid march
       let targetX = en.patrolX ?? en.x;
       let targetY = en.patrolY ?? en.y;
-      let targetKind: 'player' | 'colonist' | 'npc' | 'hearth' | 'patrol' = 'patrol';
+      let targetKind: 'player' | 'colonist' | 'npc' | 'escort' | 'hearth' | 'patrol' = 'patrol';
       let targetCol: Colonist | null = null;
       let targetNpc: WorldNPC | null = null;
+      let targetEscort: CaravanEscort | null = null;
 
       const distHearth = Math.hypot(hearthX - en.x, hearthY - en.y);
       const hearthDetectRange = isNight ? 200 : 120;
@@ -5579,6 +5864,28 @@ export class GameSimulation {
             targetX = targetNpc.x;
             targetY = targetNpc.y;
             targetKind = 'npc';
+            en.aiState = 'hunt';
+            foundTarget = true;
+          }
+        }
+
+        if (!foundTarget && this.currentZone.kind === 'overworld') {
+          const escortDetect = isBloodMoon || isNight ? 215 : 155;
+          let bestEscortDist = escortDetect;
+          for (const c of this.worldSave.caravans ?? []) {
+            for (const esc of c.escorts ?? []) {
+              if ((esc.downedTimer ?? 0) > 0) continue;
+              const ed = Math.hypot(esc.x - en.x, esc.y - en.y);
+              if (ed < bestEscortDist) {
+                bestEscortDist = ed;
+                targetEscort = esc;
+              }
+            }
+          }
+          if (targetEscort) {
+            targetX = targetEscort.x;
+            targetY = targetEscort.y;
+            targetKind = 'escort';
             en.aiState = 'hunt';
             foundTarget = true;
           }
@@ -5763,6 +6070,8 @@ export class GameSimulation {
                   }
                 } else if (targetKind === 'npc' && targetNpc) {
                   this.damageNpcFromEnemy(targetNpc, en.damage);
+                } else if (targetKind === 'escort' && targetEscort) {
+                  this.damageEscortFromEnemy(targetEscort, en.damage);
                 }
               }
             } else if (en.kind === 'plague_rider') {
@@ -5779,6 +6088,8 @@ export class GameSimulation {
                   }
                 } else if (targetKind === 'npc' && targetNpc) {
                   this.damageNpcFromEnemy(targetNpc, Math.round(en.damage * 1.3));
+                } else if (targetKind === 'escort' && targetEscort) {
+                  this.damageEscortFromEnemy(targetEscort, Math.round(en.damage * 1.3));
                 }
               }
               this.spawnParticles(en.x, en.y, '#5e8b3a', 8, 50);
@@ -5794,6 +6105,8 @@ export class GameSimulation {
                 }
               } else if (targetKind === 'npc' && targetNpc) {
                 this.damageNpcFromEnemy(targetNpc, en.damage);
+              } else if (targetKind === 'escort' && targetEscort) {
+                this.damageEscortFromEnemy(targetEscort, en.damage);
               }
             }
             if (en.kind === 'dire_bat') {
@@ -5866,6 +6179,7 @@ export class GameSimulation {
             const bt = this.getTile(checkTx, checkTy);
             if (
               bt === 'wood_wall' ||
+              bt === 'wood_palisade' ||
               bt === 'stone_wall' ||
               bt === 'brick_wall' ||
               bt === 'wood_fence' ||
@@ -5875,9 +6189,16 @@ export class GameSimulation {
               bt === 'watchtower' ||
               bt === 'door' ||
               bt === 'torch_post' ||
+              bt === 'campfire' ||
               bt === 'smelter' ||
               bt === 'forge' ||
               bt === 'mill' ||
+              bt === 'carpenter_bench' ||
+              bt === 'tanning_vat' ||
+              bt === 'butcher_block' ||
+              bt === 'smoke_rack' ||
+              bt === 'salting_barrel' ||
+              bt === 'apothecary_bench' ||
               bt === 'chest'
             ) {
               en.aiState = 'bash';
@@ -6117,6 +6438,7 @@ export class GameSimulation {
       const tile = this.getTile(tx, ty);
       const isPerimeterWall =
         tile === 'wood_wall' ||
+        tile === 'wood_palisade' ||
         tile === 'stone_wall' ||
         tile === 'brick_wall' ||
         tile === 'gate_closed' ||
@@ -6245,7 +6567,20 @@ export class GameSimulation {
             if (Math.hypot(npc.x - pr.x, npc.y - pr.y) <= pr.radius + 12) {
               this.damageNpcFromEnemy(npc, pr.damage);
               this.projectiles.splice(i, 1);
+              hitDefender = true;
               break;
+            }
+          }
+          if (!hitDefender) {
+            outerEscort: for (const c of this.worldSave.caravans ?? []) {
+              for (const esc of c.escorts ?? []) {
+                if ((esc.downedTimer ?? 0) > 0) continue;
+                if (Math.hypot(esc.x - pr.x, esc.y - pr.y) <= pr.radius + 12) {
+                  this.damageEscortFromEnemy(esc, pr.damage);
+                  this.projectiles.splice(i, 1);
+                  break outerEscort;
+                }
+              }
             }
           }
         }
@@ -6316,6 +6651,12 @@ export class GameSimulation {
     this.worldSave.animals = this.animals.filter((a) => !a.dead).map((a) => ({ ...a }));
     this.worldSave.buildings = this.buildings.map((b) => ({ ...b }));
     this.worldSave.strongholds = this.strongholds.map((s) => ({ ...s }));
+    this.worldSave.caravans = (this.worldSave.caravans ?? []).map((c) => ({
+      ...c,
+      cargo: { ...c.cargo },
+    }));
+    this.worldSave.supplyRequests = (this.worldSave.supplyRequests ?? []).map((r) => ({ ...r }));
+    this.worldSave.missives = (this.worldSave.missives ?? []).slice(-40).map((m) => ({ ...m }));
     const signObj: Record<string, { title: string; profession: string }> = {};
     for (const [k, v] of this.signLabels.entries()) {
       signObj[k] = { ...v };
@@ -7880,6 +8221,8 @@ export class GameSimulation {
       floatingTexts: this.floatingTexts,
       remotePlayers: isOverworld ? this.remotePlayers : new Map(),
       strongholds: isOverworld ? this.strongholds : [],
+      caravans: isOverworld ? this.worldSave.caravans ?? [] : [],
+      messengerBirds: isOverworld ? this.messengerBirds : [],
       signLabels: isOverworld ? this.signLabels : new Map(),
       player: {
         x: this.player.x,
@@ -7939,17 +8282,192 @@ export class GameSimulation {
 
   // ---------------- WORLD ANIMALS, BED OWNERSHIP, INNS & SETTLEMENT ECONOMY ----------------
 
+  private getDomesticDisplayInfo(kind: AnimalKind, sex: 'male' | 'female', ageStage: 'young' | 'adult'): { name: string; hp: number } {
+    if (ageStage === 'young') {
+      if (kind === 'cow') return { name: sex === 'male' ? 'Bull Calf' : 'Heifer Calf', hp: 32 };
+      if (kind === 'pig') return { name: sex === 'male' ? 'Boar Piglet' : 'Sow Piglet', hp: 22 };
+      if (kind === 'sheep') return { name: sex === 'male' ? 'Ram Lamb' : 'Ewe Lamb', hp: 20 };
+      return { name: sex === 'male' ? 'Cockerel Chick' : 'Pullet Chick', hp: 10 };
+    }
+    if (kind === 'cow') return sex === 'male' ? { name: 'Town Bull', hp: 62 } : { name: 'Dairy Cow', hp: 52 };
+    if (kind === 'pig') return sex === 'male' ? { name: 'Breeding Boar', hp: 42 } : { name: 'Village Sow', hp: 38 };
+    if (kind === 'sheep') return sex === 'male' ? { name: 'Woolly Ram', hp: 36 } : { name: 'Woolly Ewe', hp: 34 };
+    return sex === 'male' ? { name: 'Farm Rooster', hp: 18 } : { name: 'Town Hen', hp: 16 };
+  }
+
+  private reconcileVillageBreedingPairs() {
+    const domesticKinds: Array<{ kind: AnimalKind; dx: number; dy: number }> = [
+      { kind: 'cow', dx: -11, dy: 8 },
+      { kind: 'pig', dx: -9, dy: 8 },
+      { kind: 'sheep', dx: -10, dy: 9 },
+      { kind: 'chicken', dx: -11, dy: 9 },
+    ];
+
+    for (const town of this.towns) {
+      const penBounds = {
+        minTx: town.tx - 12,
+        maxTx: town.tx - 9,
+        minTy: town.ty + 8,
+        maxTy: town.ty + 9,
+      };
+      for (const dk of domesticKinds) {
+        const herd = this.animals.filter(
+          (a) => !a.dead && a.townOwned && a.townName === town.name && a.kind === dk.kind
+        );
+        // Backfill missing sex/ageStage from legacy saves cleanly (one male, one female)
+        herd.forEach((a, idx) => {
+          if (!a.sex) a.sex = idx % 2 === 0 ? 'female' : 'male';
+          if (!a.ageStage) a.ageStage = 'adult';
+          if (!a.penBounds) a.penBounds = penBounds;
+        });
+
+        const hasMale = herd.some((a) => a.sex === 'male');
+        const hasFemale = herd.some((a) => a.sex === 'female');
+
+        if (!hasMale) {
+          const info = this.getDomesticDisplayInfo(dk.kind, 'male', 'adult');
+          const htx = town.tx + dk.dx;
+          const hty = town.ty + dk.dy;
+          this.animals.push({
+            id: `an_${town.name.replace(/\W+/g, '_')}_${dk.kind}_m_${Date.now().toString(36).slice(-4)}`,
+            kind: dk.kind,
+            name: info.name,
+            sex: 'male',
+            ageStage: 'adult',
+            breedCooldown: 12 + Math.random() * 14,
+            x: htx * TILE_SIZE + 16,
+            y: hty * TILE_SIZE + 16,
+            z: 0,
+            vx: 0,
+            vy: 0,
+            facing: 1,
+            hp: info.hp,
+            maxHp: info.hp,
+            hitFlash: 0,
+            homeTx: htx,
+            homeTy: hty,
+            penBounds,
+            townName: town.name,
+            townOwned: true,
+            produceCooldown: 0,
+            wanderTimer: 1 + Math.random() * 3,
+            flying: false,
+          });
+        }
+        if (!hasFemale) {
+          const info = this.getDomesticDisplayInfo(dk.kind, 'female', 'adult');
+          const htx = Math.min(penBounds.maxTx, town.tx + dk.dx + 1);
+          const hty = town.ty + dk.dy;
+          this.animals.push({
+            id: `an_${town.name.replace(/\W+/g, '_')}_${dk.kind}_f_${Date.now().toString(36).slice(-4)}`,
+            kind: dk.kind,
+            name: info.name,
+            sex: 'female',
+            ageStage: 'adult',
+            breedCooldown: 12 + Math.random() * 14,
+            x: htx * TILE_SIZE + 16,
+            y: hty * TILE_SIZE + 16,
+            z: 0,
+            vx: 0,
+            vy: 0,
+            facing: -1,
+            hp: info.hp,
+            maxHp: info.hp,
+            hitFlash: 0,
+            homeTx: htx,
+            homeTy: hty,
+            penBounds,
+            townName: town.name,
+            townOwned: true,
+            produceCooldown: 0,
+            wanderTimer: 1 + Math.random() * 3,
+            flying: false,
+          });
+        }
+      }
+    }
+  }
+
+  private runVillageHusbandryCycle(slaughterExcessImmediately = false) {
+    const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
+    const domesticKinds: AnimalKind[] = ['cow', 'pig', 'sheep', 'chicken'];
+
+    for (const town of this.towns) {
+      const settlement = econMap[town.name];
+      if (!settlement) continue;
+
+      for (const kind of domesticKinds) {
+        const herd = this.animals.filter(
+          (a) => !a.dead && a.townOwned && a.townName === town.name && a.kind === kind
+        );
+        // Protect 1 male (prefer adult, else 1 young) and 1 female (prefer adult, else 1 young)
+        const pickProtected = (sex: 'male' | 'female'): WorldAnimal | undefined => {
+          const sameSex = herd.filter((a) => a.sex === sex);
+          return sameSex.find((a) => a.ageStage !== 'young') ?? sameSex[0];
+        };
+        const protectedMale = pickProtected('male');
+        const protectedFemale = pickProtected('female');
+
+        for (const an of herd) {
+          if (an === protectedMale || an === protectedFemale) {
+            an.excessSlaughterMarked = false;
+            continue;
+          }
+          // Young offspring grow to adulthood first before being slaughtered as excess meat/hide/wool
+          if (an.ageStage === 'young') {
+            an.excessSlaughterMarked = false;
+            continue;
+          }
+          an.excessSlaughterMarked = true;
+
+          // Slaughter excess adult if cycle runs autonomously (or distant from farmer)
+          const farmerPresent = this.npcs.some(
+            (n) =>
+              !n.dead &&
+              !n.insideZoneId &&
+              n.occupation === 'farmer' &&
+              n.townName === town.name &&
+              Math.hypot(n.x - an.x, n.y - an.y) < 320
+          );
+          if (slaughterExcessImmediately || !farmerPresent) {
+            const carcassId =
+              kind === 'cow'
+                ? 'beef_carcass'
+                : kind === 'sheep'
+                  ? 'mutton_carcass'
+                  : kind === 'pig'
+                    ? 'boar_carcass'
+                    : 'fowl_carcass';
+            an.dead = true;
+            settlement.stock[carcassId] = Math.min(80, (settlement.stock[carcassId] ?? 0) + 1);
+            if (kind === 'sheep') {
+              settlement.stock.wool = Math.min(80, (settlement.stock.wool ?? 0) + 1);
+            } else if (kind === 'cow') {
+              settlement.stock.raw_hide = Math.min(80, (settlement.stock.raw_hide ?? 0) + 1);
+            } else if (kind === 'chicken') {
+              settlement.stock.feathers = Math.min(80, (settlement.stock.feathers ?? 0) + 1);
+            }
+            if (Math.hypot(an.x - this.player.x, an.y - this.player.y) < 280) {
+              this.spawnParticles(an.x, an.y, '#c95149', 6, 32);
+              this.spawnFloatingText(
+                an.x,
+                an.y - 16,
+                `Husbandry Cull -> ${ITEM_CATALOG[carcassId]?.name ?? carcassId}`,
+                '#e8c49a',
+                0.78
+              );
+            }
+          }
+        }
+      }
+    }
+    this.animals = this.animals.filter((a) => !a.dead);
+  }
+
   private ensureTownAndWildAnimals() {
     const townsRepresented = new Set(
       this.animals.filter((a) => !a.dead && a.townName).map((a) => a.townName!)
     );
-    const penStockDefs: Array<{ kind: AnimalKind; name: string; dx: number; dy: number; hp: number }> = [
-      { kind: 'cow', name: 'Dairy Cow', dx: -11, dy: 8, hp: 52 },
-      { kind: 'pig', name: 'Village Pig', dx: -9, dy: 8, hp: 38 },
-      { kind: 'sheep', name: 'Woolly Sheep', dx: -10, dy: 9, hp: 34 },
-      { kind: 'chicken', name: 'Town Hen', dx: -11, dy: 9, hp: 16 },
-      { kind: 'chicken', name: 'Farm Rooster', dx: -9, dy: 9, hp: 18 },
-    ];
     for (const town of this.towns) {
       // Ensure procedural stable villages also have a display mount inside their roofed paddock
       const hasTownStableNpc = this.npcs.some(
@@ -7975,44 +8493,14 @@ export class GameSimulation {
 
       if (townsRepresented.has(town.name)) continue;
       townsRepresented.add(town.name);
-      const penBounds = {
-        minTx: town.tx - 12,
-        maxTx: town.tx - 9,
-        minTy: town.ty + 8,
-        maxTy: town.ty + 9,
-      };
-      penStockDefs.forEach((def, idx) => {
-        const htx = town.tx + def.dx;
-        const hty = town.ty + def.dy;
-        this.animals.push({
-          id: `an_${town.name.replace(/\W+/g, '_')}_${def.kind}_${idx}`,
-          kind: def.kind,
-          name: def.name,
-          x: htx * TILE_SIZE + 16,
-          y: hty * TILE_SIZE + 16,
-          z: 0,
-          vx: 0,
-          vy: 0,
-          facing: idx % 2 === 0 ? 1 : -1,
-          hp: def.hp,
-          maxHp: def.hp,
-          hitFlash: 0,
-          homeTx: htx,
-          homeTy: hty,
-          penBounds,
-          townName: town.name,
-          townOwned: true,
-          produceCooldown: 0,
-          wanderTimer: 1 + Math.random() * 4,
-          flying: false,
-        });
-      });
 
       const catSpot = this.worldStore.findNearestWalkableTile(town.tx - 1, town.ty + 2, 3, true);
       this.animals.push({
         id: `an_${town.name.replace(/\W+/g, '_')}_cat`,
         kind: 'cat',
         name: 'Barn Cat',
+        sex: Math.random() < 0.5 ? 'female' : 'male',
+        ageStage: 'adult',
         x: catSpot.tx * TILE_SIZE + 16,
         y: catSpot.ty * TILE_SIZE + 16,
         z: 0,
@@ -8033,6 +8521,8 @@ export class GameSimulation {
         id: `an_${town.name.replace(/\W+/g, '_')}_bird`,
         kind: 'bird',
         name: 'Songbird',
+        sex: Math.random() < 0.5 ? 'female' : 'male',
+        ageStage: 'adult',
         x: (town.tx + 2) * TILE_SIZE + 16,
         y: (town.ty - 2) * TILE_SIZE + 16,
         z: 6,
@@ -8055,6 +8545,8 @@ export class GameSimulation {
         id: `an_wild_rat_${town.tx}_${town.ty}`,
         kind: 'rat',
         name: 'Cellar Rat',
+        sex: Math.random() < 0.5 ? 'female' : 'male',
+        ageStage: 'adult',
         x: ratSpot.tx * TILE_SIZE + 16,
         y: ratSpot.ty * TILE_SIZE + 16,
         z: 0,
@@ -8071,13 +8563,18 @@ export class GameSimulation {
       });
     }
 
+    // Guarantee every village always has a male+female breeding pair of each domestic animal type
+    this.reconcileVillageBreedingPairs();
+
     // Wild meadow sheep, pigs & birds near Hearth
     if (!this.animals.some((a) => a.id.startsWith('an_hearth_wild_'))) {
-      const wildDefs: Array<{ kind: AnimalKind; name: string; tx: number; ty: number; hp: number }> = [
-        { kind: 'sheep', name: 'Wild Ewe', tx: HEARTH_TX - 9, ty: HEARTH_TY + 6, hp: 34 },
-        { kind: 'pig', name: 'Foraging Boarlet', tx: HEARTH_TX + 9, ty: HEARTH_TY + 7, hp: 38 },
-        { kind: 'bird', name: 'Meadow Thrush', tx: HEARTH_TX - 5, ty: HEARTH_TY - 6, hp: 12 },
-        { kind: 'rat', name: 'Field Rat', tx: HEARTH_TX + 11, ty: HEARTH_TY - 7, hp: 14 },
+      const wildDefs: Array<{ kind: AnimalKind; name: string; sex: 'male' | 'female'; tx: number; ty: number; hp: number }> = [
+        { kind: 'sheep', name: 'Wild Ewe', sex: 'female', tx: HEARTH_TX - 9, ty: HEARTH_TY + 6, hp: 34 },
+        { kind: 'sheep', name: 'Wild Ram', sex: 'male', tx: HEARTH_TX - 8, ty: HEARTH_TY + 7, hp: 36 },
+        { kind: 'pig', name: 'Foraging Sow', sex: 'female', tx: HEARTH_TX + 9, ty: HEARTH_TY + 7, hp: 38 },
+        { kind: 'pig', name: 'Tusker Boarlet', sex: 'male', tx: HEARTH_TX + 10, ty: HEARTH_TY + 8, hp: 40 },
+        { kind: 'bird', name: 'Meadow Thrush', sex: 'female', tx: HEARTH_TX - 5, ty: HEARTH_TY - 6, hp: 12 },
+        { kind: 'rat', name: 'Field Rat', sex: 'male', tx: HEARTH_TX + 11, ty: HEARTH_TY - 7, hp: 14 },
       ];
       wildDefs.forEach((wd, idx) => {
         const safe = wd.kind === 'bird' ? { tx: wd.tx, ty: wd.ty } : this.worldStore.findNearestWalkableTile(wd.tx, wd.ty, 4, true);
@@ -8085,6 +8582,9 @@ export class GameSimulation {
           id: `an_hearth_wild_${idx}`,
           kind: wd.kind,
           name: wd.name,
+          sex: wd.sex,
+          ageStage: 'adult',
+          breedCooldown: 18 + idx * 4,
           x: safe.tx * TILE_SIZE + 16,
           y: safe.ty * TILE_SIZE + 16,
           z: 0,
@@ -8106,6 +8606,8 @@ export class GameSimulation {
 
     // Validate all non-flying animals from legacy or fresh saves against solid buildings/water/gates
     for (const an of this.animals) {
+      if (!an.sex) an.sex = Math.random() < 0.5 ? 'female' : 'male';
+      if (!an.ageStage) an.ageStage = 'adult';
       if (!an.flying) {
         this.ensureNotStuck(an, 7, (tx, ty) => this.worldStore.getTile(tx, ty), true);
       }
@@ -8222,6 +8724,9 @@ export class GameSimulation {
               id: `wild_${habKey}_${spec.kind}_${Date.now()}_${Math.floor(Math.random() * 9999)}`,
               kind: spec.kind,
               name: spec.name,
+              sex: Math.random() < 0.5 ? 'female' : 'male',
+              ageStage: 'adult',
+              breedCooldown: 18 + Math.random() * 25,
               x: wx,
               y: wy,
               z: spec.flying ? 6 : 0,
@@ -8624,6 +9129,115 @@ export class GameSimulation {
     return best;
   }
 
+  private spawnAnimalOffspring(parentA: WorldAnimal, parentB: WorldAnimal) {
+    const sex: 'male' | 'female' = Math.random() < 0.5 ? 'male' : 'female';
+    const isDomestic = Boolean(parentA.townOwned && parentA.townName);
+    const info = isDomestic
+      ? this.getDomesticDisplayInfo(parentA.kind, sex, 'young')
+      : {
+          name: `Young ${parentA.name.split(' ').slice(-1)[0]}`,
+          hp: Math.max(8, Math.round(parentA.maxHp * 0.65)),
+        };
+    const sx = (parentA.x + parentB.x) * 0.5 + (Math.random() - 0.5) * 10;
+    const sy = (parentA.y + parentB.y) * 0.5 + (Math.random() - 0.5) * 10;
+    const baby: WorldAnimal = {
+      id: `an_off_${parentA.kind}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      kind: parentA.kind,
+      name: info.name,
+      sex,
+      ageStage: 'young',
+      growthTimer: isDomestic ? 65 : 80,
+      breedCooldown: 45,
+      x: sx,
+      y: sy,
+      z: parentA.flying ? 5 : 0,
+      vx: 0,
+      vy: 0,
+      facing: parentA.facing,
+      hp: info.hp,
+      maxHp: info.hp,
+      hitFlash: 0,
+      homeTx: Math.floor(sx / TILE_SIZE),
+      homeTy: Math.floor(sy / TILE_SIZE),
+      biome: parentA.biome,
+      habitatKey: parentA.habitatKey,
+      penBounds: parentA.penBounds,
+      townName: parentA.townName,
+      townOwned: parentA.townOwned,
+      behaviorState: 'roam',
+      behaviorTimer: 2,
+      produceCooldown: 20,
+      wanderTimer: 1.5,
+      flying: Boolean(parentA.flying),
+    };
+    this.animals.push(baby);
+    parentA.breedCooldown = isDomestic ? 45 : 75;
+    parentB.breedCooldown = isDomestic ? 45 : 75;
+    if (Math.hypot(sx - this.player.x, sy - this.player.y) < 380) {
+      this.spawnParticles(sx, sy - 6, '#f080a0', 6, 30);
+      this.spawnFloatingText(sx, sy - 16, `Newborn ${info.name}`, '#f080a0', 0.72);
+    }
+  }
+
+  private runAnimalProcreationPass() {
+    const GLOBAL_ANIMALS_CAP = 96;
+    if (this.animals.length >= GLOBAL_ANIMALS_CAP) return;
+
+    const spawnedPairs = new Set<string>();
+    for (const mother of this.animals) {
+      if (mother.dead || mother.sex !== 'female' || mother.ageStage === 'young') continue;
+      if ((mother.breedCooldown ?? 0) > 0 || mother.hostile || mother.behaviorState === 'flee') continue;
+      if (this.animals.length >= GLOBAL_ANIMALS_CAP) break;
+
+      if (mother.townOwned && mother.townName) {
+        const herdCount = this.animals.filter(
+          (a) => !a.dead && a.townOwned && a.townName === mother.townName && a.kind === mother.kind
+        ).length;
+        if (herdCount >= 4) continue;
+        const father = this.animals.find(
+          (a) =>
+            a !== mother &&
+            !a.dead &&
+            a.townOwned &&
+            a.townName === mother.townName &&
+            a.kind === mother.kind &&
+            a.sex === 'male' &&
+            a.ageStage !== 'young' &&
+            (a.breedCooldown ?? 0) <= 0 &&
+            Math.hypot(a.x - mother.x, a.y - mother.y) < 120
+        );
+        if (father && !spawnedPairs.has(mother.id) && !spawnedPairs.has(father.id)) {
+          spawnedPairs.add(mother.id);
+          spawnedPairs.add(father.id);
+          this.spawnAnimalOffspring(mother, father);
+        }
+      } else {
+        // Wild procreation: allow same-species opposite-sex adults within range to reproduce up to local cap
+        const nearbySameSpecies = this.animals.filter(
+          (a) => !a.dead && !a.townOwned && a.kind === mother.kind && Math.hypot(a.x - mother.x, a.y - mother.y) < 420
+        ).length;
+        if (nearbySameSpecies >= 4) continue;
+        const father = this.animals.find(
+          (a) =>
+            a !== mother &&
+            !a.dead &&
+            !a.townOwned &&
+            a.kind === mother.kind &&
+            a.sex === 'male' &&
+            a.ageStage !== 'young' &&
+            (a.breedCooldown ?? 0) <= 0 &&
+            !a.hostile &&
+            Math.hypot(a.x - mother.x, a.y - mother.y) < 170
+        );
+        if (father && !spawnedPairs.has(mother.id) && !spawnedPairs.has(father.id)) {
+          spawnedPairs.add(mother.id);
+          spawnedPairs.add(father.id);
+          this.spawnAnimalOffspring(mother, father);
+        }
+      }
+    }
+  }
+
   private updateAnimals(dt: number) {
     if (this.currentZone.kind !== 'overworld') return;
 
@@ -8632,6 +9246,19 @@ export class GameSimulation {
     if (this.wildlifeHabitatTimer <= 0) {
       this.wildlifeHabitatTimer = 18;
       this.populateWildRegionsAroundPlayer(false);
+    }
+
+    this.animalBreedTickTimer -= dt;
+    if (this.animalBreedTickTimer <= 0) {
+      this.animalBreedTickTimer = 7.5;
+      this.runAnimalProcreationPass();
+    }
+
+    this.husbandryTickTimer -= dt;
+    if (this.husbandryTickTimer <= 0) {
+      this.husbandryTickTimer = 12.0;
+      this.reconcileVillageBreedingPairs();
+      this.runVillageHusbandryCycle(false);
     }
 
     const owTile = (tx: number, ty: number) => this.worldStore.getTile(tx, ty);
@@ -8644,6 +9271,34 @@ export class GameSimulation {
         this.animals.splice(i, 1);
         continue;
       }
+
+      if ((an.breedCooldown ?? 0) > 0) {
+        an.breedCooldown = Math.max(0, (an.breedCooldown ?? 0) - dt);
+      }
+      if (an.ageStage === 'young') {
+        an.growthTimer = (an.growthTimer ?? 65) - dt;
+        if (an.growthTimer <= 0) {
+          an.ageStage = 'adult';
+          an.growthTimer = 0;
+          if (an.townOwned && an.sex) {
+            const adultInfo = this.getDomesticDisplayInfo(an.kind, an.sex, 'adult');
+            an.name = adultInfo.name;
+            an.maxHp = adultInfo.hp;
+            an.hp = adultInfo.hp;
+          } else {
+            an.maxHp = Math.max(an.maxHp, Math.round(an.maxHp / 0.65));
+            an.hp = an.maxHp;
+            an.name = an.name.replace(/^Young\s+/i, 'Frontier ');
+          }
+          if (Math.hypot(an.x - this.player.x, an.y - this.player.y) < 300) {
+            this.spawnFloatingText(an.x, an.y - 16, `${an.name} Matured!`, '#9cc963', 0.78);
+          }
+          if (an.townOwned) {
+            this.runVillageHusbandryCycle(false);
+          }
+        }
+      }
+
       const distPlayer = Math.hypot(an.x - this.player.x, an.y - this.player.y);
       if (distPlayer > 1200) continue;
 
@@ -8689,7 +9344,7 @@ export class GameSimulation {
 
       // 1. Fire / Torchlight Avoidance (unless actively enraged)
       if (!an.townOwned && !an.hostile && !an.flying) {
-        const nearFire = this.findNearbyWildTile(an.x, an.y, ['torch_post', 'hearth'], 3);
+        const nearFire = this.findNearbyWildTile(an.x, an.y, ['torch_post', 'hearth', 'campfire'], 3);
         if (nearFire) {
           const fx = nearFire.tx * TILE_SIZE + 16;
           const fy = nearFire.ty * TILE_SIZE + 16;
@@ -9055,6 +9710,43 @@ export class GameSimulation {
       }
       if (best) {
         npc.townName = best.name;
+      }
+    }
+  }
+
+  private ensureSettlementCoops() {
+    for (const town of this.towns) {
+      let hasCoop = false;
+      for (let dy = -12; dy <= 12 && !hasCoop; dy++) {
+        for (let dx = -12; dx <= 12; dx++) {
+          if (this.worldStore.getTile(town.tx + dx, town.ty + dy) === 'raven_coop') {
+            hasCoop = true;
+            break;
+          }
+        }
+      }
+      if (hasCoop) continue;
+
+      const prefTx = town.tx + 3;
+      const prefTy = town.ty - 2;
+      const prefTile = this.worldStore.getTile(prefTx, prefTy);
+      if (
+        !isTileSolid(prefTile) &&
+        prefTile !== 'water' &&
+        prefTile !== 'wood_floor' &&
+        prefTile !== 'stone_floor' &&
+        prefTile !== 'door'
+      ) {
+        this.worldStore.setTile(prefTx, prefTy, 'raven_coop', 130, 130);
+        const frontTile = this.worldStore.getTile(prefTx, prefTy + 1);
+        if (frontTile === 'grass' || frontTile === 'forest_floor' || frontTile === 'marsh') {
+          this.worldStore.setTile(prefTx, prefTy + 1, 'cobble_path');
+        }
+      } else {
+        const spot = this.worldStore.findNearestWalkableTile(town.tx + 2, town.ty, 6, true);
+        if (spot) {
+          this.worldStore.setTile(spot.tx, spot.ty, 'raven_coop', 130, 130);
+        }
       }
     }
   }
@@ -9444,5 +10136,1169 @@ export class GameSimulation {
     this.callbacks.onChronicle(npc.name, `Taught you "${bp.name}"! ${bp.description}`, 'npc');
     this.emitHud();
     return { ok: true, message: `Learned ${bp.name}!` };
+  }
+
+  // ---------------- MERCHANTS' GUILD CARAVANS, MESSENGER BIRDS & ELDER SUPPLY REQUESTS ----------------
+
+  private getTownElderNpc(town: TownInfo): WorldNPC | undefined {
+    return (
+      this.npcs.find((n) => !n.dead && n.isElder && n.townName === town.name) ??
+      this.npcs.find(
+        (n) =>
+          !n.dead &&
+          (n.isElder || n.occupation === 'elder') &&
+          Math.hypot(n.x - town.tx * TILE_SIZE, n.y - town.ty * TILE_SIZE) < TILE_SIZE * 24
+      )
+    );
+  }
+
+  private getDefaultElderName(town: TownInfo): string {
+    const found = this.getTownElderNpc(town);
+    if (found) return found.name;
+    if (town.kind === 'guild_citadel') return `Guild Elder of ${town.name}`;
+    if (town.kind === 'marsh_haven') return `Coven Elder of ${town.name}`;
+    return `Elder of ${town.name}`;
+  }
+
+  private isBlockingNodeAt(tx: number, ty: number): boolean {
+    const node = this.worldStore.nodeMap.get(`${tx},${ty}`);
+    if (!node) return false;
+    return (
+      node.type !== 'berry_bush' &&
+      node.type !== 'shadow_herb' &&
+      node.type !== 'sunleaf_herb' &&
+      node.type !== 'mire_mushroom' &&
+      node.type !== 'glowcap_shroom'
+    );
+  }
+
+  private isTileImpassableForCaravan(tx: number, ty: number): boolean {
+    this.worldStore.generateChunk(Math.floor(tx / CHUNK_SIZE), Math.floor(ty / CHUNK_SIZE));
+    const t = this.worldStore.getTile(tx, ty);
+    if (isTileSolid(t) || t === 'trench' || t === 'irrigated_trench') return true;
+    return this.isBlockingNodeAt(tx, ty);
+  }
+
+  private caravanHitsSolidOrWater(x: number, y: number, r = 10): boolean {
+    const minTx = Math.floor((x - r) / TILE_SIZE);
+    const maxTx = Math.floor((x + r) / TILE_SIZE);
+    const minTy = Math.floor((y - r) / TILE_SIZE);
+    const maxTy = Math.floor((y + r) / TILE_SIZE);
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        if (this.isTileImpassableForCaravan(tx, ty)) return true;
+      }
+    }
+    return false;
+  }
+
+  private caravanHitsLivingActor(caravan: TradeCaravan, x: number, y: number, r = 14): boolean {
+    if (!this.isDead && Math.hypot(this.player.x - x, this.player.y - y) < r + 8) {
+      return true;
+    }
+    for (const npc of this.npcs) {
+      if (npc.dead || npc.recruited || npc.insideZoneId || (npc.downedTimer ?? 0) > 0) continue;
+      if (Math.hypot(npc.x - x, npc.y - y) < r + 6) return true;
+    }
+    for (const col of this.colonists) {
+      if (Math.hypot(col.x - x, col.y - y) < r + 6) return true;
+    }
+    for (const an of this.animals) {
+      if (an.dead || an.flying) continue;
+      if (Math.hypot(an.x - x, an.y - y) < r + 5) return true;
+    }
+    for (const other of this.worldSave.caravans ?? []) {
+      if (other.id === caravan.id || other.status === 'loading') continue;
+      if (Math.hypot(other.x - x, other.y - y) < r + 10) return true;
+    }
+    return false;
+  }
+
+  private findClosestWalkableCaravanTile(tx: number, ty: number, preferRoad = true): { tx: number; ty: number } {
+    if (!this.isTileImpassableForCaravan(tx, ty)) {
+      if (!preferRoad) return { tx, ty };
+      const t = this.worldStore.getTile(tx, ty);
+      if (t === 'cobble_path' || t === 'wood_bridge' || t === 'dirt_path') return { tx, ty };
+    }
+    type Candidate = { tx: number; ty: number; d: number };
+    let bestRoad: Candidate | null = null;
+    let bestWalkable: Candidate | null = null;
+    for (let r = 0; r <= 7; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          const cx = tx + dx;
+          const cy = ty + dy;
+          if (this.isTileImpassableForCaravan(cx, cy)) continue;
+          const d = Math.hypot(dx, dy);
+          const t = this.worldStore.getTile(cx, cy);
+          const isRoad = t === 'cobble_path' || t === 'wood_bridge' || t === 'dirt_path' || t === 'town_gate';
+          if (preferRoad && isRoad) {
+            if (!bestRoad || d < bestRoad.d) bestRoad = { tx: cx, ty: cy, d };
+          }
+          if (!bestWalkable || d < bestWalkable.d) bestWalkable = { tx: cx, ty: cy, d };
+        }
+      }
+      const foundRoad = bestRoad as Candidate | null;
+      if (foundRoad) return { tx: foundRoad.tx, ty: foundRoad.ty };
+    }
+    const foundWalkable = bestWalkable as Candidate | null;
+    if (foundWalkable) return { tx: foundWalkable.tx, ty: foundWalkable.ty };
+    return { tx, ty };
+  }
+
+  private relocateCaravanToWalkable(caravan: TradeCaravan) {
+    if (!this.caravanHitsSolidOrWater(caravan.x, caravan.y, 10)) return;
+    const homeTown = this.towns.find((t) => t.name === caravan.homeTownName);
+    if (caravan.status === 'loading' && homeTown) {
+      const anchor = getTownRoadAnchor(homeTown);
+      caravan.x = anchor.tx * TILE_SIZE + 16;
+      caravan.y = anchor.ty * TILE_SIZE + 16;
+      caravan.targetTx = anchor.tx;
+      caravan.targetTy = anchor.ty;
+      return;
+    }
+    const baseTx = Math.floor(caravan.x / TILE_SIZE);
+    const baseTy = Math.floor(caravan.y / TILE_SIZE);
+    const safe = this.findClosestWalkableCaravanTile(baseTx, baseTy, true);
+    caravan.x = safe.tx * TILE_SIZE + 16;
+    caravan.y = safe.ty * TILE_SIZE + 16;
+  }
+
+  private getCaravanTileCost(t: TileType): number {
+    switch (t) {
+      case 'cobble_path':
+      case 'wood_bridge':
+      case 'town_gate':
+      case 'gate_open':
+        return 1.0;
+      case 'dirt_path':
+      case 'stone_floor':
+      case 'wood_floor':
+        return 1.25;
+      case 'grass':
+      case 'ruin_floor':
+      case 'pen_gate':
+        return 4.2;
+      case 'forest_floor':
+      case 'stone_ground':
+      case 'tilled_soil':
+        return 6.0;
+      case 'marsh':
+        return 9.5;
+      default:
+        return 5.0;
+    }
+  }
+
+  private computeCaravanRoadPathSegment(
+    startTx: number,
+    startTy: number,
+    goalTx: number,
+    goalTy: number
+  ): Array<{ tx: number; ty: number }> {
+    const startClean = this.findClosestWalkableCaravanTile(startTx, startTy, false);
+    const rawGoal = this.findClosestWalkableCaravanTile(goalTx, goalTy, false);
+    const sx = startClean.tx;
+    const sy = startClean.ty;
+    let gx = rawGoal.tx;
+    let gy = rawGoal.ty;
+
+    const totalDist = Math.hypot(gx - sx, gy - sy);
+    if (totalDist > 42) {
+      const ratio = 36 / totalDist;
+      const subRawX = Math.round(sx + (gx - sx) * ratio);
+      const subRawY = Math.round(sy + (gy - sy) * ratio);
+      const snappedSub = this.findClosestWalkableCaravanTile(subRawX, subRawY, true);
+      gx = snappedSub.tx;
+      gy = snappedSub.ty;
+    }
+
+    if (sx === gx && sy === gy) return [];
+
+    const pad = 22;
+    const minX = Math.min(sx, gx) - pad;
+    const maxX = Math.max(sx, gx) + pad;
+    const minY = Math.min(sy, gy) - pad;
+    const maxY = Math.max(sy, gy) + pad;
+
+    const startKey = `${sx},${sy}`;
+    const goalKey = `${gx},${gy}`;
+    const gScore = new Map<string, number>([[startKey, 0]]);
+    const cameFrom = new Map<string, { x: number; y: number }>();
+    const closed = new Set<string>();
+
+    const heap: Array<{ x: number; y: number; f: number; k: string }> = [
+      { x: sx, y: sy, f: Math.hypot(gx - sx, gy - sy), k: startKey },
+    ];
+    const pushHeap = (node: { x: number; y: number; f: number; k: string }) => {
+      heap.push(node);
+      let idx = heap.length - 1;
+      while (idx > 0) {
+        const parent = (idx - 1) >> 1;
+        if (heap[parent].f <= heap[idx].f) break;
+        const tmp = heap[parent];
+        heap[parent] = heap[idx];
+        heap[idx] = tmp;
+        idx = parent;
+      }
+    };
+    const popHeap = () => {
+      const top = heap[0];
+      const last = heap.pop()!;
+      if (heap.length > 0) {
+        heap[0] = last;
+        let idx = 0;
+        while (true) {
+          const left = idx * 2 + 1;
+          const right = left + 1;
+          let smallest = idx;
+          if (left < heap.length && heap[left].f < heap[smallest].f) smallest = left;
+          if (right < heap.length && heap[right].f < heap[smallest].f) smallest = right;
+          if (smallest === idx) break;
+          const tmp = heap[idx];
+          heap[idx] = heap[smallest];
+          heap[smallest] = tmp;
+          idx = smallest;
+        }
+      }
+      return top;
+    };
+
+    const dirs = [
+      [1, 0, 1],
+      [-1, 0, 1],
+      [0, 1, 1],
+      [0, -1, 1],
+      [1, 1, 1.414],
+      [1, -1, 1.414],
+      [-1, 1, 1.414],
+      [-1, -1, 1.414],
+    ];
+
+    let bestClosest = { x: sx, y: sy, h: Math.hypot(gx - sx, gy - sy) };
+    let expansions = 0;
+    let reached = false;
+
+    while (heap.length > 0 && expansions < 2800) {
+      const cur = popHeap();
+      if (cur.k === goalKey) {
+        reached = true;
+        break;
+      }
+      if (closed.has(cur.k)) continue;
+      closed.add(cur.k);
+      expansions++;
+
+      const curH = Math.hypot(gx - cur.x, gy - cur.y);
+      if (curH < bestClosest.h && !(cur.x === sx && cur.y === sy)) {
+        bestClosest = { x: cur.x, y: cur.y, h: curH };
+      }
+
+      const curG = gScore.get(cur.k) ?? Infinity;
+      for (const [dx, dy, distMult] of dirs) {
+        const nx = cur.x + dx;
+        const ny = cur.y + dy;
+        if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue;
+        const nk = `${nx},${ny}`;
+        if (closed.has(nk)) continue;
+        if (this.isTileImpassableForCaravan(nx, ny)) continue;
+        // Prevent diagonal corner clipping through solid tiles/water
+        if (dx !== 0 && dy !== 0) {
+          if (this.isTileImpassableForCaravan(cur.x + dx, cur.y) || this.isTileImpassableForCaravan(cur.x, cur.y + dy)) {
+            continue;
+          }
+        }
+        const tileType = this.worldStore.getTile(nx, ny);
+        const stepCost = distMult * this.getCaravanTileCost(tileType);
+        const tentG = curG + stepCost;
+        if (tentG < (gScore.get(nk) ?? Infinity)) {
+          gScore.set(nk, tentG);
+          cameFrom.set(nk, { x: cur.x, y: cur.y });
+          pushHeap({ x: nx, y: ny, f: tentG + Math.hypot(gx - nx, gy - ny), k: nk });
+        }
+      }
+    }
+
+    const endPt = reached ? { x: gx, y: gy } : { x: bestClosest.x, y: bestClosest.y };
+    const rev: Array<{ tx: number; ty: number }> = [];
+    let traceKey = `${endPt.x},${endPt.y}`;
+    let guard = 0;
+    while (traceKey !== startKey && guard < 400) {
+      const [px, py] = traceKey.split(',').map(Number);
+      rev.push({ tx: px, ty: py });
+      const prev = cameFrom.get(traceKey);
+      if (!prev) break;
+      traceKey = `${prev.x},${prev.y}`;
+      guard++;
+    }
+    rev.reverse();
+    return rev;
+  }
+
+  private updateCaravanEscorts(caravan: TradeCaravan, caravanMoving: boolean, dt: number) {
+    const escorts = ensureCaravanEscorts(caravan, this.towns, TILE_SIZE);
+    const owTile = (tx: number, ty: number) => this.worldStore.getTile(tx, ty);
+    const dir = caravan.facing >= 0 ? 1 : -1;
+
+    const slotForIndex = (idx: number): { x: number; y: number } => {
+      if (idx === 0) return { x: caravan.x + dir * 28, y: caravan.y + 4 };
+      if (idx === 1) return { x: caravan.x - dir * 30, y: caravan.y - 6 };
+      return { x: caravan.x + dir * 4, y: caravan.y + 24 };
+    };
+
+    for (let i = 0; i < escorts.length; i++) {
+      const esc = escorts[i];
+      esc.hitFlash = Math.max(0, (esc.hitFlash ?? 0) - dt);
+      esc.attackCooldown = Math.max(0, (esc.attackCooldown ?? 0) - dt);
+      esc.swingTimer = Math.max(0, (esc.swingTimer ?? 0) - dt);
+
+      if (esc.downedTimer && esc.downedTimer > 0) {
+        esc.downedTimer = Math.max(0, esc.downedTimer - dt);
+        esc.x = caravan.x;
+        esc.y = caravan.y;
+        if (esc.downedTimer <= 0) {
+          esc.hp = Math.round(esc.maxHp * 0.7);
+        }
+        continue;
+      }
+
+      // Snap escort back if stranded too far across blocked terrain
+      const distWagon = Math.hypot(esc.x - caravan.x, esc.y - caravan.y);
+      if (distWagon > 240) {
+        const slot = slotForIndex(i);
+        esc.x = slot.x;
+        esc.y = slot.y;
+        this.ensureNotStuck(esc, 8, owTile);
+      }
+
+      // Defend against hostile enemies near the caravan or escort
+      let target: Enemy | null = null;
+      let bestScore = esc.kind === 'archer' ? 280 : 220;
+      for (const en of this.enemies) {
+        if (en.hp <= 0) continue;
+        const dWagon = Math.hypot(en.x - caravan.x, en.y - caravan.y);
+        const dEsc = Math.hypot(en.x - esc.x, en.y - esc.y);
+        if (dWagon > 265 || dEsc > bestScore) continue;
+        bestScore = dEsc;
+        target = en;
+      }
+
+      if (target) {
+        const dx = target.x - esc.x;
+        const dy = target.y - esc.y;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        const aimAng = Math.atan2(dy, dx);
+        esc.facing = dx >= 0 ? 1 : -1;
+
+        if (esc.kind === 'archer') {
+          if (dist < 85 && distWagon < 160) {
+            this.tryMoveEntity(esc, (-dx / dist) * 44 * dt, (-dy / dist) * 44 * dt, 8, owTile);
+          } else {
+            const slot = slotForIndex(i);
+            const sdx = slot.x - esc.x;
+            const sdy = slot.y - esc.y;
+            const sdist = Math.hypot(sdx, sdy);
+            if (sdist > 14 && caravanMoving) {
+              this.tryMoveEntity(esc, (sdx / sdist) * 58 * dt, (sdy / sdist) * 58 * dt, 8, owTile);
+            }
+          }
+          if (esc.attackCooldown <= 0 && dist <= 265) {
+            esc.attackCooldown = 1.2;
+            esc.swingTimer = 0.2;
+            this.projectiles.push({
+              id: `escproj_${Date.now()}_${Math.random()}`,
+              owner: 'colonist',
+              x: esc.x + Math.cos(aimAng) * 12,
+              y: esc.y + Math.sin(aimAng) * 12,
+              vx: Math.cos(aimAng) * 360,
+              vy: Math.sin(aimAng) * 360,
+              radius: 4,
+              damage: 19,
+              color: '#f7d66d',
+              life: 0.95,
+              maxLife: 0.95,
+              elevated: true,
+              piercedIds: [],
+              bouncesLeft: 0,
+            });
+            if (Math.hypot(esc.x - this.player.x, esc.y - this.player.y) < 320) {
+              sfx.swing(true);
+            }
+          }
+        } else {
+          const moveSpd = esc.kind === 'mounted_warden' ? 88 : 70;
+          if (dist > 36 && distWagon < 190) {
+            this.tryMoveEntity(esc, (dx / dist) * moveSpd * dt, (dy / dist) * moveSpd * dt, 8, owTile);
+          }
+          if (dist <= 44 && esc.attackCooldown <= 0) {
+            esc.attackCooldown = esc.kind === 'mounted_warden' ? 0.95 : 1.05;
+            esc.swingTimer = 0.24;
+            const hitDmg = esc.kind === 'mounted_warden' ? 24 : 20;
+            this.damageEnemy(target, hitDmg, false, (dx / dist) * 125, (dy / dist) * 125, 'colonist', {
+              attackerX: esc.x,
+              attackerY: esc.y,
+            });
+            if (Math.hypot(esc.x - this.player.x, esc.y - this.player.y) < 320) {
+              sfx.swing(false);
+            }
+          }
+        }
+        continue;
+      }
+
+      // Escort wagon formation keeping real tile collision
+      const slot = slotForIndex(i);
+      const dx = slot.x - esc.x;
+      const dy = slot.y - esc.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 6) {
+        const followSpd = esc.kind === 'mounted_warden' ? 76 : 64;
+        const step = Math.min(dist, followSpd * dt);
+        this.tryMoveEntity(esc, (dx / dist) * step, (dy / dist) * step, 8, owTile);
+        esc.facing = caravanMoving ? dir : dx >= 0 ? 1 : -1;
+      } else {
+        esc.facing = dir;
+      }
+      this.ensureNotStuck(esc, 8, owTile);
+    }
+  }
+
+  private updateCaravans(dt: number) {
+    if (this.currentZone.kind !== 'overworld') return;
+    const caravans = ensureSettlementCaravans(this.worldSave, this.towns, TILE_SIZE);
+
+    this.caravanStageTimer -= dt;
+    if (this.caravanStageTimer <= 0) {
+      this.caravanStageTimer = 2.6;
+      for (const c of caravans) {
+        if (c.status !== 'loading') continue;
+        const res = stageAndTryLaunchCaravan(this.worldSave, c, this.towns, TILE_SIZE);
+        if (res.departed && res.destinationName) {
+          this.caravanPaths.delete(c.id);
+          this.caravanStuckTimers.delete(c.id);
+          this.callbacks.onChronicle(
+            "Merchants' Guild",
+            `${c.guildOverseerName}'s full caravan (${c.capacity}/${c.capacity}) departed ${c.homeTownName} for ${res.destinationName}.`,
+            'system'
+          );
+          if (Math.hypot(c.x - this.player.x, c.y - this.player.y) < 420) {
+            this.spawnFloatingText(c.x, c.y - 26, `Caravan Departed -> ${res.destinationName}`, '#f7d66d', 0.9);
+          }
+        }
+      }
+    }
+
+    const weatherMult =
+      this.worldSave.weather === 'blood_moon' || this.worldSave.weather === 'frost_gale'
+        ? 0.78
+        : this.worldSave.weather === 'fog'
+          ? 0.88
+          : 1.0;
+
+    for (const c of caravans) {
+      if (c.status !== 'traveling_outbound' && c.status !== 'traveling_return') {
+        this.updateCaravanEscorts(c, false, dt);
+        continue;
+      }
+
+      this.relocateCaravanToWalkable(c);
+
+      const goalX = c.targetTx * TILE_SIZE + 16;
+      const goalY = c.targetTy * TILE_SIZE + 16;
+      const goalDist = Math.hypot(goalX - c.x, goalY - c.y);
+
+      if (goalDist <= 34) {
+        this.caravanPaths.delete(c.id);
+        this.caravanStuckTimers.delete(c.id);
+        if (c.status === 'traveling_outbound') {
+          const settled = settleCaravanArrivalAtTarget(this.worldSave, c, this.towns);
+          this.callbacks.onChronicle("Merchants' Guild", settled.summary, 'system');
+          if (settled.fulfilledRequest) {
+            this.callbacks.onChronicle(
+              'Supply Order Fulfilled',
+              `${settled.fulfilledRequest.toTownName} received ${settled.fulfilledRequest.count}x ${ITEM_CATALOG[settled.fulfilledRequest.itemId]?.name ?? settled.fulfilledRequest.itemId} from ${settled.fulfilledRequest.fromTownName}.`,
+              'npc'
+            );
+          }
+          if (Math.hypot(c.x - this.player.x, c.y - this.player.y) < 420) {
+            this.spawnParticles(c.x, c.y, '#f7d66d', 10, 48);
+            this.spawnFloatingText(c.x, c.y - 26, `Delivered (${settled.deliveredTotal})`, '#63e6be', 0.95);
+          }
+        } else {
+          const retCount = settleCaravanReturnHome(this.worldSave, c, this.towns);
+          if (Math.hypot(c.x - this.player.x, c.y - this.player.y) < 380) {
+            this.spawnFloatingText(
+              c.x,
+              c.y - 24,
+              retCount > 0 ? `Returned (+${retCount} Trade)` : 'Caravan Returned',
+              '#f7d66d',
+              0.85
+            );
+          }
+        }
+        this.updateCaravanEscorts(c, false, dt);
+        continue;
+      }
+
+      // Compute / maintain road-preferring A* path across loaded chunks
+      let path = this.caravanPaths.get(c.id);
+      if (!path || path.length === 0) {
+        path = this.computeCaravanRoadPathSegment(
+          Math.floor(c.x / TILE_SIZE),
+          Math.floor(c.y / TILE_SIZE),
+          c.targetTx,
+          c.targetTy
+        );
+        this.caravanPaths.set(c.id, path);
+      }
+
+      while (path.length > 0) {
+        const wpx = path[0].tx * TILE_SIZE + 16;
+        const wpy = path[0].ty * TILE_SIZE + 16;
+        if (Math.hypot(wpx - c.x, wpy - c.y) <= 13) {
+          path.shift();
+        } else {
+          break;
+        }
+      }
+
+      const nextTarget =
+        path.length > 0
+          ? { x: path[0].tx * TILE_SIZE + 16, y: path[0].ty * TILE_SIZE + 16 }
+          : { x: goalX, y: goalY };
+
+      const dx = nextTarget.x - c.x;
+      const dy = nextTarget.y - c.y;
+      const stepDist = Math.max(0.001, Math.hypot(dx, dy));
+
+      const curTx = Math.floor(c.x / TILE_SIZE);
+      const curTy = Math.floor(c.y / TILE_SIZE);
+      const tileHere = this.worldStore.getTile(curTx, curTy);
+      const onRoad =
+        tileHere === 'cobble_path' ||
+        tileHere === 'dirt_path' ||
+        tileHere === 'wood_bridge' ||
+        tileHere === 'town_gate' ||
+        tileHere === 'gate_open';
+      const speed = (onRoad ? 60 : 40) * weatherMult;
+      const vx = (dx / stepDist) * speed;
+      const vy = (dy / stepDist) * speed;
+      c.facing = vx >= 0 ? 1 : -1;
+
+      const prevX = c.x;
+      const prevY = c.y;
+      const stepMx = vx * dt;
+      const stepMy = vy * dt;
+
+      const actorBlockingX = this.caravanHitsLivingActor(c, c.x + stepMx, c.y, 13);
+      if (!this.caravanHitsSolidOrWater(c.x + stepMx, c.y, 10) && !actorBlockingX) {
+        c.x += stepMx;
+      }
+      const actorBlockingY = this.caravanHitsLivingActor(c, c.x, c.y + stepMy, 13);
+      if (!this.caravanHitsSolidOrWater(c.x, c.y + stepMy, 10) && !actorBlockingY) {
+        c.y += stepMy;
+      }
+
+      // If blocked by solid corner or living actor, try perpendicular steer while strictly respecting wall/water collision
+      const moved = Math.hypot(c.x - prevX, c.y - prevY);
+      if (moved < 0.08 * speed * dt) {
+        const perpX = (-dy / stepDist) * speed * 0.85 * dt;
+        const perpY = (dx / stepDist) * speed * 0.85 * dt;
+        if (!this.caravanHitsSolidOrWater(c.x + perpX, c.y, 10) && !this.caravanHitsLivingActor(c, c.x + perpX, c.y, 12)) {
+          c.x += perpX;
+        } else if (!this.caravanHitsSolidOrWater(c.x - perpX, c.y, 10) && !this.caravanHitsLivingActor(c, c.x - perpX, c.y, 12)) {
+          c.x -= perpX;
+        }
+        if (!this.caravanHitsSolidOrWater(c.x, c.y + perpY, 10) && !this.caravanHitsLivingActor(c, c.x, c.y + perpY, 12)) {
+          c.y += perpY;
+        } else if (!this.caravanHitsSolidOrWater(c.x, c.y - perpY, 10) && !this.caravanHitsLivingActor(c, c.x, c.y - perpY, 12)) {
+          c.y -= perpY;
+        }
+      }
+
+      // Monitor progress & repath cleanly if road/gate changed (e.g. player built a wall or gate closed)
+      const last = this.caravanLastPos.get(c.id) ?? { x: c.x, y: c.y };
+      const progressDist = Math.hypot(c.x - last.x, c.y - last.y);
+      if (progressDist < 0.5) {
+        const stuckT = (this.caravanStuckTimers.get(c.id) ?? 0) + dt;
+        this.caravanStuckTimers.set(c.id, stuckT);
+        if (stuckT >= 0.95) {
+          this.caravanStuckTimers.set(c.id, 0);
+          this.caravanPaths.delete(c.id);
+        }
+      } else {
+        this.caravanStuckTimers.set(c.id, 0);
+        this.caravanLastPos.set(c.id, { x: c.x, y: c.y });
+      }
+
+      this.updateCaravanEscorts(c, true, dt);
+    }
+  }
+
+  private updateMessengerBirds(dt: number) {
+    if (this.messengerBirds.length === 0) return;
+    if (!Array.isArray(this.worldSave.supplyRequests)) this.worldSave.supplyRequests = [];
+
+    for (let i = this.messengerBirds.length - 1; i >= 0; i--) {
+      const b = this.messengerBirds[i];
+      b.progress = Math.min(1, b.progress + dt / Math.max(0.8, b.duration));
+      b.x = b.fromX + (b.toX - b.fromX) * b.progress;
+      b.y = b.fromY + (b.toY - b.fromY) * b.progress;
+
+      if (b.progress >= 1) {
+        if (b.pendingSupplyRequest) {
+          const req: SupplyRequest = {
+            id: `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+            fromTownName: b.pendingSupplyRequest.fromTownName,
+            fromElderName: b.pendingSupplyRequest.fromElderName,
+            toTownName: b.pendingSupplyRequest.toTownName,
+            toElderName: b.pendingSupplyRequest.toElderName,
+            targetKind: b.pendingSupplyRequest.targetKind,
+            targetStrongholdId: b.pendingSupplyRequest.targetStrongholdId,
+            itemId: b.pendingSupplyRequest.itemId,
+            count: b.pendingSupplyRequest.count,
+            deliveredCount: 0,
+            status: 'pending',
+            createdDay: this.worldSave.day,
+          };
+          this.worldSave.supplyRequests.unshift(req);
+          this.callbacks.onChronicle(
+            'Messenger Bird',
+            `${b.pendingSupplyRequest.fromElderName} (${b.pendingSupplyRequest.fromTownName}) received supply request for ${req.count}x ${ITEM_CATALOG[req.itemId]?.name ?? req.itemId} -> ${req.toTownName}.`,
+            'npc'
+          );
+          const caravan = (this.worldSave.caravans ?? []).find((c) => c.homeTownName === req.fromTownName);
+          if (caravan && caravan.status === 'loading') {
+            stageAndTryLaunchCaravan(this.worldSave, caravan, this.towns, TILE_SIZE);
+          }
+        }
+        if (Math.hypot(b.toX - this.player.x, b.toY - this.player.y) < 380) {
+          this.spawnParticles(b.toX, b.toY - 12, '#f7d66d', 6, 30);
+          this.spawnFloatingText(b.toX, b.toY - 22, `${b.birdKind === 'raven' ? 'Raven' : 'Pigeon'} Delivered`, '#f7d66d', 0.8);
+        }
+        this.messengerBirds.splice(i, 1);
+      }
+    }
+
+    this.elderDiplomacyTimer -= dt;
+    if (this.elderDiplomacyTimer <= 0) {
+      this.elderDiplomacyTimer = 28;
+      this.runAutonomousElderSupplyCheck();
+    }
+  }
+
+  private getSettlementCoopCoords(town: TownInfo): { x: number; y: number } {
+    for (let dy = -12; dy <= 12; dy++) {
+      for (let dx = -12; dx <= 12; dx++) {
+        const tx = town.tx + dx;
+        const ty = town.ty + dy;
+        if (this.worldStore.getTile(tx, ty) === 'raven_coop') {
+          return { x: tx * TILE_SIZE + 16, y: ty * TILE_SIZE + 16 };
+        }
+      }
+    }
+    return { x: (town.tx + 3) * TILE_SIZE + 16, y: (town.ty - 2) * TILE_SIZE + 16 };
+  }
+
+  private getNearestCoopCoords(x: number, y: number, maxTiles = 18): { x: number; y: number } | null {
+    const cx = Math.floor(x / TILE_SIZE);
+    const cy = Math.floor(y / TILE_SIZE);
+    let best: { x: number; y: number } | null = null;
+    let bestDist = Infinity;
+    for (let dy = -maxTiles; dy <= maxTiles; dy++) {
+      for (let dx = -maxTiles; dx <= maxTiles; dx++) {
+        const tx = cx + dx;
+        const ty = cy + dy;
+        if (this.worldStore.getTile(tx, ty) === 'raven_coop') {
+          const px = tx * TILE_SIZE + 16;
+          const py = ty * TILE_SIZE + 16;
+          const d = Math.hypot(px - x, py - y);
+          if (d < bestDist) {
+            bestDist = d;
+            best = { x: px, y: py };
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  private runAutonomousElderSupplyCheck() {
+    if (this.towns.length < 2) return;
+    const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
+    if (!Array.isArray(this.worldSave.supplyRequests)) this.worldSave.supplyRequests = [];
+    if (!Array.isArray(this.worldSave.missives)) this.worldSave.missives = [];
+
+    const activeCount = this.worldSave.supplyRequests.filter((r) => r.status !== 'fulfilled').length;
+    if (activeCount >= 4) return;
+
+    for (const needyTown of this.towns) {
+      const needyEcon = econMap[needyTown.name];
+      if (!needyEcon) continue;
+      const shortages = getTownShortages(needyEcon, 3);
+      for (const sh of shortages) {
+        if (sh.stock > 2) continue;
+        const alreadyRequested = this.worldSave.supplyRequests.some(
+          (r) =>
+            r.status !== 'fulfilled' &&
+            r.toTownName === needyTown.name &&
+            r.itemId === sh.itemId
+        );
+        if (alreadyRequested) continue;
+
+        const supplierTown = this.towns.find((t) => {
+          if (t.name === needyTown.name) return false;
+          const se = econMap[t.name];
+          return se && (se.stock[sh.itemId] ?? 0) >= 6;
+        });
+        if (!supplierTown) continue;
+
+        const fromElder = this.getDefaultElderName(supplierTown);
+        const toElder = this.getDefaultElderName(needyTown);
+        const reqCount = Math.min(8, Math.max(4, sh.deficit));
+        const itemLabel = ITEM_CATALOG[sh.itemId]?.name ?? sh.itemId;
+
+        const fromCoop = this.getSettlementCoopCoords(needyTown);
+        const toCoop = this.getSettlementCoopCoords(supplierTown);
+        const fx = fromCoop.x;
+        const fy = fromCoop.y;
+        const tx = toCoop.x;
+        const ty = toCoop.y;
+        const dist = Math.hypot(tx - fx, ty - fy);
+
+        this.messengerBirds.push({
+          id: `bird_auto_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+          birdKind: 'raven',
+          kindType: 'supply_request',
+          fromX: fx,
+          fromY: fy,
+          toX: tx,
+          toY: ty,
+          x: fx,
+          y: fy,
+          progress: 0,
+          duration: Math.max(3, Math.min(7, dist / 280)),
+          senderName: toElder,
+          recipientName: fromElder,
+          summary: `Requesting ${reqCount}x ${itemLabel} for ${needyTown.name}`,
+          targetTownName: supplierTown.name,
+          pendingSupplyRequest: {
+            fromTownName: supplierTown.name,
+            fromElderName: fromElder,
+            toTownName: needyTown.name,
+            toElderName: toElder,
+            targetKind: 'town',
+            itemId: sh.itemId,
+            count: reqCount,
+          },
+        });
+
+        this.worldSave.missives.push({
+          id: `mis_auto_${Date.now().toString(36)}`,
+          day: this.worldSave.day,
+          timestamp: `Day ${this.worldSave.day}`,
+          birdKind: 'raven',
+          kindType: 'supply_request',
+          senderName: `${toElder} (${needyTown.name})`,
+          recipientName: `${fromElder} (${supplierTown.name})`,
+          message: `Dispatched raven requesting ${reqCount}x ${itemLabel} via Merchants' Guild caravan.`,
+        });
+        return;
+      }
+    }
+  }
+
+  public getMessengerNetworkSnapshot(): {
+    towns: Array<{
+      town: TownInfo;
+      elderName: string;
+      factionId: FactionId;
+      settlement: SettlementEconomy;
+      caravan: TradeCaravan | null;
+      shortages: Array<{ itemId: string; stock: number; target: number; deficit: number }>;
+      surpluses: Array<{ itemId: string; stock: number; target: number; surplus: number }>;
+    }>;
+    caravans: TradeCaravan[];
+    supplyRequests: SupplyRequest[];
+    strongholds: StrongholdMarker[];
+    strongholdSupplies: Record<string, Record<string, number>>;
+    missives: RemoteMissive[];
+    remotePlayers: Array<{ id: string; name: string; x: number; y: number }>;
+    activeFlights: MessengerBirdFlight[];
+  } {
+    const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
+    const caravans = ensureSettlementCaravans(this.worldSave, this.towns, TILE_SIZE);
+    return {
+      towns: this.towns.map((town) => {
+        const settlement = econMap[town.name];
+        const caravan = caravans.find((c) => c.homeTownName === town.name) ?? null;
+        return {
+          town,
+          elderName: this.getDefaultElderName(town),
+          factionId: this.getTownFaction(town),
+          settlement,
+          caravan,
+          shortages: getTownShortages(settlement, 5),
+          surpluses: getTownSurpluses(settlement, 6),
+        };
+      }),
+      caravans: caravans.map((c) => ({ ...c, cargo: { ...c.cargo } })),
+      supplyRequests: [...(this.worldSave.supplyRequests ?? [])],
+      strongholds: this.strongholds.map((s) => ({ ...s })),
+      strongholdSupplies: { ...(this.worldSave.strongholdSupplies ?? {}) },
+      missives: [...(this.worldSave.missives ?? [])].slice(-30).reverse(),
+      remotePlayers: Array.from(this.remotePlayers.values()).map((rp) => ({
+        id: rp.id,
+        name: rp.name,
+        x: rp.x,
+        y: rp.y,
+      })),
+      activeFlights: [...this.messengerBirds],
+    };
+  }
+
+  public sendMessengerBirdToElder(
+    townName: string,
+    message: string,
+    birdKind: 'raven' | 'pigeon' = 'raven'
+  ): { ok: boolean; missive?: RemoteMissive; error?: string } {
+    const clean = message.trim().slice(0, 240);
+    if (!clean) return { ok: false, error: 'Write a message first.' };
+    const town = this.towns.find((t) => t.name === townName);
+    if (!town) return { ok: false, error: 'Settlement not found.' };
+
+    const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
+    const caravans = ensureSettlementCaravans(this.worldSave, this.towns, TILE_SIZE);
+    const settlement = econMap[town.name];
+    const caravan = caravans.find((c) => c.homeTownName === town.name);
+    const elderNpc = this.getTownElderNpc(town);
+    const elderName = elderNpc?.name ?? this.getDefaultElderName(town);
+    const factionId = elderNpc?.factionId ?? this.getTownFaction(town);
+    const factionRep = this.character.factions[factionId] ?? 0;
+
+    const dm = generateDialogue({
+      npcName: elderName,
+      npcRole: elderNpc?.roleTitle ?? `Elder of ${town.name}`,
+      npcPersona: elderNpc?.persona ?? `Steward of ${town.name}, coordinating trade caravans and frontier defense.`,
+      occupation: 'elder',
+      faction: elderNpc?.faction ?? 'hearthwardens',
+      factionName: FACTION_META[factionId].name,
+      factionStanding: factionRep >= 80 ? 'Honored' : factionRep >= 30 ? 'Friendly' : factionRep < 0 ? 'Unfriendly' : 'Neutral',
+      factionRep,
+      canTrade: false,
+      canRecruit: false,
+      playerName: this.character.name,
+      playerLevel: this.character.stats.level,
+      playerMessage: clean,
+      worldContext: {
+        day: this.worldSave.day,
+        phase: this.getPhase(),
+        weather: this.worldSave.weather,
+        biome: getBiomeLabel(this.worldStore.getBiome(town.tx, town.ty)),
+        structures: this.tileOverrides.size,
+        colonists: this.colonists.length,
+        kills: this.worldSave.killsTotal,
+      },
+    });
+
+    const cargoTotal = caravan ? getCaravanCargoTotal(caravan.cargo) : 0;
+    const caravanNote = caravan
+      ? caravan.status === 'loading'
+        ? `Our Merchants' Guild caravan waits at the gate loading (${cargoTotal}/${caravan.capacity} crates until full).`
+        : `Our guild caravan is ${caravan.status === 'traveling_outbound' ? `en route to ${caravan.targetName}` : `returning from ${caravan.targetName}`}.`
+      : '';
+    const shortages = getTownShortages(settlement, 2);
+    const needNote =
+      shortages.length > 0
+        ? ` We are short on ${shortages.map((s) => ITEM_CATALOG[s.itemId]?.name ?? s.itemId).join(' & ')}.`
+        : ' Storehouses hold steady.';
+
+    const fullReply = `${dm.reply} ${caravanNote}${needNote}`.trim();
+
+    const originCoop = this.getNearestCoopCoords(this.player.x, this.player.y, 18);
+    const fromX = originCoop?.x ?? this.player.x;
+    const fromY = originCoop?.y ?? this.player.y;
+    const destCoop = this.getSettlementCoopCoords(town);
+    const destX = destCoop.x;
+    const destY = destCoop.y;
+    const dist = Math.hypot(destX - fromX, destY - fromY);
+    this.messengerBirds.push({
+      id: `bird_chat_${Date.now().toString(36)}`,
+      birdKind,
+      kindType: 'elder_chat',
+      fromX,
+      fromY,
+      toX: destX,
+      toY: destY,
+      x: fromX,
+      y: fromY,
+      progress: 0,
+      duration: Math.max(1.8, Math.min(5.5, dist / 320)),
+      senderName: this.character.name,
+      recipientName: elderName,
+      summary: clean,
+      targetTownName: town.name,
+    });
+
+    if (!Array.isArray(this.worldSave.missives)) this.worldSave.missives = [];
+    const missive: RemoteMissive = {
+      id: `mis_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      day: this.worldSave.day,
+      timestamp: `Day ${this.worldSave.day} · ${this.getPhase()}`,
+      birdKind,
+      kindType: 'elder_chat',
+      senderName: this.character.name,
+      recipientName: `${elderName} (${town.name})`,
+      message: clean,
+      reply: fullReply,
+    };
+    this.worldSave.missives.push(missive);
+
+    sfx.catchFish();
+    this.spawnParticles(this.player.x, this.player.y - 16, '#9fa4b5', 5, 35);
+    this.callbacks.onChronicle(`${elderName} (via ${birdKind === 'raven' ? 'Raven' : 'Pigeon'})`, fullReply, 'npc');
+    return { ok: true, missive };
+  }
+
+  public createElderSupplyRequest(opts: {
+    supplierTownName: string;
+    requestingTownName?: string;
+    targetStrongholdId?: string;
+    itemId: string;
+    count: number;
+    birdKind?: 'raven' | 'pigeon';
+  }): { ok: boolean; message: string } {
+    const supplierTown = this.towns.find((t) => t.name === opts.supplierTownName);
+    if (!supplierTown) return { ok: false, message: 'Supplying settlement not found.' };
+
+    const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
+    const supEcon = econMap[supplierTown.name];
+    const available = Math.max(0, (supEcon?.stock[opts.itemId] ?? 0) - 1);
+    const qty = Math.max(2, Math.min(12, Math.round(opts.count)));
+    if (available <= 0) {
+      return {
+        ok: false,
+        message: `${supplierTown.name} has no spare ${ITEM_CATALOG[opts.itemId]?.name ?? opts.itemId} to send right now.`,
+      };
+    }
+
+    const fromElder = this.getDefaultElderName(supplierTown);
+    const birdKind = opts.birdKind ?? 'raven';
+    let targetKind: 'town' | 'stronghold' = 'town';
+    let toTownName = '';
+    let toElderName = this.character.name;
+    let fromX = this.player.x;
+    let fromY = this.player.y;
+
+    if (opts.targetStrongholdId) {
+      const sh = this.strongholds.find((s) => s.id === opts.targetStrongholdId);
+      if (!sh) return { ok: false, message: 'Stronghold not found.' };
+      targetKind = 'stronghold';
+      toTownName = sh.name;
+      toElderName = `${this.character.name} (${sh.name})`;
+      const shX = sh.tx * TILE_SIZE + 16;
+      const shY = sh.ty * TILE_SIZE + 16;
+      const shCoop = this.getNearestCoopCoords(shX, shY, 18);
+      fromX = shCoop?.x ?? shX;
+      fromY = shCoop?.y ?? shY;
+    } else {
+      const destTown = this.towns.find((t) => t.name === opts.requestingTownName);
+      if (!destTown || destTown.name === supplierTown.name) {
+        return { ok: false, message: 'Choose two different settlements for an Elder-to-Elder supply request.' };
+      }
+      targetKind = 'town';
+      toTownName = destTown.name;
+      toElderName = this.getDefaultElderName(destTown);
+      const fromCoop = this.getSettlementCoopCoords(destTown);
+      fromX = fromCoop.x;
+      fromY = fromCoop.y;
+    }
+
+    const destCoop = this.getSettlementCoopCoords(supplierTown);
+    const destX = destCoop.x;
+    const destY = destCoop.y;
+    const dist = Math.hypot(destX - fromX, destY - fromY);
+    const itemName = ITEM_CATALOG[opts.itemId]?.name ?? opts.itemId;
+
+    this.messengerBirds.push({
+      id: `bird_req_${Date.now().toString(36)}`,
+      birdKind,
+      kindType: 'supply_request',
+      fromX,
+      fromY,
+      toX: destX,
+      toY: destY,
+      x: fromX,
+      y: fromY,
+      progress: 0,
+      duration: Math.max(2.0, Math.min(5.0, dist / 300)),
+      senderName: toElderName,
+      recipientName: fromElder,
+      summary: `Request ${qty}x ${itemName} -> ${toTownName}`,
+      targetTownName: supplierTown.name,
+      pendingSupplyRequest: {
+        fromTownName: supplierTown.name,
+        fromElderName: fromElder,
+        toTownName,
+        toElderName,
+        targetKind,
+        targetStrongholdId: opts.targetStrongholdId,
+        itemId: opts.itemId,
+        count: qty,
+      },
+    });
+
+    if (!Array.isArray(this.worldSave.missives)) this.worldSave.missives = [];
+    this.worldSave.missives.push({
+      id: `mis_req_${Date.now().toString(36)}`,
+      day: this.worldSave.day,
+      timestamp: `Day ${this.worldSave.day} · ${this.getPhase()}`,
+      birdKind,
+      kindType: 'supply_request',
+      senderName: toElderName,
+      recipientName: `${fromElder} (${supplierTown.name})`,
+      message: `Dispatched ${birdKind} requesting ${qty}x ${itemName} to ${toTownName} via Merchants' Guild Caravan.`,
+    });
+
+    sfx.catchFish();
+    this.spawnParticles(this.player.x, this.player.y - 14, '#f7d66d', 6, 36);
+    this.callbacks.onChronicle(
+      'Messenger Bird Sent',
+      `${birdKind === 'raven' ? 'Raven' : 'Pigeon'} flying to ${fromElder} (${supplierTown.name}) requesting ${qty}x ${itemName} for ${toTownName}.`,
+      'system'
+    );
+    return {
+      ok: true,
+      message: `${birdKind === 'raven' ? 'Raven' : 'Pigeon'} dispatched to ${fromElder} (${supplierTown.name}) for ${qty}x ${itemName}!`,
+    };
+  }
+
+  public launchCoopBirdFlight(
+    text: string,
+    targetPlayerId?: string,
+    birdKind: 'raven' | 'pigeon' = 'pigeon'
+  ) {
+    const originCoop = this.getNearestCoopCoords(this.player.x, this.player.y, 18);
+    const fromX = originCoop?.x ?? this.player.x;
+    const fromY = originCoop?.y ?? this.player.y;
+    const target = targetPlayerId ? this.remotePlayers.get(targetPlayerId) : Array.from(this.remotePlayers.values())[0];
+    const targetCoop = target ? this.getNearestCoopCoords(target.x, target.y, 18) : null;
+    const toX = target ? (targetCoop?.x ?? target.x) : fromX + 180;
+    const toY = target ? (targetCoop?.y ?? target.y) : fromY - 140;
+    const recipientName = target ? target.name : 'All Co-op Allies';
+    const dist = Math.hypot(toX - fromX, toY - fromY);
+
+    this.messengerBirds.push({
+      id: `bird_coop_out_${Date.now().toString(36)}`,
+      birdKind,
+      kindType: 'player_missive',
+      fromX,
+      fromY,
+      toX,
+      toY,
+      x: fromX,
+      y: fromY,
+      progress: 0,
+      duration: Math.max(1.8, Math.min(4.8, dist / 280)),
+      senderName: this.character.name,
+      recipientName,
+      summary: text,
+    });
+
+    if (!Array.isArray(this.worldSave.missives)) this.worldSave.missives = [];
+    this.worldSave.missives.push({
+      id: `mis_coop_out_${Date.now().toString(36)}`,
+      day: this.worldSave.day,
+      timestamp: `Day ${this.worldSave.day} · ${this.getPhase()}`,
+      birdKind,
+      kindType: 'player_missive',
+      senderName: this.character.name,
+      recipientName,
+      message: text,
+    });
+    sfx.catchFish();
+    this.callbacks.onChronicle('Bird Post Sent', `Sent ${birdKind} to ${recipientName}: "${text}"`, 'coop');
+  }
+
+  public receiveCoopBirdFlight(data: {
+    id: string;
+    fromId: string;
+    fromName: string;
+    targetPlayerId?: string;
+    targetName?: string;
+    fromX: number;
+    fromY: number;
+    toX: number;
+    toY: number;
+    birdKind: 'raven' | 'pigeon';
+    text: string;
+  }) {
+    if (data.targetPlayerId && data.targetPlayerId !== this.character.id) return;
+    const destCoop = this.getNearestCoopCoords(this.player.x, this.player.y, 18);
+    const toX = destCoop?.x ?? this.player.x;
+    const toY = destCoop?.y ?? this.player.y;
+    const dist = Math.hypot(toX - data.fromX, toY - data.fromY);
+    this.messengerBirds.push({
+      id: data.id,
+      birdKind: data.birdKind,
+      kindType: 'player_missive',
+      fromX: data.fromX,
+      fromY: data.fromY,
+      toX,
+      toY,
+      x: data.fromX,
+      y: data.fromY,
+      progress: 0,
+      duration: Math.max(1.5, Math.min(4.2, dist / 280)),
+      senderName: data.fromName,
+      recipientName: this.character.name,
+      summary: data.text,
+    });
+    if (!Array.isArray(this.worldSave.missives)) this.worldSave.missives = [];
+    this.worldSave.missives.push({
+      id: data.id,
+      day: this.worldSave.day,
+      timestamp: `Day ${this.worldSave.day} · ${this.getPhase()}`,
+      birdKind: data.birdKind,
+      kindType: 'player_missive',
+      senderName: data.fromName,
+      recipientName: this.character.name,
+      message: data.text,
+    });
+    this.callbacks.onChronicle(`${data.fromName} (${data.birdKind === 'raven' ? 'Raven' : 'Pigeon'})`, data.text, 'coop');
+    this.spawnFloatingText(this.player.x, this.player.y - 28, `Missive from ${data.fromName}!`, '#63e6be', 0.95);
+  }
+
+  public withdrawStrongholdSupply(strongholdId: string, itemId: string, count: number): { ok: boolean; message: string } {
+    if (!this.worldSave.strongholdSupplies) this.worldSave.strongholdSupplies = {};
+    const stock = this.worldSave.strongholdSupplies[strongholdId] ?? {};
+    const have = stock[itemId] ?? 0;
+    const take = Math.min(have, Math.max(1, count));
+    if (take <= 0) return { ok: false, message: 'No supplies left in stronghold depot.' };
+    if (!canFitItemInPack(this.character, itemId)) {
+      return { ok: false, message: 'Backpack Full! Drop items first.' };
+    }
+    stock[itemId] = have - take;
+    if (stock[itemId] <= 0) delete stock[itemId];
+    this.worldSave.strongholdSupplies[strongholdId] = stock;
+    this.addItem(itemId, take);
+    sfx.catchFish();
+    this.emitHud();
+    return { ok: true, message: `Withdrew ${take}x ${ITEM_CATALOG[itemId]?.name ?? itemId} from Stronghold Depot.` };
+  }
+
+  public depositStrongholdSupply(strongholdId: string, itemId: string, count: number): { ok: boolean; message: string } {
+    const have = this.getItemCount(itemId);
+    const give = Math.min(have, Math.max(1, count));
+    if (give <= 0) return { ok: false, message: 'Not enough in pack.' };
+    if (!this.worldSave.strongholdSupplies) this.worldSave.strongholdSupplies = {};
+    const stock = this.worldSave.strongholdSupplies[strongholdId] ?? {};
+    this.consumeItem(itemId, give);
+    stock[itemId] = Math.min(60, (stock[itemId] ?? 0) + give);
+    this.worldSave.strongholdSupplies[strongholdId] = stock;
+    sfx.build();
+    this.emitHud();
+    return { ok: true, message: `Stored ${give}x ${ITEM_CATALOG[itemId]?.name ?? itemId} in Stronghold Depot.` };
   }
 }

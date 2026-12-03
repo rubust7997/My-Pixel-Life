@@ -19,6 +19,7 @@ import {
   Home,
   Droplets,
   Thermometer,
+  Feather,
 } from 'lucide-react';
 import { CharacterSave, ChronicleEntry, HotbarSlot } from '../types/game';
 import { HudSnapshot } from '../engine/simulation';
@@ -39,7 +40,7 @@ interface GameHUDProps {
   onToggleMusic: () => void;
   onToggleMount: () => void;
   onSelectHotbar: (idx: number) => void;
-  onOpenModal: (modal: 'craft' | 'garrison' | 'quests' | 'pause' | 'character' | 'guild' | 'bestiary') => void;
+  onOpenModal: (modal: 'craft' | 'garrison' | 'quests' | 'pause' | 'character' | 'guild' | 'bestiary' | 'messenger') => void;
   onSendChat: (text: string) => void;
   onRespawn: () => void;
 }
@@ -410,6 +411,14 @@ export function GameHUD({
             >
               <Award className="w-3.5 h-3.5 text-amber-300" />
               Guild (B)
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenModal('messenger')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#141822]/92 hover:bg-[#1e2433] border border-[#31384a] text-xs font-medium text-[#e5e1d8] cursor-pointer whitespace-nowrap"
+            >
+              <Feather className="w-3.5 h-3.5 text-sky-300" />
+              Ravens (N)
             </button>
             <button
               type="button"

@@ -264,6 +264,29 @@ async function startServer() {
             sender: p?.name || 'Traveler',
             text,
           });
+        } else if (type === 'bird:send') {
+          const text = String(msg.text || '').trim().slice(0, 280);
+          if (!text) return;
+          const sender = currentRoom.players.get(currentPlayerId);
+          const targetId = msg.targetPlayerId ? String(msg.targetPlayerId) : undefined;
+          const targetPlayer = targetId ? currentRoom.players.get(targetId) : undefined;
+          const birdKind = msg.birdKind === 'pigeon' ? 'pigeon' : 'raven';
+          const payload = {
+            type: 'bird:deliver',
+            id: `bird_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            fromId: currentPlayerId,
+            fromName: sender?.name || 'Traveler',
+            targetPlayerId: targetPlayer?.id,
+            targetName: targetPlayer?.name || 'All Allies',
+            fromX: Number.isFinite(Number(msg.fromX)) ? Number(msg.fromX) : sender?.x ?? 48 * 32,
+            fromY: Number.isFinite(Number(msg.fromY)) ? Number(msg.fromY) : sender?.y ?? 48 * 32,
+            toX: targetPlayer ? targetPlayer.x : sender?.x ?? 48 * 32,
+            toY: targetPlayer ? targetPlayer.y : sender?.y ?? 48 * 32,
+            birdKind,
+            text,
+            sentAt: Date.now(),
+          };
+          broadcastRoom(currentRoom, payload, currentPlayerId);
         }
       } catch {
         // Ignore malformed packets

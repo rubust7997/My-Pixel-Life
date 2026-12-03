@@ -1,4 +1,4 @@
-import { X, Shield, RefreshCw, CheckCircle2, Lock, Crown } from 'lucide-react';
+import { X, Shield, RefreshCw, CheckCircle2, Lock, Crown, Truck } from 'lucide-react';
 import { CharacterSave, FactionId, Quest } from '../types/game';
 import {
   getFactionStanding,
@@ -16,6 +16,7 @@ interface GuildFactionModalProps {
   onPledgeAllegiance: (factionId: FactionId) => void;
   onBuyUniqueWeapon: (weaponId: string, costGold: number) => boolean;
   onBuyUniqueArmor: (armorId: string, costGold: number) => boolean;
+  onOpenMessenger?: () => void;
   onClose: () => void;
 }
 
@@ -45,6 +46,7 @@ export function GuildFactionModal({
   onPledgeAllegiance,
   onBuyUniqueWeapon,
   onBuyUniqueArmor,
+  onOpenMessenger,
   onClose,
 }: GuildFactionModalProps) {
   const rankLabel = getGuildRankLabel(character.guildPoints);
@@ -52,7 +54,7 @@ export function GuildFactionModal({
   return (
     <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
       <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-5 space-y-5">
-        <div className="flex items-center justify-between border-b border-[#252b3a] pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#252b3a] pb-3">
           <div>
             <h2 className="font-display text-xl font-bold text-[#f5efe4]">
               Adventurers&apos; Guild &amp; Factions
@@ -61,9 +63,21 @@ export function GuildFactionModal({
               Guild Rank: <span className="text-amber-300 font-semibold">{rankLabel}</span> ({character.guildPoints} pts) · Treasury: <CoinAmount copper={character.gold} />
             </p>
           </div>
-          <button type="button" onClick={onClose} className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer">
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {onOpenMessenger && (
+              <button
+                type="button"
+                onClick={onOpenMessenger}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#182132] hover:bg-[#223047] border border-sky-600/50 text-xs font-semibold text-sky-200 cursor-pointer"
+              >
+                <Truck className="w-3.5 h-3.5 text-amber-300" />
+                Merchants&apos; Guild Caravans &amp; Ravens
+              </button>
+            )}
+            <button type="button" onClick={onClose} className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer">
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Faction Reputation Bars & Allegiance */}

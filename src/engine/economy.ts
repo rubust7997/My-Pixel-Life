@@ -1,15 +1,19 @@
 import {
   ArmorDef,
   BackpackId,
+  CaravanEscort,
   CharacterSave,
   CraftQuality,
   FactionId,
   MountId,
   SettlementEconomy,
   ShieldDef,
+  StrongholdMarker,
+  SupplyRequest,
   TileType,
   TownInfo,
   TownSpecialization,
+  TradeCaravan,
   WeaponDef,
   WeatherType,
   WorldSave,
@@ -234,6 +238,14 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
     producedBy: ['marsh_apothecary'],
     consumedBy: ['hearth_trade', 'mining_forge'],
   },
+  grilled_fish: {
+    id: 'grilled_fish',
+    baseValue: 13,
+    targetStock: 6,
+    category: 'food',
+    producedBy: ['marsh_apothecary', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
   raw_meat: {
     id: 'raw_meat',
     baseValue: 6,
@@ -358,6 +370,14 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
     producedBy: ['hearth_trade', 'mining_forge'],
     consumedBy: ['marsh_apothecary'],
   },
+  campfire: {
+    id: 'campfire',
+    baseValue: 10,
+    targetStock: 5,
+    category: 'structure',
+    producedBy: ['hearth_trade', 'agrarian_mill'],
+    consumedBy: ['mining_forge'],
+  },
   wood_wall: {
     id: 'wood_wall',
     baseValue: 7,
@@ -365,6 +385,14 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
     category: 'structure',
     producedBy: ['hearth_trade'],
     consumedBy: ['mining_forge'],
+  },
+  wood_palisade: {
+    id: 'wood_palisade',
+    baseValue: 8,
+    targetStock: 10,
+    category: 'structure',
+    producedBy: ['hearth_trade'],
+    consumedBy: ['mining_forge', 'agrarian_mill'],
   },
   stone_wall: {
     id: 'stone_wall',
@@ -1260,10 +1288,11 @@ export function tickSettlementEconomiesForDawn(
       const stoneForBlocks = takeStock('stone', 2);
       if (stoneForBlocks >= 2) addStock('stone_wall', 1);
 
-      // 2c. Sawmill & Carpentry: Timber -> Fencing & Wood Walls
+      // 2c. Sawmill & Carpentry: Timber -> Fencing, Palisades & Plank Walls
       const woodForMill = takeStock('wood', 2);
       if (woodForMill >= 2) {
         addStock('wood_wall', 1);
+        addStock('wood_palisade', 1);
         addStock('wood_fence', 1);
       }
 
@@ -1342,10 +1371,8 @@ export function tickSettlementEconomiesForDawn(
           const mealsNeeded = Math.max(1, Math.floor(econ.population / 6));
           qty = Math.max(0, qty - mealsNeeded);
         }
-        // Subtle inter-town caravan stabilization scaled by road connectivity
-        const caravan = Math.round((meta.targetStock - qty) * 0.1 * econ.roadScore * weatherDisrupt);
-        qty = Math.max(0, Math.min(meta.targetStock * 3, qty + caravan));
-        econ.stock[id] = qty;
+        // Inter-settlement balancing now flows physically through Merchants' Guild Trade Caravans
+        econ.stock[id] = Math.max(0, Math.min(meta.targetStock * 3, qty));
       }
 
       // Daily settlement treasury income from taxes + distributed workshop trade minus garrison upkeep
@@ -1530,4 +1557,526 @@ export function getBackpackAccessGate(packId: BackpackId, character: CharacterSa
     }
   }
   return null;
+}
+
+// ---------------- MERCHANTS' GUILD CARAVAN & STRONGHOLD SUPPLY ENGINE ----------------
+
+export const CARAVAN_CAPACITY = 20;
+
+export const STRONGHOLD_SUPPORT_TARGETS: Record<string, number> = {
+  bread: 8,
+  salted_rations: 6,
+  cheese: 5,
+  roast_venison: 4,
+  wood: 10,
+  stone: 8,
+  iron_ingot: 5,
+  arrow_bundle: 6,
+  healing_salve: 5,
+  cured_leather: 4,
+  woven_cloth: 4,
+};
+
+const CARAVAN_OVERSEER_NAMES = [
+  'Factor Cedric',
+  'Wagoner Maren',
+  'Quartermaster Drogan',
+  'Caravaneer Astrid',
+  'Guild Factor Thorne',
+  'Drover Halvor',
+];
+
+export function getCaravanCargoTotal(cargo: Record<string, number>): number {
+  let total = 0;
+  for (const qty of Object.values(cargo)) {
+    if (qty > 0) total += qty;
+  }
+  return total;
+}
+
+const ESCORT_GUARD_NAMES = [
+  'Warden Bram',
+  'Crossbowman Tamsin',
+  'Spearman Edric',
+  'Halberdier Roric',
+  'Arbalest Lyra',
+  'Sentinel Garrick',
+];
+
+export function getTownRoadAnchor(town: TownInfo): { tx: number; ty: number } {
+  // South edge of the central 5x5 cobble plaza — guaranteed cobble_path and clear of props/water
+  return { tx: town.tx, ty: town.ty + 2 };
+}
+
+export function ensureCaravanEscorts(
+  caravan: TradeCaravan,
+  towns: TownInfo[],
+  tileSize = 32
+): CaravanEscort[] {
+  const homeTown = towns.find((t) => t.name === caravan.homeTownName);
+  const desiredCount = homeTown?.kind === 'guild_citadel' ? 3 : 2;
+  if (!Array.isArray(caravan.escorts)) caravan.escorts = [];
+  if (caravan.escorts.length < desiredCount) {
+    const hashSeed = Array.from(caravan.id).reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+    const kinds: Array<CaravanEscort['kind']> = ['mounted_warden', 'archer', 'spearman'];
+    for (let idx = caravan.escorts.length; idx < desiredCount; idx++) {
+      const kind = kinds[idx % kinds.length];
+      const maxHp = kind === 'mounted_warden' ? 165 : kind === 'spearman' ? 135 : 110;
+      const offsetX = idx === 0 ? 28 : idx === 1 ? -28 : 0;
+      const offsetY = idx === 2 ? -22 : 12;
+      caravan.escorts.push({
+        id: `${caravan.id}_esc_${idx}`,
+        name: ESCORT_GUARD_NAMES[(hashSeed + idx * 3) % ESCORT_GUARD_NAMES.length],
+        kind,
+        x: caravan.x + offsetX,
+        y: caravan.y + offsetY,
+        facing: caravan.facing || 1,
+        hp: maxHp,
+        maxHp,
+        hitFlash: 0,
+        attackCooldown: 0,
+        swingTimer: 0,
+      });
+    }
+  }
+  for (const esc of caravan.escorts) {
+    if (!Number.isFinite(esc.x) || !Number.isFinite(esc.y)) {
+      esc.x = caravan.x + 22;
+      esc.y = caravan.y + 10;
+    }
+    esc.hitFlash = esc.hitFlash ?? 0;
+    esc.attackCooldown = esc.attackCooldown ?? 0;
+    esc.swingTimer = esc.swingTimer ?? 0;
+    if (!esc.maxHp || esc.maxHp <= 0) esc.maxHp = 135;
+    if (esc.hp === undefined) esc.hp = esc.maxHp;
+  }
+  void tileSize;
+  return caravan.escorts;
+}
+
+export function ensureSettlementCaravans(
+  worldSave: WorldSave,
+  towns: TownInfo[],
+  tileSize = 32
+): TradeCaravan[] {
+  if (!Array.isArray(worldSave.caravans)) worldSave.caravans = [];
+  if (!Array.isArray(worldSave.supplyRequests)) worldSave.supplyRequests = [];
+  if (!worldSave.strongholdSupplies) worldSave.strongholdSupplies = {};
+
+  // Strictly 1 caravan per settlement (deduplicate by homeTownName)
+  const seenTowns = new Set<string>();
+  const validTownNames = new Set(towns.map((t) => t.name));
+  const townByName = new Map(towns.map((t) => [t.name, t]));
+  worldSave.caravans = worldSave.caravans.filter((c) => {
+    if (!validTownNames.has(c.homeTownName) || seenTowns.has(c.homeTownName)) return false;
+    seenTowns.add(c.homeTownName);
+    c.capacity = CARAVAN_CAPACITY;
+    if (!c.cargo) c.cargo = {};
+    const homeTown = townByName.get(c.homeTownName);
+    if (homeTown && c.status === 'loading') {
+      const anchor = getTownRoadAnchor(homeTown);
+      c.targetTx = anchor.tx;
+      c.targetTy = anchor.ty;
+      // Snap legacy off-road/water staging saves back to plaza cobble road
+      if (Math.hypot(c.x - (anchor.tx * tileSize + 16), c.y - (anchor.ty * tileSize + 16)) > tileSize * 5) {
+        c.x = anchor.tx * tileSize + 16;
+        c.y = anchor.ty * tileSize + 16;
+      }
+    } else if (c.targetKind === 'town') {
+      const destTown = townByName.get(c.targetName);
+      if (destTown) {
+        const destAnchor = getTownRoadAnchor(destTown);
+        c.targetTx = destAnchor.tx;
+        c.targetTy = destAnchor.ty;
+      }
+    }
+    ensureCaravanEscorts(c, towns, tileSize);
+    return true;
+  });
+
+  towns.forEach((town, idx) => {
+    if (seenTowns.has(town.name)) return;
+    seenTowns.add(town.name);
+    const anchor = getTownRoadAnchor(town);
+    const created: TradeCaravan = {
+      id: `caravan_${town.name.replace(/\W+/g, '_')}`,
+      homeTownName: town.name,
+      guildOverseerName: CARAVAN_OVERSEER_NAMES[idx % CARAVAN_OVERSEER_NAMES.length],
+      status: 'loading',
+      targetKind: 'town',
+      targetName: town.name,
+      targetTx: anchor.tx,
+      targetTy: anchor.ty,
+      x: anchor.tx * tileSize + 16,
+      y: anchor.ty * tileSize + 16,
+      facing: 1,
+      cargo: {},
+      capacity: CARAVAN_CAPACITY,
+      goldCarried: 0,
+      waitTimer: 2,
+    };
+    ensureCaravanEscorts(created, towns, tileSize);
+    worldSave.caravans!.push(created);
+  });
+
+  return worldSave.caravans;
+}
+
+export function getTownShortages(
+  settlement: SettlementEconomy,
+  limit = 6
+): Array<{ itemId: string; stock: number; target: number; deficit: number }> {
+  const out: Array<{ itemId: string; stock: number; target: number; deficit: number }> = [];
+  for (const [itemId, meta] of Object.entries(MARKET_ITEM_META)) {
+    if (meta.requiredGuildPoints || meta.requiredRep) continue;
+    const stock = settlement.stock[itemId] ?? 0;
+    const deficit = meta.targetStock - stock;
+    if (deficit >= 2) {
+      out.push({ itemId, stock, target: meta.targetStock, deficit });
+    }
+  }
+  out.sort((a, b) => b.deficit - a.deficit);
+  return out.slice(0, limit);
+}
+
+export function getTownSurpluses(
+  settlement: SettlementEconomy,
+  limit = 8
+): Array<{ itemId: string; stock: number; target: number; surplus: number }> {
+  const out: Array<{ itemId: string; stock: number; target: number; surplus: number }> = [];
+  for (const [itemId, meta] of Object.entries(MARKET_ITEM_META)) {
+    if (meta.requiredGuildPoints || meta.requiredRep) continue;
+    const stock = settlement.stock[itemId] ?? 0;
+    const reserve = Math.max(2, Math.floor(meta.targetStock * 0.65));
+    const surplus = stock - reserve;
+    if (surplus >= 2) {
+      out.push({ itemId, stock, target: meta.targetStock, surplus });
+    }
+  }
+  out.sort((a, b) => b.surplus - a.surplus);
+  return out.slice(0, limit);
+}
+
+export function stageAndTryLaunchCaravan(
+  worldSave: WorldSave,
+  caravan: TradeCaravan,
+  towns: TownInfo[],
+  tileSize = 32
+): { loadedCount: number; departed: boolean; destinationName?: string } {
+  if (caravan.status !== 'loading') {
+    return { loadedCount: 0, departed: false };
+  }
+  const econMap = ensureAllSettlementEconomies(worldSave, towns);
+  const homeTown = towns.find((t) => t.name === caravan.homeTownName);
+  const homeEcon = econMap[caravan.homeTownName];
+  if (!homeTown || !homeEcon) return { loadedCount: 0, departed: false };
+
+  const strongholds: StrongholdMarker[] = worldSave.strongholds ?? [];
+  if (!worldSave.strongholdSupplies) worldSave.strongholdSupplies = {};
+  if (!worldSave.supplyRequests) worldSave.supplyRequests = [];
+
+  let currentTotal = getCaravanCargoTotal(caravan.cargo);
+  let loadedThisPass = 0;
+
+  // 1. Choose preferred route: active SupplyRequest from this settlement first, else highest deficit town/stronghold
+  const activeReq = worldSave.supplyRequests.find(
+    (r) =>
+      r.fromTownName === caravan.homeTownName &&
+      (r.status === 'pending' || r.status === 'loading') &&
+      r.deliveredCount < r.count
+  );
+
+  type DestCandidate = {
+    kind: 'town' | 'stronghold';
+    id?: string;
+    name: string;
+    tx: number;
+    ty: number;
+    deficits: Record<string, number>;
+    totalNeedScore: number;
+    requestId?: string;
+  };
+  const candidates: DestCandidate[] = [];
+
+  for (const t of towns) {
+    if (t.name === caravan.homeTownName) continue;
+    const destEcon = econMap[t.name];
+    if (!destEcon) continue;
+    const deficits: Record<string, number> = {};
+    let totalNeedScore = 0;
+    for (const [itemId, meta] of Object.entries(MARKET_ITEM_META)) {
+      if (meta.requiredGuildPoints || meta.requiredRep) continue;
+      const destQty = destEcon.stock[itemId] ?? 0;
+      const homeQty = homeEcon.stock[itemId] ?? 0;
+      const need = Math.max(0, meta.targetStock - destQty);
+      const canSpare = Math.max(0, homeQty - Math.max(2, Math.floor(meta.targetStock * 0.55)));
+      if (need > 0 && canSpare > 0) {
+        const transferable = Math.min(need, canSpare);
+        deficits[itemId] = transferable;
+        totalNeedScore += transferable * (destQty <= 2 ? 2.5 : 1);
+      }
+    }
+    if (activeReq && activeReq.targetKind === 'town' && activeReq.toTownName === t.name) {
+      totalNeedScore += 80;
+    }
+    const destAnchor = getTownRoadAnchor(t);
+    candidates.push({
+      kind: 'town',
+      name: t.name,
+      tx: destAnchor.tx,
+      ty: destAnchor.ty,
+      deficits,
+      totalNeedScore,
+      requestId: activeReq && activeReq.targetKind === 'town' && activeReq.toTownName === t.name ? activeReq.id : undefined,
+    });
+  }
+
+  for (const sh of strongholds) {
+    const shStock = worldSave.strongholdSupplies[sh.id] ?? {};
+    const deficits: Record<string, number> = {};
+    let totalNeedScore = 0;
+    for (const [itemId, targetQty] of Object.entries(STRONGHOLD_SUPPORT_TARGETS)) {
+      const cur = shStock[itemId] ?? 0;
+      const need = Math.max(0, targetQty - cur);
+      const homeQty = homeEcon.stock[itemId] ?? 0;
+      const canSpare = Math.max(0, homeQty - 3);
+      if (need > 0 && canSpare > 0) {
+        const transferable = Math.min(need, canSpare);
+        deficits[itemId] = transferable;
+        totalNeedScore += transferable * 1.65;
+      }
+    }
+    if (
+      activeReq &&
+      activeReq.targetKind === 'stronghold' &&
+      (activeReq.targetStrongholdId === sh.id || activeReq.toTownName === sh.name)
+    ) {
+      totalNeedScore += 95;
+    }
+    candidates.push({
+      kind: 'stronghold',
+      id: sh.id,
+      name: sh.name,
+      tx: sh.tx,
+      ty: sh.ty + 1,
+      deficits,
+      totalNeedScore,
+      requestId:
+        activeReq &&
+        activeReq.targetKind === 'stronghold' &&
+        (activeReq.targetStrongholdId === sh.id || activeReq.toTownName === sh.name)
+          ? activeReq.id
+          : undefined,
+    });
+  }
+
+  candidates.sort((a, b) => b.totalNeedScore - a.totalNeedScore);
+  const chosen = candidates[0];
+
+  // 2. Load requested goods first if matching active request
+  if (activeReq && currentTotal < caravan.capacity) {
+    activeReq.status = 'loading';
+    caravan.activeRequestId = activeReq.id;
+    const alreadyLoadedForReq = caravan.cargo[activeReq.itemId] ?? 0;
+    const remainingNeeded = Math.max(0, activeReq.count - activeReq.deliveredCount - alreadyLoadedForReq);
+    const available = Math.max(0, (homeEcon.stock[activeReq.itemId] ?? 0) - 1);
+    const room = caravan.capacity - currentTotal;
+    const loadAmt = Math.min(remainingNeeded, available, room, 6);
+    if (loadAmt > 0) {
+      homeEcon.stock[activeReq.itemId] = (homeEcon.stock[activeReq.itemId] ?? 0) - loadAmt;
+      caravan.cargo[activeReq.itemId] = (caravan.cargo[activeReq.itemId] ?? 0) + loadAmt;
+      currentTotal += loadAmt;
+      loadedThisPass += loadAmt;
+    }
+  }
+
+  // 3. Load deficit goods for chosen target, then any town surpluses to fill the caravan up to capacity
+  if (chosen && currentTotal < caravan.capacity) {
+    const deficitItems = Object.entries(chosen.deficits).sort((a, b) => b[1] - a[1]);
+    for (const [itemId, want] of deficitItems) {
+      if (currentTotal >= caravan.capacity) break;
+      const available = Math.max(0, (homeEcon.stock[itemId] ?? 0) - 2);
+      const room = caravan.capacity - currentTotal;
+      const loadAmt = Math.min(want, available, room, 5);
+      if (loadAmt > 0) {
+        homeEcon.stock[itemId] = (homeEcon.stock[itemId] ?? 0) - loadAmt;
+        caravan.cargo[itemId] = (caravan.cargo[itemId] ?? 0) + loadAmt;
+        currentTotal += loadAmt;
+        loadedThisPass += loadAmt;
+      }
+    }
+  }
+
+  if (currentTotal < caravan.capacity) {
+    const surpluses = getTownSurpluses(homeEcon, 10);
+    for (const s of surpluses) {
+      if (currentTotal >= caravan.capacity) break;
+      const room = caravan.capacity - currentTotal;
+      const loadAmt = Math.min(s.surplus, room, 4);
+      if (loadAmt > 0) {
+        homeEcon.stock[s.itemId] = (homeEcon.stock[s.itemId] ?? 0) - loadAmt;
+        caravan.cargo[s.itemId] = (caravan.cargo[s.itemId] ?? 0) + loadAmt;
+        currentTotal += loadAmt;
+        loadedThisPass += loadAmt;
+      }
+    }
+  }
+
+  // STRICT RULE: Only a FULL caravan may depart! Under-filled caravans wait until full.
+  if (currentTotal < caravan.capacity || !chosen) {
+    return { loadedCount: loadedThisPass, departed: false };
+  }
+
+  const homeAnchor = getTownRoadAnchor(homeTown);
+  caravan.targetKind = chosen.kind;
+  caravan.targetId = chosen.id;
+  caravan.targetName = chosen.name;
+  caravan.targetTx = chosen.tx;
+  caravan.targetTy = chosen.ty;
+  caravan.activeRequestId = chosen.requestId ?? caravan.activeRequestId;
+  caravan.status = 'traveling_outbound';
+  caravan.lastDepartDay = worldSave.day;
+  caravan.x = homeAnchor.tx * tileSize + 16;
+  caravan.y = homeAnchor.ty * tileSize + 16;
+  ensureCaravanEscorts(caravan, towns, tileSize);
+
+  if (caravan.activeRequestId) {
+    const req = worldSave.supplyRequests.find((r) => r.id === caravan.activeRequestId);
+    if (req) req.status = 'in_transit';
+  }
+
+  return { loadedCount: loadedThisPass, departed: true, destinationName: chosen.name };
+}
+
+export function settleCaravanArrivalAtTarget(
+  worldSave: WorldSave,
+  caravan: TradeCaravan,
+  towns: TownInfo[]
+): {
+  deliveredTotal: number;
+  summary: string;
+  goldSettled: number;
+  fulfilledRequest?: SupplyRequest;
+} {
+  const econMap = ensureAllSettlementEconomies(worldSave, towns);
+  const homeEcon = econMap[caravan.homeTownName];
+  if (!worldSave.strongholdSupplies) worldSave.strongholdSupplies = {};
+  if (!worldSave.supplyRequests) worldSave.supplyRequests = [];
+
+  let deliveredTotal = 0;
+  let tradeValueCopper = 0;
+  let fulfilledRequest: SupplyRequest | undefined;
+
+  if (caravan.targetKind === 'town') {
+    const destEcon = econMap[caravan.targetName];
+    if (destEcon) {
+      for (const [itemId, qty] of Object.entries(caravan.cargo)) {
+        if (qty <= 0) continue;
+        const meta = MARKET_ITEM_META[itemId];
+        const unitVal = meta ? (meta.baseValue < 100 ? meta.baseValue * 100 : meta.baseValue) : 400;
+        destEcon.stock[itemId] = Math.min(80, (destEcon.stock[itemId] ?? 0) + qty);
+        tradeValueCopper += Math.round(unitVal * 0.72 * qty);
+        deliveredTotal += qty;
+      }
+      const payable = Math.min(tradeValueCopper, Math.max(0, destEcon.treasuryGold - 2500));
+      if (payable > 0 && homeEcon) {
+        destEcon.treasuryGold -= payable;
+        caravan.goldCarried += payable;
+      }
+      tradeValueCopper = payable;
+    }
+  } else if (caravan.targetKind === 'stronghold' && caravan.targetId) {
+    const shStock = worldSave.strongholdSupplies[caravan.targetId] ?? {};
+    for (const [itemId, qty] of Object.entries(caravan.cargo)) {
+      if (qty <= 0) continue;
+      shStock[itemId] = Math.min(60, (shStock[itemId] ?? 0) + qty);
+      deliveredTotal += qty;
+    }
+    worldSave.strongholdSupplies[caravan.targetId] = shStock;
+    caravan.goldCarried += Math.max(400, deliveredTotal * 120);
+    tradeValueCopper = caravan.goldCarried;
+  }
+
+  for (const req of worldSave.supplyRequests) {
+    if (req.status === 'fulfilled') continue;
+    const destMatch =
+      req.targetKind === caravan.targetKind &&
+      (req.toTownName === caravan.targetName ||
+        (req.targetKind === 'stronghold' && req.targetStrongholdId === caravan.targetId));
+    const deliveredAmt = caravan.cargo[req.itemId] ?? 0;
+    if (destMatch && deliveredAmt > 0 && req.fromTownName === caravan.homeTownName) {
+      req.deliveredCount = Math.min(req.count, req.deliveredCount + deliveredAmt);
+      if (req.deliveredCount >= req.count) {
+        req.status = 'fulfilled';
+        fulfilledRequest = req;
+      }
+    }
+  }
+
+  caravan.cargo = {};
+  if (caravan.targetKind === 'town') {
+    const destEcon = econMap[caravan.targetName];
+    if (destEcon) {
+      const returnSurplus = getTownSurpluses(destEcon, 10);
+      let loadedBack = 0;
+      for (const s of returnSurplus) {
+        if (loadedBack >= caravan.capacity) break;
+        const take = Math.min(s.surplus, caravan.capacity - loadedBack, 5);
+        if (take > 0) {
+          destEcon.stock[s.itemId] = (destEcon.stock[s.itemId] ?? 0) - take;
+          caravan.cargo[s.itemId] = (caravan.cargo[s.itemId] ?? 0) + take;
+          loadedBack += take;
+        }
+      }
+    }
+  }
+
+  caravan.activeRequestId = undefined;
+  caravan.status = 'traveling_return';
+  const homeTown = towns.find((t) => t.name === caravan.homeTownName);
+  if (homeTown) {
+    const homeAnchor = getTownRoadAnchor(homeTown);
+    caravan.targetTx = homeAnchor.tx;
+    caravan.targetTy = homeAnchor.ty;
+  }
+
+  return {
+    deliveredTotal,
+    goldSettled: tradeValueCopper,
+    fulfilledRequest,
+    summary: `${caravan.guildOverseerName} delivered ${deliveredTotal} supplies from ${caravan.homeTownName} to ${caravan.targetName}.`,
+  };
+}
+
+export function settleCaravanReturnHome(
+  worldSave: WorldSave,
+  caravan: TradeCaravan,
+  towns: TownInfo[]
+): number {
+  const econMap = ensureAllSettlementEconomies(worldSave, towns);
+  const homeEcon = econMap[caravan.homeTownName];
+  let returnDelivered = 0;
+  if (homeEcon) {
+    for (const [itemId, qty] of Object.entries(caravan.cargo)) {
+      if (qty <= 0) continue;
+      homeEcon.stock[itemId] = Math.min(80, (homeEcon.stock[itemId] ?? 0) + qty);
+      returnDelivered += qty;
+    }
+    if (caravan.goldCarried > 0) {
+      homeEcon.treasuryGold = Math.min(9500000, homeEcon.treasuryGold + caravan.goldCarried);
+    }
+  }
+  caravan.cargo = {};
+  caravan.goldCarried = 0;
+  caravan.targetKind = 'town';
+  caravan.targetId = undefined;
+  caravan.targetName = caravan.homeTownName;
+  caravan.status = 'loading';
+  caravan.waitTimer = 3.5;
+  for (const esc of caravan.escorts ?? []) {
+    esc.hp = esc.maxHp;
+    esc.downedTimer = 0;
+    esc.hitFlash = 0;
+  }
+  return returnDelivered;
 }

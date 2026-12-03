@@ -3514,22 +3514,29 @@ export function drawAnimalPaperDoll(
   const sleeping = an.behaviorState === 'sleep';
   const grazing = an.behaviorState === 'graze' || an.behaviorState === 'forage' || an.behaviorState === 'drink';
   const headDip = grazing ? Math.max(0, Math.sin(opts.time * 4.5 + an.homeTx)) * 3.2 : 0;
+  const isYoung = an.ageStage === 'young';
+  const isMale = an.sex === 'male';
 
   ctx.save();
   ctx.scale(an.facing || 1, 1);
+  if (isYoung) {
+    ctx.translate(0, 2.5);
+    ctx.scale(0.68, 0.68);
+  }
 
   const kind: AnimalKind = an.kind;
   if (kind === 'chicken' || kind === 'bird' || kind === 'crow') {
     const isCrow = kind === 'crow';
     const isSong = kind === 'bird';
+    const isRooster = kind === 'chicken' && isMale && !isYoung;
     drawAvianRig(ctx, {
       key: kind,
-      bodyMain: isCrow ? '#1e2029' : isSong ? '#5b728f' : '#e8e0cf',
-      bodyHi: isCrow ? '#3b4052' : isSong ? '#89a7cc' : '#ffffff',
-      headColor: isCrow ? '#191b24' : isSong ? '#6e89ab' : '#f5efe4',
+      bodyMain: isCrow ? '#1e2029' : isSong ? '#5b728f' : isRooster ? '#b85d38' : '#e8e0cf',
+      bodyHi: isCrow ? '#3b4052' : isSong ? '#89a7cc' : isRooster ? '#e3905b' : '#ffffff',
+      headColor: isCrow ? '#191b24' : isSong ? '#6e89ab' : isRooster ? '#c76840' : '#f5efe4',
       beakColor: isCrow ? '#6e7387' : '#f29d38',
-      combColor: kind === 'chicken' ? '#c92a2a' : undefined,
-      wingColor: isCrow ? '#2c303d' : isSong ? '#465870' : '#d4c9b4',
+      combColor: kind === 'chicken' ? (isRooster ? '#e03131' : '#c92a2a') : undefined,
+      wingColor: isCrow ? '#2c303d' : isSong ? '#465870' : isRooster ? '#542a1a' : '#d4c9b4',
       legColor: isCrow ? '#383b47' : '#c97a22',
       eye: isCrow ? '#f5f2ea' : '#141013',
       time: opts.time,
@@ -3538,39 +3545,41 @@ export function drawAnimalPaperDoll(
       moving,
       sleeping,
       headDip,
-      scale: isSong ? 0.85 : isCrow ? 0.96 : 0.92,
+      scale: isSong ? 0.85 : isCrow ? 0.96 : isRooster ? 1.02 : 0.92,
     });
     ctx.restore();
     return;
   }
 
   if (kind === 'cow') {
+    const isBull = isMale && !isYoung;
     drawQuadrupedRig(ctx, {
       key: 'cow',
-      bodyMain: '#f2eee6',
-      bodyHi: '#ffffff',
-      bodyShadow: '#cfc9bc',
-      headMain: '#ebe5d8',
-      headHi: '#ffffff',
+      bodyMain: isBull ? '#5c4033' : '#f2eee6',
+      bodyHi: isBull ? '#825e4d' : '#ffffff',
+      bodyShadow: isBull ? '#3b2820' : '#cfc9bc',
+      headMain: isBull ? '#4f362b' : '#ebe5d8',
+      headHi: isBull ? '#755343' : '#ffffff',
       eye: '#141013',
       hornColor: '#d9ccb2',
-      horns: 'curved',
+      horns: isYoung ? 'ears_round' : 'curved',
       bodyW: 19,
       bodyH: 10,
       legH: 6,
       legW: 2,
-      legColor: '#e8e2d5',
+      legColor: isBull ? '#4a3328' : '#e8e2d5',
       hoofColor: '#29221d',
       tailStyle: 'long',
-      tailColor: '#3b2b22',
-      spots: '#3b2b22',
+      tailColor: isBull ? '#241812' : '#3b2b22',
+      spots: isBull ? '#d9ccb2' : '#3b2b22',
       walkPhase,
       moving,
       sleeping,
       headDip,
-      scale: 1.08,
+      scale: isBull ? 1.14 : 1.06,
     });
   } else if (kind === 'sheep') {
+    const isRam = isMale && !isYoung;
     drawQuadrupedRig(ctx, {
       key: 'sheep',
       bodyMain: '#ebe6dc',
@@ -3579,7 +3588,8 @@ export function drawAnimalPaperDoll(
       headMain: '#38322e',
       headHi: '#59504a',
       eye: '#f5efe4',
-      horns: 'ears_round',
+      hornColor: '#a8967d',
+      horns: isRam ? 'curved' : 'ears_round',
       bodyW: 15,
       bodyH: 9,
       legH: 5,
@@ -3592,17 +3602,19 @@ export function drawAnimalPaperDoll(
       moving,
       sleeping,
       headDip,
+      scale: isRam ? 1.05 : 1,
     });
   } else if (kind === 'pig') {
+    const isBreedingBoar = isMale && !isYoung;
     drawQuadrupedRig(ctx, {
       key: 'pig',
-      bodyMain: '#e89b8d',
-      bodyHi: '#f7bfb4',
+      bodyMain: isBreedingBoar ? '#d17c6f' : '#e89b8d',
+      bodyHi: isBreedingBoar ? '#eba398' : '#f7bfb4',
       bodyShadow: '#bf7365',
-      headMain: '#e89b8d',
-      headHi: '#f7bfb4',
+      headMain: isBreedingBoar ? '#d17c6f' : '#e89b8d',
+      headHi: isBreedingBoar ? '#eba398' : '#f7bfb4',
       eye: '#141013',
-      horns: 'ears_round',
+      horns: isBreedingBoar ? 'tusks' : 'ears_round',
       bodyW: 15,
       bodyH: 8,
       legH: 4,
@@ -3615,6 +3627,7 @@ export function drawAnimalPaperDoll(
       moving,
       sleeping,
       headDip,
+      scale: isBreedingBoar ? 1.06 : 1,
     });
   } else if (kind === 'cat') {
     drawQuadrupedRig(ctx, {
@@ -3673,7 +3686,7 @@ export function drawAnimalPaperDoll(
       headHi: '#c48652',
       eye: '#141013',
       hornColor: '#dfd3bc',
-      horns: 'antlers',
+      horns: isYoung || an.sex === 'female' ? 'ears_pointed' : 'antlers',
       bodyW: 17,
       bodyH: 8,
       legH: 8,
@@ -3686,7 +3699,7 @@ export function drawAnimalPaperDoll(
       moving,
       sleeping,
       headDip,
-      scale: 1.05,
+      scale: isMale && !isYoung ? 1.08 : 1.02,
     });
   } else if (kind === 'boar') {
     drawQuadrupedRig(ctx, {
@@ -3697,7 +3710,7 @@ export function drawAnimalPaperDoll(
       headMain: '#4d352a',
       headHi: '#785545',
       eye: '#e05545',
-      horns: 'tusks',
+      horns: isYoung ? 'ears_round' : 'tusks',
       bodyW: 16,
       bodyH: 9,
       legH: 5,
@@ -3796,7 +3809,7 @@ export function drawAnimalPaperDoll(
       headHi: '#ede6d8',
       eye: '#f7d66d',
       hornColor: '#594a3c',
-      horns: 'curved',
+      horns: isYoung ? 'ears_pointed' : 'curved',
       bodyW: 15,
       bodyH: 8,
       legH: 6,

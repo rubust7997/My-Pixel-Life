@@ -117,8 +117,9 @@ function getProceduralVillageForRegion(rx: number, ry: number, seed: number): Vi
   }
 
   const nameIdx = Math.abs(Math.imul(rx, 31) + Math.imul(ry, 17) + seed) % VILLAGE_NAMES.length;
-  const suffix = Math.abs(rx) + Math.abs(ry) > 2 ? ` (${rx >= 0 ? 'E' : 'W'}${Math.abs(rx)})` : '';
-  const name = `${VILLAGE_NAMES[nameIdx]}${suffix}`;
+  const ew = rx === 0 ? '' : `${rx > 0 ? 'E' : 'W'}${Math.abs(rx)}`;
+  const ns = ry === 0 ? '' : `${ry > 0 ? 'S' : 'N'}${Math.abs(ry)}`;
+  const name = `${VILLAGE_NAMES[nameIdx]} (${ns}${ew})`;
 
   const kindRoll = hash2D(rx, ry, seed + 333);
   const kind: TownInfo['kind'] =
@@ -1183,10 +1184,10 @@ export class InfiniteWorldStore {
       }
     }
     this.safeWriteTownTile(lx, ly, 'wood_floor', true);
-    this.safeWriteTownTile(lx + 1, ly, 'wood_floor', true);
     this.safeWriteTownTile(lx, ly - 1, 'wood_floor', true);
     this.safeWriteTownTile(lx + 1, ly - 1, 'wood_floor', true);
     this.safeWriteTownTile(lx + 1, ly - 1, 'wood_table', false, 80, 80);
+    this.safeWriteTownTile(lx + 1, ly, 'campfire', false, 70, 70);
     this.safeWriteTownTile(lx - 1, ly - 1, 'torch_post', false, 55, 55);
     this.safeWriteTownTile(lx - 1, ly, 'profession_sign', false, 75, 75);
     this.signLabels.set(`${lx - 1},${ly}`, { title: campTitle, profession: 'Lumber Camp' });
@@ -1421,6 +1422,10 @@ export class InfiniteWorldStore {
     this.safeWriteTownTile(cx - 2, cy - 1, 'market_stall', false, 120, 120);
     this.safeWriteTownTile(cx + 2, cy - 1, 'market_stall', false, 120, 120);
     this.safeWriteTownTile(cx - 2, cy + 1, 'oak_bench', false, 70, 70);
+    // Dedicated settlement Raven & Pigeon Coop Tower beside central plaza & Elder Hall
+    this.safeWriteTownTile(cx + 3, cy - 2, 'cobble_path', true);
+    this.safeWriteTownTile(cx + 3, cy - 2, 'raven_coop', false, 130, 130);
+    this.safeWriteTownTile(cx + 3, cy - 1, 'cobble_path', true);
 
     // 2. Village Hall / Elder's Manor (North of Plaza, >= 1 tile clear around perimeter)
     this.stampBuilding(
@@ -1620,8 +1625,8 @@ export class InfiniteWorldStore {
 
     // 12. Surrounding Perimeter Fortification Walls & 2-Tile Main Gates (expanded south border encloses Storehouse, Apothecary, Butchery & Hunter's Post)
     const wallTile: TileType =
-      townKind === 'guild_citadel' ? 'stone_wall' : townKind === 'marsh_haven' ? 'brick_wall' : 'wood_wall';
-    const wallHp = wallTile === 'stone_wall' ? 240 : wallTile === 'brick_wall' ? 290 : 120;
+      townKind === 'guild_citadel' ? 'stone_wall' : townKind === 'marsh_haven' ? 'brick_wall' : 'wood_palisade';
+    const wallHp = wallTile === 'stone_wall' ? 240 : wallTile === 'brick_wall' ? 290 : 140;
     const minWx = cx - 15;
     const maxWx = cx + 12;
     const minWy = cy - 10;
@@ -1771,6 +1776,7 @@ export class InfiniteWorldStore {
         { tx: cx - 8, ty: cy + 14, tile: 'salting_barrel', hp: 95 },
         { tx: cx - 7, ty: cy + 14, tile: 'torch_post', hp: 55 },
         { tx: cx - 6, ty: cy + 14, tile: 'oak_bench', hp: 70 },
+        { tx: cx - 4, ty: cy + 14, tile: 'apothecary_bench', hp: 110 },
         { tx: cx - 3, ty: cy + 14, tile: 'profession_sign', hp: 75 },
       ]
     );
@@ -1917,6 +1923,7 @@ export class InfiniteWorldStore {
       tile === 'mirror' ||
       tile === 'beast_groomer' ||
       tile === 'watchtower' ||
+      tile === 'raven_coop' ||
       tile === 'chest' ||
       tile === 'stronghold_banner' ||
       tile === 'dungeon_entrance'
@@ -2041,6 +2048,11 @@ export class InfiniteWorldStore {
 
     const bp = getProceduralVillageForRegion(rx, ry, this.seed);
     if (!bp) return [];
+    let townName = bp.name;
+    if (this.towns.some((t) => t.name === townName)) {
+      townName = `${bp.name} [${rx},${ry}]`;
+    }
+    bp.name = townName;
 
     this.towns.push({ name: bp.name, tx: bp.cx, ty: bp.cy, kind: bp.kind });
     this.stampTownIntoLoadedChunks(bp.cx, bp.cy, bp.kind === 'guild_citadel', bp.kind);
@@ -2717,6 +2729,7 @@ export function createStarterColonist(npc: WorldNPC): Colonist {
 export function isTileSolid(tile: TileType): boolean {
   return (
     tile === 'wood_wall' ||
+    tile === 'wood_palisade' ||
     tile === 'stone_wall' ||
     tile === 'brick_wall' ||
     tile === 'wood_fence' ||
@@ -2725,6 +2738,7 @@ export function isTileSolid(tile: TileType): boolean {
     tile === 'door' ||
     tile === 'gate_closed' ||
     tile === 'watchtower' ||
+    tile === 'raven_coop' ||
     tile === 'forge' ||
     tile === 'anvil' ||
     tile === 'smelter' ||
@@ -2740,6 +2754,7 @@ export function isTileSolid(tile: TileType): boolean {
     tile === 'chest' ||
     tile === 'dungeon_chest' ||
     tile === 'hearth' ||
+    tile === 'campfire' ||
     tile === 'stronghold_banner' ||
     tile === 'candelabra' ||
     tile === 'oak_bench' ||

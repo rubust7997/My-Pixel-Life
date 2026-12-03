@@ -4,6 +4,7 @@ import { TILE_SIZE } from './worldGen';
 export function isTileOpaque(tile: TileType): boolean {
   return (
     tile === 'wood_wall' ||
+    tile === 'wood_palisade' ||
     tile === 'stone_wall' ||
     tile === 'brick_wall' ||
     tile === 'wood_roof' ||

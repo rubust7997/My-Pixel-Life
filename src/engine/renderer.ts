@@ -4,6 +4,7 @@ import {
   CropPlot,
   Enemy,
   FloatingText,
+  MessengerBirdFlight,
   PaperDollView,
   Particle,
   Projectile,
@@ -12,6 +13,7 @@ import {
   ResourceNode,
   StrongholdMarker,
   TileType,
+  TradeCaravan,
   WeaponKind,
   WeatherType,
   WorldAnimal,
@@ -19,6 +21,7 @@ import {
   WorldMount,
   WorldNPC,
 } from '../types/game';
+import { getCaravanCargoTotal } from './economy';
 import {
   buildHeroPaperDollSpec,
   buildNpcPaperDollSpec,
@@ -105,6 +108,8 @@ export interface RenderState {
   nearestMountId: string | null;
   animals?: WorldAnimal[];
   nearestAnimalId?: string | null;
+  caravans?: TradeCaravan[];
+  messengerBirds?: MessengerBirdFlight[];
   nearestStation: { label: string; x: number; y: number } | null;
   zoneKind?: 'overworld' | 'interior' | 'dungeon';
   zoneBounds?: { width: number; height: number } | null;
@@ -595,42 +600,50 @@ function getStaticTileCanvas(tile: TileType, tx: number, ty: number): HTMLCanvas
 
     case 'wood_wall':
       return getCachedTileVariant('wood_wall', (px, ctx) => {
-        ctx.fillStyle = '#29170d';
+        ctx.fillStyle = '#24140c';
         ctx.fillRect(0, 0, 32, 32);
-        // Top timber wall cap with beveled wood highlights
-        for (let x = 1; x < 31; x++) {
-          px(x, 1, '#9c6137');
-          px(x, 2, '#824e2b');
-          px(x, 3, '#693c21');
+        // Roof-plate eave cap
+        for (let x = 0; x < 32; x++) {
+          px(x, 0, '#4f2c16');
+          px(x, 1, '#a86b3e');
+          px(x, 2, '#8c552f');
+          px(x, 3, '#6b3e20');
           px(x, 4, '#24140c');
         }
-        // Horizontal stacked log planks with woodgrain
+        // Horizontal sawn building planks with staggered joints & iron pegs
         for (let row = 0; row < 4; row++) {
           const y0 = 5 + row * 6;
+          const seamX = row % 2 === 0 ? 11 : 21;
           for (let x = 2; x < 30; x++) {
-            px(x, y0, '#7d4a29');
-            px(x, y0 + 1, (x + row * 3) % 7 === 0 ? '#5c341b' : '#693c21');
-            px(x, y0 + 2, '#5e351c');
-            px(x, y0 + 3, '#4f2c16');
+            const isSeam = x === seamX;
+            px(x, y0, isSeam ? '#2b180e' : '#965d36');
+            px(x, y0 + 1, isSeam ? '#2b180e' : (x + row * 3) % 8 === 0 ? '#704122' : '#7f4c29');
+            px(x, y0 + 2, isSeam ? '#2b180e' : '#734424');
+            px(x, y0 + 3, isSeam ? '#2b180e' : '#61371c');
             px(x, y0 + 4, '#24140c');
           }
+          // Plank end pegs
+          px(4, y0 + 2, '#3b2112');
+          px(27, y0 + 2, '#3b2112');
+          px(seamX - 2, y0 + 2, '#3b2112');
+          px(seamX + 2, y0 + 2, '#3b2112');
         }
-        // Vertical corner timber beams & iron brackets
-        for (let y = 1; y < 30; y++) {
-          px(1, y, '#4f2c16');
-          px(2, y, '#8a522e');
-          px(3, y, '#5e351c');
-          px(28, y, '#5e351c');
-          px(29, y, '#8a522e');
-          px(30, y, '#4f2c16');
-          px(15, y, '#3b2112');
-          px(16, y, '#59331e');
+        // Vertical house corner timber posts
+        for (let y = 1; y < 29; y++) {
+          px(0, y, '#3b2112');
+          px(1, y, '#693c21');
+          px(2, y, '#9c6137');
+          px(3, y, '#4f2c16');
+          px(28, y, '#4f2c16');
+          px(29, y, '#9c6137');
+          px(30, y, '#693c21');
+          px(31, y, '#3b2112');
         }
         // Stone foundation sill
         for (let x = 0; x < 32; x++) {
-          px(x, 29, '#454857');
+          px(x, 29, '#4c5061');
           px(x, 30, '#313440');
-          px(x, 31, '#1c1e26');
+          px(x, 31, '#1a1c24');
         }
       });
 
@@ -812,6 +825,72 @@ function getStaticTileCanvas(tile: TileType, tx: number, ty: number): HTMLCanvas
         ctx.fillRect(13, 13, 6, 6);
         ctx.fillStyle = '#fff3a1';
         ctx.fillRect(14, 14, 4, 4);
+      });
+
+    case 'raven_coop':
+      return getCachedTileVariant('raven_coop_ovl', (px, ctx) => {
+        // Stone plinth & shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.34)';
+        ctx.fillRect(4, 27, 24, 4);
+        ctx.fillStyle = '#474c5c';
+        ctx.fillRect(6, 25, 20, 5);
+        ctx.fillStyle = '#687085';
+        ctx.fillRect(7, 25, 18, 2);
+
+        // Timber stilts & cross-braces
+        ctx.fillStyle = '#4f2c15';
+        ctx.fillRect(8, 20, 3, 6);
+        ctx.fillRect(21, 20, 3, 6);
+        ctx.fillStyle = '#734423';
+        ctx.fillRect(9, 20, 1, 6);
+        ctx.fillRect(22, 20, 1, 6);
+        ctx.fillRect(10, 22, 12, 2);
+
+        // Main timber dovecote loft
+        ctx.fillStyle = '#24140b';
+        ctx.fillRect(5, 8, 22, 14);
+        ctx.fillStyle = '#6e4122';
+        ctx.fillRect(6, 9, 20, 12);
+        for (let x = 7; x < 25; x += 3) {
+          ctx.fillStyle = '#87532d';
+          ctx.fillRect(x, 9, 1, 12);
+        }
+
+        // Three arched dark roosting pigeonholes + perch ledge
+        for (const hx of [8, 14, 20]) {
+          ctx.fillStyle = '#141013';
+          ctx.fillRect(hx, 12, 4, 5);
+          ctx.fillStyle = '#2a2d3a';
+          ctx.fillRect(hx + 1, 12, 2, 1);
+        }
+        ctx.fillStyle = '#a36b3d';
+        ctx.fillRect(5, 18, 22, 2);
+
+        // Stepped slate shingle peaked roof + spire
+        for (let row = 0; row < 7; row++) {
+          const rx = 3 + row;
+          const rw = 26 - row * 2;
+          ctx.fillStyle = row % 2 === 0 ? '#3f485e' : '#535f7a';
+          ctx.fillRect(rx, 8 - row, rw, 1);
+        }
+        ctx.fillStyle = '#8d99b5';
+        ctx.fillRect(15, 0, 2, 3);
+
+        // Perched black raven (left) & pale carrier pigeon (right)
+        px(8, 16, '#151821');
+        px(9, 16, '#151821');
+        px(9, 15, '#1d2230');
+        px(10, 15, '#7e88a3');
+        px(22, 16, '#ede8de');
+        px(23, 16, '#ede8de');
+        px(22, 15, '#d6cfc2');
+        px(21, 15, '#e08b38');
+
+        // Hanging warm coop lantern
+        ctx.fillStyle = '#f29d38';
+        ctx.fillRect(6, 21, 3, 3);
+        ctx.fillStyle = '#fff2a6';
+        ctx.fillRect(7, 22, 1, 2);
       });
 
     case 'forge':
@@ -1400,6 +1479,7 @@ const FURNITURE_FLOOR_DEFAULT: Partial<Record<TileType, TileType>> = {
   tanning_vat: 'wood_floor',
   grain_sacks: 'wood_floor',
   butcher_block: 'wood_floor',
+  raven_coop: 'cobble_path',
 };
 
 function resolveUnderlyingFloor(
@@ -1553,10 +1633,140 @@ function drawTile(
     ctx.fillRect(px + 15, py + 20 - Math.round(ripple * 1.5), 8, 1);
     ctx.fillStyle = '#85c7ed';
     ctx.fillRect(px + 9, py + 10 + Math.round(ripple * 1.5), 3, 1);
+  } else if (tile === 'wood_palisade') {
+    const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'grass');
+    const bg = getStaticTileCanvas(under, tx, ty);
+    if (bg) ctx.drawImage(bg, px, py);
+    const palisadeOvl = getCachedTileVariant('wood_palisade_ovl', (p, cctx) => {
+      // Mounded soil & shadow at base
+      cctx.fillStyle = 'rgba(0,0,0,0.32)';
+      cctx.fillRect(0, 28, 32, 4);
+      // 4 upright sharpened logs
+      const logs = [
+        { x0: 0, w: 8, hOff: 1 },
+        { x0: 8, w: 8, hOff: 0 },
+        { x0: 16, w: 8, hOff: 2 },
+        { x0: 24, w: 8, hOff: 0 },
+      ];
+      for (const log of logs) {
+        const tipY = log.hOff;
+        // Sharpened conical stake point (pale freshly hewn heartwood)
+        for (let dy = 0; dy < 7; dy++) {
+          const inset = Math.max(0, Math.floor((6 - dy) * 0.55));
+          const sx = log.x0 + inset;
+          const ex = log.x0 + log.w - inset;
+          for (let x = sx; x < ex; x++) {
+            const isEdge = x === sx || x === ex - 1;
+            const col = isEdge
+              ? '#59341d'
+              : x < log.x0 + Math.floor(log.w / 2)
+                ? '#e6c28a'
+                : '#c4965c';
+            p(x, tipY + dy, col);
+          }
+        }
+        // Cylindrical upright log shaft with vertical bark shading
+        for (let y = tipY + 7; y < 29; y++) {
+          for (let dx = 0; dx < log.w; dx++) {
+            const x = log.x0 + dx;
+            let col = '#693e22';
+            if (dx === 0 || dx === log.w - 1) col = '#29170d';
+            else if (dx === 1 || dx === 2) col = '#8c5530';
+            else if (dx === 3) col = '#784626';
+            else if (dx >= log.w - 2) col = '#4a2a16';
+            if ((y + dx * 3) % 9 === 0 && dx > 1 && dx < log.w - 2) col = '#4f2d18';
+            p(x, y, col);
+          }
+        }
+      }
+      // Horizontal lashed binding rail across all upright logs
+      for (let x = 0; x < 32; x++) {
+        p(x, 14, '#24140c');
+        p(x, 15, '#ab6d3f');
+        p(x, 16, '#824e2b');
+        p(x, 17, '#3b2112');
+        p(x, 24, '#3b2112');
+        p(x, 25, '#8a522e');
+        p(x, 26, '#24140c');
+      }
+      // Hemp/rawhide lashing knots binding each log
+      for (const lx of [3, 11, 19, 27]) {
+        p(lx, 14, '#bfa373');
+        p(lx + 1, 15, '#9e8256');
+        p(lx, 16, '#bfa373');
+        p(lx + 1, 17, '#755e3b');
+      }
+      // Earth berm around base
+      for (let x = 0; x < 32; x++) {
+        p(x, 28, x % 3 === 0 ? '#3a2b1d' : '#4f3a27');
+        p(x, 29, '#2b2016');
+      }
+    });
+    ctx.drawImage(palisadeOvl, px, py);
+    if (getTile(tx, ty + 1) !== 'wood_palisade') {
+      ctx.fillStyle = 'rgba(0,0,0,0.34)';
+      ctx.fillRect(px, py + TILE_SIZE, TILE_SIZE, 4);
+    }
+  } else if (tile === 'campfire') {
+    const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'grass');
+    const bg = getStaticTileCanvas(under, tx, ty);
+    if (bg) ctx.drawImage(bg, px, py);
+    const campBase = getCachedTileVariant('campfire_ovl', (p, cctx) => {
+      // Soft ground shadow & charred ash circle
+      cctx.fillStyle = 'rgba(0,0,0,0.32)';
+      cctx.beginPath();
+      cctx.arc(16, 18, 12, 0, Math.PI * 2);
+      cctx.fill();
+      cctx.fillStyle = '#1c1817';
+      cctx.beginPath();
+      cctx.arc(16, 17, 9, 0, Math.PI * 2);
+      cctx.fill();
+      // Stone fire ring
+      const stones: Array<[number, number]> = [
+        [10, 10], [16, 8], [22, 10],
+        [7, 16], [24, 16],
+        [9, 23], [15, 25], [22, 23],
+      ];
+      for (const [sx, sy] of stones) {
+        cctx.fillStyle = '#393d4a';
+        cctx.fillRect(sx - 2, sy - 2, 4, 4);
+        p(sx - 1, sy - 1, '#858ba3');
+        p(sx, sy - 1, '#686d80');
+        p(sx + 1, sy, '#4b4f5e');
+      }
+      // Crossed firewood logs
+      for (let i = -5; i <= 5; i++) {
+        const lx1 = 16 + i;
+        const ly1 = 17 + Math.round(i * 0.45);
+        p(lx1, ly1, Math.abs(i) < 3 ? '#29170d' : '#7d4a29');
+        p(lx1, ly1 + 1, Math.abs(i) < 3 ? '#1a0e08' : '#543019');
+        const ly2 = 17 - Math.round(i * 0.45);
+        p(lx1, ly2, Math.abs(i) < 3 ? '#29170d' : '#8c552f');
+        p(lx1, ly2 + 1, Math.abs(i) < 3 ? '#1a0e08' : '#5e351c');
+      }
+    });
+    ctx.drawImage(campBase, px, py);
+    // Animated ember bed & licking flames
+    const flicker = Math.sin(time * 11 + tx * 2.7 + ty * 1.9);
+    const sway = Math.round(Math.cos(time * 8 + tx) * 1.2);
+    ctx.fillStyle = '#b82e24';
+    ctx.fillRect(px + 11, py + 14, 10, 6);
+    ctx.fillStyle = '#e05545';
+    ctx.fillRect(px + 12, py + 10 + Math.round(flicker * 1.2), 8, 9);
+    ctx.fillStyle = '#f29d38';
+    ctx.fillRect(px + 13 + sway, py + 8 + Math.round(flicker * 0.8), 6, 8);
+    ctx.fillStyle = '#fff3a1';
+    ctx.fillRect(px + 14, py + 11, 4, 5);
+    // Rising tiny ember sparks
+    const sparkY = ((time * 14 + tx * 5 + ty * 3) % 9);
+    ctx.fillStyle = '#ffd56b';
+    ctx.fillRect(px + 14 + sway, py + 12 - Math.round(sparkY), 1, 1);
+    ctx.fillRect(px + 18 - sway, py + 14 - Math.round((sparkY + 4) % 9), 1, 1);
   } else if (tile === 'wood_fence') {
     const bg = getStaticTileCanvas('grass', tx, ty);
     if (bg) ctx.drawImage(bg, px, py);
-    const conn = (nt: TileType) => nt === 'wood_fence' || nt === 'pen_gate' || nt === 'wood_wall';
+    const conn = (nt: TileType) =>
+      nt === 'wood_fence' || nt === 'pen_gate' || nt === 'wood_wall' || nt === 'wood_palisade';
     const hasL = conn(getTile(tx - 1, ty));
     const hasR = conn(getTile(tx + 1, ty));
     const hasU = conn(getTile(tx, ty - 1));
@@ -1896,6 +2106,7 @@ function drawStructureDamageOverlay(
 
   const isWood =
     tile === 'wood_wall' ||
+    tile === 'wood_palisade' ||
     tile === 'wood_roof' ||
     tile === 'wood_fence' ||
     tile === 'pen_gate' ||
@@ -1904,6 +2115,7 @@ function drawStructureDamageOverlay(
     tile === 'door' ||
     tile === 'wood_bridge' ||
     tile === 'torch_post' ||
+    tile === 'campfire' ||
     tile === 'bed' ||
     tile === 'bedroll' ||
     tile === 'wood_table' ||
@@ -1922,7 +2134,8 @@ function drawStructureDamageOverlay(
     tile === 'tanning_vat' ||
     tile === 'woven_rug' ||
     tile === 'grain_sacks' ||
-    tile === 'butcher_block';
+    tile === 'butcher_block' ||
+    tile === 'raven_coop';
 
   const crackDark = isWood ? '#1f1008' : '#101218';
   const chipHi = isWood ? '#c99761' : tile === 'brick_wall' ? '#c25b3c' : '#7c8399';
@@ -2660,29 +2873,220 @@ export function renderGameWorld(
         }
 
         if (state.nearestAnimalId === an.id) {
-          const prompt =
-            an.kind === 'cow'
+          const sexTag = an.ageStage === 'young' ? 'Young' : an.sex === 'male' ? '♂' : '♀';
+          const basePrompt =
+            an.kind === 'cow' && an.ageStage !== 'young' && an.sex !== 'male'
               ? '[E] Milk Cow'
-              : an.kind === 'sheep'
+              : an.kind === 'sheep' && an.ageStage !== 'young'
                 ? '[E] Shear Wool'
-                : an.kind === 'chicken'
+                : an.kind === 'chicken' && an.ageStage !== 'young' && an.sex !== 'male'
                   ? '[E] Gather Egg'
                   : an.kind === 'cat'
                     ? '[E] Pet Cat'
-                    : an.kind === 'pig'
+                    : an.kind === 'pig' && an.ageStage !== 'young'
                       ? '[E] Nudge Pig'
                       : '';
+          const prompt = basePrompt
+            ? `${basePrompt} (${sexTag})`
+            : an.townOwned
+              ? `${an.name} (${sexTag})`
+              : '';
           if (prompt) {
-            ctx.fillStyle = '#0d0f14';
-            ctx.fillRect(an.x - 42, an.y - 32 - zOff, 84, 13);
-            ctx.fillStyle = '#f7d66d';
             ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
+            const pw = Math.max(84, ctx.measureText(prompt).width + 12);
+            ctx.fillStyle = '#0d0f14';
+            ctx.fillRect(Math.round(an.x - pw / 2), an.y - 32 - zOff, Math.round(pw), 13);
+            ctx.fillStyle = '#f7d66d';
             ctx.textAlign = 'center';
             ctx.fillText(prompt, an.x, an.y - 22 - zOff);
           }
         }
       },
     });
+  }
+
+  // Merchants' Guild Trade Caravans (Overworld)
+  if (!state.zoneKind || state.zoneKind === 'overworld') {
+    for (const caravan of state.caravans ?? []) {
+      const ctxTx = Math.floor(caravan.x / TILE_SIZE);
+      const ctxTy = Math.floor(caravan.y / TILE_SIZE);
+      if (ctxTx < startTx - 5 || ctxTx > endTx + 5 || ctxTy < startTy - 5 || ctxTy > endTy + 5) continue;
+      actors.push({
+        y: caravan.y,
+        draw: () => {
+          const cx = Math.round(caravan.x);
+          const cy = Math.round(caravan.y);
+          const dir = caravan.facing >= 0 ? 1 : -1;
+          const moving = caravan.status !== 'loading';
+          const wheelSpin = moving ? state.time * 7 : 0;
+          const cargoTotal = getCaravanCargoTotal(caravan.cargo);
+
+          // Wagon & team shadow
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
+          ctx.beginPath();
+          ctx.ellipse(cx + dir * 2, cy + 12, 26, 7, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Draft steed pulling ahead of wagon
+          const horseX = cx + dir * 19;
+          const horseBob = moving ? Math.abs(Math.sin(state.time * 8)) * 1.4 : 0;
+          const mSprite = getSpriteCanvas(NAMED_SPRITES.ashwood_steed);
+          ctx.save();
+          ctx.translate(horseX, Math.round(cy - 2 - horseBob));
+          ctx.scale(dir, 1);
+          ctx.drawImage(mSprite, -15, -15, 30, 30);
+          ctx.restore();
+
+          // Harness pole connecting wagon to horse
+          ctx.strokeStyle = '#573a24';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(cx - dir * 2, cy + 3);
+          ctx.lineTo(horseX - dir * 5, cy + 3);
+          ctx.stroke();
+
+          // Covered Guild Wagon
+          const wx = cx - dir * 9;
+          const wy = cy - 4;
+          // Timber bed
+          ctx.fillStyle = '#5c3c24';
+          ctx.fillRect(wx - 15, wy - 3, 30, 10);
+          ctx.strokeStyle = '#2d1c10';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(wx - 15, wy - 3, 30, 10);
+
+          // Canvas canopy + Guild burgundy stripe
+          ctx.fillStyle = '#ddd1ba';
+          ctx.beginPath();
+          ctx.roundRect(wx - 14, wy - 17, 28, 15, [7, 7, 1, 1]);
+          ctx.fill();
+          ctx.strokeStyle = '#857761';
+          ctx.stroke();
+
+          // Guild emblem band
+          ctx.fillStyle = caravan.status === 'loading' ? '#b8762a' : '#9c2c2c';
+          ctx.fillRect(wx - 13, wy - 11, 26, 3);
+          ctx.fillStyle = '#f7d66d';
+          ctx.fillRect(wx - 2, wy - 12, 4, 5);
+
+          // Glowing wagon lantern
+          ctx.fillStyle = '#f7d66d';
+          ctx.fillRect(wx + dir * 13, wy - 5, 3, 4);
+
+          // Spoked wheels
+          for (const wheelOff of [-9, 9]) {
+            const wheelX = wx + wheelOff;
+            const wheelY = wy + 8;
+            ctx.fillStyle = '#3b2616';
+            ctx.beginPath();
+            ctx.arc(wheelX, wheelY, 5.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#8a603b';
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+            // Spokes
+            ctx.beginPath();
+            for (let s = 0; s < 2; s++) {
+              const ang = wheelSpin + (s * Math.PI) / 2;
+              ctx.moveTo(wheelX - Math.cos(ang) * 4, wheelY - Math.sin(ang) * 4);
+              ctx.lineTo(wheelX + Math.cos(ang) * 4, wheelY + Math.sin(ang) * 4);
+            }
+            ctx.stroke();
+          }
+
+          // Compact Guild Driver beside wagon seat
+          ctx.fillStyle = '#7c5333';
+          ctx.fillRect(wx + dir * 10 - 3, wy - 9, 6, 7);
+          ctx.fillStyle = '#f0c7a4';
+          ctx.fillRect(wx + dir * 10 - 2, wy - 13, 4, 4);
+
+          // Caravan Overhead Banner when nearby or in transit
+          const nearPlayer = Math.hypot(cx - state.player.x, cy - state.player.y) <= 340;
+          if (nearPlayer || moving) {
+            const activeEscorts = (caravan.escorts ?? []).filter((e) => !(e.downedTimer && e.downedTimer > 0)).length;
+            const escTag = activeEscorts > 0 ? ` · ${activeEscorts} Escorts` : '';
+            const label =
+              caravan.status === 'loading'
+                ? `${caravan.homeTownName} Caravan (${cargoTotal}/${caravan.capacity} Waiting)`
+                : caravan.status === 'traveling_outbound'
+                  ? `Guild Caravan -> ${caravan.targetName} (${cargoTotal}/${caravan.capacity}${escTag})`
+                  : `Guild Caravan -> ${caravan.homeTownName} (Return${escTag})`;
+            ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
+            const tw = Math.max(106, ctx.measureText(label).width + 12);
+            ctx.fillStyle = 'rgba(13, 15, 20, 0.88)';
+            ctx.fillRect(Math.round(cx - tw / 2), cy - 37, Math.round(tw), 14);
+            ctx.strokeStyle = caravan.status === 'loading' ? '#f29d38' : '#cfa16b';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(Math.round(cx - tw / 2), cy - 37, Math.round(tw), 14);
+            ctx.fillStyle =
+              caravan.status === 'loading'
+                ? '#f29d38'
+                : caravan.status === 'traveling_outbound'
+                  ? '#f7d66d'
+                  : '#74c0fc';
+            ctx.textAlign = 'center';
+            ctx.fillText(label, cx, cy - 27);
+          }
+        },
+      });
+
+      // Armed Guild Escort guards accompanying this caravan
+      for (const esc of caravan.escorts ?? []) {
+        if (esc.downedTimer && esc.downedTimer > 0) continue;
+        actors.push({
+          y: esc.y,
+          draw: () => {
+            const spriteKey =
+              esc.kind === 'archer'
+                ? 'guard_archer'
+                : esc.kind === 'mounted_warden'
+                  ? 'guildmaster'
+                  : 'guard_spearman';
+            const spec = buildNpcPaperDollSpec({
+              id: esc.id,
+              name: esc.name,
+              spriteKey,
+              occupation: 'guard',
+            });
+            const isMounted = esc.kind === 'mounted_warden';
+            const escMoving = caravan.status !== 'loading';
+            ctx.fillStyle = 'rgba(0,0,0,0.38)';
+            ctx.fillRect(esc.x - 10, esc.y + 10, 20, 5);
+            ctx.save();
+            ctx.translate(Math.round(esc.x), Math.round(esc.y));
+            if (isMounted) {
+              ctx.save();
+              ctx.scale(esc.facing || 1, 1);
+              ctx.drawImage(getSpriteCanvas(NAMED_SPRITES.warhorse), -16, -10, 32, 32);
+              ctx.restore();
+              ctx.translate(0, -9);
+            }
+            ctx.scale(esc.facing || 1, 1);
+            drawPaperDoll(ctx, spec, {
+              mounted: isMounted,
+              walkPhase: escMoving ? state.time * 1.15 : 0,
+              isMoving: escMoving || esc.swingTimer > 0,
+              weaponSprite: esc.kind === 'archer' ? NAMED_SPRITES.crossbow : NAMED_SPRITES.spear,
+              weaponKind: esc.kind === 'archer' ? 'crossbow' : 'spear',
+              shieldSprite: esc.kind === 'archer' ? null : NAMED_SPRITES.shield,
+              swingTimer: esc.swingTimer,
+              swingDuration: 0.24,
+            });
+            ctx.restore();
+            if (esc.hitFlash > 0) {
+              ctx.fillStyle = 'rgba(255,90,90,0.45)';
+              ctx.fillRect(esc.x - 11, esc.y - 24, 22, 34);
+            }
+            if (esc.hp < esc.maxHp) {
+              ctx.fillStyle = '#141013';
+              ctx.fillRect(esc.x - 12, esc.y - 31, 24, 3);
+              ctx.fillStyle = '#e8b948';
+              ctx.fillRect(esc.x - 11, esc.y - 30, Math.round(22 * Math.max(0, esc.hp / esc.maxHp)), 1.5);
+            }
+          },
+        });
+      }
+    }
   }
 
   for (const col of state.colonists) {
@@ -3077,6 +3481,8 @@ export function renderGameWorld(
         const t = state.getTile(tx, ty);
         if (t === 'hearth') {
           cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 260 + Math.sin(state.time * 6) * 8);
+        } else if (t === 'campfire') {
+          cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 195 + Math.sin(state.time * 9 + tx * 2 + ty) * 7);
         } else if (
           t === 'torch_post' ||
           t === 'candelabra' ||
@@ -3087,12 +3493,20 @@ export function renderGameWorld(
           cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 165 + Math.sin(state.time * 8 + tx) * 6);
         } else if (t === 'town_gate') {
           cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 120 + Math.sin(state.time * 7 + tx) * 4);
+        } else if (t === 'raven_coop') {
+          cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 130 + Math.sin(state.time * 7 + tx) * 4);
         }
       }
     }
 
     for (const proj of state.projectiles) {
       if (proj.element) cutLight(proj.x, proj.y, 75);
+    }
+
+    if (!state.zoneKind || state.zoneKind === 'overworld') {
+      for (const caravan of state.caravans ?? []) {
+        cutLight(caravan.x, caravan.y - 4, caravan.status === 'loading' ? 95 : 135);
+      }
     }
 
     ctx.drawImage(lc, 0, 0, width, height);
@@ -3195,6 +3609,68 @@ export function renderGameWorld(
         ctx.fillStyle = '#f5efe4';
         ctx.textAlign = 'center';
         ctx.fillText(text, sx, sy - 2);
+      }
+    }
+  }
+
+  // 8d. Flying Messenger Birds (Ravens & Carrier Pigeons)
+  if ((!state.zoneKind || state.zoneKind === 'overworld') && state.messengerBirds) {
+    for (const bird of state.messengerBirds) {
+      const t = Math.max(0, Math.min(1, bird.progress));
+      const bx = bird.fromX + (bird.toX - bird.fromX) * t;
+      const by = bird.fromY + (bird.toY - bird.fromY) * t;
+      const arcZ = Math.sin(t * Math.PI) * 34 + 18;
+      const dir = bird.toX >= bird.fromX ? 1 : -1;
+      const flap = Math.sin(state.time * 17 + bird.fromX * 0.03) * 5;
+      const isRaven = bird.birdKind === 'raven';
+
+      // Ground shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(bx, by + 6, 7, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Flying bird silhouette
+      const flyY = by - arcZ;
+      ctx.save();
+      ctx.translate(Math.round(bx), Math.round(flyY));
+      ctx.scale(dir, 1);
+
+      // Wings
+      ctx.strokeStyle = isRaven ? '#2b3040' : '#cdd5e0';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-2, -1);
+      ctx.lineTo(-9, -4 + flap);
+      ctx.moveTo(1, -1);
+      ctx.lineTo(8, -5 - flap * 0.65);
+      ctx.stroke();
+
+      // Body & head
+      ctx.fillStyle = isRaven ? '#171923' : '#f1ede4';
+      ctx.fillRect(-5, -2, 9, 4);
+      ctx.fillRect(3, -4, 4, 3);
+      // Beak
+      ctx.fillStyle = isRaven ? '#737c94' : '#e08b38';
+      ctx.fillRect(7, -3, 3, 2);
+
+      // Clutched wax-sealed scroll
+      ctx.fillStyle = '#f5e4b8';
+      ctx.fillRect(-2, 2, 5, 2.5);
+      ctx.fillStyle = '#c92a2a';
+      ctx.fillRect(0, 2, 1.5, 2.5);
+      ctx.restore();
+
+      if (Math.hypot(bx - state.player.x, by - state.player.y) <= 420) {
+        const destLabel = bird.targetTownName ?? bird.recipientName;
+        const label = `${isRaven ? 'Raven' : 'Pigeon'} -> ${destLabel}`;
+        ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
+        const tw = Math.max(68, ctx.measureText(label).width + 10);
+        ctx.fillStyle = 'rgba(13, 15, 20, 0.82)';
+        ctx.fillRect(Math.round(bx - tw / 2), Math.round(flyY - 19), Math.round(tw), 12);
+        ctx.fillStyle = '#f7d66d';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, bx, Math.round(flyY - 10));
       }
     }
   }

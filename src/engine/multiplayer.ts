@@ -23,6 +23,20 @@ export interface MultiplayerHandlers {
   onNodeDeplete?: (data: { nodeId: string; tx: number; ty: number; readyDay: number }) => void;
   onClockSync: (day: number, timeOfDay: number, weather: WeatherType) => void;
   onChatMsg: (sender: string, text: string) => void;
+  onBirdDeliver?: (data: {
+    id: string;
+    fromId: string;
+    fromName: string;
+    targetPlayerId?: string;
+    targetName?: string;
+    fromX: number;
+    fromY: number;
+    toX: number;
+    toY: number;
+    birdKind: 'raven' | 'pigeon';
+    text: string;
+    sentAt: number;
+  }) => void;
   onStatusChange: (connected: boolean, roomCode: string | null) => void;
 }
 
@@ -142,6 +156,21 @@ export class MultiplayerClient {
           this.handlers.onClockSync(msg.day, msg.timeOfDay, msg.weather);
         } else if (msg.type === 'chat:msg') {
           this.handlers.onChatMsg(msg.sender, msg.text);
+        } else if (msg.type === 'bird:deliver') {
+          this.handlers.onBirdDeliver?.({
+            id: String(msg.id || `bird_${Date.now()}`),
+            fromId: String(msg.fromId || ''),
+            fromName: String(msg.fromName || 'Traveler'),
+            targetPlayerId: msg.targetPlayerId ? String(msg.targetPlayerId) : undefined,
+            targetName: msg.targetName ? String(msg.targetName) : undefined,
+            fromX: Number(msg.fromX) || 0,
+            fromY: Number(msg.fromY) || 0,
+            toX: Number(msg.toX) || 0,
+            toY: Number(msg.toY) || 0,
+            birdKind: msg.birdKind === 'pigeon' ? 'pigeon' : 'raven',
+            text: String(msg.text || ''),
+            sentAt: Number(msg.sentAt) || Date.now(),
+          });
         }
       } catch {
         // ignore malformed server messages

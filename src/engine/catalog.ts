@@ -429,6 +429,17 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     restoreFood: 28,
     perishDays: 1.5,
   },
+  grilled_fish: {
+    id: 'grilled_fish',
+    name: 'Fire-Roasted Trout',
+    category: 'consumable',
+    weight: 0.4,
+    description: 'Charred over campfire coals. Restores 36 HP, 50 Food, and 22 Warmth. Keeps ~4 days.',
+    healHp: 36,
+    restoreFood: 50,
+    restoreWarmth: 22,
+    perishDays: 4.0,
+  },
   deer_carcass: {
     id: 'deer_carcass',
     name: 'Stag Carcass',
@@ -949,10 +960,18 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
   },
   wood_wall: {
     id: 'wood_wall',
-    name: 'Timber Palisade',
+    name: 'Wooden Plank Wall',
     category: 'structure',
-    description: 'Defensive wooden wall that blocks undead hordes and encloses timber homes.',
+    description: 'Fitted oak plank wall meant for enclosing cottages, halls, and workshops.',
     tileToPlace: 'wood_wall',
+  },
+  wood_palisade: {
+    id: 'wood_palisade',
+    name: 'Wooden Palisade',
+    category: 'structure',
+    weight: 1.8,
+    description: 'Sharpened logs stood upright and lashed together to fortify settlements and camps.',
+    tileToPlace: 'wood_palisade',
   },
   stone_wall: {
     id: 'stone_wall',
@@ -965,7 +984,7 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     id: 'wood_roof',
     name: 'Shingle Roof Tile',
     category: 'structure',
-    description: 'Timber roofing tiles. Attach with Timber Palisades & a Door to enclose a home.',
+    description: 'Timber roofing tiles. Attach with Wooden Plank Walls & a Door to enclose a home.',
     tileToPlace: 'wood_roof',
   },
   stone_roof: {
@@ -1028,12 +1047,28 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     description: 'Pushes back the dark fog of war and warms nearby allies.',
     tileToPlace: 'torch_post',
   },
+  campfire: {
+    id: 'campfire',
+    name: 'Campfire',
+    category: 'structure',
+    weight: 1.5,
+    description: 'Stone-ringed wood fire for outdoor warmth, night light, and cooking meats & stews (press E).',
+    tileToPlace: 'campfire',
+  },
   watchtower: {
     id: 'watchtower',
     name: 'Sentry Brazier Tower',
     category: 'structure',
     description: 'Automated defense tower that fires flaming bolts at undead in range.',
     tileToPlace: 'watchtower',
+  },
+  raven_coop: {
+    id: 'raven_coop',
+    name: 'Raven & Pigeon Coop',
+    category: 'structure',
+    weight: 2.8,
+    description: 'Roosting dovecote tower for messenger ravens and carrier pigeons. Press E to dispatch scrolls or request supply caravans.',
+    tileToPlace: 'raven_coop',
   },
   bedroll: {
     id: 'bedroll',
@@ -1255,14 +1290,28 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
   },
 };
 
+export type CraftingStationId =
+  | 'campfire'
+  | 'smelter'
+  | 'forge'
+  | 'mill'
+  | 'anvil'
+  | 'carpenter_bench'
+  | 'tanning_vat'
+  | 'butcher_block'
+  | 'smoke_rack'
+  | 'salting_barrel'
+  | 'apothecary_bench';
+
 export interface CraftingRecipe {
   id: string;
   outputId: string;
   outputCount: number;
   category: 'defense' | 'survival' | 'farming' | 'alchemy' | 'stations' | 'tools';
-  station?: 'smelter' | 'forge' | 'mill' | 'anvil';
+  station?: CraftingStationId;
   requiredBlueprint?: string;
   ingredients: { id: string; count: number }[];
+  bonusOutputs?: { id: string; count: number; chance?: number }[];
   outputArmor?: {
     name: string;
     slot: ArmorSlot;
@@ -1276,16 +1325,24 @@ export interface CraftingRecipe {
 }
 
 export const CRAFTING_RECIPES: CraftingRecipe[] = [
-  // Workstations
+  // Hand-Assembled Field Stations & Campfires (buildable in the field)
+  { id: 'r_campfire', outputId: 'campfire', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'stone', count: 3 }] },
   { id: 'r_smelter', outputId: 'smelter', outputCount: 1, category: 'stations', ingredients: [{ id: 'stone', count: 8 }, { id: 'wood', count: 3 }] },
   { id: 'r_forge', outputId: 'forge', outputCount: 1, category: 'stations', ingredients: [{ id: 'stone', count: 6 }, { id: 'iron_ore', count: 4 }] },
-  { id: 'r_anvil', outputId: 'anvil', outputCount: 1, category: 'stations', ingredients: [{ id: 'iron_ingot', count: 3 }, { id: 'stone', count: 4 }] },
+  { id: 'r_anvil', outputId: 'anvil', outputCount: 1, category: 'stations', station: 'forge', ingredients: [{ id: 'iron_ingot', count: 3 }, { id: 'stone', count: 4 }] },
   { id: 'r_mill', outputId: 'mill', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 8 }, { id: 'stone', count: 6 }] },
-  { id: 'r_mirror', outputId: 'mirror', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 3 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_groomer', outputId: 'beast_groomer', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 2 }] },
-  { id: 'r_altar', outputId: 'alchemy_altar', outputCount: 1, category: 'stations', requiredBlueprint: 'bp_arcane_alchemy', ingredients: [{ id: 'stone', count: 5 }, { id: 'runestone', count: 2 }] },
+  { id: 'r_carpenter_bench', outputId: 'carpenter_bench', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 5 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_tanning_vat', outputId: 'tanning_vat', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 5 }, { id: 'pine_resin', count: 1 }] },
+  { id: 'r_butcher_block', outputId: 'butcher_block', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_smoke_rack', outputId: 'smoke_rack', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'stone', count: 1 }] },
+  { id: 'r_salting_barrel', outputId: 'salting_barrel', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_apothecary_bench', outputId: 'apothecary_bench', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'stone', count: 2 }, { id: 'crimson_poppy', count: 1 }] },
+  { id: 'r_mirror', outputId: 'mirror', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 3 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_groomer', outputId: 'beast_groomer', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 2 }] },
+  { id: 'r_altar', outputId: 'alchemy_altar', outputCount: 1, category: 'stations', station: 'apothecary_bench', requiredBlueprint: 'bp_arcane_alchemy', ingredients: [{ id: 'stone', count: 5 }, { id: 'runestone', count: 2 }] },
   { id: 'r_deed_sign', outputId: 'deed_sign', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 3 }, { id: 'iron_ore', count: 1 }] },
   { id: 'r_profession_sign', outputId: 'profession_sign', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 2 }, { id: 'copper_ingot', count: 1 }] },
+
   // Smelter Recipes
   { id: 'r_smelt_copper', outputId: 'copper_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'copper_ore', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_smelt_iron', outputId: 'iron_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ore', count: 2 }, { id: 'wood', count: 2 }] },
@@ -1294,66 +1351,22 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_fire_brick', outputId: 'fired_brick', outputCount: 4, category: 'defense', station: 'smelter', ingredients: [{ id: 'river_clay', count: 3 }, { id: 'coal_ore', count: 1 }] },
   { id: 'r_smelt_rune', outputId: 'runesteel_ingot', outputCount: 1, category: 'survival', station: 'smelter', requiredBlueprint: 'bp_runesteel', ingredients: [{ id: 'iron_ingot', count: 2 }, { id: 'runestone', count: 2 }, { id: 'wood', count: 2 }] },
   { id: 'r_smelt_rune_silver', outputId: 'runesteel_ingot', outputCount: 2, category: 'survival', station: 'smelter', requiredBlueprint: 'bp_runesteel', ingredients: [{ id: 'iron_ingot', count: 2 }, { id: 'silver_ingot', count: 1 }, { id: 'runestone', count: 2 }, { id: 'coal_ore', count: 1 }] },
-  // Mill & Material Processing Recipes
+
+  // Millstone Recipes
   { id: 'r_mill_grain', outputId: 'fine_flour', outputCount: 3, category: 'farming', station: 'mill', ingredients: [{ id: 'wheat_grain', count: 2 }] },
   { id: 'r_mill_powder', outputId: 'arcane_powder', outputCount: 2, category: 'alchemy', station: 'mill', ingredients: [{ id: 'shadow_herb', count: 2 }] },
-  { id: 'r_weave_cloth', outputId: 'woven_cloth', outputCount: 1, category: 'survival', ingredients: [{ id: 'wool', count: 2 }] },
-  { id: 'r_spin_flax', outputId: 'woven_cloth', outputCount: 1, category: 'survival', ingredients: [{ id: 'flax_fiber', count: 3 }] },
-  { id: 'r_cure_leather', outputId: 'cured_leather', outputCount: 2, category: 'survival', ingredients: [{ id: 'raw_hide', count: 2 }, { id: 'pine_resin', count: 1 }] },
-  { id: 'r_cure_pelt', outputId: 'cured_leather', outputCount: 2, category: 'survival', ingredients: [{ id: 'wolf_pelt', count: 1 }, { id: 'pine_resin', count: 1 }] },
-  { id: 'r_split_pine', outputId: 'wood', outputCount: 2, category: 'survival', ingredients: [{ id: 'softwood_pine', count: 1 }] },
-  { id: 'r_split_ironwood', outputId: 'wood', outputCount: 3, category: 'survival', ingredients: [{ id: 'ironwood_log', count: 1 }] },
-  { id: 'r_tallow_torch', outputId: 'torch_post', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 2 }, { id: 'animal_fat', count: 1 }] },
-  { id: 'r_fang_arrows', outputId: 'arrow_bundle', outputCount: 14, category: 'survival', ingredients: [{ id: 'wood', count: 2 }, { id: 'fang_trophy', count: 1 }, { id: 'feathers', count: 1 }] },
-  { id: 'r_antler_tonic', outputId: 'antidote_tonic', outputCount: 1, category: 'alchemy', ingredients: [{ id: 'antler_horn', count: 1 }, { id: 'sunleaf_herb', count: 1 }] },
-  // Forge & Tools
-  { id: 'r_axe', outputId: 'axe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_copper_axe', outputId: 'axe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'copper_ingot', count: 2 }] },
-  { id: 'r_pickaxe', outputId: 'pickaxe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 2 }] },
-  { id: 'r_copper_pick', outputId: 'pickaxe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'copper_ingot', count: 2 }] },
-  { id: 'r_shovel', outputId: 'shovel', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_hammer', outputId: 'repair_hammer', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_hoe', outputId: 'hoe', outputCount: 1, category: 'tools', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ore', count: 1 }] },
-  { id: 'r_rod', outputId: 'fishing_rod', outputCount: 1, category: 'tools', ingredients: [{ id: 'wood', count: 3 }] },
-  // Infrastructure, Roofing & Home Furnishings
-  { id: 'r_dirt_path', outputId: 'dirt_path', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 1 }, { id: 'stone', count: 1 }] },
-  { id: 'r_cobble_path', outputId: 'cobble_path', outputCount: 4, category: 'defense', ingredients: [{ id: 'stone', count: 3 }] },
-  { id: 'r_wood_bridge', outputId: 'wood_bridge', outputCount: 2, category: 'defense', ingredients: [{ id: 'wood', count: 4 }] },
-  { id: 'r_wood_fence', outputId: 'wood_fence', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 3 }] },
-  { id: 'r_pen_gate', outputId: 'pen_gate', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 3 }, { id: 'copper_ingot', count: 1 }] },
-  { id: 'r_wood_wall', outputId: 'wood_wall', outputCount: 2, category: 'defense', ingredients: [{ id: 'wood', count: 3 }] },
-  { id: 'r_wood_roof', outputId: 'wood_roof', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 4 }] },
-  { id: 'r_stone_wall', outputId: 'stone_wall', outputCount: 2, category: 'defense', ingredients: [{ id: 'stone', count: 4 }] },
-  { id: 'r_brick_wall', outputId: 'brick_wall', outputCount: 3, category: 'defense', ingredients: [{ id: 'fired_brick', count: 4 }] },
-  { id: 'r_stone_roof', outputId: 'stone_roof', outputCount: 4, category: 'defense', requiredBlueprint: 'bp_siege_masonry', ingredients: [{ id: 'stone', count: 5 }] },
-  { id: 'r_slate_roof', outputId: 'stone_roof', outputCount: 6, category: 'defense', ingredients: [{ id: 'slate_stone', count: 4 }] },
-  { id: 'r_gate', outputId: 'gate_closed', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 1 }] },
-  { id: 'r_town_gate', outputId: 'town_gate', outputCount: 1, category: 'defense', ingredients: [{ id: 'stone', count: 4 }, { id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_floor', outputId: 'wood_floor', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 2 }] },
-  { id: 'r_door', outputId: 'door', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 1 }] },
-  { id: 'r_stairs', outputId: 'stairs_up', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 6 }] },
-  { id: 'r_torch', outputId: 'torch_post', outputCount: 2, category: 'defense', ingredients: [{ id: 'wood', count: 2 }, { id: 'stone', count: 1 }] },
-  { id: 'r_resin_torch', outputId: 'torch_post', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 2 }, { id: 'pine_resin', count: 1 }] },
-  { id: 'r_tower', outputId: 'watchtower', outputCount: 1, category: 'defense', requiredBlueprint: 'bp_siege_masonry', ingredients: [{ id: 'stone', count: 6 }, { id: 'iron_ingot', count: 2 }, { id: 'runestone', count: 1 }] },
-  { id: 'r_bedroll', outputId: 'bedroll', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 3 }, { id: 'woven_cloth', count: 1 }] },
-  { id: 'r_bed', outputId: 'bed', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 6 }, { id: 'woven_cloth', count: 2 }] },
-  { id: 'r_wood_table', outputId: 'wood_table', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }] },
-  { id: 'r_chest', outputId: 'chest', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 6 }, { id: 'iron_ore', count: 1 }] },
-  { id: 'r_stronghold_banner', outputId: 'stronghold_banner', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }, { id: 'woven_cloth', count: 1 }] },
-  // Survival, Cooking & Alchemy Production Chains
-  { id: 'r_arrows', outputId: 'arrow_bundle', outputCount: 12, category: 'survival', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ore', count: 1 }] },
-  { id: 'r_fletched_arrows', outputId: 'arrow_bundle', outputCount: 16, category: 'survival', ingredients: [{ id: 'softwood_pine', count: 1 }, { id: 'feathers', count: 2 }, { id: 'copper_ingot', count: 1 }] },
-  { id: 'r_bone_arrows', outputId: 'arrow_bundle', outputCount: 8, category: 'survival', ingredients: [{ id: 'wood', count: 2 }, { id: 'bone_shard', count: 2 }] },
-  { id: 'r_bolts', outputId: 'bolt_bundle', outputCount: 10, category: 'survival', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_bread_flour', outputId: 'bread', outputCount: 3, category: 'survival', station: 'forge', ingredients: [{ id: 'fine_flour', count: 2 }, { id: 'wood', count: 1 }] },
-  { id: 'r_roast_meat', outputId: 'roast_meat', outputCount: 1, category: 'survival', station: 'forge', ingredients: [{ id: 'raw_meat', count: 1 }, { id: 'wood', count: 1 }] },
-  { id: 'r_cured_jerky', outputId: 'cured_jerky', outputCount: 2, category: 'survival', ingredients: [{ id: 'raw_meat', count: 2 }, { id: 'animal_fat', count: 1 }, { id: 'wood', count: 1 }] },
-  { id: 'r_warmth_balm', outputId: 'warmth_balm', outputCount: 1, category: 'survival', ingredients: [{ id: 'animal_fat', count: 1 }, { id: 'sunleaf_herb', count: 1 }] },
+
+  // Tanning Vat & Loom Recipes
+  { id: 'r_weave_cloth', outputId: 'woven_cloth', outputCount: 1, category: 'survival', station: 'tanning_vat', ingredients: [{ id: 'wool', count: 2 }] },
+  { id: 'r_spin_flax', outputId: 'woven_cloth', outputCount: 1, category: 'survival', station: 'tanning_vat', ingredients: [{ id: 'flax_fiber', count: 3 }] },
+  { id: 'r_cure_leather', outputId: 'cured_leather', outputCount: 2, category: 'survival', station: 'tanning_vat', ingredients: [{ id: 'raw_hide', count: 2 }, { id: 'pine_resin', count: 1 }] },
+  { id: 'r_cure_pelt', outputId: 'cured_leather', outputCount: 2, category: 'survival', station: 'tanning_vat', ingredients: [{ id: 'wolf_pelt', count: 1 }, { id: 'pine_resin', count: 1 }] },
   {
     id: 'r_fur_mantle',
     outputId: 'fur_mantle',
     outputCount: 1,
     category: 'survival',
+    station: 'tanning_vat',
     ingredients: [{ id: 'wolf_pelt', count: 2 }, { id: 'cured_leather', count: 1 }, { id: 'pine_resin', count: 1 }],
     outputArmor: {
       name: 'Fur-Lined Pelt Coat',
@@ -1371,6 +1384,7 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     outputId: 'wolf_hood',
     outputCount: 1,
     category: 'survival',
+    station: 'tanning_vat',
     ingredients: [{ id: 'wolf_pelt', count: 1 }, { id: 'cured_leather', count: 1 }],
     outputArmor: {
       name: 'Wolfskin Hood',
@@ -1383,14 +1397,94 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
       sprite: SPRITE_ITEM_FUR_HOOD,
     },
   },
-  { id: 'r_trail_bread', outputId: 'bread', outputCount: 1, category: 'survival', ingredients: [{ id: 'fine_flour', count: 1 }, { id: 'egg', count: 1 }] },
-  { id: 'r_cheese', outputId: 'cheese', outputCount: 1, category: 'survival', ingredients: [{ id: 'milk', count: 2 }] },
-  { id: 'r_mushroom_stew', outputId: 'mushroom_stew', outputCount: 1, category: 'survival', ingredients: [{ id: 'mire_cap', count: 2 }, { id: 'raw_meat', count: 1 }] },
+
+  // Hand-Craftable Medieval Field Woodwork, Torches, Arrows & Survival
+  { id: 'r_split_pine', outputId: 'wood', outputCount: 2, category: 'survival', ingredients: [{ id: 'softwood_pine', count: 1 }] },
+  { id: 'r_split_ironwood', outputId: 'wood', outputCount: 3, category: 'survival', ingredients: [{ id: 'ironwood_log', count: 1 }] },
+  { id: 'r_torch', outputId: 'torch_post', outputCount: 2, category: 'defense', ingredients: [{ id: 'wood', count: 2 }, { id: 'stone', count: 1 }] },
+  { id: 'r_resin_torch', outputId: 'torch_post', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 2 }, { id: 'pine_resin', count: 1 }] },
+  { id: 'r_tallow_torch', outputId: 'torch_post', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 2 }, { id: 'animal_fat', count: 1 }] },
+  { id: 'r_bone_arrows', outputId: 'arrow_bundle', outputCount: 8, category: 'survival', ingredients: [{ id: 'wood', count: 2 }, { id: 'bone_shard', count: 2 }] },
+  { id: 'r_fang_arrows', outputId: 'arrow_bundle', outputCount: 14, category: 'survival', ingredients: [{ id: 'wood', count: 2 }, { id: 'fang_trophy', count: 1 }, { id: 'feathers', count: 1 }] },
+  { id: 'r_rod', outputId: 'fishing_rod', outputCount: 1, category: 'tools', ingredients: [{ id: 'wood', count: 3 }] },
+  { id: 'r_dirt_path', outputId: 'dirt_path', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 1 }, { id: 'stone', count: 1 }] },
+  { id: 'r_cobble_path', outputId: 'cobble_path', outputCount: 4, category: 'defense', ingredients: [{ id: 'stone', count: 3 }] },
+  { id: 'r_wood_palisade', outputId: 'wood_palisade', outputCount: 2, category: 'defense', ingredients: [{ id: 'wood', count: 3 }] },
+  { id: 'r_wood_fence', outputId: 'wood_fence', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 3 }] },
+  { id: 'r_bedroll', outputId: 'bedroll', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 3 }, { id: 'woven_cloth', count: 1 }] },
+  { id: 'r_stronghold_banner', outputId: 'stronghold_banner', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }, { id: 'woven_cloth', count: 1 }] },
+
+  // Forge Tools, Metal Ammo & Castings
+  { id: 'r_axe', outputId: 'axe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_copper_axe', outputId: 'axe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'copper_ingot', count: 2 }] },
+  { id: 'r_pickaxe', outputId: 'pickaxe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 2 }] },
+  { id: 'r_copper_pick', outputId: 'pickaxe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'copper_ingot', count: 2 }] },
+  { id: 'r_shovel', outputId: 'shovel', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_hammer', outputId: 'repair_hammer', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_hoe', outputId: 'hoe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_arrows', outputId: 'arrow_bundle', outputCount: 12, category: 'survival', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_fletched_arrows', outputId: 'arrow_bundle', outputCount: 16, category: 'survival', station: 'forge', ingredients: [{ id: 'softwood_pine', count: 1 }, { id: 'feathers', count: 2 }, { id: 'copper_ingot', count: 1 }] },
+  { id: 'r_bolts', outputId: 'bolt_bundle', outputCount: 10, category: 'survival', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_candelabra', outputId: 'candelabra', outputCount: 1, category: 'defense', station: 'forge', ingredients: [{ id: 'copper_ingot', count: 1 }, { id: 'animal_fat', count: 2 }] },
+
+  // Carpenter & Builder Bench: Plank Building Walls, Roofs, Masonry, Gates & Furnishings
+  { id: 'r_wood_wall', outputId: 'wood_wall', outputCount: 2, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 3 }] },
+  { id: 'r_wood_roof', outputId: 'wood_roof', outputCount: 4, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }] },
+  { id: 'r_floor', outputId: 'wood_floor', outputCount: 4, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 2 }] },
+  { id: 'r_wood_bridge', outputId: 'wood_bridge', outputCount: 2, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }] },
+  { id: 'r_pen_gate', outputId: 'pen_gate', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 3 }, { id: 'copper_ingot', count: 1 }] },
+  { id: 'r_gate', outputId: 'gate_closed', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_door', outputId: 'door', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_stairs', outputId: 'stairs_up', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }] },
+  { id: 'r_bed', outputId: 'bed', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'woven_cloth', count: 2 }] },
+  { id: 'r_wood_table', outputId: 'wood_table', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }] },
+  { id: 'r_oak_bench', outputId: 'oak_bench', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 3 }] },
+  { id: 'r_bookshelf', outputId: 'bookshelf', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 5 }, { id: 'reeds', count: 2 }] },
+  { id: 'r_chest', outputId: 'chest', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_market_stall', outputId: 'market_stall', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'woven_cloth', count: 2 }] },
+  { id: 'r_weapon_rack', outputId: 'weapon_rack', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_woven_rug', outputId: 'woven_rug', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'woven_cloth', count: 2 }] },
+  { id: 'r_grain_sacks', outputId: 'grain_sacks', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'woven_cloth', count: 1 }, { id: 'wheat_grain', count: 2 }] },
+  { id: 'r_stone_wall', outputId: 'stone_wall', outputCount: 2, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'stone', count: 4 }] },
+  { id: 'r_brick_wall', outputId: 'brick_wall', outputCount: 3, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'fired_brick', count: 4 }] },
+  { id: 'r_stone_roof', outputId: 'stone_roof', outputCount: 4, category: 'defense', station: 'carpenter_bench', requiredBlueprint: 'bp_siege_masonry', ingredients: [{ id: 'stone', count: 5 }] },
+  { id: 'r_slate_roof', outputId: 'stone_roof', outputCount: 6, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'slate_stone', count: 4 }] },
+  { id: 'r_town_gate', outputId: 'town_gate', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'stone', count: 4 }, { id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_raven_coop', outputId: 'raven_coop', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'stone', count: 3 }, { id: 'feathers', count: 2 }] },
+  { id: 'r_tower', outputId: 'watchtower', outputCount: 1, category: 'defense', station: 'carpenter_bench', requiredBlueprint: 'bp_siege_masonry', ingredients: [{ id: 'stone', count: 6 }, { id: 'iron_ingot', count: 2 }, { id: 'runestone', count: 1 }] },
+
+  // Campfire & Hearth Cooking Recipes
+  { id: 'r_roast_meat', outputId: 'roast_meat', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_meat', count: 1 }, { id: 'wood', count: 1 }] },
+  { id: 'r_roast_fish', outputId: 'grilled_fish', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_fish', count: 1 }, { id: 'wood', count: 1 }] },
+  { id: 'r_roast_venison', outputId: 'roast_venison', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_venison', count: 1 }, { id: 'wood', count: 1 }] },
+  { id: 'r_seared_steak', outputId: 'seared_steak', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_beef', count: 1 }, { id: 'wood', count: 1 }] },
+  { id: 'r_herb_roast_fowl', outputId: 'herb_roast_fowl', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_poultry', count: 1 }, { id: 'sunleaf_herb', count: 1 }] },
+  { id: 'r_mutton_stew', outputId: 'mutton_stew', outputCount: 2, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_mutton', count: 1 }, { id: 'winter_cabbage', count: 1 }, { id: 'garlic_bulb', count: 1 }] },
+  { id: 'r_mushroom_stew', outputId: 'mushroom_stew', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'mire_cap', count: 2 }, { id: 'raw_meat', count: 1 }] },
+  { id: 'r_garlic_broth', outputId: 'garlic_broth', outputCount: 2, category: 'survival', station: 'campfire', ingredients: [{ id: 'garlic_bulb', count: 2 }, { id: 'winter_cabbage', count: 1 }, { id: 'raw_meat', count: 1 }] },
+  { id: 'r_bread_flour', outputId: 'bread', outputCount: 3, category: 'survival', station: 'campfire', ingredients: [{ id: 'fine_flour', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_trail_bread', outputId: 'bread', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'fine_flour', count: 1 }, { id: 'egg', count: 1 }] },
+  { id: 'r_warmth_balm', outputId: 'warmth_balm', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'animal_fat', count: 1 }, { id: 'sunleaf_herb', count: 1 }] },
+
+  // Smoke Rack & Brine Barrel Food Preservation
+  { id: 'r_smoked_boar_ham', outputId: 'smoked_boar_ham', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_pork', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_cured_jerky', outputId: 'cured_jerky', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_meat', count: 2 }, { id: 'animal_fat', count: 1 }, { id: 'wood', count: 1 }] },
+  { id: 'r_smoke_fish', outputId: 'salted_rations', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_fish', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_salted_meat', outputId: 'salted_rations', outputCount: 2, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'raw_meat', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_salted_fish', outputId: 'salted_rations', outputCount: 2, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'raw_fish', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_pickled_greens', outputId: 'pickled_greens', outputCount: 2, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'winter_cabbage', count: 2 }, { id: 'garlic_bulb', count: 1 }] },
+  { id: 'r_cheese', outputId: 'cheese', outputCount: 1, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'milk', count: 2 }] },
+
+  // Apothecary & Field First Aid
   { id: 'r_salve', outputId: 'healing_salve', outputCount: 1, category: 'alchemy', ingredients: [{ id: 'berries', count: 2 }, { id: 'shadow_herb', count: 1 }] },
-  { id: 'r_antidote_tonic', outputId: 'antidote_tonic', outputCount: 1, category: 'alchemy', ingredients: [{ id: 'sunleaf_herb', count: 2 }, { id: 'mire_cap', count: 1 }] },
-  { id: 'r_mana', outputId: 'mana_vial', outputCount: 1, category: 'alchemy', requiredBlueprint: 'bp_arcane_alchemy', ingredients: [{ id: 'arcane_powder', count: 1 }, { id: 'runestone', count: 1 }] },
-  { id: 'r_glowcap_elixir', outputId: 'glowcap_elixir', outputCount: 1, category: 'alchemy', ingredients: [{ id: 'glowcap_mushroom', count: 2 }, { id: 'arcane_powder', count: 1 }] },
-  // Seeds & Composting
+  { id: 'r_antidote_tonic', outputId: 'antidote_tonic', outputCount: 1, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'sunleaf_herb', count: 2 }, { id: 'mire_cap', count: 1 }] },
+  { id: 'r_antler_tonic', outputId: 'antidote_tonic', outputCount: 1, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'antler_horn', count: 1 }, { id: 'sunleaf_herb', count: 1 }] },
+  { id: 'r_chirurgeon_poultice', outputId: 'chirurgeon_poultice', outputCount: 1, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'crimson_poppy', count: 2 }, { id: 'garlic_bulb', count: 1 }, { id: 'woven_cloth', count: 1 }] },
+  { id: 'r_mana', outputId: 'mana_vial', outputCount: 1, category: 'alchemy', station: 'apothecary_bench', requiredBlueprint: 'bp_arcane_alchemy', ingredients: [{ id: 'arcane_powder', count: 1 }, { id: 'runestone', count: 1 }] },
+  { id: 'r_glowcap_elixir', outputId: 'glowcap_elixir', outputCount: 1, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'glowcap_mushroom', count: 2 }, { id: 'arcane_powder', count: 1 }] },
+  { id: 'r_mandrake_elixir', outputId: 'mandrake_elixir', outputCount: 1, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'mandrake_root', count: 2 }, { id: 'glowcap_mushroom', count: 1 }] },
+
+  // Seeds & Composting (Hand-extracted from crops/spoiled food)
   { id: 'r_wheat', outputId: 'wheat_seed', outputCount: 3, category: 'farming', ingredients: [{ id: 'wheat_grain', count: 1 }] },
   { id: 'r_compost_seeds', outputId: 'wheat_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'spoiled_food', count: 2 }] },
   { id: 'r_sunroot', outputId: 'sunroot_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'berries', count: 2 }, { id: 'shadow_herb', count: 1 }] },
@@ -1400,42 +1494,111 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_garlic_seed', outputId: 'garlic_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'garlic_bulb', count: 1 }] },
   { id: 'r_poppy_seed', outputId: 'poppy_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'crimson_poppy', count: 1 }] },
   { id: 'r_mandrake_seed', outputId: 'mandrake_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'mandrake_root', count: 1 }, { id: 'arcane_powder', count: 1 }] },
-  // Food Preservation, Hearth Cooking & Chirurgeon Apothecary
-  { id: 'r_salted_meat', outputId: 'salted_rations', outputCount: 2, category: 'survival', ingredients: [{ id: 'raw_meat', count: 2 }, { id: 'wood', count: 1 }] },
-  { id: 'r_salted_fish', outputId: 'salted_rations', outputCount: 2, category: 'survival', ingredients: [{ id: 'raw_fish', count: 2 }, { id: 'wood', count: 1 }] },
-  { id: 'r_pickled_greens', outputId: 'pickled_greens', outputCount: 2, category: 'survival', ingredients: [{ id: 'winter_cabbage', count: 2 }, { id: 'garlic_bulb', count: 1 }] },
-  { id: 'r_garlic_broth', outputId: 'garlic_broth', outputCount: 2, category: 'survival', ingredients: [{ id: 'garlic_bulb', count: 2 }, { id: 'winter_cabbage', count: 1 }, { id: 'raw_meat', count: 1 }] },
-  { id: 'r_chirurgeon_poultice', outputId: 'chirurgeon_poultice', outputCount: 1, category: 'alchemy', ingredients: [{ id: 'crimson_poppy', count: 2 }, { id: 'garlic_bulb', count: 1 }, { id: 'woven_cloth', count: 1 }] },
-  { id: 'r_mandrake_elixir', outputId: 'mandrake_elixir', outputCount: 1, category: 'alchemy', ingredients: [{ id: 'mandrake_root', count: 2 }, { id: 'glowcap_mushroom', count: 1 }] },
-  // Medieval Furniture, Preservation Barrels & Market Stalls
-  { id: 'r_candelabra', outputId: 'candelabra', outputCount: 1, category: 'defense', ingredients: [{ id: 'copper_ingot', count: 1 }, { id: 'animal_fat', count: 2 }] },
-  { id: 'r_woven_rug', outputId: 'woven_rug', outputCount: 1, category: 'defense', ingredients: [{ id: 'woven_cloth', count: 2 }] },
-  { id: 'r_oak_bench', outputId: 'oak_bench', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 3 }] },
-  { id: 'r_bookshelf', outputId: 'bookshelf', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 5 }, { id: 'reeds', count: 2 }] },
-  { id: 'r_salting_barrel', outputId: 'salting_barrel', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 1 }] },
-  { id: 'r_smoke_rack', outputId: 'smoke_rack', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'stone', count: 1 }] },
-  { id: 'r_market_stall', outputId: 'market_stall', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 6 }, { id: 'woven_cloth', count: 2 }] },
-  { id: 'r_apothecary_bench', outputId: 'apothecary_bench', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'stone', count: 2 }, { id: 'crimson_poppy', count: 1 }] },
-  { id: 'r_weapon_rack', outputId: 'weapon_rack', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_carpenter_bench', outputId: 'carpenter_bench', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 5 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_tanning_vat', outputId: 'tanning_vat', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 5 }, { id: 'pine_resin', count: 1 }] },
-  { id: 'r_grain_sacks', outputId: 'grain_sacks', outputCount: 1, category: 'defense', ingredients: [{ id: 'woven_cloth', count: 1 }, { id: 'wheat_grain', count: 2 }] },
-  { id: 'r_butcher_block', outputId: 'butcher_block', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
-  // Butchery Carcass Dressing & Varied Meat Cooking
-  { id: 'r_dress_deer', outputId: 'raw_venison', outputCount: 3, category: 'survival', ingredients: [{ id: 'deer_carcass', count: 1 }] },
-  { id: 'r_dress_boar', outputId: 'raw_pork', outputCount: 3, category: 'survival', ingredients: [{ id: 'boar_carcass', count: 1 }] },
-  { id: 'r_dress_hare', outputId: 'raw_poultry', outputCount: 2, category: 'survival', ingredients: [{ id: 'hare_carcass', count: 1 }] },
-  { id: 'r_dress_fowl', outputId: 'raw_poultry', outputCount: 2, category: 'survival', ingredients: [{ id: 'fowl_carcass', count: 1 }] },
-  { id: 'r_dress_beef', outputId: 'raw_beef', outputCount: 4, category: 'survival', ingredients: [{ id: 'beef_carcass', count: 1 }] },
-  { id: 'r_dress_mutton', outputId: 'raw_mutton', outputCount: 3, category: 'survival', ingredients: [{ id: 'mutton_carcass', count: 1 }] },
-  { id: 'r_dress_wolf', outputId: 'wolf_pelt', outputCount: 2, category: 'survival', ingredients: [{ id: 'wolf_carcass', count: 1 }] },
-  { id: 'r_dress_bear', outputId: 'raw_meat', outputCount: 3, category: 'survival', ingredients: [{ id: 'bear_carcass', count: 1 }] },
-  { id: 'r_dress_croc', outputId: 'raw_meat', outputCount: 2, category: 'survival', ingredients: [{ id: 'croc_carcass', count: 1 }] },
-  { id: 'r_roast_venison', outputId: 'roast_venison', outputCount: 1, category: 'survival', ingredients: [{ id: 'raw_venison', count: 1 }, { id: 'wood', count: 1 }] },
-  { id: 'r_smoked_boar_ham', outputId: 'smoked_boar_ham', outputCount: 2, category: 'survival', ingredients: [{ id: 'raw_pork', count: 2 }, { id: 'wood', count: 1 }] },
-  { id: 'r_seared_steak', outputId: 'seared_steak', outputCount: 1, category: 'survival', ingredients: [{ id: 'raw_beef', count: 1 }, { id: 'wood', count: 1 }] },
-  { id: 'r_mutton_stew', outputId: 'mutton_stew', outputCount: 2, category: 'survival', ingredients: [{ id: 'raw_mutton', count: 1 }, { id: 'winter_cabbage', count: 1 }, { id: 'garlic_bulb', count: 1 }] },
-  { id: 'r_herb_roast_fowl', outputId: 'herb_roast_fowl', outputCount: 1, category: 'survival', ingredients: [{ id: 'raw_poultry', count: 1 }, { id: 'sunleaf_herb', count: 1 }] },
+
+  // Butcher Block Carcass Dressing
+  {
+    id: 'r_dress_deer',
+    outputId: 'raw_venison',
+    outputCount: 3,
+    category: 'survival',
+    station: 'butcher_block',
+    ingredients: [{ id: 'deer_carcass', count: 1 }],
+    bonusOutputs: [
+      { id: 'wolf_pelt', count: 1 },
+      { id: 'antler_horn', count: 1, chance: 0.65 },
+    ],
+  },
+  {
+    id: 'r_dress_boar',
+    outputId: 'raw_pork',
+    outputCount: 3,
+    category: 'survival',
+    station: 'butcher_block',
+    ingredients: [{ id: 'boar_carcass', count: 1 }],
+    bonusOutputs: [
+      { id: 'raw_hide', count: 1 },
+      { id: 'animal_fat', count: 1 },
+    ],
+  },
+  {
+    id: 'r_dress_hare',
+    outputId: 'raw_poultry',
+    outputCount: 2,
+    category: 'survival',
+    station: 'butcher_block',
+    ingredients: [{ id: 'hare_carcass', count: 1 }],
+    bonusOutputs: [{ id: 'raw_hide', count: 1 }],
+  },
+  {
+    id: 'r_dress_fowl',
+    outputId: 'raw_poultry',
+    outputCount: 2,
+    category: 'survival',
+    station: 'butcher_block',
+    ingredients: [{ id: 'fowl_carcass', count: 1 }],
+    bonusOutputs: [{ id: 'feathers', count: 2 }],
+  },
+  {
+    id: 'r_dress_beef',
+    outputId: 'raw_beef',
+    outputCount: 4,
+    category: 'survival',
+    station: 'butcher_block',
+    ingredients: [{ id: 'beef_carcass', count: 1 }],
+    bonusOutputs: [
+      { id: 'raw_hide', count: 2 },
+      { id: 'animal_fat', count: 1 },
+    ],
+  },
+  {
+    id: 'r_dress_mutton',
+    outputId: 'raw_mutton',
+    outputCount: 3,
+    category: 'survival',
+    station: 'butcher_block',
+    ingredients: [{ id: 'mutton_carcass', count: 1 }],
+    bonusOutputs: [
+      { id: 'wool', count: 1 },
+      { id: 'raw_hide', count: 1, chance: 0.6 },
+    ],
+  },
+  {
+    id: 'r_dress_wolf',
+    outputId: 'wolf_pelt',
+    outputCount: 2,
+    category: 'survival',
+    station: 'butcher_block',
+    ingredients: [{ id: 'wolf_carcass', count: 1 }],
+    bonusOutputs: [
+      { id: 'fang_trophy', count: 1 },
+      { id: 'raw_meat', count: 1 },
+    ],
+  },
+  {
+    id: 'r_dress_bear',
+    outputId: 'raw_meat',
+    outputCount: 3,
+    category: 'survival',
+    station: 'butcher_block',
+    ingredients: [{ id: 'bear_carcass', count: 1 }],
+    bonusOutputs: [
+      { id: 'wolf_pelt', count: 2 },
+      { id: 'animal_fat', count: 2 },
+      { id: 'fang_trophy', count: 1 },
+    ],
+  },
+  {
+    id: 'r_dress_croc',
+    outputId: 'raw_meat',
+    outputCount: 2,
+    category: 'survival',
+    station: 'butcher_block',
+    ingredients: [{ id: 'croc_carcass', count: 1 }],
+    bonusOutputs: [
+      { id: 'raw_hide', count: 2 },
+      { id: 'fang_trophy', count: 1 },
+    ],
+  },
 ];
 
 export const STRUCTURE_HP: Partial<Record<TileType, number>> = {
@@ -1445,15 +1608,19 @@ export const STRUCTURE_HP: Partial<Record<TileType, number>> = {
   wood_fence: 75,
   pen_gate: 85,
   wood_wall: 95,
+  wood_palisade: 140,
   stone_wall: 240,
   brick_wall: 290,
   wood_roof: 85,
   stone_roof: 190,
+  wood_floor: 85,
   gate_closed: 130,
   gate_open: 130,
   town_gate: 220,
   torch_post: 55,
+  campfire: 70,
   watchtower: 190,
+  raven_coop: 130,
   bedroll: 50,
   bed: 90,
   wood_table: 80,
@@ -2838,7 +3005,7 @@ export function createDefaultCharacter(
       makeItem('wood', 12),
       makeItem('stone', 6),
       makeItem('iron_ore', 2),
-      makeItem('wood_wall', 4),
+      makeItem('wood_palisade', 4),
       makeItem('dirt_path', 4),
       makeItem('torch_post', 2),
       makeItem('bread', 2),
@@ -2861,7 +3028,7 @@ export function createDefaultCharacter(
       { kind: 'item', itemId: 'axe' },
       { kind: 'item', itemId: 'pickaxe' },
       { kind: 'item', itemId: 'shovel' },
-      { kind: 'item', itemId: 'wood_wall' },
+      { kind: 'item', itemId: 'wood_palisade' },
       { kind: 'item', itemId: 'bread' },
       null,
     ],

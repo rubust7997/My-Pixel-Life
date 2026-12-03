@@ -159,6 +159,18 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     repAmount: 28,
   },
   {
+    title: 'Sharpen the Perimeter',
+    giverName: 'Hearthwarden Steward',
+    description: 'Set upright Wooden Palisades around the camp to keep raiders and beasts at bay.',
+    objectiveType: 'build',
+    targetKey: 'wood_palisade',
+    baseCount: 6,
+    baseGold: 42,
+    baseXp: 85,
+    faction: 'hearthwardens',
+    repAmount: 18,
+  },
+  {
     title: 'Fortify the Perimeter',
     giverName: 'Kael the Shieldbearer',
     description: 'Construct Bastion Stone Walls around your settlement.',

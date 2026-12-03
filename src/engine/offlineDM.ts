@@ -69,7 +69,8 @@ const GATHER_TARGETS: Record<string, string> = {
   bone_shard: 'Bleached Bone Shards',
 };
 const BUILD_TARGETS: Record<string, string> = {
-  wood_wall: 'Timber Palisade walls',
+  wood_wall: 'Wooden Plank walls',
+  wood_palisade: 'Wooden Palisades',
   stone_wall: 'Bastion Stone walls',
   torch_post: 'Brazier Torches',
   watchtower: 'Watchtowers',
@@ -179,6 +180,7 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'roast_venison', label: 'Herb-Seared Venison', baseCost: 1900, defaultCount: 1, maxCount: 3, summary: 'Campfire hunter rations' },
       { id: 'cured_jerky', label: 'Smoked Trail Jerky', baseCost: 1600, defaultCount: 1, maxCount: 4, summary: '24-day smoked trail rations' },
       { id: 'warmth_balm', label: 'Tallow Warmth Balm', baseCost: 1400, defaultCount: 1, maxCount: 3, summary: 'Guards against frost & sleet' },
+      { id: 'campfire', label: 'Campfire Kit', baseCost: 1000, defaultCount: 1, maxCount: 2, summary: 'Stone-ringed fire for cooking & warmth' },
     ];
   }
 
@@ -227,7 +229,8 @@ export function getProfessionTradeCatalog(npc: {
     return [
       { id: 'wood', label: 'Timber Log', baseCost: 250, defaultCount: 6, maxCount: 12, summary: 'Seasoned lumber planks' },
       { id: 'softwood_pine', label: 'Softwood Pine', baseCost: 375, defaultCount: 4, maxCount: 10, summary: 'Structural pine beams' },
-      { id: 'wood_wall', label: 'Timber Wall', baseCost: 700, defaultCount: 4, maxCount: 8, summary: 'Defensive palisade wall' },
+      { id: 'wood_wall', label: 'Wooden Plank Wall', baseCost: 700, defaultCount: 4, maxCount: 8, summary: 'Sawn plank wall for buildings' },
+      { id: 'wood_palisade', label: 'Wooden Palisade', baseCost: 800, defaultCount: 4, maxCount: 8, summary: 'Sharpened upright fortification logs' },
       { id: 'wood_roof', label: 'Shingle Roof Tile', baseCost: 800, defaultCount: 4, maxCount: 8, summary: 'Encloses timber roofs' },
       { id: 'wood_fence', label: 'Split-Rail Fence', baseCost: 500, defaultCount: 4, maxCount: 8, summary: 'Livestock & garden fence' },
       { id: 'wood_bridge', label: 'Timber Bridge', baseCost: 1000, defaultCount: 2, maxCount: 4, summary: 'Stream crossing planks' },
@@ -634,21 +637,21 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
     };
   }
 
-  // 1b. Lumberjacks & Woodcutters -> timber, softwood pine, pine resin, wooden fences
+  // 1b. Lumberjacks & Woodcutters -> timber, softwood pine, pine resin, wooden palisades
   if (ctx.occupation === 'lumberjack' || role.includes('lumber') || role.includes('woodcutter')) {
     const lumberChoices: Array<[string, string, number]> = [
       ['wood', 'Timber Logs', 12],
       ['pine_resin', 'Pine Resin', 5],
-      ['wood_wall', 'Timber Palisades', 6],
+      ['wood_palisade', 'Wooden Palisades', 6],
     ];
     const [key, label, baseQty] = pick(lumberChoices);
     const count = clampInt(baseQty * scale, 4, 24);
-    if (key === 'wood_wall') {
+    if (key === 'wood_palisade') {
       return {
         title: `Shore Up the Timber Yard`,
-        description: `The logging perimeter needs ${count} Timber Palisade walls before wolves or undead slip through.`,
+        description: `The logging perimeter needs ${count} upright Wooden Palisades before wolves or undead slip through.`,
         objectiveType: 'build',
-        targetKey: 'wood_wall',
+        targetKey: 'wood_palisade',
         targetCount: count,
         rewardGold: clampInt(4500 * scale, 1800, 17500),
         rewardXp: clampInt(85 * scale, 35, 310),
@@ -974,7 +977,8 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
   const roll = Math.random();
   if (roll < 0.45) {
     const buildChoices: Array<[string, string]> = [
-      ['wood_wall', 'Timber Palisade walls'],
+      ['wood_palisade', 'Wooden Palisades'],
+      ['wood_wall', 'Wooden Plank walls'],
       ['stone_wall', 'Bastion Stone walls'],
       ['torch_post', 'Brazier Torches'],
       ['door', 'Timber Doors'],

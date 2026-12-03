@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { X, Flame, Hammer, Palette, CircleDot, Lock } from 'lucide-react';
+import { X, Flame, Hammer, Palette, CircleDot, Lock, Wrench, FlaskConical, Utensils } from 'lucide-react';
 import { CharacterSave, WorkstationKind } from '../types/game';
-import { CRAFTING_RECIPES, ITEM_CATALOG } from '../engine/catalog';
+import { CRAFTING_RECIPES, CraftingStationId, ITEM_CATALOG } from '../engine/catalog';
 import { BLUEPRINT_DEFS } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
@@ -17,24 +17,72 @@ interface WorkstationModalProps {
   onClose: () => void;
 }
 
-const STATION_META: Record<'smelter' | 'forge' | 'anvil' | 'mill', { title: string; desc: string }> = {
+type ModalStationKey = CraftingStationId | 'hearth';
+
+const STATION_META: Record<ModalStationKey, { title: string; desc: string; verb: string }> = {
+  campfire: {
+    title: 'Campfire',
+    desc: 'Roast hunted meat & fish, simmer broths, bake trail bread, and warm tallow balm over open flames.',
+    verb: 'Cook',
+  },
+  hearth: {
+    title: 'Sanctuary Hearth',
+    desc: 'Roar of the central hearth fire. Cook hearty meals, bake loaves, and simmer broths.',
+    verb: 'Cook',
+  },
   smelter: {
     title: 'Stone Smelter',
-    desc: 'Refine Raw Iron Ore into Iron Ingots and fuse Runesteel alloys.',
+    desc: 'Refine Raw Copper & Iron Ore into ingots, fire clay bricks, and fuse Runesteel alloys.',
+    verb: 'Smelt',
   },
   forge: {
     title: 'Bastion Forge',
-    desc: 'Heat ingots to forge new custom weapons, armor, iron tools, arrows, and rations.',
+    desc: 'Heat ingots to forge custom weapons, shields, armor, iron tools, and fletched bolts.',
+    verb: 'Forge',
   },
   anvil: {
     title: 'Runic Anvil',
-    desc: 'Realistic smithing bench: reshape & harden only your currently equipped weapon, shield, or armor.',
+    desc: 'Reshape & harden your currently equipped weapon, shield, or armor.',
+    verb: 'Work',
   },
   mill: {
     title: 'Granite Millstone',
-    desc: 'Rotary stone quern for grinding grain & berries into fine flour and night-moss into arcane powder.',
+    desc: 'Rotary stone quern for grinding harvested wheat into fine flour and night-moss into arcane powder.',
+    verb: 'Mill',
+  },
+  carpenter_bench: {
+    title: 'Carpenter Sawhorse Bench',
+    desc: 'Plane sawn plank walls, shingle roofs, timber floors, doors, masonry walls, and oak furnishings.',
+    verb: 'Build',
+  },
+  tanning_vat: {
+    title: 'Bark Tanning Vat & Loom',
+    desc: 'Soak raw hides in pine resin, weave wool & flax into cloth, and stitch fur coats.',
+    verb: 'Tan',
+  },
+  butcher_block: {
+    title: 'Oak Butcher Block',
+    desc: 'Dress hunted carcasses into prime meat cuts, raw hides, pelts, tallow fat, and trophies.',
+    verb: 'Dress',
+  },
+  smoke_rack: {
+    title: 'Timber Smoke Rack',
+    desc: 'Slow-smoke pork, meat, and fish over hickory embers into long-keeping travel rations.',
+    verb: 'Smoke',
+  },
+  salting_barrel: {
+    title: 'Brine Preservation Barrel',
+    desc: 'Pack meat, fish, and winter cabbage in salt brine or age milk into cellar cheese.',
+    verb: 'Preserve',
+  },
+  apothecary_bench: {
+    title: 'Apothecary Herb Bench',
+    desc: 'Compound poppy poultices, herbal tonics, and luminous mana phials.',
+    verb: 'Brew',
   },
 };
+
+const VALID_STATIONS = new Set<ModalStationKey>(Object.keys(STATION_META) as ModalStationKey[]);
 
 export function WorkstationModal({
   kind,
@@ -46,12 +94,14 @@ export function WorkstationModal({
   onClose,
 }: WorkstationModalProps) {
   const [msg, setMsg] = useState<string | null>(null);
-  const stationKey: 'smelter' | 'forge' | 'anvil' | 'mill' =
-    kind === 'smelter' || kind === 'forge' || kind === 'anvil' || kind === 'mill' ? kind : 'forge';
+  const stationKey: ModalStationKey = VALID_STATIONS.has(kind as ModalStationKey)
+    ? (kind as ModalStationKey)
+    : 'forge';
+  const recipeStation: CraftingStationId = stationKey === 'hearth' ? 'campfire' : stationKey;
   const meta = STATION_META[stationKey];
 
   const countOf = (id: string) => character.inventory.find((i) => i.id === id)?.count ?? 0;
-  const recipes = CRAFTING_RECIPES.filter((r) => r.station === stationKey);
+  const recipes = CRAFTING_RECIPES.filter((r) => r.station === recipeStation);
 
   const equippedWeapon = character.weapons.find((w) => w.id === character.equippedWeaponId);
   const equippedOffhand = character.weapons.find((w) => w.id === character.equippedOffhandWeaponId);
@@ -133,10 +183,18 @@ export function WorkstationModal({
       <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-2xl w-full max-h-[88vh] overflow-y-auto p-5 space-y-4">
         <div className="flex items-center justify-between border-b border-[#252b3a] pb-3">
           <div className="flex items-center gap-2.5">
-            {stationKey === 'smelter' && <Flame className="w-5 h-5 text-amber-400" />}
+            {(stationKey === 'campfire' ||
+              stationKey === 'hearth' ||
+              stationKey === 'smelter' ||
+              stationKey === 'smoke_rack') && <Flame className="w-5 h-5 text-amber-400" />}
             {stationKey === 'forge' && <Hammer className="w-5 h-5 text-amber-400" />}
+            {stationKey === 'carpenter_bench' && <Wrench className="w-5 h-5 text-amber-400" />}
             {stationKey === 'anvil' && <Palette className="w-5 h-5 text-amber-400" />}
             {stationKey === 'mill' && <CircleDot className="w-5 h-5 text-amber-400" />}
+            {stationKey === 'butcher_block' && <Utensils className="w-5 h-5 text-amber-400" />}
+            {(stationKey === 'apothecary_bench' ||
+              stationKey === 'tanning_vat' ||
+              stationKey === 'salting_barrel') && <FlaskConical className="w-5 h-5 text-amber-400" />}
             <div>
               <h2 className="font-display text-xl font-bold text-[#f5efe4]">{meta.title}</h2>
               <p className="text-xs text-[#9fa4b5]">{meta.desc}</p>
@@ -250,6 +308,7 @@ export function WorkstationModal({
           <div className="space-y-2">
             {recipes.map((rec) => {
               const out = ITEM_CATALOG[rec.outputId];
+              const displayName = rec.outputArmor?.name ?? out?.name ?? rec.outputId;
               const hasBlueprint =
                 !rec.requiredBlueprint ||
                 (character.knownBlueprints ?? []).includes(rec.requiredBlueprint);
@@ -269,8 +328,13 @@ export function WorkstationModal({
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-[#f5efe4] flex flex-wrap items-center gap-2">
                         <span>
-                          {out?.name} <span className="text-amber-300 font-mono-tabular">x{rec.outputCount}</span>
+                          {displayName} <span className="text-amber-300 font-mono-tabular">x{rec.outputCount}</span>
                         </span>
+                        {rec.outputArmor && (
+                          <span className="text-[10px] font-mono-tabular text-sky-300 bg-sky-950/50 border border-sky-700/40 px-1.5 py-0.5 rounded">
+                            +{rec.outputArmor.defense} Def · +{rec.outputArmor.warmthBonus} Cold
+                          </span>
+                        )}
                         {!hasBlueprint && rec.requiredBlueprint && (
                           <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-300 bg-amber-950/50 border border-amber-700/50 px-1.5 py-0.5 rounded">
                             <Lock className="w-3 h-3" />
@@ -279,6 +343,17 @@ export function WorkstationModal({
                         )}
                       </div>
                       <div className="text-xs text-[#9fa4b5] mt-0.5">{out?.description}</div>
+                      {rec.bonusOutputs && rec.bonusOutputs.length > 0 && (
+                        <div className="text-[11px] text-amber-200/80 mt-1">
+                          Also yields:{' '}
+                          {rec.bonusOutputs
+                            .map(
+                              (b) =>
+                                `${ITEM_CATALOG[b.id]?.name ?? b.id} x${b.count}${b.chance ? ` (${Math.round(b.chance * 100)}%)` : ''}`
+                            )
+                            .join(' · ')}
+                        </div>
+                      )}
                       <div className="flex flex-wrap gap-3 mt-1.5 text-[11px] font-mono-tabular">
                         {rec.ingredients.map((ing) => {
                           const have = countOf(ing.id);
@@ -296,7 +371,7 @@ export function WorkstationModal({
                     disabled={!canCraft}
                     onClick={() => {
                       if (onCraftRecipe(rec.id)) {
-                        setMsg(`Produced ${out?.name} x${rec.outputCount}`);
+                        setMsg(`Produced ${displayName} x${rec.outputCount}`);
                       }
                     }}
                     className={`px-3.5 py-2 rounded text-xs font-semibold shrink-0 ${
@@ -305,7 +380,7 @@ export function WorkstationModal({
                         : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
                     }`}
                   >
-                    {!hasBlueprint ? 'Locked' : 'Process'}
+                    {!hasBlueprint ? 'Locked' : meta.verb}
                   </button>
                 </div>
               );
@@ -316,3 +391,4 @@ export function WorkstationModal({
     </div>
   );
 }
+

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { X, Hammer, Backpack, Lock } from 'lucide-react';
 import { CharacterSave, HotbarSlot } from '../types/game';
-import { CRAFTING_RECIPES, ITEM_CATALOG } from '../engine/catalog';
+import { CRAFTING_RECIPES, CraftingStationId, ITEM_CATALOG } from '../engine/catalog';
 import { BLUEPRINT_DEFS } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
@@ -16,6 +16,20 @@ interface CraftingBuildModalProps {
 
 type CraftCategoryFilter = 'all' | 'defense' | 'stations' | 'tools' | 'survival' | 'farming' | 'alchemy';
 
+const STATION_LABELS: Record<CraftingStationId, string> = {
+  campfire: 'Campfire / Hearth',
+  smelter: 'Stone Smelter',
+  forge: 'Bastion Forge',
+  anvil: 'Runic Anvil',
+  mill: 'Granite Mill',
+  carpenter_bench: 'Carpenter Bench',
+  tanning_vat: 'Tanning Vat',
+  butcher_block: 'Butcher Block',
+  smoke_rack: 'Smoke Rack',
+  salting_barrel: 'Brine Barrel',
+  apothecary_bench: 'Apothecary Bench',
+};
+
 export function CraftingBuildModal({
   character,
   onCraft,
@@ -23,13 +37,17 @@ export function CraftingBuildModal({
   onUseConsumable,
   onClose,
 }: CraftingBuildModalProps) {
+  const [craftTab, setCraftTab] = useState<'hand' | 'station'>('hand');
   const [cat, setCat] = useState<CraftCategoryFilter>('all');
   const [assigning, setAssigning] = useState<HotbarSlot | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
   const countOf = (id: string) => character.inventory.find((i) => i.id === id)?.count ?? 0;
 
-  const filteredRecipes = CRAFTING_RECIPES.filter((r) => cat === 'all' || r.category === cat);
+  const filteredRecipes = CRAFTING_RECIPES.filter((r) => {
+    const matchesTab = craftTab === 'hand' ? !r.station : Boolean(r.station);
+    return matchesTab && (cat === 'all' || r.category === cat);
+  });
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
@@ -37,7 +55,12 @@ export function CraftingBuildModal({
         <div className="flex items-center justify-between border-b border-[#252b3a] pb-3">
           <div className="flex items-center gap-2.5">
             <Hammer className="w-5 h-5 text-amber-400" />
-            <h2 className="font-display text-xl font-bold text-[#f5efe4]">Crafting &amp; Arsenal</h2>
+            <div>
+              <h2 className="font-display text-xl font-bold text-[#f5efe4]">Field Craft &amp; Arsenal</h2>
+              <p className="text-xs text-[#9fa4b5]">
+                Craft simple hand-made field gear here. Smelting, smithing, carpentry, cooking, tanning &amp; alchemy require visiting a workstation (E).
+              </p>
+            </div>
           </div>
           <button type="button" onClick={onClose} className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer">
             <X className="w-5 h-5" />
@@ -78,8 +101,29 @@ export function CraftingBuildModal({
         {msg && <div className="text-xs text-emerald-300 bg-emerald-950/40 border border-emerald-800/50 px-3 py-2 rounded">{msg}</div>}
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
-          {/* Left: Crafting Recipes */}
+          {/* Left: Field Craft vs Station Guide */}
           <div className="md:col-span-7 space-y-3">
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#0b0d12] rounded-lg border border-[#242938]">
+              <button
+                type="button"
+                onClick={() => setCraftTab('hand')}
+                className={`py-1.5 px-3 rounded text-xs font-semibold cursor-pointer ${
+                  craftTab === 'hand' ? 'bg-amber-500 text-[#0d0f14]' : 'text-[#9fa4b5] hover:text-[#e5e1d8]'
+                }`}
+              >
+                Field Craft (By Hand)
+              </button>
+              <button
+                type="button"
+                onClick={() => setCraftTab('station')}
+                className={`py-1.5 px-3 rounded text-xs font-semibold cursor-pointer ${
+                  craftTab === 'station' ? 'bg-[#23293a] text-amber-300' : 'text-[#9fa4b5] hover:text-[#e5e1d8]'
+                }`}
+              >
+                Workstation Recipes (Guide)
+              </button>
+            </div>
+
             <div className="flex flex-wrap items-center gap-1 p-1 bg-[#0b0d12] rounded-lg border border-[#242938]">
               {(['all', 'defense', 'stations', 'tools', 'survival', 'farming', 'alchemy'] as const).map((c) => (
                 <button
@@ -95,78 +139,94 @@ export function CraftingBuildModal({
               ))}
             </div>
 
-            <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
-              {filteredRecipes.map((rec) => {
-                const out = ITEM_CATALOG[rec.outputId];
-                const hasBlueprint =
-                  !rec.requiredBlueprint ||
-                  (character.knownBlueprints ?? []).includes(rec.requiredBlueprint);
-                const canCraft =
-                  hasBlueprint && rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
-                return (
-                  <div
-                    key={rec.id}
-                    className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3 flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-start gap-3 min-w-0">
-                      {ITEM_SPRITES[rec.outputId] && (
-                        <div className="w-9 h-9 rounded bg-[#141824] border border-[#282f42] flex items-center justify-center shrink-0 mt-0.5">
-                          <PixelCanvasIcon grid={ITEM_SPRITES[rec.outputId]} size={26} />
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-[#f5efe4] flex flex-wrap items-center gap-1.5">
-                          <span>
-                            {rec.outputArmor?.name ?? out?.name}{' '}
-                            <span className="text-amber-300 font-mono-tabular">x{rec.outputCount}</span>
-                          </span>
-                          {rec.outputArmor && (
-                            <span className="text-[10px] font-mono-tabular text-sky-300 bg-sky-950/50 border border-sky-700/40 px-1.5 py-0.5 rounded">
-                              +{rec.outputArmor.defense} Def · +{rec.outputArmor.warmthBonus} Cold
+            <div className="space-y-2 max-h-[400px] overflow-y-auto pr-1">
+              {filteredRecipes.length === 0 ? (
+                <div className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-4 text-xs text-[#9fa4b5]">
+                  No {craftTab === 'hand' ? 'hand-crafted' : 'workstation'} recipes in this category.
+                </div>
+              ) : (
+                filteredRecipes.map((rec) => {
+                  const out = ITEM_CATALOG[rec.outputId];
+                  const displayName = rec.outputArmor?.name ?? out?.name ?? rec.outputId;
+                  const hasBlueprint =
+                    !rec.requiredBlueprint ||
+                    (character.knownBlueprints ?? []).includes(rec.requiredBlueprint);
+                  const hasIngredients = rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
+                  const canCraft = !rec.station && hasBlueprint && hasIngredients;
+                  return (
+                    <div
+                      key={rec.id}
+                      className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        {ITEM_SPRITES[rec.outputId] && (
+                          <div className="w-9 h-9 rounded bg-[#141824] border border-[#282f42] flex items-center justify-center shrink-0 mt-0.5">
+                            <PixelCanvasIcon grid={ITEM_SPRITES[rec.outputId]} size={26} />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-[#f5efe4] flex flex-wrap items-center gap-1.5">
+                            <span>
+                              {displayName}{' '}
+                              <span className="text-amber-300 font-mono-tabular">x{rec.outputCount}</span>
                             </span>
-                          )}
-                          {rec.station && (
-                            <span className="text-[11px] font-normal text-[#8d93a6] capitalize">
-                              ({rec.station})
-                            </span>
-                          )}
-                          {!hasBlueprint && rec.requiredBlueprint && (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-300 bg-amber-950/50 border border-amber-700/50 px-1.5 py-0.5 rounded">
-                              <Lock className="w-3 h-3" />
-                              Blueprint: {BLUEPRINT_DEFS[rec.requiredBlueprint]?.name ?? rec.requiredBlueprint}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs text-[#9fa4b5] mt-0.5">{out?.description}</div>
-                        <div className="flex flex-wrap gap-3 mt-1.5 text-[11px] font-mono-tabular">
-                          {rec.ingredients.map((ing) => {
-                            const have = countOf(ing.id);
-                            return (
-                              <span key={ing.id} className={have >= ing.count ? 'text-emerald-300' : 'text-red-400'}>
-                                {ITEM_CATALOG[ing.id]?.name ?? ing.id}: {have}/{ing.count}
+                            {rec.outputArmor && (
+                              <span className="text-[10px] font-mono-tabular text-sky-300 bg-sky-950/50 border border-sky-700/40 px-1.5 py-0.5 rounded">
+                                +{rec.outputArmor.defense} Def · +{rec.outputArmor.warmthBonus} Cold
                               </span>
-                            );
-                          })}
+                            )}
+                            {!hasBlueprint && rec.requiredBlueprint && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-300 bg-amber-950/50 border border-amber-700/50 px-1.5 py-0.5 rounded">
+                                <Lock className="w-3 h-3" />
+                                Blueprint: {BLUEPRINT_DEFS[rec.requiredBlueprint]?.name ?? rec.requiredBlueprint}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[#9fa4b5] mt-0.5">{out?.description}</div>
+                          {rec.bonusOutputs && rec.bonusOutputs.length > 0 && (
+                            <div className="text-[11px] text-amber-200/80 mt-1">
+                              Also yields:{' '}
+                              {rec.bonusOutputs
+                                .map((b) => `${ITEM_CATALOG[b.id]?.name ?? b.id} x${b.count}`)
+                                .join(' · ')}
+                            </div>
+                          )}
+                          <div className="flex flex-wrap gap-3 mt-1.5 text-[11px] font-mono-tabular">
+                            {rec.ingredients.map((ing) => {
+                              const have = countOf(ing.id);
+                              return (
+                                <span key={ing.id} className={have >= ing.count ? 'text-emerald-300' : 'text-red-400'}>
+                                  {ITEM_CATALOG[ing.id]?.name ?? ing.id}: {have}/{ing.count}
+                                </span>
+                              );
+                            })}
+                          </div>
                         </div>
                       </div>
+                      {rec.station ? (
+                        <div className="px-2.5 py-1.5 rounded bg-[#161a25] border border-[#2a3145] text-[11px] text-amber-200/90 font-medium text-right shrink-0">
+                          Use {STATION_LABELS[rec.station]}
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!canCraft}
+                          onClick={() => {
+                            if (onCraft(rec.id)) setMsg(`Crafted ${displayName} x${rec.outputCount}`);
+                          }}
+                          className={`px-3.5 py-2 rounded text-xs font-semibold shrink-0 ${
+                            canCraft
+                              ? 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14] cursor-pointer'
+                              : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
+                          }`}
+                        >
+                          {!hasBlueprint ? 'Locked' : 'Craft'}
+                        </button>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      disabled={!canCraft}
-                      onClick={() => {
-                        if (onCraft(rec.id)) setMsg(`Crafted ${out?.name} x${rec.outputCount}`);
-                      }}
-                      className={`px-3.5 py-2 rounded text-xs font-semibold shrink-0 ${
-                        canCraft
-                          ? 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14] cursor-pointer'
-                          : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
-                      }`}
-                    >
-                      {!hasBlueprint ? 'Locked' : 'Craft'}
-                    </button>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </div>
 
