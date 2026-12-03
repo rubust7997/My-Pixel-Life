@@ -327,6 +327,7 @@ export class GameSimulation {
   private renderNearestAnimal: WorldAnimal | null = null;
   private renderNearestStation: { label: string; x: number; y: number } | null = null;
   private renderVisibleNpcs: WorldNPC[] = [];
+  private npcRenderInterpolationTime = 0;
   private hitstopTimer = 0;
   private hudThrottle = 0;
   private aiTickAccumulator = 0;
@@ -367,7 +368,7 @@ export class GameSimulation {
       lastY: number;
     }
   >();
-  private npcLineChecks = new Map<string, { goalKey: string; clear: boolean; checkAgainAt: number }>();
+  private npcLineOfSightCache = new WeakMap<object, { key: string; directClear: boolean; checkedAt: number }>();
   private npcWanderGoals = new Map<string, { tx: number; ty: number; pauseTimer: number }>();
 
   private emitPlayerNoise(radius: number, duration = 1.6) {
@@ -526,7 +527,7 @@ export class GameSimulation {
     this.npcDoorCooldowns.clear();
     this.npcSiegeHoldTimers.clear();
     this.npcPaths.clear();
-    this.npcLineChecks.clear();
+    this.npcLineOfSightCache = new WeakMap();
     this.npcWanderGoals.clear();
     for (const c of syncedCaravans) {
       c.virtualized = false;
@@ -2765,6 +2766,9 @@ export class GameSimulation {
         this.updateNpcs(aiDt);
         this.updateAnimals(aiDt);
         this.updateCaravans(aiDt);
+        this.npcRenderInterpolationTime = 0;
+      } else {
+        this.npcRenderInterpolationTime = this.aiTickAccumulator;
       }
       this.updateMessengerBirds(dt);
       this.updateWatchtowers(dt);
@@ -4180,7 +4184,7 @@ export class GameSimulation {
     const dist = Math.hypot(targetX - npc.x, targetY - npc.y);
     if (dist <= reachDist) {
       this.npcPaths.delete(npc.id);
-      this.npcLineChecks.delete(npc.id);
+      this.npcLineOfSightCache.delete(npc);
       return true;
     }
 
@@ -4191,18 +4195,22 @@ export class GameSimulation {
     const goalTy = Math.floor(targetY / TILE_SIZE);
     const goalKey = `${goalTx},${goalTy}`;
 
-    const cachedLineCheck = this.npcLineChecks.get(npc.id);
+    const startTileKey = `${Math.floor(npc.x / TILE_SIZE)},${Math.floor(npc.y / TILE_SIZE)}`;
+    const lineCheckKey = `${this.currentZone.kind}:${this.currentZone.id}:${this.currentZone.floor}:${startTileKey}:${goalKey}`;
+    const cachedLineCheck = this.npcLineOfSightCache.get(npc);
+    const lineCheckStillFresh =
+      cachedLineCheck?.key === lineCheckKey && this.simTime - cachedLineCheck.checkedAt < 0.12;
     let directClear: boolean;
-    if (cachedLineCheck?.goalKey === goalKey && cachedLineCheck.checkAgainAt > this.simTime) {
-      directClear = cachedLineCheck.clear;
+    if (lineCheckStillFresh) {
+      directClear = cachedLineCheck.directClear;
     } else {
       directClear =
         !this.isTileBlockedForNpc(goalTx, goalTy, tileLookup) &&
         this.hasClearNpcLine(npc.x, npc.y, targetX, targetY, tileLookup);
-      this.npcLineChecks.set(npc.id, {
-        goalKey,
-        clear: directClear,
-        checkAgainAt: this.simTime + 0.25,
+      this.npcLineOfSightCache.set(npc, {
+        key: lineCheckKey,
+        directClear,
+        checkedAt: this.simTime,
       });
     }
 
@@ -4372,7 +4380,7 @@ export class GameSimulation {
 
     for (const npc of this.npcs) {
       if (npc.recruited || npc.dead) {
-        this.npcLineChecks.delete(npc.id);
+        this.npcLineOfSightCache.delete(npc);
         continue;
       }
       if (npc.downedTimer && npc.downedTimer > 0) {
@@ -8585,6 +8593,7 @@ export class GameSimulation {
 
     const state: RenderState = {
       time: this.simTime,
+      npcInterpolationTime: this.npcRenderInterpolationTime,
       timeOfDay: this.worldSave.timeOfDay,
       weather: this.worldSave.weather,
       getTile: (tx, ty) => this.getTile(tx, ty),
