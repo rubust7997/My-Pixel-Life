@@ -321,7 +321,7 @@ export class GameSimulation {
 
   private simTime = 0;
   private renderTargetsRefreshedAt = Number.NEGATIVE_INFINITY;
-  private renderTargetsZoneKey = '';
+  private renderTargetsCacheKey = '';
   private renderNearestNpc: WorldNPC | null = null;
   private renderNearestMount: WorldMount | null = null;
   private renderNearestAnimal: WorldAnimal | null = null;
@@ -8560,17 +8560,25 @@ export class GameSimulation {
     const isOverworld = this.currentZone.kind === 'overworld';
     const isInterior = this.currentZone.kind === 'interior';
     const fm = this.getActiveFloorMap();
-    const renderZoneKey = `${this.currentZone.kind}:${this.currentZone.id}:${this.currentZone.floor}`;
-    if (this.simTime - this.renderTargetsRefreshedAt >= 0.1 || renderZoneKey !== this.renderTargetsZoneKey) {
+    const renderCacheKey = `${this.currentZone.kind}:${this.currentZone.id}:${this.currentZone.floor}:${canvas.width}:${canvas.height}:${this.player.stealthing}`;
+    if (this.simTime - this.renderTargetsRefreshedAt >= 0.1 || renderCacheKey !== this.renderTargetsCacheKey) {
       this.renderTargetsRefreshedAt = this.simTime;
-      this.renderTargetsZoneKey = renderZoneKey;
+      this.renderTargetsCacheKey = renderCacheKey;
       this.renderNearestNpc = isOverworld || isInterior ? this.getNearestNpc(68) : null;
       this.renderNearestMount = isOverworld ? this.getNearestMount(72, false) : null;
       this.renderNearestAnimal =
         isOverworld && !this.renderNearestNpc ? this.getNearestAnimal(54) : null;
       this.renderNearestStation = this.getNearestInteractTile();
+      const npcViewScale = this.player.stealthing ? 0.75 : 0.5;
+      const npcViewHalfWidth = canvas.width * npcViewScale + 128;
+      const npcViewHalfHeight = canvas.height * npcViewScale + 128;
       this.renderVisibleNpcs = isOverworld
-        ? this.npcs.filter((npc) => !npc.insideZoneId)
+        ? this.npcs.filter(
+            (npc) =>
+              !npc.insideZoneId &&
+              Math.abs(npc.x - this.camera.x) <= npcViewHalfWidth &&
+              Math.abs(npc.y - this.camera.y) <= npcViewHalfHeight
+          )
         : isInterior
           ? this.npcs.filter(
               (npc) =>
