@@ -3642,6 +3642,7 @@ export class GameSimulation {
     const hearthX = HEARTH_TX * TILE_SIZE + 16;
     const hearthY = HEARTH_TY * TILE_SIZE + 16;
     const covenAllied = this.isPlayerAlliedWithAshenCoven();
+    let farmSoilTiles: Array<{ tx: number; ty: number }> | undefined;
 
     for (const col of this.colonists) {
       const prevColX = col.x;
@@ -3769,38 +3770,44 @@ export class GameSimulation {
           (i) => i.count > 0 && i.category === 'seed' && Boolean(i.cropToPlant)
         );
 
-        for (let dy = -16; dy <= 16; dy++) {
-          for (let dx = -16; dx <= 16; dx++) {
-            const ftx = HEARTH_TX + dx;
-            const fty = HEARTH_TY + dy;
-            if (this.getTile(ftx, fty) !== 'tilled_soil') continue;
-            const crop = this.crops.get(`${ftx},${fty}`);
-            const tileDist = Math.hypot(ftx * TILE_SIZE + 16 - col.x, fty * TILE_SIZE + 16 - col.y);
+        if (!farmSoilTiles) {
+          farmSoilTiles = [];
+          for (let dy = -16; dy <= 16; dy++) {
+            for (let dx = -16; dx <= 16; dx++) {
+              const tx = HEARTH_TX + dx;
+              const ty = HEARTH_TY + dy;
+              if (this.getTile(tx, ty) === 'tilled_soil') farmSoilTiles.push({ tx, ty });
+            }
+          }
+        }
 
-            if (crop && crop.stage >= 3) {
-              const score = tileDist * 0.5;
-              if (score < bestTaskScore) {
-                bestTaskScore = score;
-                targetTx = ftx;
-                targetTy = fty;
-                taskKind = 'harvest';
-              }
-            } else if (crop && !crop.watered) {
-              const score = 200 + tileDist * 0.7;
-              if (score < bestTaskScore) {
-                bestTaskScore = score;
-                targetTx = ftx;
-                targetTy = fty;
-                taskKind = 'water';
-              }
-            } else if (!crop && hasSeedItem) {
-              const score = 400 + tileDist;
-              if (score < bestTaskScore) {
-                bestTaskScore = score;
-                targetTx = ftx;
-                targetTy = fty;
-                taskKind = 'plant';
-              }
+        for (const { tx: ftx, ty: fty } of farmSoilTiles) {
+          const crop = this.crops.get(`${ftx},${fty}`);
+          const tileDist = Math.hypot(ftx * TILE_SIZE + 16 - col.x, fty * TILE_SIZE + 16 - col.y);
+
+          if (crop && crop.stage >= 3) {
+            const score = tileDist * 0.5;
+            if (score < bestTaskScore) {
+              bestTaskScore = score;
+              targetTx = ftx;
+              targetTy = fty;
+              taskKind = 'harvest';
+            }
+          } else if (crop && !crop.watered) {
+            const score = 200 + tileDist * 0.7;
+            if (score < bestTaskScore) {
+              bestTaskScore = score;
+              targetTx = ftx;
+              targetTy = fty;
+              taskKind = 'water';
+            }
+          } else if (!crop && hasSeedItem) {
+            const score = 400 + tileDist;
+            if (score < bestTaskScore) {
+              bestTaskScore = score;
+              targetTx = ftx;
+              targetTy = fty;
+              taskKind = 'plant';
             }
           }
         }
