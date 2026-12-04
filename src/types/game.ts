@@ -72,7 +72,15 @@ export type TileType =
   | 'tanning_vat'
   | 'grain_sacks'
   | 'butcher_block'
-  | 'bakery_oven';
+  | 'bakery_oven'
+  | 'mason_bench'
+  | 'loom_bench'
+  | 'brewing_vat'
+  | 'apiary'
+  | 'oak_stool'
+  | 'cupboard'
+  | 'iron_lantern'
+  | 'hunting_trap';
 
 export type WorkstationKind =
   | 'campfire'
@@ -83,11 +91,15 @@ export type WorkstationKind =
   | 'anvil'
   | 'mill'
   | 'carpenter_bench'
+  | 'mason_bench'
   | 'tanning_vat'
+  | 'loom_bench'
   | 'butcher_block'
   | 'smoke_rack'
   | 'drying_rack'
   | 'salting_barrel'
+  | 'brewing_vat'
+  | 'apiary'
   | 'apothecary_bench'
   | 'market_stall'
   | 'bookshelf'
@@ -133,6 +145,8 @@ export interface ResourceNode {
 
 export type CropType =
   | 'wheat'
+  | 'barley'
+  | 'hops'
   | 'sunroot'
   | 'nightshade'
   | 'ironbark'
@@ -140,7 +154,10 @@ export type CropType =
   | 'cabbage'
   | 'garlic'
   | 'poppy'
+  | 'chamomile'
   | 'mandrake';
+
+export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
 
 export interface CropPlot {
   tx: number;
@@ -196,6 +213,16 @@ export type WeaponKind =
 export type WeaponMaterial = 'wood' | 'iron' | 'runesteel' | 'blightbone';
 
 export type CraftQuality = 'crude' | 'standard' | 'fine' | 'masterwork';
+export type FoodQuality = 'poor' | 'common' | 'good' | 'excellent' | 'masterwork';
+
+export interface CraftHistory {
+  craftedBy: string;
+  qualityLabel: string;
+  originTown: string;
+  crafterLevel: number;
+  material?: string;
+  craftedDay?: number;
+}
 
 export interface WeaponDef {
   id: string;
@@ -216,6 +243,7 @@ export interface WeaponDef {
   twoHanded?: boolean;
   isUnique?: boolean;
   uniqueEffect?: string;
+  craftHistory?: CraftHistory;
 }
 
 export interface ShieldDef {
@@ -232,6 +260,7 @@ export interface ShieldDef {
   temperLevel?: number;
   weight?: number;
   isUnique?: boolean;
+  craftHistory?: CraftHistory;
 }
 
 export type ArmorSlot = 'helm' | 'chest' | 'legs' | 'boots' | 'belt' | 'ring';
@@ -258,6 +287,7 @@ export interface ArmorDef {
   weight?: number;
   isUnique?: boolean;
   uniqueEffect?: string;
+  craftHistory?: CraftHistory;
 }
 
 export type SpellElement = 'fire' | 'frost' | 'shadow' | 'holy';
@@ -295,8 +325,12 @@ export interface InventoryItem {
   restoreFood?: number;
   restoreMana?: number;
   restoreWarmth?: number;
+  restoreStamina?: number;
   freshness?: number;
   perishDays?: number;
+  quality?: FoodQuality;
+  craftHistory?: CraftHistory;
+  unlocksRecipeIds?: string[];
 }
 
 export type HotbarSlot =
@@ -349,6 +383,15 @@ export interface BestiaryEntry {
 
 export type PaperDollView = 'left' | 'center' | 'right';
 
+export type ProfessionSkillKey =
+  | 'cooking'
+  | 'brewing'
+  | 'beekeeping'
+  | 'carpentry'
+  | 'tailoring'
+  | 'alchemy'
+  | 'farming';
+
 export interface CharacterSave {
   id: string;
   name: string;
@@ -363,6 +406,9 @@ export interface CharacterSave {
     right?: PixelGrid16;
   };
   stats: PlayerStats;
+  professions?: Record<ProfessionSkillKey, number>;
+  professionXp?: Partial<Record<ProfessionSkillKey, number>>;
+  discoveredRecipes?: string[];
   weapons: WeaponDef[];
   shields: ShieldDef[];
   armors: ArmorDef[];
@@ -498,8 +544,18 @@ export interface WorldDrop {
   label: string;
 }
 
+export type ProjectileKind =
+  | 'arrow'
+  | 'crit_arrow'
+  | 'bolt'
+  | 'crit_bolt'
+  | 'bone_arrow'
+  | 'fire_arrow'
+  | 'spell';
+
 export interface Projectile {
   id: string;
+  kind?: ProjectileKind;
   owner: 'player' | 'colonist' | 'enemy';
   killSource?: 'player' | 'colonist' | 'player_tower' | 'village_tower';
   hunterNpcId?: string;
@@ -622,7 +678,11 @@ export interface WorldNPC {
     | 'miner'
     | 'doctor'
     | 'hunter'
-    | 'butcher';
+    | 'butcher'
+    | 'tavernkeeper'
+    | 'brewer'
+    | 'beekeeper'
+    | 'baker';
   race?: RaceId;
   guardKind?: 'spearman' | 'archer';
   townName?: string;
@@ -948,6 +1008,8 @@ export interface WorldSave {
   villageFarmsSeeded?: boolean;
   economyState?: Record<string, SettlementEconomy>;
   signLabels?: Record<string, { title: string; profession: string }>;
+  apiaryReadyDay?: Record<string, number>;
+  snareTrapReadyDay?: Record<string, number>;
   currencyVersion?: number;
   killsTotal: number;
   updatedAt: number;

@@ -1,7 +1,17 @@
 import { useMemo, useState } from 'react';
 import { X, Flame, Hammer, Palette, CircleDot, Lock, Wrench, FlaskConical, Utensils, Minus, Plus } from 'lucide-react';
 import { CharacterSave, WorkstationKind } from '../types/game';
-import { CRAFTING_RECIPES, CraftingRecipe, CraftingStationId, ITEM_CATALOG } from '../engine/catalog';
+import {
+  CRAFTING_RECIPES,
+  CraftingRecipe,
+  CraftingStationId,
+  DISCOVERABLE_RECIPE_HINTS,
+  getProfessionLevel,
+  getRecipeProfessionSkill,
+  isRecipeDiscovered,
+  ITEM_CATALOG,
+  PROFESSION_META,
+} from '../engine/catalog';
 import { BLUEPRINT_DEFS } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
@@ -57,13 +67,23 @@ const STATION_META: Record<ModalStationKey, { title: string; desc: string; verb:
   },
   carpenter_bench: {
     title: 'Carpenter Sawhorse Bench',
-    desc: 'Select timber structures, roofs, masonry, gates, or furnishings to plane and assemble.',
+    desc: 'Select timber walls, roofs, bridges, doors, or furnishings to plane and assemble.',
     verb: 'Build',
   },
+  mason_bench: {
+    title: "Stonemason's Banker Bench",
+    desc: 'Select cut stone, kiln bricks, slate, or lime mortar to dress fortified walls, arches, and roofs.',
+    verb: 'Dress',
+  },
   tanning_vat: {
-    title: 'Bark Tanning Vat & Loom',
-    desc: 'Select raw hides, pelts, wool, or flax to cure leather, weave cloth, and stitch winter garments.',
+    title: 'Bark Tanning Vat',
+    desc: 'Select raw hides, pelts, and pine resin to tan cured leather and craft cold-weather fur garments.',
     verb: 'Tan',
+  },
+  loom_bench: {
+    title: "Weaver's Loom & Tailor Bench",
+    desc: 'Select wool fleece or retted flax to weave cloth, roll linen bandages, and quilt gambesons.',
+    verb: 'Weave',
   },
   butcher_block: {
     title: 'Oak Butcher Block',
@@ -84,6 +104,16 @@ const STATION_META: Record<ModalStationKey, { title: string; desc: string; verb:
     title: 'Brine Preservation Barrel',
     desc: 'Select meats, fish, cabbage, or milk to pack in brine salt or age into cellar cheese.',
     verb: 'Preserve',
+  },
+  brewing_vat: {
+    title: 'Copper-Banded Brewing Vat',
+    desc: 'Malted barley, aromatic hops, woodland berries, and honey ferment here into ale, cider, and mead.',
+    verb: 'Brew',
+  },
+  apiary: {
+    title: 'Woven Straw Apiary Skep',
+    desc: 'Render golden honeycomb into sealed honey jars and beeswax, or dip smokeless beeswax candles.',
+    verb: 'Render',
   },
   apothecary_bench: {
     title: 'Apothecary Herb Bench',
@@ -166,7 +196,8 @@ export function WorkstationModal({
       if (subFilter === 'all') return true;
       if (subFilter === 'ready') {
         const hasBp = !rec.requiredBlueprint || (character.knownBlueprints ?? []).includes(rec.requiredBlueprint);
-        return hasBp && rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
+        const discovered = isRecipeDiscovered(character, rec.id);
+        return hasBp && discovered && rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
       }
       if (stationKey === 'carpenter_bench') return getCarpenterGroup(rec) === subFilter;
       if (stationKey === 'campfire' || stationKey === 'hearth') return getCookingGroup(rec) === subFilter;
@@ -178,12 +209,15 @@ export function WorkstationModal({
     return [...base].sort((a, b) => {
       const aHasBp = !a.requiredBlueprint || (character.knownBlueprints ?? []).includes(a.requiredBlueprint);
       const bHasBp = !b.requiredBlueprint || (character.knownBlueprints ?? []).includes(b.requiredBlueprint);
-      const aReady = aHasBp && a.ingredients.every((ing) => countOf(ing.id) >= ing.count);
-      const bReady = bHasBp && b.ingredients.every((ing) => countOf(ing.id) >= ing.count);
+      const aDisc = isRecipeDiscovered(character, a.id);
+      const bDisc = isRecipeDiscovered(character, b.id);
+      const aReady = aHasBp && aDisc && a.ingredients.every((ing) => countOf(ing.id) >= ing.count);
+      const bReady = bHasBp && bDisc && b.ingredients.every((ing) => countOf(ing.id) >= ing.count);
       if (aReady !== bReady) return aReady ? -1 : 1;
+      if (aDisc !== bDisc) return aDisc ? -1 : 1;
       return 0;
     });
-  }, [allStationRecipes, character.inventory, character.knownBlueprints, stationKey, subFilter]);
+  }, [allStationRecipes, character, stationKey, subFilter]);
 
   const activeRecipe = useMemo(() => {
     if (selectedRecipeId && filteredRecipes.some((r) => r.id === selectedRecipeId)) {
@@ -280,9 +314,10 @@ export function WorkstationModal({
   const activeHasBlueprint = activeRecipe
     ? !activeRecipe.requiredBlueprint || (character.knownBlueprints ?? []).includes(activeRecipe.requiredBlueprint)
     : false;
+  const activeIsDiscovered = activeRecipe ? isRecipeDiscovered(character, activeRecipe.id) : false;
   const maxBatchCount = activeRecipe
     ? activeRecipe.outputArmor
-      ? activeHasBlueprint && activeRecipe.ingredients.every((ing) => countOf(ing.id) >= ing.count)
+      ? activeHasBlueprint && activeIsDiscovered && activeRecipe.ingredients.every((ing) => countOf(ing.id) >= ing.count)
         ? 1
         : 0
       : Math.min(
@@ -291,7 +326,9 @@ export function WorkstationModal({
         )
     : 0;
   const effectiveQty = activeRecipe?.outputArmor ? 1 : Math.max(1, Math.min(batchQty, Math.max(1, maxBatchCount)));
-  const canCraftBatch = Boolean(activeRecipe && activeHasBlueprint && maxBatchCount >= effectiveQty && effectiveQty >= 1);
+  const canCraftBatch = Boolean(
+    activeRecipe && activeHasBlueprint && activeIsDiscovered && maxBatchCount >= effectiveQty && effectiveQty >= 1
+  );
 
   const filterTabs: { id: string; label: string }[] =
     stationKey === 'carpenter_bench'
@@ -299,7 +336,6 @@ export function WorkstationModal({
           { id: 'all', label: 'All' },
           { id: 'ready', label: 'Ready' },
           { id: 'timber', label: 'Timber & Doors' },
-          { id: 'masonry', label: 'Masonry' },
           { id: 'furniture', label: 'Furnishings' },
         ]
       : stationKey === 'campfire' || stationKey === 'hearth'
@@ -334,16 +370,17 @@ export function WorkstationModal({
                 stationKey === 'bakery_oven' ||
                 stationKey === 'smelter' ||
                 stationKey === 'smoke_rack') && <Flame className="w-5 h-5 text-amber-400" />}
-              {stationKey === 'forge' && <Hammer className="w-5 h-5 text-amber-400" />}
-              {stationKey === 'carpenter_bench' && <Wrench className="w-5 h-5 text-amber-400" />}
+              {(stationKey === 'forge' || stationKey === 'mason_bench') && <Hammer className="w-5 h-5 text-amber-400" />}
+              {(stationKey === 'carpenter_bench' || stationKey === 'loom_bench') && <Wrench className="w-5 h-5 text-amber-400" />}
               {stationKey === 'anvil' && <Palette className="w-5 h-5 text-amber-400" />}
-              {(stationKey === 'mill' || stationKey === 'drying_rack') && (
+              {(stationKey === 'mill' || stationKey === 'drying_rack' || stationKey === 'apiary') && (
                 <CircleDot className="w-5 h-5 text-amber-400" />
               )}
               {stationKey === 'butcher_block' && <Utensils className="w-5 h-5 text-amber-400" />}
               {(stationKey === 'apothecary_bench' ||
                 stationKey === 'tanning_vat' ||
-                stationKey === 'salting_barrel') && <FlaskConical className="w-5 h-5 text-amber-400" />}
+                stationKey === 'salting_barrel' ||
+                stationKey === 'brewing_vat') && <FlaskConical className="w-5 h-5 text-amber-400" />}
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-lg font-bold text-[#f5efe4] truncate">{meta.title}</h2>
@@ -550,7 +587,8 @@ export function WorkstationModal({
                   const hasBp =
                     !rec.requiredBlueprint ||
                     (character.knownBlueprints ?? []).includes(rec.requiredBlueprint);
-                  const ready = hasBp && rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
+                  const discovered = isRecipeDiscovered(character, rec.id);
+                  const ready = hasBp && discovered && rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
                   const selected = activeRecipe?.id === rec.id;
                   const primaryIng = rec.ingredients[0];
                   const primaryName = ITEM_CATALOG[primaryIng.id]?.name ?? primaryIng.id;
@@ -591,10 +629,10 @@ export function WorkstationModal({
                       </div>
                       <span
                         className={`text-[11px] font-mono-tabular shrink-0 ${
-                          !hasBp ? 'text-amber-300' : ready ? 'text-emerald-300' : 'text-[#6c7388]'
+                          !hasBp || !discovered ? 'text-amber-300' : ready ? 'text-emerald-300' : 'text-[#6c7388]'
                         }`}
                       >
-                        {!hasBp ? 'Locked' : ready ? 'Ready' : 'Need Mats'}
+                        {!hasBp ? 'Blueprint' : !discovered ? 'Locked' : ready ? 'Ready' : 'Need Mats'}
                       </span>
                     </button>
                   );
@@ -609,6 +647,9 @@ export function WorkstationModal({
                   const out = ITEM_CATALOG[activeRecipe.outputId];
                   const displayName = activeRecipe.outputArmor?.name ?? out?.name ?? activeRecipe.outputId;
                   const totalOut = activeRecipe.outputCount * effectiveQty;
+                  const skillKey = getRecipeProfessionSkill(activeRecipe);
+                  const skillLevel = getProfessionLevel(character, skillKey);
+                  const discoveryHint = DISCOVERABLE_RECIPE_HINTS[activeRecipe.id]?.hint;
 
                   return (
                     <>
@@ -626,6 +667,10 @@ export function WorkstationModal({
                             </h3>
                             <div className="text-[11px] font-mono-tabular text-[#9fa4b5] mt-0.5">
                               In Pack: <span className="text-[#e5e1d8]">{countOf(activeRecipe.outputId)}</span>
+                              {' · '}
+                              <span>
+                                {PROFESSION_META[skillKey].label} Lv.{skillLevel}
+                              </span>
                               {activeRecipe.outputArmor && (
                                 <>
                                   {' · '}+{activeRecipe.outputArmor.defense} Def · +{activeRecipe.outputArmor.warmthBonus}{' '}
@@ -638,6 +683,16 @@ export function WorkstationModal({
 
                         {out?.description && (
                           <p className="text-xs text-[#b8b3a8] leading-relaxed">{out.description}</p>
+                        )}
+
+                        {!activeIsDiscovered && (
+                          <div className="flex items-center gap-2 text-xs text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded-lg px-3 py-2">
+                            <Lock className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              Recipe Undiscovered —{' '}
+                              {discoveryHint ?? 'Learn from a village mentor, codex book, or craft experimentation.'}
+                            </span>
+                          </div>
                         )}
 
                         {!activeHasBlueprint && activeRecipe.requiredBlueprint && (
@@ -751,11 +806,13 @@ export function WorkstationModal({
                         >
                           {!activeHasBlueprint
                             ? 'Blueprint Locked'
-                            : maxBatchCount <= 0
-                              ? 'Missing Materials'
-                              : effectiveQty > 1
-                                ? `${meta.verb} ${effectiveQty}x (${totalOut} ${displayName})`
-                                : `${meta.verb} ${displayName}`}
+                            : !activeIsDiscovered
+                              ? 'Recipe Undiscovered'
+                              : maxBatchCount <= 0
+                                ? 'Missing Materials'
+                                : effectiveQty > 1
+                                  ? `${meta.verb} ${effectiveQty}x (${totalOut} ${displayName})`
+                                  : `${meta.verb} ${displayName}`}
                         </button>
                       </div>
                     </>

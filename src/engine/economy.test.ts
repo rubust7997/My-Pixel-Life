@@ -1,11 +1,30 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CRAFTING_RECIPES, createDefaultCharacter, FISH_SPECIES, ITEM_CATALOG } from './catalog';
+import {
+  computeFoodCraftQuality,
+  CRAFTING_RECIPES,
+  createDefaultCharacter,
+  FISH_SPECIES,
+  getDiscoveredStarterRecipes,
+  getSeasonForDay,
+  getSeasonalCropMultiplier,
+  getSeasonLabel,
+  isRecipeDiscovered,
+  ITEM_CATALOG,
+  WILDLIFE_BESTIARY_DEFS,
+} from './catalog';
 import { createSettlementEconomy, MARKET_ITEM_META, quoteItemInSettlement, quoteSaleBatch, tickSettlementEconomiesForDawn } from './economy';
 import { TileType, TownInfo, WorldNPC, WorldSave } from '../types/game';
-import { getProfessionTradeCatalog } from './offlineDM';
+import { getProfessionTradeCatalog, getTeachableRecipesForNpc } from './offlineDM';
 import { buildNpcPaperDollSpec } from './paperDoll';
-import { ITEM_SPRITES } from './pixelArt';
+import {
+  ARROW_DIRECTIONS,
+  ARROW_SPRITE_MODELS,
+  getArrowDirection,
+  getArrowSpriteForVelocity,
+  resolveProjectileArrowVariant,
+} from './arrowSprites';
+import { isValidSpriteGrid, ITEM_SPRITES } from './pixelArt';
 import { resolveUnderlyingFloor } from './renderer';
 
 const town: TownInfo = { name: 'Millfield', tx: 1, ty: 0, kind: 'outpost' };
@@ -324,3 +343,179 @@ test('outdoor benches adopt surrounding ground tiles instead of indoor floorboar
   );
   assert.equal(resolveUnderlyingFloor(5, 5, indoorRoomGetter, 'overworld', 'wood_floor'), 'wood_floor');
 });
+
+test('medieval workbenches separate masonry, weaving, brewing, and apiculture authentically', () => {
+  const stoneWall = CRAFTING_RECIPES.find((r) => r.outputId === 'stone_wall');
+  const brickWall = CRAFTING_RECIPES.find((r) => r.outputId === 'brick_wall');
+  const cloth = CRAFTING_RECIPES.find((r) => r.outputId === 'woven_cloth');
+  const bandage = CRAFTING_RECIPES.find((r) => r.outputId === 'linen_bandage');
+  const ale = CRAFTING_RECIPES.find((r) => r.outputId === 'tavern_ale');
+  const honey = CRAFTING_RECIPES.find((r) => r.outputId === 'honey_jar');
+
+  assert.equal(stoneWall?.station, 'mason_bench');
+  assert.equal(brickWall?.station, 'mason_bench');
+  assert.equal(cloth?.station, 'loom_bench');
+  assert.equal(bandage?.station, 'loom_bench');
+  assert.equal(ale?.station, 'brewing_vat');
+  assert.equal(honey?.station, 'apiary');
+  assert.equal(
+    CRAFTING_RECIPES.some((r) => r.station === 'carpenter_bench' && (r.outputId === 'stone_wall' || r.outputId === 'brick_wall')),
+    false
+  );
+});
+
+test('5-tier food and craft quality scales with skill, freshness, and workstation', () => {
+  assert.equal(
+    computeFoodCraftQuality({ skillLevel: 1, avgIngredientFreshness: 15, usedWorkstation: false }),
+    'poor'
+  );
+  assert.equal(
+    computeFoodCraftQuality({ skillLevel: 1, avgIngredientFreshness: 65, usedWorkstation: false }),
+    'common'
+  );
+  assert.equal(
+    computeFoodCraftQuality({ skillLevel: 3, avgIngredientFreshness: 80, usedWorkstation: true }),
+    'good'
+  );
+  assert.equal(
+    computeFoodCraftQuality({ skillLevel: 6, avgIngredientFreshness: 95, usedWorkstation: true }),
+    'excellent'
+  );
+  assert.equal(
+    computeFoodCraftQuality({ skillLevel: 9, avgIngredientFreshness: 100, usedWorkstation: true }),
+    'masterwork'
+  );
+});
+
+test('seasons cycle every 7 days and adjust crop growth multipliers', () => {
+  assert.equal(getSeasonForDay(1), 'spring');
+  assert.equal(getSeasonLabel(1), 'Spring (1/7)');
+  assert.equal(getSeasonForDay(8), 'summer');
+  assert.equal(getSeasonForDay(15), 'autumn');
+  assert.equal(getSeasonForDay(22), 'winter');
+  assert.equal(getSeasonForDay(29), 'spring');
+
+  assert.ok(getSeasonalCropMultiplier('wheat', 'spring') > getSeasonalCropMultiplier('wheat', 'winter'));
+  assert.ok(getSeasonalCropMultiplier('cabbage', 'winter') > getSeasonalCropMultiplier('wheat', 'winter'));
+});
+
+test('recipe discovery gates advanced medieval recipes until learned from NPCs or books', () => {
+  const starterChar = createDefaultCharacter('Novice', 'Hearthbound', 'human');
+  const starters = getDiscoveredStarterRecipes();
+  assert.ok(starters.includes('r_bread_flour'));
+  assert.equal(isRecipeDiscovered(starterChar, 'r_bread_flour'), true);
+  assert.equal(isRecipeDiscovered(starterChar, 'r_tavern_ale'), false);
+
+  const brewerTeachable = getTeachableRecipesForNpc({ occupation: 'brewer', faction: 'merchant' }, starterChar);
+  assert.ok(brewerTeachable.some((entry) => entry.recipe.id === 'r_tavern_ale'));
+
+  const tavernCatalog = getProfessionTradeCatalog({ occupation: 'tavernkeeper', canTrade: true });
+  const brewerCatalog = getProfessionTradeCatalog({ occupation: 'brewer', canTrade: true });
+  const beekeeperCatalog = getProfessionTradeCatalog({ occupation: 'beekeeper', canTrade: true });
+  assert.ok(tavernCatalog.some((item) => item.id === 'tavern_ale'));
+  assert.ok(brewerCatalog.some((item) => item.id === 'manual_brewing'));
+  assert.ok(beekeeperCatalog.some((item) => item.id === 'honey_jar'));
+});
+
+test('wild boar and domestic pig pork remain strictly separated across carcasses, recipes, and sprites', () => {
+  assert.ok(WILDLIFE_BESTIARY_DEFS.boar.drops.includes('boar_carcass'));
+  assert.equal(WILDLIFE_BESTIARY_DEFS.boar.drops.includes('pork_carcass'), false);
+  assert.ok(WILDLIFE_BESTIARY_DEFS.pig.drops.includes('pork_carcass'));
+  assert.equal(WILDLIFE_BESTIARY_DEFS.pig.drops.includes('boar_carcass'), false);
+
+  const expectedPairs: Array<[string, string, string]> = [
+    ['r_dress_boar', 'boar_carcass', 'raw_boar'],
+    ['r_dress_hog', 'pork_carcass', 'raw_pork'],
+    ['r_roast_boar', 'raw_boar', 'roast_boar'],
+    ['r_roast_pork', 'raw_pork', 'roast_pork'],
+    ['r_smoked_boar_ham', 'raw_boar', 'smoked_boar_ham'],
+    ['r_smoked_pork_ham', 'raw_pork', 'smoked_pork_ham'],
+    ['r_boar_sausage', 'raw_boar', 'boar_sausage'],
+    ['r_spiced_sausage', 'raw_pork', 'spiced_sausage'],
+    ['r_dry_boar', 'raw_boar', 'dried_boar'],
+    ['r_dry_pork', 'raw_pork', 'dried_pork'],
+    ['r_salted_boar', 'raw_boar', 'salt_cured_boar'],
+    ['r_salted_pork', 'raw_pork', 'salt_cured_pork'],
+    ['r_boar_pasty', 'raw_boar', 'boar_pasty'],
+    ['r_pork_pie', 'raw_pork', 'pork_pie'],
+  ];
+
+  for (const [recipeId, requiredIngredient, expectedOutput] of expectedPairs) {
+    const recipe = CRAFTING_RECIPES.find((r) => r.id === recipeId);
+    assert.ok(recipe, `expected recipe ${recipeId} to exist`);
+    assert.equal(recipe.outputId, expectedOutput);
+    assert.ok(
+      recipe.ingredients.some((ing) => ing.id === requiredIngredient),
+      `expected ${recipeId} to require ${requiredIngredient}`
+    );
+    const forbidden = requiredIngredient === 'raw_boar' || requiredIngredient === 'boar_carcass' ? ['raw_pork', 'pork_carcass'] : ['raw_boar', 'boar_carcass'];
+    assert.equal(
+      recipe.ingredients.some((ing) => forbidden.includes(ing.id)),
+      false,
+      `expected ${recipeId} not to mix boar and pork cuts`
+    );
+  }
+
+  const distinctPairs: Array<[string, string]> = [
+    ['boar_carcass', 'pork_carcass'],
+    ['raw_boar', 'raw_pork'],
+    ['roast_boar', 'roast_pork'],
+    ['smoked_boar_ham', 'smoked_pork_ham'],
+    ['boar_sausage', 'spiced_sausage'],
+    ['dried_boar', 'dried_pork'],
+    ['salt_cured_boar', 'salt_cured_pork'],
+    ['boar_pasty', 'pork_pie'],
+  ];
+  for (const [boarId, porkId] of distinctPairs) {
+    assert.notEqual(ITEM_SPRITES[boarId].join('|'), ITEM_SPRITES[porkId].join('|'), `expected distinct sprites for ${boarId} and ${porkId}`);
+    assert.ok(MARKET_ITEM_META[boarId], `expected market metadata for ${boarId}`);
+    assert.ok(MARKET_ITEM_META[porkId], `expected market metadata for ${porkId}`);
+  }
+});
+
+test('8-directional arrow sprite model provides 8 distinct directional sprites for archery projectiles', () => {
+  const variants = Object.keys(ARROW_SPRITE_MODELS) as Array<keyof typeof ARROW_SPRITE_MODELS>;
+  assert.deepEqual(variants.sort(), ['arrow', 'bolt', 'bone_arrow', 'crit_arrow', 'crit_bolt', 'fire_arrow'].sort());
+
+  for (const variant of variants) {
+    const model = ARROW_SPRITE_MODELS[variant];
+    assert.equal(model.octants.length, 8);
+    const serialized = new Set<string>();
+    for (const dir of ARROW_DIRECTIONS) {
+      const grid = model.directions[dir];
+      assert.equal(isValidSpriteGrid(grid), true, `expected valid 16x16 grid for ${variant} ${dir}`);
+      assert.equal(grid.length, 256);
+      assert.ok(grid.some((c) => c !== ''), `expected non-empty pixels for ${variant} ${dir}`);
+      serialized.add(grid.join('|'));
+    }
+    assert.equal(serialized.size, 8, `expected 8 distinct directional sprites for ${variant}`);
+  }
+
+  const vectors: Array<[number, number, (typeof ARROW_DIRECTIONS)[number]]> = [
+    [100, 0, 'east'],
+    [100, 100, 'south_east'],
+    [0, 100, 'south'],
+    [-100, 100, 'south_west'],
+    [-100, 0, 'west'],
+    [-100, -100, 'north_west'],
+    [0, -100, 'north'],
+    [100, -100, 'north_east'],
+  ];
+  for (const [vx, vy, expectedDir] of vectors) {
+    assert.equal(getArrowDirection(vx, vy), expectedDir);
+    assert.deepEqual(
+      getArrowSpriteForVelocity('arrow', vx, vy),
+      ARROW_SPRITE_MODELS.arrow.directions[expectedDir]
+    );
+  }
+
+  assert.equal(resolveProjectileArrowVariant({ id: 'arr_1', color: '#e8e6e1' }), 'arrow');
+  assert.equal(resolveProjectileArrowVariant({ id: 'arr_2', kind: 'crit_arrow', color: '#f7d66d' }), 'crit_arrow');
+  assert.equal(resolveProjectileArrowVariant({ id: 'blt_1', color: '#b4c2d4' }), 'bolt');
+  assert.equal(resolveProjectileArrowVariant({ id: 'wt_1', color: '#f29d38', element: 'fire' }), 'fire_arrow');
+  assert.equal(resolveProjectileArrowVariant({ id: 'ep_1', color: '#e05545' }), 'bone_arrow');
+  assert.equal(resolveProjectileArrowVariant({ id: 'ep_2', kind: 'spell', color: '#b678db' }), null);
+  assert.equal(resolveProjectileArrowVariant({ id: 'pr_1', kind: 'spell', color: '#f29d38', element: 'fire' }), null);
+});
+
+

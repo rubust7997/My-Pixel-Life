@@ -1,5 +1,5 @@
-import { BackpackId, DMDialogueResponse, FactionId, Quest, WorldNPC } from '../types/game';
-import { BACKPACK_DEFS } from './catalog';
+import { BackpackId, CharacterSave, DMDialogueResponse, FactionId, Quest, WorldNPC } from '../types/game';
+import { BACKPACK_DEFS, CRAFTING_RECIPES, CraftingRecipe, DISCOVERABLE_RECIPE_HINTS, isRecipeDiscovered } from './catalog';
 
 function pick<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
@@ -128,14 +128,69 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'iron_ore', label: 'Raw Iron Ore', baseCost: 700, defaultCount: 3, maxCount: 6, summary: 'Smelting ore' },
       { id: 'coal_ore', label: 'Black Coal Seam', baseCost: 600, defaultCount: 3, maxCount: 6, summary: 'High-heat smelter fuel' },
       { id: 'iron_ingot', label: 'Iron Ingot', baseCost: 1600, defaultCount: 2, maxCount: 4, summary: 'Forged iron bar' },
+      { id: 'iron_hardware', label: 'Nails & Iron Hinges', baseCost: 1500, defaultCount: 2, maxCount: 5, summary: 'Structural doors, chests & gates' },
       { id: 'silver_ingot', label: 'Silver Ingot', baseCost: 3200, defaultCount: 1, maxCount: 2, summary: 'Warded silver alloy' },
       { id: 'runesteel_ingot', label: 'Runesteel Ingot', baseCost: 4800, defaultCount: 1, maxCount: 2, summary: 'Blueprint + Rep alloy' },
       { id: 'fired_brick', label: 'Kiln-Fired Brick', baseCost: 900, defaultCount: 4, maxCount: 8, summary: 'Brick wall masonry' },
+      { id: 'lime_mortar', label: 'Lime Mortar', baseCost: 1000, defaultCount: 3, maxCount: 6, summary: 'Mason mortar for walls & arches' },
+      { id: 'charcoal', label: 'Kiln Charcoal', baseCost: 800, defaultCount: 4, maxCount: 8, summary: 'Hot forge & kiln fuel' },
       { id: 'arrow_bundle', label: 'Iron Arrows', baseCost: 275, defaultCount: 8, maxCount: 12, summary: 'Bow ammunition' },
       { id: 'bolt_bundle', label: 'Steel Bolts', baseCost: 400, defaultCount: 6, maxCount: 10, summary: 'Crossbow bolts' },
       { id: 'pickaxe', label: 'Iron Pickaxe', baseCost: 2000, defaultCount: 1, maxCount: 1, summary: 'Ore mining tool' },
       { id: 'axe', label: "Woodcutter's Axe", baseCost: 1600, defaultCount: 1, maxCount: 1, summary: 'Logging tool' },
+      { id: 'sickle', label: 'Steel Harvest Sickle', baseCost: 2200, defaultCount: 1, maxCount: 1, summary: 'Reaps ripe crops & wild herbs' },
       { id: 'repair_hammer', label: 'Mason Hammer', baseCost: 1800, defaultCount: 1, maxCount: 1, summary: 'Repairs walls' },
+      { id: 'repair_kit', label: 'Field Repair Kit', baseCost: 2600, defaultCount: 1, maxCount: 2, summary: 'Restores gear & structures in the field' },
+      { id: 'iron_lantern', label: 'Wrought Iron Lantern', baseCost: 2400, defaultCount: 1, maxCount: 2, summary: 'Stormproof brass & iron light' },
+      { id: 'smithing_codex', label: 'Guild Smithing Codex', baseCost: 4400, defaultCount: 1, maxCount: 1, summary: 'Teaches Iron Hardware, Lanterns & Traps' },
+    ];
+  }
+
+  if (occ === 'tavernkeeper' || occ === 'baker' || role.includes('tavern') || role.includes('innkeeper') || role.includes('baker')) {
+    return [
+      { id: 'tavern_ale', label: 'Flagon of Tavern Ale', baseCost: 2000, defaultCount: 1, maxCount: 4, summary: 'Hearth ale brewed with hops' },
+      { id: 'table_ale', label: 'Small Table Ale', baseCost: 1400, defaultCount: 2, maxCount: 5, summary: 'Light daily tavern brew' },
+      { id: 'honey_mead', label: 'Golden Honey Mead', baseCost: 2400, defaultCount: 1, maxCount: 3, summary: 'Warming apiary mead' },
+      { id: 'berry_cider', label: 'Orchard Berry Cider', baseCost: 1600, defaultCount: 1, maxCount: 4, summary: 'Crisp fermented berry cider' },
+      { id: 'barley_loaf', label: 'Crusty Barley Loaf', baseCost: 1400, defaultCount: 2, maxCount: 5, summary: 'Dense medieval hearth loaf' },
+      { id: 'honey_cake', label: 'Glazed Honey Cake', baseCost: 2200, defaultCount: 1, maxCount: 3, summary: 'Sweet festival pastry' },
+      { id: 'spiced_sausage', label: 'Spiced Tavern Sausage', baseCost: 2200, defaultCount: 1, maxCount: 4, summary: 'Garlic-seasoned cured links' },
+      { id: 'grain_pottage', label: 'Hearth Grain Pottage', baseCost: 1500, defaultCount: 1, maxCount: 4, summary: 'Steaming thick barley & veg stew' },
+      { id: 'mutton_stew', label: 'Spiced Mutton Stew', baseCost: 2200, defaultCount: 1, maxCount: 3, summary: 'Hearty tavern bowl' },
+      { id: 'meat_pie', label: 'Savory Meat Pie', baseCost: 2400, defaultCount: 1, maxCount: 3, summary: 'Golden pastry supper' },
+      { id: 'cookbook_bakery', label: 'Hearth & Oven Cookbook', baseCost: 3400, defaultCount: 1, maxCount: 1, summary: 'Teaches Honey Cake, Pastries & Pottage' },
+      { id: 'manual_brewing', label: "Cooper's Brewing Manual", baseCost: 3800, defaultCount: 1, maxCount: 1, summary: 'Teaches Tavern Ale, Mead & Cider' },
+    ];
+  }
+
+  if (occ === 'brewer' || role.includes('brewer') || role.includes('maltster')) {
+    return [
+      { id: 'barley_malt', label: 'Kilned Barley Malt', baseCost: 1100, defaultCount: 3, maxCount: 6, summary: 'Malted grain for ale vats' },
+      { id: 'wild_hops', label: 'Dried Hops Cones', baseCost: 800, defaultCount: 3, maxCount: 6, summary: 'Bittering flower for tavern ale' },
+      { id: 'ceramic_crock', label: 'Glazed Ceramic Crock', baseCost: 1000, defaultCount: 2, maxCount: 5, summary: 'Fermenting vessel for brews & salves' },
+      { id: 'table_ale', label: 'Small Table Ale', baseCost: 1400, defaultCount: 2, maxCount: 5, summary: 'Daily fermented malt ale' },
+      { id: 'tavern_ale', label: 'Flagon of Tavern Ale', baseCost: 2000, defaultCount: 1, maxCount: 4, summary: 'Hop-spiced ale (+45 Stamina)' },
+      { id: 'honey_mead', label: 'Golden Honey Mead', baseCost: 2400, defaultCount: 1, maxCount: 3, summary: 'Sweet fermented honey wine' },
+      { id: 'spiced_mead', label: 'Spiced Metheglin Mead', baseCost: 3000, defaultCount: 1, maxCount: 2, summary: 'Restores +40 HP, +55 Stamina & +45 Warmth' },
+      { id: 'berry_cider', label: 'Orchard Berry Cider', baseCost: 1600, defaultCount: 1, maxCount: 4, summary: 'Pressed woodland berry cider' },
+      { id: 'brewing_vat', label: 'Oak Brewing Vat', baseCost: 2800, defaultCount: 1, maxCount: 1, summary: 'Ferments malt, hops & honey at home' },
+      { id: 'barley_seed', label: 'Barley Seeds', baseCost: 500, defaultCount: 4, maxCount: 8, summary: 'Plant barley for malting & bread' },
+      { id: 'hops_seed', label: 'Hops Bine Cuttings', baseCost: 700, defaultCount: 3, maxCount: 6, summary: 'Grow trellised hops for ale' },
+      { id: 'manual_brewing', label: "Cooper's Brewing Manual", baseCost: 3800, defaultCount: 1, maxCount: 1, summary: 'Teaches Tavern Ale, Mead & Cider' },
+    ];
+  }
+
+  if (occ === 'beekeeper' || role.includes('beekeeper') || role.includes('apiarist')) {
+    return [
+      { id: 'honeycomb', label: 'Fresh Honeycomb', baseCost: 1100, defaultCount: 2, maxCount: 6, summary: 'Press for honey & beeswax' },
+      { id: 'honey_jar', label: 'Sealed Honey Jar', baseCost: 1800, defaultCount: 2, maxCount: 5, summary: 'For mead, honey cake & salves' },
+      { id: 'beeswax', label: 'Rendered Beeswax', baseCost: 1200, defaultCount: 2, maxCount: 6, summary: 'For candles, poultices & balm' },
+      { id: 'beeswax_candle', label: 'Dipped Beeswax Candle', baseCost: 1600, defaultCount: 2, maxCount: 5, summary: 'Clean-burning lantern fuel' },
+      { id: 'honey_mead', label: 'Golden Honey Mead', baseCost: 2400, defaultCount: 1, maxCount: 3, summary: 'Aged apiary mead' },
+      { id: 'chamomile_herb', label: 'Dried Chamomile', baseCost: 800, defaultCount: 2, maxCount: 6, summary: 'For calming teas & bees' },
+      { id: 'lavender_herb', label: 'Fragrant Lavender', baseCost: 1000, defaultCount: 2, maxCount: 5, summary: 'For perfume & linens' },
+      { id: 'chamomile_seed', label: 'Chamomile Seeds', baseCost: 700, defaultCount: 3, maxCount: 6, summary: 'Plant nectar-rich chamomile' },
+      { id: 'apiary', label: 'Woven Straw Apiary Skep', baseCost: 2400, defaultCount: 1, maxCount: 1, summary: 'Produces honeycomb in Spring–Autumn' },
     ];
   }
 
@@ -143,6 +198,10 @@ export function getProfessionTradeCatalog(npc: {
     return [
       { id: 'chirurgeon_poultice', label: 'Chirurgeon Poultice', baseCost: 3000, defaultCount: 1, maxCount: 3, summary: 'Restores +90 HP & +12 Warmth' },
       { id: 'healing_salve', label: 'Sunroot Salve', baseCost: 2200, defaultCount: 1, maxCount: 4, summary: 'Restores +60 HP' },
+      { id: 'linen_bandage', label: 'Woven Linen Bandage', baseCost: 1400, defaultCount: 2, maxCount: 5, summary: 'Restores +42 HP cleanly' },
+      { id: 'chamomile_tea', label: 'Steaming Chamomile Tea', baseCost: 1600, defaultCount: 1, maxCount: 4, summary: 'Restores +30 HP, +35 Stamina & +30 Warmth' },
+      { id: 'willow_draught', label: 'Willow-Bark Draught', baseCost: 2200, defaultCount: 1, maxCount: 3, summary: 'Pain & fever tonic (+65 HP & +25 Stamina)' },
+      { id: 'yarrow_poultice', label: 'Yarrow Field Poultice', baseCost: 2400, defaultCount: 1, maxCount: 3, summary: 'Traditional wound wrap (+75 HP)' },
       { id: 'antidote_tonic', label: 'Sunleaf Tonic', baseCost: 2600, defaultCount: 1, maxCount: 3, summary: 'Restores +78 HP & +20 Stamina' },
       { id: 'warmth_balm', label: 'Tallow Warmth Balm', baseCost: 1400, defaultCount: 1, maxCount: 4, summary: 'Restores +48 Warmth & sheds wet' },
       { id: 'garlic_broth', label: 'Steaming Garlic Broth', baseCost: 1900, defaultCount: 1, maxCount: 3, summary: 'Restores +46 HP, +54 Food, +38 Warmth' },
@@ -150,20 +209,24 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'mana_vial', label: 'Aether Vial', baseCost: 2800, defaultCount: 1, maxCount: 3, summary: 'Restores +55 Mana' },
       { id: 'poppy_seed', label: 'Crimson Poppy Seeds', baseCost: 600, defaultCount: 3, maxCount: 6, summary: 'Grow scarlet medicinal poppies' },
       { id: 'garlic_seed', label: 'Garlic Clove Sets', baseCost: 500, defaultCount: 3, maxCount: 6, summary: 'Grow garlic bulbs for broths' },
+      { id: 'chamomile_seed', label: 'Chamomile Seeds', baseCost: 700, defaultCount: 3, maxCount: 6, summary: 'Grow soothing chamomile blossoms' },
       { id: 'sunroot_seed', label: 'Sunroot Spores', baseCost: 600, defaultCount: 3, maxCount: 6, summary: 'Grow medicinal sunroot' },
       { id: 'mandrake_seed', label: 'Mandrake Spores', baseCost: 1200, defaultCount: 2, maxCount: 4, summary: 'Grow rare arcane mandrake' },
       { id: 'apothecary_bench', label: 'Apothecary Herb Bench', baseCost: 2800, defaultCount: 1, maxCount: 1, summary: 'Compounds poultices at home' },
+      { id: 'herbal_compendium', label: 'Monastery Herbal Compendium', baseCost: 4000, defaultCount: 1, maxCount: 1, summary: 'Teaches Salves, Draughts & Poultices' },
     ];
   }
 
   if (occ === 'butcher' || role.includes('butcher') || role.includes('abattoir')) {
     return [
       { id: 'raw_venison', label: 'Raw Venison Loin', baseCost: 800, defaultCount: 2, maxCount: 5, summary: 'Lean woodland venison cut' },
-      { id: 'raw_pork', label: 'Raw Boar & Pork Cut', baseCost: 700, defaultCount: 2, maxCount: 6, summary: 'Marbled boar & hog flank' },
+      { id: 'raw_boar', label: 'Raw Boar Cut', baseCost: 750, defaultCount: 2, maxCount: 5, summary: 'Savory wild boar shoulder & loin' },
+      { id: 'raw_pork', label: 'Raw Pork Cut', baseCost: 700, defaultCount: 2, maxCount: 6, summary: 'Marbled village hog flank & chop' },
       { id: 'raw_beef', label: 'Prime Raw Beef', baseCost: 1000, defaultCount: 2, maxCount: 5, summary: 'Rich cattle cut for steaks' },
       { id: 'raw_mutton', label: 'Raw Mutton Chops', baseCost: 800, defaultCount: 2, maxCount: 5, summary: 'Sheep & ibex stew chops' },
       { id: 'raw_poultry', label: 'Raw Dressed Poultry', baseCost: 600, defaultCount: 3, maxCount: 6, summary: 'Dressed hare & fowl cuts' },
-      { id: 'smoked_boar_ham', label: 'Smoked Boar Ham', baseCost: 2200, defaultCount: 1, maxCount: 3, summary: '16-day hickory smoked ham' },
+      { id: 'smoked_boar_ham', label: 'Smoked Boar Ham', baseCost: 2250, defaultCount: 1, maxCount: 3, summary: '16-day hickory smoked wild boar ham' },
+      { id: 'smoked_pork_ham', label: 'Oak-Smoked Pork Bacon', baseCost: 2100, defaultCount: 1, maxCount: 3, summary: '16-day oak smoked farmstead bacon' },
       { id: 'seared_steak', label: 'Bastion Seared Steak', baseCost: 2400, defaultCount: 1, maxCount: 3, summary: '+62 HP & +78 Food meal' },
       { id: 'roast_venison', label: 'Herb-Seared Venison', baseCost: 1900, defaultCount: 1, maxCount: 3, summary: '+54 HP & +68 Food meal' },
       { id: 'mutton_stew', label: 'Spiced Mutton Stew', baseCost: 2200, defaultCount: 1, maxCount: 3, summary: '+56 HP, +70 Food & +42 Warmth' },
@@ -172,7 +235,7 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'animal_fat', label: 'Tallow Fat', baseCost: 450, defaultCount: 3, maxCount: 6, summary: 'Rendered tallow for balm & torches' },
       { id: 'raw_hide', label: 'Raw Animal Hide', baseCost: 600, defaultCount: 2, maxCount: 5, summary: 'Fresh hide from dressed game' },
       { id: 'butcher_block', label: 'Oak Butcher Block', baseCost: 2200, defaultCount: 1, maxCount: 1, summary: 'Dresses hunted carcasses into cuts' },
-      { id: 'smoke_rack', label: 'Timber Smoke Rack', baseCost: 1600, defaultCount: 1, maxCount: 1, summary: 'Smokes pork & meat into rations' },
+      { id: 'smoke_rack', label: 'Timber Smoke Rack', baseCost: 1600, defaultCount: 1, maxCount: 1, summary: 'Smokes boar, pork & meat into rations' },
       { id: 'salting_barrel', label: 'Brine Preservation Barrel', baseCost: 1800, defaultCount: 1, maxCount: 1, summary: 'Salts meats & pickles greens' },
     ];
   }
@@ -180,7 +243,7 @@ export function getProfessionTradeCatalog(npc: {
   if (occ === 'hunter' || role.includes('hunter') || role.includes('tracker') || role.includes('trapper')) {
     return [
       { id: 'deer_carcass', label: 'Stag Carcass', baseCost: 1800, defaultCount: 1, maxCount: 3, summary: 'Carve for Venison, Pelt & Antlers' },
-      { id: 'boar_carcass', label: 'Boar Carcass', baseCost: 2000, defaultCount: 1, maxCount: 3, summary: 'Carve for Pork, Hide & Tallow Fat' },
+      { id: 'boar_carcass', label: 'Wild Boar Carcass', baseCost: 2050, defaultCount: 1, maxCount: 3, summary: 'Carve for Wild Boar, Hide & Tusks' },
       { id: 'hare_carcass', label: 'Meadow Hare Carcass', baseCost: 900, defaultCount: 2, maxCount: 4, summary: 'Carve for Poultry & Soft Hide' },
       { id: 'wolf_pelt', label: 'Thick Fur Pelt', baseCost: 1400, defaultCount: 2, maxCount: 5, summary: 'Warm fur for coats & leather' },
       { id: 'raw_hide', label: 'Raw Animal Hide', baseCost: 600, defaultCount: 3, maxCount: 6, summary: 'Uncured frontier hide' },
@@ -188,6 +251,7 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'fang_trophy', label: 'Predator Fang', baseCost: 1200, defaultCount: 2, maxCount: 4, summary: 'Tips heavy barbed arrows' },
       { id: 'feathers', label: 'Pluck Feathers', baseCost: 250, defaultCount: 4, maxCount: 8, summary: 'Fletching plumes for arrows' },
       { id: 'arrow_bundle', label: 'Iron Arrows', baseCost: 275, defaultCount: 8, maxCount: 12, summary: 'Hunting bow ammunition' },
+      { id: 'hunting_trap', label: 'Iron Jaw Snare Trap', baseCost: 2400, defaultCount: 1, maxCount: 2, summary: 'Deployable snare for wild hares & fowl' },
       { id: 'roast_venison', label: 'Herb-Seared Venison', baseCost: 1900, defaultCount: 1, maxCount: 3, summary: 'Campfire hunter rations' },
       { id: 'cured_jerky', label: 'Smoked Trail Jerky', baseCost: 1600, defaultCount: 1, maxCount: 4, summary: '24-day smoked trail rations' },
       { id: 'warmth_balm', label: 'Tallow Warmth Balm', baseCost: 1400, defaultCount: 1, maxCount: 3, summary: 'Guards against frost & sleet' },
@@ -198,16 +262,21 @@ export function getProfessionTradeCatalog(npc: {
   if (occ === 'farmer' || role.includes('farmer') || role.includes('field tender')) {
     return [
       { id: 'wheat_seed', label: 'Wheat Seeds', baseCost: 400, defaultCount: 4, maxCount: 8, summary: 'Tilled soil crop' },
+      { id: 'barley_seed', label: 'Barley Seeds', baseCost: 500, defaultCount: 4, maxCount: 8, summary: 'Hardy malting & loaf grain' },
+      { id: 'hops_seed', label: 'Hops Bine Cuttings', baseCost: 700, defaultCount: 3, maxCount: 6, summary: 'Trellised brewing hops' },
+      { id: 'chamomile_seed', label: 'Chamomile Seeds', baseCost: 700, defaultCount: 3, maxCount: 6, summary: 'Soothing tea & nectar blossom' },
       { id: 'cabbage_seed', label: 'Winter Cabbage Seeds', baseCost: 400, defaultCount: 4, maxCount: 8, summary: 'Hardy cellar & pickling green' },
       { id: 'garlic_seed', label: 'Garlic Clove Sets', baseCost: 500, defaultCount: 3, maxCount: 6, summary: 'Spice & apothecary ward bulb' },
       { id: 'poppy_seed', label: 'Crimson Poppy Seeds', baseCost: 600, defaultCount: 3, maxCount: 6, summary: 'Medical blossom for chirurgeons' },
       { id: 'flax_seed', label: 'Flax Seeds', baseCost: 500, defaultCount: 3, maxCount: 6, summary: 'Fiber & cloth crop' },
       { id: 'wheat_grain', label: 'Harvested Wheat', baseCost: 275, defaultCount: 4, maxCount: 8, summary: 'Mill into flour' },
+      { id: 'barley_grain', label: 'Harvested Barley', baseCost: 300, defaultCount: 4, maxCount: 8, summary: 'Malt for ale or bake into barley loaves' },
       { id: 'winter_cabbage', label: 'Winter Cabbage', baseCost: 500, defaultCount: 2, maxCount: 6, summary: 'Crisp field vegetable' },
       { id: 'garlic_bulb', label: 'Braided Garlic Bulb', baseCost: 500, defaultCount: 2, maxCount: 6, summary: 'Broth & pickling bulb' },
       { id: 'sunroot_seed', label: 'Sunroot Spores', baseCost: 600, defaultCount: 3, maxCount: 6, summary: 'Healing crop seed' },
       { id: 'nightshade_seed', label: 'Nightshade Seeds', baseCost: 800, defaultCount: 2, maxCount: 5, summary: 'Alchemy herb seed' },
       { id: 'milk', label: 'Fresh Milk', baseCost: 500, defaultCount: 2, maxCount: 5, summary: 'Drink or age into cheese' },
+      { id: 'churned_butter', label: 'Churned Crock Butter', baseCost: 1400, defaultCount: 1, maxCount: 4, summary: 'Salted dairy butter' },
       { id: 'cheese', label: 'Aged Cheese', baseCost: 1400, defaultCount: 1, maxCount: 4, summary: 'Rich farmstead food' },
       { id: 'pickled_greens', label: 'Pickled Cabbage Jar', baseCost: 1500, defaultCount: 1, maxCount: 4, summary: '28-day preserved greens' },
       { id: 'wool', label: 'Raw Fleece', baseCost: 600, defaultCount: 2, maxCount: 6, summary: 'Weave into cloth' },
@@ -217,6 +286,7 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'wood_fence', label: 'Split-Rail Fence', baseCost: 500, defaultCount: 4, maxCount: 8, summary: 'Livestock pen rail' },
       { id: 'pen_gate', label: 'Paddock Pen Gate', baseCost: 900, defaultCount: 1, maxCount: 2, summary: 'Walkable livestock gate' },
       { id: 'hoe', label: 'Farmer Hoe', baseCost: 1400, defaultCount: 1, maxCount: 1, summary: 'Tills & tends crops' },
+      { id: 'sickle', label: 'Steel Harvest Sickle', baseCost: 2200, defaultCount: 1, maxCount: 1, summary: 'Reaps crops & wild herbs with extra seeds' },
       { id: 'shovel', label: 'Iron Spade', baseCost: 1600, defaultCount: 1, maxCount: 1, summary: 'Digs trenches' },
     ];
   }
@@ -224,8 +294,11 @@ export function getProfessionTradeCatalog(npc: {
   if (occ === 'miller' || role.includes('miller')) {
     return [
       { id: 'wheat_grain', label: 'Harvested Wheat', baseCost: 275, defaultCount: 4, maxCount: 8, summary: 'Raw grain' },
+      { id: 'barley_grain', label: 'Harvested Barley', baseCost: 300, defaultCount: 4, maxCount: 8, summary: 'Raw barley for loaves & malt' },
       { id: 'fine_flour', label: 'Milled Flour', baseCost: 700, defaultCount: 3, maxCount: 6, summary: 'Stone-milled grain' },
       { id: 'bread', label: 'Hearth Ration', baseCost: 1300, defaultCount: 2, maxCount: 5, summary: 'Baked hearth loaf' },
+      { id: 'barley_loaf', label: 'Crusty Barley Loaf', baseCost: 1400, defaultCount: 2, maxCount: 5, summary: 'Hearty rustic barley bread' },
+      { id: 'hardtack', label: 'Baked Ship Hardtack', baseCost: 1200, defaultCount: 2, maxCount: 6, summary: '30-day travel biscuit' },
       { id: 'salted_rations', label: 'Brine-Cured Rations', baseCost: 1800, defaultCount: 1, maxCount: 4, summary: '30-day preserved cask food' },
       { id: 'pickled_greens', label: 'Pickled Cabbage Jar', baseCost: 1500, defaultCount: 1, maxCount: 4, summary: '28-day preserved greens' },
       { id: 'cheese', label: 'Aged Cheese', baseCost: 1400, defaultCount: 1, maxCount: 3, summary: 'Aged dairy wedge' },
@@ -233,6 +306,7 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'salting_barrel', label: 'Brine Preservation Barrel', baseCost: 1800, defaultCount: 1, maxCount: 1, summary: 'Preserves meat, fish & cabbage' },
       { id: 'wheat_seed', label: 'Wheat Seeds', baseCost: 400, defaultCount: 4, maxCount: 8, summary: 'Planting seed' },
       { id: 'flax_fiber', label: 'Flax Fiber', baseCost: 500, defaultCount: 3, maxCount: 6, summary: 'Spin into cloth' },
+      { id: 'cookbook_bakery', label: 'Hearth & Oven Cookbook', baseCost: 3400, defaultCount: 1, maxCount: 1, summary: 'Teaches Honey Cake, Pastries & Pottage' },
     ];
   }
 
@@ -246,9 +320,12 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'wood_fence', label: 'Split-Rail Fence', baseCost: 500, defaultCount: 4, maxCount: 8, summary: 'Livestock & garden fence' },
       { id: 'wood_bridge', label: 'Timber Bridge', baseCost: 1000, defaultCount: 2, maxCount: 4, summary: 'Stream crossing planks' },
       { id: 'wood_table', label: 'Oak Dining Table', baseCost: 1400, defaultCount: 1, maxCount: 2, summary: 'Cottage furniture' },
+      { id: 'oak_stool', label: 'Turned Oak Stool', baseCost: 900, defaultCount: 1, maxCount: 4, summary: 'Tavern & hearth stool' },
       { id: 'oak_bench', label: 'Carved Oak Bench', baseCost: 1000, defaultCount: 1, maxCount: 3, summary: 'Hall & tavern seating' },
+      { id: 'cupboard', label: 'Joiner Pantry Cupboard', baseCost: 2200, defaultCount: 1, maxCount: 2, summary: 'Cottage larder cupboard' },
       { id: 'bookshelf', label: 'Archive Bookshelf', baseCost: 2000, defaultCount: 1, maxCount: 2, summary: 'Oak study shelving' },
       { id: 'carpenter_bench', label: 'Joiner Sawhorse Bench', baseCost: 2200, defaultCount: 1, maxCount: 1, summary: 'Woodworker workshop bench' },
+      { id: 'mason_bench', label: 'Stonemason Banker Bench', baseCost: 2600, defaultCount: 1, maxCount: 1, summary: 'Shapes cut stone, mortar & clay roof tiles' },
       { id: 'market_stall', label: 'Guild Market Stall', baseCost: 2600, defaultCount: 1, maxCount: 1, summary: 'Canopied merchant stall' },
       { id: 'repair_hammer', label: 'Mason Hammer', baseCost: 1800, defaultCount: 1, maxCount: 1, summary: 'Repairs damaged buildings' },
     ];
@@ -262,6 +339,8 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'wool', label: 'Raw Fleece', baseCost: 600, defaultCount: 3, maxCount: 6, summary: 'Spun into cloth' },
       { id: 'flax_fiber', label: 'Flax Fiber', baseCost: 500, defaultCount: 3, maxCount: 6, summary: 'Linen weave fiber' },
       { id: 'woven_cloth', label: 'Woven Cloth', baseCost: 1600, defaultCount: 2, maxCount: 5, summary: 'Tailored fabric bolt' },
+      { id: 'linen_bandage', label: 'Woven Linen Bandage', baseCost: 1400, defaultCount: 2, maxCount: 5, summary: 'Restores +42 HP cleanly' },
+      { id: 'loom_bench', label: "Weaver's Loom Bench", baseCost: 2400, defaultCount: 1, maxCount: 1, summary: 'Spins cloth, bandages & gambesons' },
       { id: 'warmth_balm', label: 'Hearth Tallow Balm', baseCost: 1500, defaultCount: 2, maxCount: 4, summary: 'Restores +45 Warmth' },
       {
         id: 'leather_pack',
@@ -754,7 +833,8 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
     if (butcherRoll < 0.78) {
       const butcherChoices: Array<[string, string, number]> = [
         ['deer_carcass', 'Stag Carcasses', 2],
-        ['boar_carcass', 'Boar Carcasses', 2],
+        ['boar_carcass', 'Wild Boar Carcasses', 2],
+        ['pork_carcass', 'Village Hog Carcasses', 2],
         ['hare_carcass', 'Meadow Hare Carcasses', 3],
         ['garlic_bulb', 'Braided Garlic Bulbs', 4],
         ['wood', 'Hickory & Oak Logs', 8],
@@ -792,7 +872,7 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
         ['fang_trophy', 'Predator Fangs', 3],
         ['antler_horn', 'Stag Antlers', 2],
         ['deer_carcass', 'Stag Carcasses', 2],
-        ['boar_carcass', 'Boar Carcasses', 2],
+        ['boar_carcass', 'Wild Boar Carcasses', 2],
       ];
       const [key, label, baseQty] = pick(huntChoices);
       const count = clampInt(baseQty * scale, 2, 12);
@@ -1234,8 +1314,54 @@ export function generateNpcGreeting(ctx: DialogueContext): { text: string; mood:
       mood: 'Watchful',
     };
   }
+  if (ctx.occupation === 'tavernkeeper') {
+    return {
+      text: `Pull up an oak stool by the hearth! We’ve foaming ale on tap, golden honey mead, and hot pottage fresh from the kettle.`,
+      mood: 'Cordial',
+    };
+  }
+  if (ctx.occupation === 'brewer') {
+    return {
+      text: `Mind the steam rising off the copper kettles — we’re mashing barley malt and hops today. Seeking casks, seed cuttings, or brewing lore?`,
+      mood: 'Cordial',
+    };
+  }
+  if (ctx.occupation === 'beekeeper') {
+    return {
+      text: `Move gently past the woven skeps and the bees won’t mind you. I’ve raw honeycomb, sealed honey jars, and clean beeswax candles for trade.`,
+      mood: 'Watchful',
+    };
+  }
+  if (ctx.occupation === 'baker') {
+    return {
+      text: `Fresh loaves are just coming off the brick hearth. Care for barley bread, glazed honey cake, or baking lore?`,
+      mood: 'Cordial',
+    };
+  }
   if (ctx.faction === 'merchant' || ctx.faction === 'guild') {
     return { text: `Well met under ${ctx.factionName} banners. Looking to trade, take a contract, or hear news of the roads?`, mood: 'Cordial' };
   }
   return { text: 'Keep your lantern low. What brings you out past the palisades?', mood: 'Watchful' };
+}
+
+export function getTeachableRecipesForNpc(
+  npc: Pick<WorldNPC, 'occupation' | 'faction'>,
+  character: CharacterSave
+): Array<{ recipe: CraftingRecipe; costGold: number; hint: string }> {
+  const occ = npc.occupation;
+  if (!occ) return [];
+  const results: Array<{ recipe: CraftingRecipe; costGold: number; hint: string }> = [];
+  for (const recipe of CRAFTING_RECIPES) {
+    if (isRecipeDiscovered(character, recipe.id)) continue;
+    const hintMeta = DISCOVERABLE_RECIPE_HINTS[recipe.id];
+    const allowedTeachers = hintMeta?.teacherOccupations ?? [];
+    if (!allowedTeachers.includes(occ)) continue;
+    const baseGold = Math.max(600, Math.min(3500, 750 + recipe.ingredients.length * 350));
+    results.push({
+      recipe,
+      costGold: baseGold,
+      hint: hintMeta?.hint ?? `Mastered under ${occ} tutelage`,
+    });
+  }
+  return results;
 }

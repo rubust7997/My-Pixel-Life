@@ -251,6 +251,8 @@ export function GameHUD({
         <div className="pointer-events-auto bg-[#0f121a]/88 border border-[#2a3040] rounded-lg px-3.5 py-2.5 flex items-center gap-3.5">
           <div className="text-right space-y-0.5">
             <div className="flex items-center justify-end gap-2 text-xs font-semibold text-[#f5efe4]">
+              <span className="text-amber-300">{hud.seasonLabel}</span>
+              <span className="text-[#4a5166]" aria-hidden="true">·</span>
               <span>Day {hud.day}</span>
               <span className="text-[#4a5166]" aria-hidden="true">·</span>
               <span className={hud.phaseLabel === 'Night' ? 'text-red-400' : hud.phaseLabel === 'Dusk' ? 'text-amber-400' : 'text-emerald-300'}>

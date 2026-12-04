@@ -72,6 +72,15 @@ function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
     },
     bestiary: raw.bestiary ?? {},
     knownBlueprints: Array.isArray(raw.knownBlueprints) ? raw.knownBlueprints : base.knownBlueprints,
+    professions: {
+      ...base.professions,
+      ...(raw.professions || {}),
+    } as CharacterSave['professions'],
+    professionXp: { ...(raw.professionXp || {}) },
+    discoveredRecipes:
+      Array.isArray(raw.discoveredRecipes) && raw.discoveredRecipes.length > 0
+        ? raw.discoveredRecipes
+        : base.discoveredRecipes,
     guildPoints: raw.guildPoints ?? 10,
     allegianceFaction: raw.allegianceFaction ?? null,
     gold:
@@ -203,6 +212,8 @@ export function loadWorlds(): WorldSave[] {
             dungeonMaps: w.dungeonMaps ?? {},
             economyState,
             guildContracts,
+            apiaryReadyDay: w.apiaryReadyDay && typeof w.apiaryReadyDay === 'object' ? w.apiaryReadyDay : {},
+            snareTrapReadyDay: w.snareTrapReadyDay && typeof w.snareTrapReadyDay === 'object' ? w.snareTrapReadyDay : {},
           };
         });
       }
@@ -293,6 +304,8 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
     interiorMaps: {},
     dungeonMaps: {},
     economyState: {},
+    apiaryReadyDay: {},
+    snareTrapReadyDay: {},
     currencyVersion: 3,
     killsTotal: 0,
     updatedAt: Date.now(),

@@ -1,7 +1,14 @@
 import { useState } from 'react';
 import { X, Hammer, Backpack, Lock } from 'lucide-react';
 import { CharacterSave, HotbarSlot } from '../types/game';
-import { CRAFTING_RECIPES, CraftingStationId, ITEM_CATALOG } from '../engine/catalog';
+import {
+  CRAFTING_RECIPES,
+  CraftingStationId,
+  DISCOVERABLE_RECIPE_HINTS,
+  FOOD_QUALITY_META,
+  isRecipeDiscovered,
+  ITEM_CATALOG,
+} from '../engine/catalog';
 import { BLUEPRINT_DEFS } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
@@ -24,11 +31,15 @@ const STATION_LABELS: Record<CraftingStationId, string> = {
   anvil: 'Runic Anvil',
   mill: 'Granite Mill',
   carpenter_bench: 'Carpenter Bench',
+  mason_bench: 'Stonemason Bench',
   tanning_vat: 'Tanning Vat',
+  loom_bench: "Weaver's Loom",
   butcher_block: 'Butcher Block',
   smoke_rack: 'Smoke Rack',
   drying_rack: 'Drying Rack',
   salting_barrel: 'Brine Barrel',
+  brewing_vat: 'Brewing Vat',
+  apiary: 'Apiary Skep',
   apothecary_bench: 'Apothecary Bench',
 };
 
@@ -153,8 +164,10 @@ export function CraftingBuildModal({
                   const hasBlueprint =
                     !rec.requiredBlueprint ||
                     (character.knownBlueprints ?? []).includes(rec.requiredBlueprint);
+                  const discovered = isRecipeDiscovered(character, rec.id);
                   const hasIngredients = rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
-                  const canCraft = !rec.station && hasBlueprint && hasIngredients;
+                  const canCraft = !rec.station && hasBlueprint && discovered && hasIngredients;
+                  const discoveryHint = DISCOVERABLE_RECIPE_HINTS[rec.id]?.hint;
                   return (
                     <div
                       key={rec.id}
@@ -183,8 +196,16 @@ export function CraftingBuildModal({
                                 Blueprint: {BLUEPRINT_DEFS[rec.requiredBlueprint]?.name ?? rec.requiredBlueprint}
                               </span>
                             )}
+                            {!discovered && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-300 bg-amber-950/50 border border-amber-700/50 px-1.5 py-0.5 rounded">
+                                <Lock className="w-3 h-3" />
+                                Undiscovered
+                              </span>
+                            )}
                           </div>
-                          <div className="text-xs text-[#9fa4b5] mt-0.5">{out?.description}</div>
+                          <div className="text-xs text-[#9fa4b5] mt-0.5">
+                            {!discovered && discoveryHint ? discoveryHint : out?.description}
+                          </div>
                           {rec.bonusOutputs && rec.bonusOutputs.length > 0 && (
                             <div className="text-[11px] text-amber-200/80 mt-1">
                               Also yields:{' '}
@@ -222,7 +243,7 @@ export function CraftingBuildModal({
                               : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
                           }`}
                         >
-                          {!hasBlueprint ? 'Locked' : 'Craft'}
+                          {!hasBlueprint ? 'Locked' : !discovered ? 'Undiscovered' : 'Craft'}
                         </button>
                       )}
                     </div>
@@ -296,8 +317,17 @@ export function CraftingBuildModal({
                   <div className="flex items-center gap-2.5 min-w-0">
                     {ITEM_SPRITES[item.id] && <PixelCanvasIcon grid={ITEM_SPRITES[item.id]} size={24} />}
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#e5e1d8] truncate">
-                        {item.name} <span className="font-mono-tabular text-amber-300">x{item.count}</span>
+                      <div className="text-xs font-semibold text-[#e5e1d8] truncate flex items-center gap-1.5">
+                        <span className="truncate">
+                          {item.name} <span className="font-mono-tabular text-amber-300">x{item.count}</span>
+                        </span>
+                        {item.quality && item.quality !== 'common' && (
+                          <span
+                            className={`text-[9px] px-1 py-0.5 rounded border shrink-0 ${FOOD_QUALITY_META[item.quality].badgeColor}`}
+                          >
+                            {FOOD_QUALITY_META[item.quality].label}
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-[#8d93a6] truncate">
                         {item.category}

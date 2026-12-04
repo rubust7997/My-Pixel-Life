@@ -29,6 +29,7 @@ import {
   drawEnemyPaperDoll,
   drawPaperDoll,
 } from './paperDoll';
+import { getArrowSpriteForVelocity, resolveProjectileArrowVariant } from './arrowSprites';
 import { getSpriteCanvas, isValidSpriteGrid, ITEM_SPRITES, NAMED_SPRITES } from './pixelArt';
 import {
   castVisionRay,
@@ -158,6 +159,37 @@ function ensureLightCanvas(w: number, h: number) {
     lastLightmapUpdate = Number.NEGATIVE_INFINITY;
   }
   return { lightCanvas, lightCtx };
+}
+
+const RAIN_TILE_SIZE = 256;
+let rainTileCanvas: HTMLCanvasElement | null = null;
+let rainPatternCache: CanvasPattern | null = null;
+let rainPatternCtx: CanvasRenderingContext2D | null = null;
+const rainPatternMatrix = typeof DOMMatrix !== 'undefined' ? new DOMMatrix() : null;
+
+function getRainTileCanvas(): HTMLCanvasElement {
+  if (rainTileCanvas) return rainTileCanvas;
+  const c = document.createElement('canvas');
+  c.width = RAIN_TILE_SIZE;
+  c.height = RAIN_TILE_SIZE;
+  const rctx = c.getContext('2d');
+  if (rctx) {
+    rctx.imageSmoothingEnabled = false;
+    const rng = makeSeededRng(90421);
+    for (let i = 0; i < 42; i++) {
+      const startX = Math.floor(rng() * RAIN_TILE_SIZE);
+      const startY = Math.floor(rng() * RAIN_TILE_SIZE);
+      const len = i < 18 ? 14 : 10;
+      rctx.fillStyle = i < 18 ? 'rgba(168, 206, 236, 0.34)' : 'rgba(130, 172, 204, 0.21)';
+      for (let step = 0; step < len; step++) {
+        const px = ((startX - Math.floor(step * 0.45)) % RAIN_TILE_SIZE + RAIN_TILE_SIZE) % RAIN_TILE_SIZE;
+        const py = (startY + step) % RAIN_TILE_SIZE;
+        rctx.fillRect(px, py, 1, 1);
+      }
+    }
+  }
+  rainTileCanvas = c;
+  return c;
 }
 
 function tileHash(tx: number, ty: number, salt = 0): number {
@@ -1553,6 +1585,154 @@ function getStaticTileCanvas(tile: TileType, tx: number, ty: number): HTMLCanvas
         ctx.fillRect(22, 2, 4, 4);
       });
 
+    case 'mason_bench':
+      return getCachedTileVariant('mason_bench_ovl', (px, ctx) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.fillRect(3, 24, 26, 4);
+        // Heavy stone slab & trestle legs
+        ctx.fillStyle = '#3b3e4b';
+        ctx.fillRect(4, 10, 24, 14);
+        ctx.fillStyle = '#7a8094';
+        ctx.fillRect(5, 8, 22, 9);
+        ctx.fillStyle = '#9ca2b8';
+        ctx.fillRect(6, 9, 20, 3);
+        // Chisel & mallet + dressed ashlar block
+        ctx.fillStyle = '#606578';
+        ctx.fillRect(8, 11, 7, 5);
+        px(9, 11, '#b6bccf');
+        ctx.fillStyle = '#85532c';
+        ctx.fillRect(18, 11, 6, 3);
+        ctx.fillStyle = '#b8c4d4';
+        ctx.fillRect(19, 6, 2, 6);
+        px(20, 5, '#e2e9f2');
+      });
+
+    case 'loom_bench':
+      return getCachedTileVariant('loom_bench_ovl', (px, ctx) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillRect(4, 25, 24, 3);
+        // Vertical oak loom frame
+        ctx.fillStyle = '#472c18';
+        ctx.fillRect(5, 4, 3, 23);
+        ctx.fillRect(24, 4, 3, 23);
+        ctx.fillRect(5, 4, 22, 3);
+        ctx.fillRect(5, 19, 22, 3);
+        ctx.fillStyle = '#85532c';
+        ctx.fillRect(6, 5, 2, 21);
+        ctx.fillRect(25, 5, 2, 21);
+        ctx.fillRect(6, 5, 20, 2);
+        // Warp threads & woven linen cloth panel
+        for (let wx = 9; wx <= 22; wx += 2) {
+          ctx.fillStyle = '#dfd8c8';
+          ctx.fillRect(wx, 7, 1, 12);
+        }
+        ctx.fillStyle = '#b89f78';
+        ctx.fillRect(9, 13, 14, 6);
+        ctx.fillStyle = '#dfd8c8';
+        ctx.fillRect(10, 14, 12, 4);
+        // Shuttle bar
+        ctx.fillStyle = '#cfa16b';
+        ctx.fillRect(8, 12, 16, 2);
+      });
+
+    case 'brewing_vat':
+      return getCachedTileVariant('brewing_vat_ovl', (px, ctx) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.34)';
+        ctx.fillRect(4, 24, 24, 4);
+        // Copper kettle / mash tun belly + timber staves
+        ctx.fillStyle = '#4a2a16';
+        ctx.fillRect(5, 10, 22, 16);
+        ctx.fillStyle = '#9c522b';
+        ctx.fillRect(6, 11, 20, 14);
+        // Iron & brass bands
+        ctx.fillStyle = '#454954';
+        ctx.fillRect(5, 14, 22, 2);
+        ctx.fillRect(5, 21, 22, 2);
+        // Frothy amber ale wort at open top
+        ctx.fillStyle = '#d48b2c';
+        ctx.fillRect(8, 6, 16, 5);
+        ctx.fillStyle = '#f5dea6';
+        ctx.fillRect(10, 7, 11, 3);
+        px(13, 6, '#fff6db');
+        px(19, 7, '#fff6db');
+        // Wooden spigot
+        ctx.fillStyle = '#693c21';
+        ctx.fillRect(25, 20, 4, 2);
+        px(28, 22, '#f2b144');
+      });
+
+    case 'apiary':
+      return getCachedTileVariant('apiary_ovl', (px, ctx) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.fillRect(5, 24, 22, 4);
+        // Wooden stand
+        ctx.fillStyle = '#5c381f';
+        ctx.fillRect(7, 21, 18, 4);
+        // Domed woven straw skep coils
+        ctx.fillStyle = '#876326';
+        ctx.fillRect(7, 13, 18, 9);
+        ctx.fillRect(9, 8, 14, 6);
+        ctx.fillRect(11, 5, 10, 4);
+        ctx.fillStyle = '#d9a845';
+        ctx.fillRect(8, 14, 16, 2);
+        ctx.fillRect(8, 18, 16, 2);
+        ctx.fillRect(10, 10, 12, 2);
+        ctx.fillRect(12, 6, 8, 2);
+        // Entrance notch & golden bees
+        ctx.fillStyle = '#24170a';
+        ctx.fillRect(14, 19, 4, 3);
+        px(6, 9, '#f7d66d');
+        px(24, 11, '#f7d66d');
+        px(21, 6, '#f7d66d');
+      });
+
+    case 'oak_stool':
+      return getCachedTileVariant('oak_stool_ovl', (_px, ctx) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillRect(8, 23, 16, 3);
+        ctx.fillStyle = '#472c18';
+        ctx.fillRect(10, 15, 3, 10);
+        ctx.fillRect(19, 15, 3, 10);
+        ctx.fillRect(8, 12, 16, 5);
+        ctx.fillStyle = '#9c6137';
+        ctx.fillRect(9, 13, 14, 3);
+        ctx.fillStyle = '#cfa16b';
+        ctx.fillRect(10, 13, 12, 1);
+      });
+
+    case 'cupboard':
+      return getCachedTileVariant('cupboard_ovl', (px, ctx) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.32)';
+        ctx.fillRect(4, 25, 24, 3);
+        ctx.fillStyle = '#381e0e';
+        ctx.fillRect(5, 4, 22, 23);
+        ctx.fillStyle = '#754627';
+        ctx.fillRect(6, 5, 20, 21);
+        ctx.fillStyle = '#9c6137';
+        ctx.fillRect(7, 7, 8, 15);
+        ctx.fillRect(17, 7, 8, 15);
+        // Brass knobs
+        px(14, 14, '#e8c456');
+        px(18, 14, '#e8c456');
+      });
+
+    case 'hunting_trap':
+      return getCachedTileVariant('hunting_trap_ovl', (px, ctx) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.fillRect(7, 17, 18, 5);
+        // Iron steel jaws & peg
+        ctx.fillStyle = '#4e5463';
+        ctx.fillRect(8, 12, 16, 8);
+        ctx.fillStyle = '#8b93a6';
+        ctx.fillRect(9, 13, 14, 2);
+        ctx.fillRect(9, 17, 14, 2);
+        px(11, 12, '#cfd6e6');
+        px(15, 12, '#cfd6e6');
+        px(19, 12, '#cfd6e6');
+        ctx.fillStyle = '#754627';
+        ctx.fillRect(14, 15, 4, 2);
+      });
+
     default:
       return null;
   }
@@ -1594,6 +1774,14 @@ const FURNITURE_FLOOR_DEFAULT: Partial<Record<TileType, TileType>> = {
   grain_sacks: 'wood_floor',
   butcher_block: 'wood_floor',
   raven_coop: 'cobble_path',
+  mason_bench: 'stone_floor',
+  loom_bench: 'wood_floor',
+  brewing_vat: 'wood_floor',
+  apiary: 'grass',
+  oak_stool: 'wood_floor',
+  cupboard: 'wood_floor',
+  iron_lantern: 'wood_floor',
+  hunting_trap: 'grass',
 };
 
 export function resolveUnderlyingFloor(
@@ -2024,6 +2212,25 @@ function drawTile(
       ctx.fillStyle = '#fff3a1';
       ctx.fillRect(px + cxOff, py + cyOff - 2, 2, 2);
     }
+  } else if (tile === 'iron_lantern') {
+    const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'wood_floor');
+    const bg = getStaticTileCanvas(under, tx, ty);
+    if (bg) ctx.drawImage(bg, px, py);
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.fillRect(px + 12, py + 25, 8, 3);
+    // Wrought-iron post & hooked lantern cage
+    ctx.fillStyle = '#333845';
+    ctx.fillRect(px + 14, py + 19, 4, 8);
+    ctx.fillRect(px + 11, py + 7, 10, 13);
+    ctx.fillStyle = '#5c6475';
+    ctx.fillRect(px + 12, py + 6, 8, 2);
+    ctx.fillRect(px + 12, py + 19, 8, 2);
+    // Warm amber glass glow
+    const fl = Math.sin(time * 9 + tx * 3 + ty) * 0.14 + 0.86;
+    ctx.fillStyle = `rgba(242, 157, 56, ${fl})`;
+    ctx.fillRect(px + 13, py + 9, 6, 9);
+    ctx.fillStyle = '#fff3a1';
+    ctx.fillRect(px + 14, py + 11, 4, 5);
   } else if (tile === 'hearth') {
     const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'stone_floor');
     const bg = getStaticTileCanvas(under, tx, ty);
@@ -2366,7 +2573,12 @@ function drawStructureDamageOverlay(
     tile === 'woven_rug' ||
     tile === 'grain_sacks' ||
     tile === 'butcher_block' ||
-    tile === 'raven_coop';
+    tile === 'raven_coop' ||
+    tile === 'loom_bench' ||
+    tile === 'brewing_vat' ||
+    tile === 'apiary' ||
+    tile === 'oak_stool' ||
+    tile === 'cupboard';
 
   const crackDark = isWood ? '#1f1008' : '#101218';
   const chipHi = isWood ? '#c99761' : tile === 'brick_wall' ? '#c25b3c' : '#7c8399';
@@ -2435,6 +2647,12 @@ function drawCrop(ctx: CanvasRenderingContext2D, crop: CropPlot, px: number, py:
     const seedColor =
       crop.type === 'wheat'
         ? '#d9b56a'
+        : crop.type === 'barley'
+          ? '#e0bd63'
+          : crop.type === 'hops'
+            ? '#74b852'
+            : crop.type === 'chamomile'
+              ? '#f7f3dc'
         : crop.type === 'sunroot'
           ? '#f0a64d'
           : crop.type === 'nightshade'
@@ -2497,8 +2715,26 @@ function drawCrop(ctx: CanvasRenderingContext2D, crop: CropPlot, px: number, py:
     return;
   }
 
+  if (crop.type === 'chamomile') {
+    const spots = [[9, 13], [22, 12], [15, 22]];
+    for (const [cx, cy] of spots) {
+      ctx.fillStyle = '#477a42';
+      ctx.fillRect(px + cx - 1, py + cy - 4, 2, 6);
+      ctx.fillRect(px + cx - 3, py + cy, 6, 2);
+      if (stageIdx >= 2) {
+        ctx.fillStyle = '#f5f2e6';
+        ctx.fillRect(px + cx - 3, py + cy - 6, 6, 4);
+        ctx.fillStyle = '#f2c335';
+        ctx.fillRect(px + cx - 1, py + cy - 5, 2, 2);
+      }
+    }
+    return;
+  }
+
   const stalkColors: Record<string, string[]> = {
     wheat: ['#6b8e3e', '#99b84f', '#cfa16b', '#f2cf66'],
+    barley: ['#749642', '#a8b553', '#cfa759', '#e3bf59'],
+    hops: ['#447338', '#569142', '#70ab49', '#8ed156'],
     sunroot: ['#567d46', '#7ba644', '#d99a26', '#f7d66d'],
     nightshade: ['#384f3a', '#4a3d66', '#6b3e82', '#b678db'],
     flax: ['#4f7842', '#649451', '#78ab64', '#63a6c9'],
@@ -2514,7 +2750,12 @@ function drawCrop(ctx: CanvasRenderingContext2D, crop: CropPlot, px: number, py:
     const sx = px + stalks[i];
     const syBase = py + (i === 1 ? 24 : 23);
     const height = stageIdx === 1 ? 6 : stageIdx === 2 ? 12 : 17;
-    ctx.fillStyle = stageIdx === 3 && crop.type === 'wheat' ? '#9e7933' : '#4a6b35';
+    ctx.fillStyle =
+      stageIdx === 3 && (crop.type === 'wheat' || crop.type === 'barley')
+        ? '#9e7933'
+        : crop.type === 'hops'
+          ? '#694426'
+          : '#4a6b35';
     ctx.fillRect(sx, syBase - height, 2, height);
     // Articulated 1px leaves
     ctx.fillStyle = stemColor;
@@ -2533,7 +2774,9 @@ function drawCrop(ctx: CanvasRenderingContext2D, crop: CropPlot, px: number, py:
               ? '#ff6b5c'
               : crop.type === 'mandrake'
                 ? '#d9a6ff'
-                : '#fff2a6';
+                : crop.type === 'hops'
+                  ? '#9ce060'
+                  : '#fff2a6';
       ctx.fillRect(sx, syBase - height - 3, 2, 2);
       ctx.fillRect(sx - 1, syBase - height - 1, 1, 1);
       ctx.fillRect(sx + 2, syBase - height - 1, 1, 1);
@@ -3707,7 +3950,18 @@ export function renderGameWorld(
       ctx.ellipse(proj.x, proj.y + 5, proj.radius + 1, Math.max(2, proj.radius * 0.55), 0, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (isValidSpriteGrid(proj.sprite)) {
+    const arrowVariant = resolveProjectileArrowVariant(proj);
+    if (arrowVariant) {
+      if (arrowVariant === 'fire_arrow') {
+        ctx.fillStyle = 'rgba(242, 157, 56, 0.28)';
+        ctx.beginPath();
+        ctx.arc(proj.x, proj.y + elevOffset, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const arrowGrid = getArrowSpriteForVelocity(arrowVariant, proj.vx, proj.vy);
+      const s = getSpriteCanvas(arrowGrid);
+      ctx.drawImage(s, Math.round(proj.x - 8), Math.round(proj.y - 8 + elevOffset), 16, 16);
+    } else if (isValidSpriteGrid(proj.sprite)) {
       const s = getSpriteCanvas(proj.sprite);
       ctx.drawImage(s, Math.round(proj.x - 10), Math.round(proj.y - 10 + elevOffset), 20, 20);
     } else {
@@ -3802,11 +4056,12 @@ export function renderGameWorld(
         } else if (
           t === 'torch_post' ||
           t === 'candelabra' ||
+          t === 'iron_lantern' ||
           t === 'watchtower' ||
           t === 'dungeon_entrance' ||
           t === 'stronghold_banner'
         ) {
-          cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 165 + Math.sin(state.time * 8 + tx) * 6);
+          cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, (t === 'iron_lantern' ? 185 : 165) + Math.sin(state.time * 8 + tx) * 6);
         } else if (t === 'town_gate') {
           cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 120 + Math.sin(state.time * 7 + tx) * 4);
         } else if (t === 'raven_coop') {
@@ -3833,16 +4088,30 @@ export function renderGameWorld(
   // 7. Persistent Weather Overlay (Overworld only: Rain / Fog / Frost / Blood Moon)
   if (!state.zoneKind || state.zoneKind === 'overworld') {
     if (state.weather === 'rain') {
-      ctx.strokeStyle = 'rgba(148, 184, 214, 0.35)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let i = 0; i < 110; i++) {
-        const rx = ((i * 97 + state.time * 420) % (width + 80)) - 40;
-        const ry = ((i * 53 + state.time * 780) % (height + 40)) - 20;
-        ctx.moveTo(rx, ry);
-        ctx.lineTo(rx - 7, ry + 16);
+      const rainTile = getRainTileCanvas();
+      if (rainPatternCtx !== ctx) {
+        rainPatternCache = ctx.createPattern(rainTile, 'repeat');
+        rainPatternCtx = ctx;
       }
-      ctx.stroke();
+      const ox = -Math.round((state.time * 240) % RAIN_TILE_SIZE);
+      const oy = Math.round((state.time * 540) % RAIN_TILE_SIZE);
+      if (
+        rainPatternCache &&
+        rainPatternMatrix &&
+        typeof rainPatternCache.setTransform === 'function'
+      ) {
+        rainPatternMatrix.e = ox;
+        rainPatternMatrix.f = oy;
+        rainPatternCache.setTransform(rainPatternMatrix);
+        ctx.fillStyle = rainPatternCache;
+        ctx.fillRect(0, 0, width, height);
+      } else {
+        for (let y = oy - RAIN_TILE_SIZE; y < height; y += RAIN_TILE_SIZE) {
+          for (let x = ox - RAIN_TILE_SIZE; x < width; x += RAIN_TILE_SIZE) {
+            ctx.drawImage(rainTile, x, y);
+          }
+        }
+      }
     } else if (state.weather === 'frost_gale') {
       ctx.fillStyle = 'rgba(215, 236, 250, 0.55)';
       for (let i = 0; i < 75; i++) {

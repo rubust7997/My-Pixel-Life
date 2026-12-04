@@ -47,7 +47,7 @@ import {
   quoteSaleBatch,
 } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
-import { generateDialogue, getProfessionTradeCatalog } from '../engine/offlineDM';
+import { generateDialogue, getProfessionTradeCatalog, getTeachableRecipesForNpc } from '../engine/offlineDM';
 import { formatCurrency } from '../engine/currency';
 import { PaperDollPortrait, PixelCanvasIcon } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
@@ -100,6 +100,7 @@ interface DialogueModalProps {
   onVendorSellItem?: (itemId: string, count: number) => { ok: boolean; message: string };
   onVendorSellEquip?: (kind: 'weapon' | 'shield' | 'armor', equipId: string) => { ok: boolean; message: string };
   onStudyBlueprint?: (blueprintId: string) => { ok: boolean; message: string };
+  onLearnRecipe?: (recipeId: string, costGold: number) => { ok: boolean; message: string };
   onRestAtInn?: () => { ok: boolean; message: string };
   onTreatAtDoctor?: () => { ok: boolean; message: string };
   onDonateFaction?: (factionId: FactionId, goldCost: number, repGain: number) => boolean;
@@ -133,6 +134,7 @@ export function DialogueModal({
   onVendorSellItem,
   onVendorSellEquip,
   onStudyBlueprint,
+  onLearnRecipe,
   onRestAtInn,
   onTreatAtDoctor,
   onDonateFaction,
@@ -147,6 +149,7 @@ export function DialogueModal({
   const professionCatalog = npc.canTrade ? getProfessionTradeCatalog(npc) : [];
   const ownedPacks = character.ownedBackpacks ?? ['satchel'];
   const knownBlueprints = character.knownBlueprints ?? [];
+  const teachableRecipes = getTeachableRecipesForNpc(npc, character);
   const teacherBlueprints = Object.values(BLUEPRINT_DEFS).filter(
     (bp) =>
       bp.teacherOccupation === npc.occupation ||
@@ -833,6 +836,55 @@ export function DialogueModal({
                       }`}
                     >
                       {learned ? 'Learned' : `Study (${formatCurrency(bp.studyGold)})`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Apprenticeship & Trade Recipe Instruction */}
+        {teachableRecipes.length > 0 && onLearnRecipe && (
+          <div className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3 space-y-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#f5efe4]">
+              <BookOpen className="w-4 h-4 text-emerald-400" />
+              <span>Apprenticeship &amp; Trade Recipes</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1">
+              {teachableRecipes.map(({ recipe, costGold, hint }) => {
+                const out = ITEM_CATALOG[recipe.outputId];
+                const title = recipe.outputArmor?.name ?? out?.name ?? recipe.outputId;
+                const finalCost = Math.max(1, Math.round(costGold * (discount.hostile ? 1 : discount.mult)));
+                const canAfford = !discount.hostile && playerGold >= finalCost;
+                return (
+                  <div
+                    key={recipe.id}
+                    className="bg-[#121621] border border-[#272e40] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {ITEM_SPRITES[recipe.outputId] && (
+                        <PixelCanvasIcon grid={ITEM_SPRITES[recipe.outputId]} size={22} />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#f5efe4] truncate">{title}</div>
+                        <div className="text-[10px] text-[#8d93a6] truncate">{hint}</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canAfford}
+                      onClick={() => {
+                        const res = onLearnRecipe(recipe.id, finalCost);
+                        setTradeFeedback(res.message);
+                      }}
+                      className={`px-2.5 py-1 rounded text-[11px] font-semibold font-mono-tabular shrink-0 ${
+                        canAfford
+                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                          : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
+                      }`}
+                    >
+                      Learn ({formatCurrency(finalCost)})
                     </button>
                   </div>
                 );

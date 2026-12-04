@@ -208,7 +208,7 @@ export class InfiniteWorldStore {
   public towns: TownInfo[] = [];
   public mounts: WorldMount[] = [];
   public villageCrops = new Map<string, CropPlot>();
-  public buildingKinds = new Map<string, 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'sawmill' | 'tannery' | 'storehouse' | 'apothecary' | 'butchery' | 'fishery'>();
+  public buildingKinds = new Map<string, 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'sawmill' | 'tannery' | 'storehouse' | 'apothecary' | 'butchery' | 'fishery' | 'tavern' | 'brewery'>();
   public signLabels = new Map<string, { title: string; profession: string }>();
   private stampedTownCenters = new Set<string>();
   private stampedQuarryCenters = new Set<string>();
@@ -452,7 +452,7 @@ export class InfiniteWorldStore {
         id: 'npc_oak_carpenter',
         name: 'Sawyer Fenn',
         roleTitle: 'Oakhaven Master Carpenter',
-        x: (oakhavenTx + 16) * TILE_SIZE + 16,
+        x: (oakhavenTx + 15) * TILE_SIZE + 16,
         y: (oakhavenTy + 2) * TILE_SIZE + 16,
         spriteKey: 'artisan',
         persona: 'Mills raw logs into planks, beams, and timber fortifications at Oakhaven Sawmill and mends breached ramparts.',
@@ -464,9 +464,9 @@ export class InfiniteWorldStore {
         occupation: 'carpenter',
         race: 'elf',
         townName: 'Oakhaven Guildhall',
-        workTx: oakhavenTx + 16,
+        workTx: oakhavenTx + 15,
         workTy: oakhavenTy + 2,
-        workDoorTx: oakhavenTx + 16,
+        workDoorTx: oakhavenTx + 15,
         workDoorTy: oakhavenTy + 3,
         homeTx: oakhavenTx + 15,
         homeTy: oakhavenTy + 1,
@@ -475,7 +475,7 @@ export class InfiniteWorldStore {
         id: 'npc_oak_tanner',
         name: 'Tanner Vaelen',
         roleTitle: 'Oakhaven Tanner & Weaver',
-        x: (oakhavenTx - 19) * TILE_SIZE + 16,
+        x: (oakhavenTx - 17) * TILE_SIZE + 16,
         y: (oakhavenTy + 2) * TILE_SIZE + 16,
         spriteKey: 'artisan',
         persona: 'Cures animal hides with pine resin and weaves flax and fleece into sturdy cloth at Oakhaven Tannery.',
@@ -487,11 +487,11 @@ export class InfiniteWorldStore {
         occupation: 'tanner',
         race: 'ashborn',
         townName: 'Oakhaven Guildhall',
-        workTx: oakhavenTx - 19,
+        workTx: oakhavenTx - 17,
         workTy: oakhavenTy + 2,
-        workDoorTx: oakhavenTx - 19,
+        workDoorTx: oakhavenTx - 17,
         workDoorTy: oakhavenTy + 3,
-        homeTx: oakhavenTx - 18,
+        homeTx: oakhavenTx - 17,
         homeTy: oakhavenTy + 1,
       },
       {
@@ -759,7 +759,7 @@ export class InfiniteWorldStore {
         id: 'npc_grim_carpenter',
         name: 'Joiner Bryn',
         roleTitle: 'Grimford Sawmill Carpenter',
-        x: (grimfordTx + 16) * TILE_SIZE + 16,
+        x: (grimfordTx + 15) * TILE_SIZE + 16,
         y: (grimfordTy + 2) * TILE_SIZE + 16,
         spriteKey: 'artisan',
         persona: 'Saws lumber and reinforces timber walls and bridges for Grimford Crossing.',
@@ -771,9 +771,9 @@ export class InfiniteWorldStore {
         occupation: 'carpenter',
         race: 'elf',
         townName: 'Grimford Crossing',
-        workTx: grimfordTx + 16,
+        workTx: grimfordTx + 15,
         workTy: grimfordTy + 2,
-        workDoorTx: grimfordTx + 16,
+        workDoorTx: grimfordTx + 15,
         workDoorTy: grimfordTy + 3,
         homeTx: grimfordTx + 15,
         homeTy: grimfordTy + 1,
@@ -782,7 +782,7 @@ export class InfiniteWorldStore {
         id: 'npc_grim_tanner',
         name: 'Tanner Hilda',
         roleTitle: 'Grimford Tanner & Clothier',
-        x: (grimfordTx - 19) * TILE_SIZE + 16,
+        x: (grimfordTx - 17) * TILE_SIZE + 16,
         y: (grimfordTy + 2) * TILE_SIZE + 16,
         spriteKey: 'artisan',
         persona: 'Cures hides into saddle leather and weaves wool cloth at Grimford Tannery.',
@@ -794,11 +794,11 @@ export class InfiniteWorldStore {
         occupation: 'tanner',
         race: 'human',
         townName: 'Grimford Crossing',
-        workTx: grimfordTx - 19,
+        workTx: grimfordTx - 17,
         workTy: grimfordTy + 2,
-        workDoorTx: grimfordTx - 19,
+        workDoorTx: grimfordTx - 17,
         workDoorTy: grimfordTy + 3,
-        homeTx: grimfordTx - 18,
+        homeTx: grimfordTx - 17,
         homeTy: grimfordTy + 1,
       },
       {
@@ -854,7 +854,7 @@ export class InfiniteWorldStore {
         x: (grimfordTx - 11) * TILE_SIZE + 16,
         y: (grimfordTy + 14) * TILE_SIZE + 16,
         spriteKey: 'butcher',
-        persona: 'Carves wild game and livestock carcasses into fresh steaks, mutton stew cuts, and cured rations at Grimford Butchery.',
+        persona: 'Carves wild game and village hog carcasses into fresh pork cuts, venison, boar steaks, and cured rations at Grimford Butchery.',
         canTrade: true,
         canRecruit: false,
         recruited: false,
@@ -968,6 +968,148 @@ export class InfiniteWorldStore {
         workTy: 33,
         homeTx: 66,
         homeTy: 33,
+      },
+      {
+        id: 'npc_oak_tavernkeeper',
+        name: 'Barkeep Rowan',
+        roleTitle: 'Oakhaven Tavernkeeper',
+        x: (oakhavenTx + 5) * TILE_SIZE + 16,
+        y: (oakhavenTy - 11) * TILE_SIZE + 16,
+        spriteKey: 'merchant',
+        persona: 'Keeps the hearth roaring at The Ember & Flagon Tavern, pouring foaming ale, golden mead, and teaching hearth recipes.',
+        canTrade: true,
+        canRecruit: false,
+        recruited: false,
+        faction: 'merchant',
+        factionId: 'guild',
+        occupation: 'tavernkeeper',
+        race: 'human',
+        townName: 'Oakhaven Guildhall',
+        workTx: oakhavenTx + 5,
+        workTy: oakhavenTy - 11,
+        workDoorTx: oakhavenTx + 5,
+        workDoorTy: oakhavenTy - 12,
+        homeTx: oakhavenTx + 5,
+        homeTy: oakhavenTy - 11,
+        homeDoorTx: oakhavenTx + 5,
+        homeDoorTy: oakhavenTy - 12,
+      },
+      {
+        id: 'npc_oak_brewer',
+        name: 'Cooper Ansel',
+        roleTitle: 'Oakhaven Master Brewer',
+        x: (oakhavenTx - 6) * TILE_SIZE + 16,
+        y: (oakhavenTy - 11) * TILE_SIZE + 16,
+        spriteKey: 'artisan',
+        persona: 'Malts barley, tends copper vats, and ages cider and mead at Copper Kettle Brewery.',
+        canTrade: true,
+        canRecruit: false,
+        recruited: false,
+        faction: 'merchant',
+        factionId: 'guild',
+        occupation: 'brewer',
+        race: 'dwarf',
+        townName: 'Oakhaven Guildhall',
+        workTx: oakhavenTx - 6,
+        workTy: oakhavenTy - 11,
+        workDoorTx: oakhavenTx - 6,
+        workDoorTy: oakhavenTy - 12,
+        homeTx: oakhavenTx - 6,
+        homeTy: oakhavenTy - 11,
+        homeDoorTx: oakhavenTx - 6,
+        homeDoorTy: oakhavenTy - 12,
+      },
+      {
+        id: 'npc_oak_beekeeper',
+        name: 'Apiarist Brigid',
+        roleTitle: 'Oakhaven Beekeeper',
+        x: (oakhavenTx + 15) * TILE_SIZE + 16,
+        y: (oakhavenTy + 8) * TILE_SIZE + 16,
+        spriteKey: 'farmer',
+        persona: 'Tends woven straw skeps in the Meadow Apiary, pressing golden honey jars and dipping beeswax candles.',
+        canTrade: true,
+        canRecruit: false,
+        recruited: false,
+        faction: 'merchant',
+        factionId: 'guild',
+        occupation: 'beekeeper',
+        race: 'elf',
+        townName: 'Oakhaven Guildhall',
+        workTx: oakhavenTx + 15,
+        workTy: oakhavenTy + 8,
+        homeTx: oakhavenTx + 15,
+        homeTy: oakhavenTy + 8,
+      },
+      {
+        id: 'npc_grim_tavernkeeper',
+        name: 'Hostess Maeve',
+        roleTitle: 'Grimford Tavernkeeper',
+        x: (grimfordTx + 5) * TILE_SIZE + 16,
+        y: (grimfordTy - 11) * TILE_SIZE + 16,
+        spriteKey: 'merchant',
+        persona: 'Serves spiced mutton stew, flagons of ale, and warm beds to frontier patrols at Grimford Crossing.',
+        canTrade: true,
+        canRecruit: false,
+        recruited: false,
+        faction: 'merchant',
+        factionId: 'hearthwardens',
+        occupation: 'tavernkeeper',
+        race: 'human',
+        townName: 'Grimford Crossing',
+        workTx: grimfordTx + 5,
+        workTy: grimfordTy - 11,
+        workDoorTx: grimfordTx + 5,
+        workDoorTy: grimfordTy - 12,
+        homeTx: grimfordTx + 5,
+        homeTy: grimfordTy - 11,
+        homeDoorTx: grimfordTx + 5,
+        homeDoorTy: grimfordTy - 12,
+      },
+      {
+        id: 'npc_grim_brewer',
+        name: 'Maltster Edric',
+        roleTitle: 'Grimford Master Brewer',
+        x: (grimfordTx - 6) * TILE_SIZE + 16,
+        y: (grimfordTy - 11) * TILE_SIZE + 16,
+        spriteKey: 'artisan',
+        persona: 'Brews stout frontier ale and berry cider from Grimford harvests.',
+        canTrade: true,
+        canRecruit: false,
+        recruited: false,
+        faction: 'merchant',
+        factionId: 'hearthwardens',
+        occupation: 'brewer',
+        race: 'human',
+        townName: 'Grimford Crossing',
+        workTx: grimfordTx - 6,
+        workTy: grimfordTy - 11,
+        workDoorTx: grimfordTx - 6,
+        workDoorTy: grimfordTy - 12,
+        homeTx: grimfordTx - 6,
+        homeTy: grimfordTy - 11,
+        homeDoorTx: grimfordTx - 6,
+        homeDoorTy: grimfordTy - 12,
+      },
+      {
+        id: 'npc_grim_beekeeper',
+        name: 'Apiarist Tamsin',
+        roleTitle: 'Grimford Beekeeper',
+        x: (grimfordTx + 15) * TILE_SIZE + 16,
+        y: (grimfordTy + 8) * TILE_SIZE + 16,
+        spriteKey: 'farmer',
+        persona: 'Keeps hardy frontier hives south of Grimford Sawmill, supplying honey for mead and beeswax candles.',
+        canTrade: true,
+        canRecruit: false,
+        recruited: false,
+        faction: 'merchant',
+        factionId: 'hearthwardens',
+        occupation: 'beekeeper',
+        race: 'human',
+        townName: 'Grimford Crossing',
+        workTx: grimfordTx + 15,
+        workTy: grimfordTy + 8,
+        homeTx: grimfordTx + 15,
+        homeTy: grimfordTy + 8,
       }
     );
 
@@ -1104,11 +1246,11 @@ export class InfiniteWorldStore {
     floorTile: TileType,
     doorTx: number,
     doorTy: number,
-    kind: 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'sawmill' | 'tannery' | 'storehouse' | 'apothecary' | 'butchery' | 'fishery',
+    kind: 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'sawmill' | 'tannery' | 'storehouse' | 'apothecary' | 'butchery' | 'fishery' | 'tavern' | 'brewery',
     exteriorProps: Array<{ tx: number; ty: number; tile: TileType; hp?: number }> = []
   ) {
-    const wallHp = wallTile === 'stone_wall' ? 240 : 110;
-    const roofTile: TileType = wallTile === 'stone_wall' ? 'stone_roof' : 'wood_roof';
+    const wallHp = wallTile === 'stone_wall' || wallTile === 'brick_wall' ? 240 : 110;
+    const roofTile: TileType = wallTile === 'stone_wall' || wallTile === 'brick_wall' ? 'stone_roof' : 'wood_roof';
     this.buildingKinds.set(`${doorTx},${doorTy}`, kind);
     for (let ty = y0; ty <= y1; ty++) {
       for (let tx = x0; tx <= x1; tx++) {
@@ -1412,21 +1554,32 @@ export class InfiniteWorldStore {
     if (this.stampedTownCenters.has(tKey)) return;
     this.stampedTownCenters.add(tKey);
 
-    this.removeNodesInRadius(cx, cy, 24);
+    this.removeNodesInRadius(cx, cy, 30);
 
-    // 1. Clear central cobble plaza & main village roads leading out to 2-tile gates
+    // 1. Clear central cobble plaza & connected village street network leading to all 4 gates and inner districts
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
         this.safeWriteTownTile(cx + dx, cy + dy, 'cobble_path', true);
       }
     }
-    this.carveRoad(cx - 14, cy, cx + 11, cy, 'cobble_path');
-    this.carveRoad(cx, cy - 9, cx, cy + 20, 'cobble_path');
+    this.carveRoad(cx - 19, cy, cx + 18, cy, 'cobble_path');
+    this.carveRoad(cx - 19, cy + 1, cx - 10, cy + 1, 'cobble_path');
+    this.carveRoad(cx + 11, cy + 1, cx + 18, cy + 1, 'cobble_path');
+    this.carveRoad(cx - 1, cy - 17, cx - 1, cy - 10, 'cobble_path');
+    this.carveRoad(cx, cy - 17, cx, cy - 10, 'cobble_path');
+    this.carveRoad(cx - 17, cy - 10, cx + 16, cy - 10, 'cobble_path');
+    this.carveRoad(cx - 13, cy - 10, cx - 13, cy, 'cobble_path');
+    this.carveRoad(cx - 4, cy - 10, cx - 4, cy, 'cobble_path');
+    this.carveRoad(cx + 4, cy - 10, cx + 4, cy, 'cobble_path');
+    this.carveRoad(cx + 11, cy - 10, cx + 11, cy, 'cobble_path');
+    this.carveRoad(cx, cy + 2, cx, cy + 7, 'cobble_path');
+    this.carveRoad(cx - 3, cy + 7, cx - 3, cy + 12, 'cobble_path');
+    this.carveRoad(cx - 3, cy + 12, cx, cy + 12, 'cobble_path');
+    this.carveRoad(cx, cy + 12, cx, cy + 20, 'cobble_path');
     this.carveRoad(cx - 1, cy + 12, cx - 1, cy + 20, 'cobble_path');
-    this.safeWriteTownTile(cx - 14, cy + 1, 'cobble_path', true);
-    this.safeWriteTownTile(cx + 11, cy + 1, 'cobble_path', true);
-    this.safeWriteTownTile(cx - 1, cy - 9, 'cobble_path', true);
-    this.carveRoad(cx - 13, cy + 14, cx + 10, cy + 14, 'cobble_path');
+    this.carveRoad(cx - 14, cy, cx - 14, cy + 14, 'dirt_path');
+    this.carveRoad(cx + 11, cy, cx + 11, cy + 14, 'dirt_path');
+    this.carveRoad(cx - 14, cy + 14, cx + 11, cy + 14, 'cobble_path');
 
     // Plaza lanterns & Guild Board
     for (const [dx, dy] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) {
@@ -1474,7 +1627,10 @@ export class InfiniteWorldStore {
       cx - 8,
       cy - 2,
       'smithy',
-      [{ tx: cx - 9, ty: cy - 1, tile: 'torch_post', hp: 55 }]
+      [
+        { tx: cx - 9, ty: cy - 1, tile: 'torch_post', hp: 55 },
+        { tx: cx - 6, ty: cy - 1, tile: 'mason_bench', hp: 130 },
+      ]
     );
     this.carveRoad(cx - 8, cy - 1, cx - 8, cy, 'cobble_path');
 
@@ -1591,11 +1747,13 @@ export class InfiniteWorldStore {
 
     const cropTypes: CropType[] = [
       'wheat',
-      'wheat',
+      'barley',
       'cabbage',
       'garlic',
+      'hops',
       'sunroot',
       'flax',
+      'chamomile',
       'poppy',
       'mandrake',
       'nightshade',
@@ -1642,13 +1800,13 @@ export class InfiniteWorldStore {
       this.signLabels.set(`${sg.tx},${sg.ty}`, { title: sg.title, profession: sg.profession });
     }
 
-    // 12. Surrounding Perimeter Fortification Walls & 2-Tile Main Gates (expanded south border encloses Storehouse, Apothecary, Butchery & Hunter's Post)
+    // 12. Expanded Perimeter Fortification Walls & 2-Tile Main Gates (encloses Tavern, Brewery, Sawmill, Tannery, Apiary, Storehouse, Apothecary & Butchery)
     const wallTile: TileType =
       townKind === 'guild_citadel' ? 'stone_wall' : townKind === 'marsh_haven' ? 'brick_wall' : 'wood_palisade';
     const wallHp = wallTile === 'stone_wall' ? 240 : wallTile === 'brick_wall' ? 290 : 140;
-    const minWx = cx - 15;
-    const maxWx = cx + 12;
-    const minWy = cy - 10;
+    const minWx = cx - 20;
+    const maxWx = cx + 19;
+    const minWy = cy - 18;
     const maxWy = cy + 21;
 
     for (let wy = minWy; wy <= maxWy; wy++) {
@@ -1688,73 +1846,67 @@ export class InfiniteWorldStore {
     }
 
     // 13. Inner Corner Watchtowers (clear of roads & buildings)
-    this.safeWriteTownTile(cx - 14, cy - 9, 'watchtower', false, 200, 200);
-    this.safeWriteTownTile(cx + 11, cy + 20, 'watchtower', false, 200, 200);
+    this.safeWriteTownTile(cx - 19, cy - 17, 'watchtower', false, 200, 200);
+    this.safeWriteTownTile(cx + 18, cy + 20, 'watchtower', false, 200, 200);
     if (isGuildTown) {
-      this.safeWriteTownTile(cx + 11, cy - 9, 'watchtower', false, 220, 220);
-      this.safeWriteTownTile(cx - 14, cy + 20, 'watchtower', false, 220, 220);
+      this.safeWriteTownTile(cx + 18, cy - 17, 'watchtower', false, 220, 220);
+      this.safeWriteTownTile(cx - 19, cy + 20, 'watchtower', false, 220, 220);
     }
 
     // 14. Exterior Lumber Camp outside the East Gate (when land permits)
-    if (this.stampLumberCamp(cx + 16, cy - 5, 'Lumber Camp')) {
-      this.carveRoad(cx + 13, cy, cx + 15, cy - 4, 'dirt_path');
+    if (this.stampLumberCamp(cx + 23, cy - 5, 'Lumber Camp')) {
+      this.carveRoad(cx + 20, cy, cx + 22, cy - 4, 'dirt_path');
     }
 
     // 15. Exterior Quarry / Mine outside the West Gate (when land permits)
-    if (this.stampQuarryMine(cx - 20, cy - 5, townKind === 'guild_citadel' ? 'Citadel Quarry' : 'Ironstone Quarry', townKind === 'guild_citadel')) {
-      this.carveRoad(cx - 19, cy - 2, cx - 16, cy, 'dirt_path');
+    if (this.stampQuarryMine(cx - 25, cy - 5, townKind === 'guild_citadel' ? 'Citadel Quarry' : 'Ironstone Quarry', townKind === 'guild_citadel')) {
+      this.carveRoad(cx - 24, cy - 2, cx - 21, cy, 'dirt_path');
     }
 
-    // 16. Exterior Sawmill & Carpentry Workshop (Secondary Stage: Lumber -> Planks, Beams & Repairs)
+    // 16. Interior Sawmill & Carpentry Workshop inside East Gate
     this.ensureChunkExistsBare(Math.floor((cx + 18) / CHUNK_SIZE), Math.floor((cy + 6) / CHUNK_SIZE));
-    if (this.getTileRawUnsafe(cx + 16, cy + 4) !== 'water') {
-      this.removeNodesInRadius(cx + 16, cy + 4, 3.6);
-      this.stampBuilding(
-        cx + 14,
-        cy + 3,
-        cx + 18,
-        cy + 6,
-        'wood_wall',
-        'wood_floor',
-        cx + 16,
-        cy + 3,
-        'sawmill',
-        [
-          { tx: cx + 15, ty: cy + 2, tile: 'torch_post', hp: 55 },
-          { tx: cx + 17, ty: cy + 2, tile: 'carpenter_bench', hp: 110 },
-          { tx: cx + 14, ty: cy + 2, tile: 'profession_sign', hp: 75 },
-        ]
-      );
-      this.signLabels.set(`${cx + 14},${cy + 2}`, { title: 'Sawmill & Carpentry', profession: 'Carpenter' });
-      this.carveRoad(cx + 13, cy, cx + 16, cy, 'dirt_path');
-      this.carveRoad(cx + 16, cy, cx + 16, cy + 2, 'dirt_path');
-    }
+    this.removeNodesInRadius(cx + 15, cy + 4, 3.6);
+    this.stampBuilding(
+      cx + 13,
+      cy + 3,
+      cx + 17,
+      cy + 6,
+      'wood_wall',
+      'wood_floor',
+      cx + 15,
+      cy + 3,
+      'sawmill',
+      [
+        { tx: cx + 13, ty: cy + 2, tile: 'profession_sign', hp: 75 },
+        { tx: cx + 14, ty: cy + 2, tile: 'torch_post', hp: 55 },
+        { tx: cx + 16, ty: cy + 2, tile: 'carpenter_bench', hp: 110 },
+      ]
+    );
+    this.signLabels.set(`${cx + 13},${cy + 2}`, { title: 'Sawmill & Carpentry', profession: 'Carpenter' });
+    this.carveRoad(cx + 15, cy, cx + 15, cy + 2, 'cobble_path');
 
-    // 17. Exterior Tannery & Weaver Shed (Secondary Stage: Raw Hides & Flax/Wool -> Leather & Cloth)
-    this.ensureChunkExistsBare(Math.floor((cx - 21) / CHUNK_SIZE), Math.floor((cy + 6) / CHUNK_SIZE));
-    if (this.getTileRawUnsafe(cx - 19, cy + 4) !== 'water') {
-      this.removeNodesInRadius(cx - 19, cy + 4, 3.6);
-      this.stampBuilding(
-        cx - 21,
-        cy + 3,
-        cx - 17,
-        cy + 6,
-        'wood_wall',
-        'wood_floor',
-        cx - 19,
-        cy + 3,
-        'tannery',
-        [
-          { tx: cx - 18, ty: cy + 2, tile: 'torch_post', hp: 55 },
-          { tx: cx - 20, ty: cy + 2, tile: 'beast_groomer', hp: 110 },
-          { tx: cx - 21, ty: cy + 2, tile: 'tanning_vat', hp: 110 },
-          { tx: cx - 17, ty: cy + 2, tile: 'profession_sign', hp: 75 },
-        ]
-      );
-      this.signLabels.set(`${cx - 17},${cy + 2}`, { title: 'Tannery & Weaver', profession: 'Tanner' });
-      this.carveRoad(cx - 19, cy, cx - 16, cy, 'dirt_path');
-      this.carveRoad(cx - 19, cy, cx - 19, cy + 2, 'dirt_path');
-    }
+    // 17. Interior Tannery & Weaver Shed inside West Gate
+    this.ensureChunkExistsBare(Math.floor((cx - 19) / CHUNK_SIZE), Math.floor((cy + 6) / CHUNK_SIZE));
+    this.removeNodesInRadius(cx - 17, cy + 4, 3.6);
+    this.stampBuilding(
+      cx - 19,
+      cy + 3,
+      cx - 15,
+      cy + 6,
+      'wood_wall',
+      'wood_floor',
+      cx - 17,
+      cy + 3,
+      'tannery',
+      [
+        { tx: cx - 19, ty: cy + 2, tile: 'tanning_vat', hp: 110 },
+        { tx: cx - 18, ty: cy + 2, tile: 'loom_bench', hp: 105 },
+        { tx: cx - 16, ty: cy + 2, tile: 'torch_post', hp: 55 },
+        { tx: cx - 15, ty: cy + 2, tile: 'profession_sign', hp: 75 },
+      ]
+    );
+    this.signLabels.set(`${cx - 15},${cy + 2}`, { title: 'Tannery & Weaver', profession: 'Tanner' });
+    this.carveRoad(cx - 17, cy + 1, cx - 17, cy + 2, 'cobble_path');
 
     // 18. Town Storehouse & Market Depot (Inside expanded south walls, >=1 tile clear of South Road & East Hunter's Post)
     this.ensureChunkExistsBare(Math.floor((cx + 7) / CHUNK_SIZE), Math.floor((cy + 20) / CHUNK_SIZE));
@@ -1835,6 +1987,71 @@ export class InfiniteWorldStore {
     this.safeWriteTownTile(cx + 9, cy + 17, 'profession_sign', false, 75, 75);
     this.signLabels.set(`${cx + 9},${cy + 17}`, { title: "Hunter's Post", profession: 'Tracker' });
 
+    // 22. Fortified Tavern ("The Ember & Flagon Tavern") on the Northern Cross-Street inside walls
+    this.ensureChunkExistsBare(Math.floor((cx + 8) / CHUNK_SIZE), Math.floor((cy - 16) / CHUNK_SIZE));
+    this.removeNodesInRadius(cx + 5, cy - 14, 4.2);
+    this.stampBuilding(
+      cx + 2,
+      cy - 16,
+      cx + 8,
+      cy - 12,
+      'stone_wall',
+      'wood_floor',
+      cx + 5,
+      cy - 12,
+      'tavern',
+      [
+        { tx: cx + 3, ty: cy - 11, tile: 'profession_sign', hp: 75 },
+        { tx: cx + 4, ty: cy - 11, tile: 'torch_post', hp: 55 },
+        { tx: cx + 6, ty: cy - 11, tile: 'oak_bench', hp: 70 },
+        { tx: cx + 7, ty: cy - 11, tile: 'oak_stool', hp: 60 },
+      ]
+    );
+    this.signLabels.set(`${cx + 3},${cy - 11}`, { title: 'Ember & Flagon Tavern', profession: 'Tavernkeeper' });
+    this.carveRoad(cx + 5, cy - 11, cx + 5, cy - 10, 'cobble_path');
+
+    // 23. Fortified Brewery & Cooperage on the Northern Cross-Street inside walls
+    this.ensureChunkExistsBare(Math.floor((cx - 8) / CHUNK_SIZE), Math.floor((cy - 16) / CHUNK_SIZE));
+    this.removeNodesInRadius(cx - 6, cy - 14, 4.0);
+    this.stampBuilding(
+      cx - 8,
+      cy - 16,
+      cx - 3,
+      cy - 12,
+      'brick_wall',
+      'wood_floor',
+      cx - 6,
+      cy - 12,
+      'brewery',
+      [
+        { tx: cx - 8, ty: cy - 11, tile: 'profession_sign', hp: 75 },
+        { tx: cx - 7, ty: cy - 11, tile: 'torch_post', hp: 55 },
+        { tx: cx - 5, ty: cy - 11, tile: 'brewing_vat', hp: 130 },
+        { tx: cx - 4, ty: cy - 11, tile: 'grain_sacks', hp: 70 },
+      ]
+    );
+    this.signLabels.set(`${cx - 8},${cy - 11}`, { title: 'Copper Kettle Brewery', profession: 'Brewer' });
+    this.carveRoad(cx - 6, cy - 11, cx - 6, cy - 10, 'cobble_path');
+
+    // 24. Meadow Apiary & Meadworks Yard inside SE walls south of Sawmill
+    this.ensureChunkExistsBare(Math.floor((cx + 18) / CHUNK_SIZE), Math.floor((cy + 12) / CHUNK_SIZE));
+    this.removeNodesInRadius(cx + 15, cy + 10, 3.6);
+    for (let ay = 9; ay <= 12; ay++) {
+      for (let ax = 13; ax <= 17; ax++) {
+        this.safeWriteTownTile(cx + ax, cy + ay, 'grass', true);
+        if (ay === 9 || ay === 12 || ax === 13 || ax === 17) {
+          const isGate = ay === 9 && ax === 15;
+          this.safeWriteTownTile(cx + ax, cy + ay, isGate ? 'pen_gate' : 'wood_fence', false, isGate ? 85 : 75, isGate ? 85 : 75);
+        }
+      }
+    }
+    this.safeWriteTownTile(cx + 14, cy + 10, 'apiary', false, 80, 80);
+    this.safeWriteTownTile(cx + 16, cy + 10, 'apiary', false, 80, 80);
+    this.safeWriteTownTile(cx + 15, cy + 11, 'apiary', false, 80, 80);
+    this.safeWriteTownTile(cx + 13, cy + 7, 'profession_sign', false, 75, 75);
+    this.signLabels.set(`${cx + 13},${cy + 7}`, { title: 'Meadow Apiary', profession: 'Beekeeper' });
+    this.carveRoad(cx + 11, cy + 8, cx + 15, cy + 8, 'dirt_path');
+
     this.stampWaterfrontFishery(cx, cy, spawnedNpcs);
   }
 
@@ -1842,9 +2059,9 @@ export class InfiniteWorldStore {
     const town = this.towns.find((candidate) => candidate.tx === cx && candidate.ty === cy);
     if (!town || this.npcs.some((npc) => npc.townName === town.name && npc.occupation === 'fisherman')) return;
 
-    const minX = cx - 15;
-    const maxX = cx + 12;
-    const minY = cy - 10;
+    const minX = cx - 20;
+    const maxX = cx + 19;
+    const minY = cy - 18;
     const maxY = cy + 21;
     const wallDistance = (tx: number, ty: number) => {
       const dx = tx < minX ? minX - tx : tx > maxX ? tx - maxX : 0;
@@ -2287,11 +2504,9 @@ export class InfiniteWorldStore {
     if (
       this.towns.some(
         (t) =>
-          (tx >= t.tx - 17 && tx <= t.tx + 14 && ty >= t.ty - 12 && ty <= t.ty + 22) ||
-          (tx >= t.tx + 14 && tx <= t.tx + 18 && ty >= t.ty - 7 && ty <= t.ty - 3) ||
-          (tx >= t.tx - 22 && tx <= t.tx - 18 && ty >= t.ty - 7 && ty <= t.ty - 3) ||
-          (tx >= t.tx + 13 && tx <= t.tx + 19 && ty >= t.ty + 1 && ty <= t.ty + 7) ||
-          (tx >= t.tx - 22 && tx <= t.tx - 16 && ty >= t.ty + 1 && ty <= t.ty + 7)
+          (tx >= t.tx - 22 && tx <= t.tx + 21 && ty >= t.ty - 20 && ty <= t.ty + 23) ||
+          (tx >= t.tx + 21 && tx <= t.tx + 25 && ty >= t.ty - 7 && ty <= t.ty - 3) ||
+          (tx >= t.tx - 27 && tx <= t.tx - 23 && ty >= t.ty - 7 && ty <= t.ty - 3)
       )
     ) {
       return null;
@@ -2663,12 +2878,12 @@ export class InfiniteWorldStore {
     createdNpcs.push(villager);
 
     // Add lumberjack for the town's exterior Lumber Camp
-    if (this.getTileRawUnsafe(bp.cx + 16, bp.cy - 5) !== 'water') {
+    if (this.getTileRawUnsafe(bp.cx + 23, bp.cy - 5) !== 'water') {
       const lumberNpc: WorldNPC = {
         id: `npc_v_lumber_${suffix}`,
         name: `Logger ${this.generateVillagerName(rx, ry, 8).split(' ')[0]}`,
         roleTitle: `${bp.name} Lumberjack`,
-        x: (bp.cx + 16) * TILE_SIZE + 16,
+        x: (bp.cx + 23) * TILE_SIZE + 16,
         y: (bp.cy - 5) * TILE_SIZE + 16,
         spriteKey: 'artisan',
         persona: `Works the ${bp.name} Lumber Camp outside the east gate, trading timber, pine resin, and fencing.`,
@@ -2680,9 +2895,9 @@ export class InfiniteWorldStore {
         occupation: 'lumberjack',
         race: this.pickNpcRace(`npc_v_lumber_${suffix}`, 'lumberjack', bp.factionId),
         townName: bp.name,
-        workTx: bp.cx + 16,
+        workTx: bp.cx + 23,
         workTy: bp.cy - 5,
-        homeTx: bp.cx + 16,
+        homeTx: bp.cx + 23,
         homeTy: bp.cy - 5,
       };
       this.npcs.push(lumberNpc);
@@ -2690,12 +2905,12 @@ export class InfiniteWorldStore {
     }
 
     // Add miner/quarryman for the town's exterior Quarry / Mine
-    if (this.getTileRawUnsafe(bp.cx - 20, bp.cy - 5) !== 'water') {
+    if (this.getTileRawUnsafe(bp.cx - 25, bp.cy - 5) !== 'water') {
       const minerNpc: WorldNPC = {
         id: `npc_v_miner_${suffix}`,
         name: `Quarryman ${this.generateVillagerName(rx, ry, 9).split(' ')[0]}`,
         roleTitle: `${bp.name} Quarryman`,
-        x: (bp.cx - 20) * TILE_SIZE + 16,
+        x: (bp.cx - 25) * TILE_SIZE + 16,
         y: (bp.cy - 5) * TILE_SIZE + 16,
         spriteKey: 'artisan',
         persona: `Works ${bp.name}'s exterior quarry & mine shafts, smelting ore and cutting granite blocks.`,
@@ -2707,71 +2922,67 @@ export class InfiniteWorldStore {
         occupation: 'miner',
         race: this.pickNpcRace(`npc_v_miner_${suffix}`, 'miner', bp.factionId),
         townName: bp.name,
-        workTx: bp.cx - 20,
+        workTx: bp.cx - 25,
         workTy: bp.cy - 5,
-        homeTx: bp.cx - 20,
+        homeTx: bp.cx - 25,
         homeTy: bp.cy - 5,
       };
       this.npcs.push(minerNpc);
       createdNpcs.push(minerNpc);
     }
 
-    // Add Sawmill Carpenter, Tannery Artisan, Storehouse Merchant & Apothecary Chirurgeon for complete medieval settlement
-    if (this.getTileRawUnsafe(bp.cx + 16, bp.cy + 4) !== 'water') {
-      const carpNpc: WorldNPC = {
-        id: `npc_v_carpenter_${suffix}`,
-        name: `Carpenter ${this.generateVillagerName(rx, ry, 10).split(' ')[0]}`,
-        roleTitle: `${bp.name} Master Carpenter`,
-        x: (bp.cx + 16) * TILE_SIZE + 16,
-        y: (bp.cy + 2) * TILE_SIZE + 16,
-        spriteKey: 'artisan',
-        persona: `Turns raw timber into planks, palisades, and bridges at the ${bp.name} Sawmill and mends damaged fortifications.`,
-        canTrade: true,
-        canRecruit: false,
-        recruited: false,
-        faction: 'merchant',
-        factionId: bp.factionId,
-        occupation: 'carpenter',
-        race: this.pickNpcRace(`npc_v_carpenter_${suffix}`, 'carpenter', bp.factionId),
-        townName: bp.name,
-        workTx: bp.cx + 16,
-        workTy: bp.cy + 2,
-        workDoorTx: bp.cx + 16,
-        workDoorTy: bp.cy + 3,
-        homeTx: bp.cx + 15,
-        homeTy: bp.cy + 1,
-      };
-      this.npcs.push(carpNpc);
-      createdNpcs.push(carpNpc);
-    }
+    // Add Sawmill Carpenter, Tannery Artisan, Storehouse Merchant & Apothecary Chirurgeon inside the fortified walls
+    const carpNpc: WorldNPC = {
+      id: `npc_v_carpenter_${suffix}`,
+      name: `Carpenter ${this.generateVillagerName(rx, ry, 10).split(' ')[0]}`,
+      roleTitle: `${bp.name} Master Carpenter`,
+      x: (bp.cx + 15) * TILE_SIZE + 16,
+      y: (bp.cy + 2) * TILE_SIZE + 16,
+      spriteKey: 'artisan',
+      persona: `Turns raw timber into planks, palisades, and bridges at the ${bp.name} Sawmill and mends damaged fortifications.`,
+      canTrade: true,
+      canRecruit: false,
+      recruited: false,
+      faction: 'merchant',
+      factionId: bp.factionId,
+      occupation: 'carpenter',
+      race: this.pickNpcRace(`npc_v_carpenter_${suffix}`, 'carpenter', bp.factionId),
+      townName: bp.name,
+      workTx: bp.cx + 15,
+      workTy: bp.cy + 2,
+      workDoorTx: bp.cx + 15,
+      workDoorTy: bp.cy + 3,
+      homeTx: bp.cx + 15,
+      homeTy: bp.cy + 1,
+    };
+    this.npcs.push(carpNpc);
+    createdNpcs.push(carpNpc);
 
-    if (this.getTileRawUnsafe(bp.cx - 19, bp.cy + 4) !== 'water') {
-      const tannerNpc: WorldNPC = {
-        id: `npc_v_tanner_${suffix}`,
-        name: `Tanner ${this.generateVillagerName(rx, ry, 11).split(' ')[0]}`,
-        roleTitle: `${bp.name} Tanner & Weaver`,
-        x: (bp.cx - 19) * TILE_SIZE + 16,
-        y: (bp.cy + 2) * TILE_SIZE + 16,
-        spriteKey: 'artisan',
-        persona: `Cures hides and weaves fleece and flax at the ${bp.name} Tannery.`,
-        canTrade: true,
-        canRecruit: false,
-        recruited: false,
-        faction: 'merchant',
-        factionId: bp.factionId,
-        occupation: 'tanner',
-        race: this.pickNpcRace(`npc_v_tanner_${suffix}`, 'tanner', bp.factionId),
-        townName: bp.name,
-        workTx: bp.cx - 19,
-        workTy: bp.cy + 2,
-        workDoorTx: bp.cx - 19,
-        workDoorTy: bp.cy + 3,
-        homeTx: bp.cx - 18,
-        homeTy: bp.cy + 1,
-      };
-      this.npcs.push(tannerNpc);
-      createdNpcs.push(tannerNpc);
-    }
+    const tannerNpc: WorldNPC = {
+      id: `npc_v_tanner_${suffix}`,
+      name: `Tanner ${this.generateVillagerName(rx, ry, 11).split(' ')[0]}`,
+      roleTitle: `${bp.name} Tanner & Weaver`,
+      x: (bp.cx - 17) * TILE_SIZE + 16,
+      y: (bp.cy + 2) * TILE_SIZE + 16,
+      spriteKey: 'artisan',
+      persona: `Cures hides and weaves fleece and flax at the ${bp.name} Tannery.`,
+      canTrade: true,
+      canRecruit: false,
+      recruited: false,
+      faction: 'merchant',
+      factionId: bp.factionId,
+      occupation: 'tanner',
+      race: this.pickNpcRace(`npc_v_tanner_${suffix}`, 'tanner', bp.factionId),
+      townName: bp.name,
+      workTx: bp.cx - 17,
+      workTy: bp.cy + 2,
+      workDoorTx: bp.cx - 17,
+      workDoorTy: bp.cy + 3,
+      homeTx: bp.cx - 17,
+      homeTy: bp.cy + 1,
+    };
+    this.npcs.push(tannerNpc);
+    createdNpcs.push(tannerNpc);
 
     if (this.getTileRawUnsafe(bp.cx + 4, bp.cy + 16) !== 'water') {
       const merchNpc: WorldNPC = {
@@ -2881,16 +3092,97 @@ export class InfiniteWorldStore {
     this.npcs.push(hunterNpc);
     createdNpcs.push(hunterNpc);
 
+    // Add Tavernkeeper, Brewer & Beekeeper inside the fortified walls
+    const tavernNpc: WorldNPC = {
+      id: `npc_v_tavern_${suffix}`,
+      name: `Barkeep ${this.generateVillagerName(rx, ry, 17).split(' ')[0]}`,
+      roleTitle: `${bp.name} Tavernkeeper`,
+      x: (bp.cx + 5) * TILE_SIZE + 16,
+      y: (bp.cy - 11) * TILE_SIZE + 16,
+      spriteKey: 'merchant',
+      persona: `Keeps the hearth warm and pours ale, honey mead, and hot pottage at the ${bp.name} Tavern.`,
+      canTrade: true,
+      canRecruit: false,
+      recruited: false,
+      faction: 'merchant',
+      factionId: bp.factionId,
+      occupation: 'tavernkeeper',
+      race: this.pickNpcRace(`npc_v_tavern_${suffix}`, 'tavernkeeper', bp.factionId),
+      townName: bp.name,
+      workTx: bp.cx + 5,
+      workTy: bp.cy - 11,
+      workDoorTx: bp.cx + 5,
+      workDoorTy: bp.cy - 12,
+      homeTx: bp.cx + 5,
+      homeTy: bp.cy - 11,
+      homeDoorTx: bp.cx + 5,
+      homeDoorTy: bp.cy - 12,
+    };
+    this.npcs.push(tavernNpc);
+    createdNpcs.push(tavernNpc);
+
+    const brewerNpc: WorldNPC = {
+      id: `npc_v_brewer_${suffix}`,
+      name: `Brewer ${this.generateVillagerName(rx, ry, 18).split(' ')[0]}`,
+      roleTitle: `${bp.name} Master Brewer`,
+      x: (bp.cx - 6) * TILE_SIZE + 16,
+      y: (bp.cy - 11) * TILE_SIZE + 16,
+      spriteKey: 'artisan',
+      persona: `Malts grain, steeps hops, and ferments ale, cider, and mead at ${bp.name} Brewery.`,
+      canTrade: true,
+      canRecruit: false,
+      recruited: false,
+      faction: 'merchant',
+      factionId: bp.factionId,
+      occupation: 'brewer',
+      race: this.pickNpcRace(`npc_v_brewer_${suffix}`, 'brewer', bp.factionId),
+      townName: bp.name,
+      workTx: bp.cx - 6,
+      workTy: bp.cy - 11,
+      workDoorTx: bp.cx - 6,
+      workDoorTy: bp.cy - 12,
+      homeTx: bp.cx - 6,
+      homeTy: bp.cy - 11,
+      homeDoorTx: bp.cx - 6,
+      homeDoorTy: bp.cy - 12,
+    };
+    this.npcs.push(brewerNpc);
+    createdNpcs.push(brewerNpc);
+
+    const beeNpc: WorldNPC = {
+      id: `npc_v_beekeeper_${suffix}`,
+      name: `Apiarist ${this.generateVillagerName(rx, ry, 19).split(' ')[0]}`,
+      roleTitle: `${bp.name} Beekeeper`,
+      x: (bp.cx + 15) * TILE_SIZE + 16,
+      y: (bp.cy + 8) * TILE_SIZE + 16,
+      spriteKey: 'farmer',
+      persona: `Tends woven skeps in the ${bp.name} Meadow Apiary, pressing honey and rendering beeswax.`,
+      canTrade: true,
+      canRecruit: false,
+      recruited: false,
+      faction: 'merchant',
+      factionId: bp.factionId,
+      occupation: 'beekeeper',
+      race: this.pickNpcRace(`npc_v_beekeeper_${suffix}`, 'beekeeper', bp.factionId),
+      townName: bp.name,
+      workTx: bp.cx + 15,
+      workTy: bp.cy + 8,
+      homeTx: bp.cx + 15,
+      homeTy: bp.cy + 8,
+    };
+    this.npcs.push(beeNpc);
+    createdNpcs.push(beeNpc);
+
     // Validate all created village NPC positions against stamped roads/buildings/trenches
     for (const cNpc of createdNpcs) {
       this.ensureNpcWalkable(cNpc);
     }
 
     // Connect outward frontier roads from main gates toward neighboring regions
-    this.carveRoad(bp.cx - 34, bp.cy, bp.cx - 16, bp.cy, 'dirt_path');
-    this.carveRoad(bp.cx + 13, bp.cy, bp.cx + 34, bp.cy, 'dirt_path');
-    this.carveRoad(bp.cx, bp.cy - 30, bp.cx, bp.cy - 11, 'dirt_path');
-    this.carveRoad(bp.cx, bp.cy + 22, bp.cx, bp.cy + 34, 'dirt_path');
+    this.carveRoad(bp.cx - 36, bp.cy, bp.cx - 21, bp.cy, 'dirt_path');
+    this.carveRoad(bp.cx + 20, bp.cy, bp.cx + 36, bp.cy, 'dirt_path');
+    this.carveRoad(bp.cx, bp.cy - 32, bp.cx, bp.cy - 19, 'dirt_path');
+    this.carveRoad(bp.cx, bp.cy + 22, bp.cx, bp.cy + 36, 'dirt_path');
 
     return createdNpcs;
   }
@@ -2910,8 +3202,8 @@ export class InfiniteWorldStore {
     const maxTy = minTy + CHUNK_SIZE - 1;
 
     // Starter settlements & frontier landmarks (widely separated across the starting kingdom)
-    const touchesOakhaven = minTx <= 32 && maxTx >= -11 && minTy <= 44 && maxTy >= 4;
-    const touchesGrimford = minTx <= 125 && maxTx >= 80 && minTy <= 108 && maxTy >= 66;
+    const touchesOakhaven = minTx <= 36 && maxTx >= -16 && minTy <= 44 && maxTy >= -2;
+    const touchesGrimford = minTx <= 128 && maxTx >= 76 && minTy <= 108 && maxTy >= 62;
     const touchesHearth =
       minTx <= HEARTH_TX + 6 && maxTx >= HEARTH_TX - 6 && minTy <= HEARTH_TY + 6 && maxTy >= HEARTH_TY - 6;
 
@@ -2934,11 +3226,11 @@ export class InfiniteWorldStore {
       }
       this.writeTileRaw(HEARTH_TX - 2, HEARTH_TY - 2, 'torch_post', 55, 55);
       this.writeTileRaw(HEARTH_TX + 2, HEARTH_TY - 2, 'torch_post', 55, 55);
-      // Long king's highways linking Hearth Sanctuary to distant Oakhaven & Grimford Crossing
-      this.carveRoad(HEARTH_TX - 2, HEARTH_TY - 2, 28, 34, 'cobble_path');
-      this.carveRoad(28, 34, 25, 20, 'cobble_path');
-      this.carveRoad(HEARTH_TX + 2, HEARTH_TY + 2, 74, 66, 'cobble_path');
-      this.carveRoad(74, 66, 88, 84, 'cobble_path');
+      // Long king's highways linking Hearth Sanctuary to distant Oakhaven East Gate & Grimford West Gate
+      this.carveRoad(HEARTH_TX - 2, HEARTH_TY - 2, 34, 32, 'cobble_path');
+      this.carveRoad(34, 32, 32, 20, 'cobble_path');
+      this.carveRoad(HEARTH_TX + 2, HEARTH_TY + 2, 74, 68, 'cobble_path');
+      this.carveRoad(74, 68, 83, 84, 'cobble_path');
       this.carveRoad(HEARTH_TX - 2, HEARTH_TY + 2, 28, 65, 'dirt_path');
       this.carveRoad(HEARTH_TX + 2, HEARTH_TY - 2, 64, 34, 'dirt_path');
     }
@@ -3184,6 +3476,13 @@ export function isTileSolid(tile: TileType): boolean {
     tile === 'apothecary_bench' ||
     tile === 'weapon_rack' ||
     tile === 'carpenter_bench' ||
+    tile === 'mason_bench' ||
+    tile === 'loom_bench' ||
+    tile === 'brewing_vat' ||
+    tile === 'apiary' ||
+    tile === 'oak_stool' ||
+    tile === 'cupboard' ||
+    tile === 'iron_lantern' ||
     tile === 'tanning_vat' ||
     tile === 'grain_sacks' ||
     tile === 'butcher_block' ||

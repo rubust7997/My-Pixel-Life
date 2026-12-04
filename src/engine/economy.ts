@@ -19,7 +19,7 @@ import {
   WorldNPC,
   WorldSave,
 } from '../types/game';
-import { getFactionStanding } from './catalog';
+import { getFactionStanding, getSeasonForDay, SEASON_META } from './catalog';
 
 export interface BlueprintDef {
   id: string;
@@ -974,7 +974,15 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
   },
   boar_carcass: {
     id: 'boar_carcass',
-    baseValue: 20,
+    baseValue: 21,
+    targetStock: 4,
+    category: 'raw',
+    producedBy: ['mining_forge', 'hearth_trade'],
+    consumedBy: ['agrarian_mill'],
+  },
+  pork_carcass: {
+    id: 'pork_carcass',
+    baseValue: 19,
     targetStock: 4,
     category: 'raw',
     producedBy: ['agrarian_mill', 'hearth_trade'],
@@ -1044,6 +1052,14 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
     producedBy: ['hearth_trade', 'agrarian_mill'],
     consumedBy: ['mining_forge'],
   },
+  raw_boar: {
+    id: 'raw_boar',
+    baseValue: 8,
+    targetStock: 7,
+    category: 'food',
+    producedBy: ['mining_forge', 'hearth_trade'],
+    consumedBy: ['agrarian_mill'],
+  },
   raw_pork: {
     id: 'raw_pork',
     baseValue: 7,
@@ -1084,12 +1100,36 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
     producedBy: ['hearth_trade'],
     consumedBy: ['mining_forge', 'agrarian_mill'],
   },
-  smoked_boar_ham: {
-    id: 'smoked_boar_ham',
-    baseValue: 22,
+  roast_boar: {
+    id: 'roast_boar',
+    baseValue: 20,
     targetStock: 5,
     category: 'food',
-    producedBy: ['hearth_trade', 'agrarian_mill'],
+    producedBy: ['hearth_trade', 'mining_forge'],
+    consumedBy: ['agrarian_mill'],
+  },
+  roast_pork: {
+    id: 'roast_pork',
+    baseValue: 18,
+    targetStock: 5,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  smoked_boar_ham: {
+    id: 'smoked_boar_ham',
+    baseValue: 23,
+    targetStock: 5,
+    category: 'food',
+    producedBy: ['hearth_trade', 'mining_forge'],
+    consumedBy: ['agrarian_mill', 'marsh_apothecary'],
+  },
+  smoked_pork_ham: {
+    id: 'smoked_pork_ham',
+    baseValue: 21,
+    targetStock: 5,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
     consumedBy: ['mining_forge', 'marsh_apothecary'],
   },
   seared_steak: {
@@ -1260,6 +1300,22 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
     producedBy: ['agrarian_mill'],
     consumedBy: ['hearth_trade'],
   },
+  dried_boar: {
+    id: 'dried_boar',
+    baseValue: 18,
+    targetStock: 6,
+    category: 'processed',
+    producedBy: ['mining_forge', 'hearth_trade'],
+    consumedBy: ['agrarian_mill'],
+  },
+  dried_pork: {
+    id: 'dried_pork',
+    baseValue: 17,
+    targetStock: 6,
+    category: 'processed',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
   salt_cured_venison: {
     id: 'salt_cured_venison',
     baseValue: 21,
@@ -1267,6 +1323,14 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
     category: 'food',
     producedBy: ['hearth_trade', 'agrarian_mill'],
     consumedBy: ['mining_forge'],
+  },
+  salt_cured_boar: {
+    id: 'salt_cured_boar',
+    baseValue: 20,
+    targetStock: 6,
+    category: 'food',
+    producedBy: ['mining_forge', 'hearth_trade'],
+    consumedBy: ['agrarian_mill'],
   },
   salt_cured_pork: {
     id: 'salt_cured_pork',
@@ -1371,6 +1435,422 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
     category: 'food',
     producedBy: ['hearth_trade', 'agrarian_mill'],
     consumedBy: ['mining_forge'],
+  },
+  boar_pasty: {
+    id: 'boar_pasty',
+    baseValue: 26,
+    targetStock: 4,
+    category: 'food',
+    producedBy: ['hearth_trade', 'mining_forge'],
+    consumedBy: ['agrarian_mill'],
+  },
+  pork_pie: {
+    id: 'pork_pie',
+    baseValue: 24,
+    targetStock: 4,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  boar_sausage: {
+    id: 'boar_sausage',
+    baseValue: 21,
+    targetStock: 5,
+    category: 'food',
+    producedBy: ['hearth_trade', 'mining_forge'],
+    consumedBy: ['agrarian_mill'],
+  },
+  honeycomb: {
+    id: 'honeycomb',
+    baseValue: 11,
+    targetStock: 8,
+    category: 'raw',
+    producedBy: ['agrarian_mill', 'marsh_apothecary'],
+    consumedBy: ['hearth_trade', 'mining_forge'],
+  },
+  honey_jar: {
+    id: 'honey_jar',
+    baseValue: 18,
+    targetStock: 7,
+    category: 'processed',
+    producedBy: ['agrarian_mill', 'marsh_apothecary'],
+    consumedBy: ['hearth_trade', 'mining_forge'],
+  },
+  beeswax: {
+    id: 'beeswax',
+    baseValue: 12,
+    targetStock: 8,
+    category: 'processed',
+    producedBy: ['agrarian_mill', 'marsh_apothecary'],
+    consumedBy: ['hearth_trade', 'mining_forge'],
+  },
+  beeswax_candle: {
+    id: 'beeswax_candle',
+    baseValue: 16,
+    targetStock: 8,
+    category: 'processed',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge', 'marsh_apothecary'],
+  },
+  barley_grain: {
+    id: 'barley_grain',
+    baseValue: 6,
+    targetStock: 16,
+    category: 'raw',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['hearth_trade', 'mining_forge'],
+  },
+  barley_seed: {
+    id: 'barley_seed',
+    baseValue: 6,
+    targetStock: 10,
+    category: 'raw',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['hearth_trade'],
+  },
+  barley_malt: {
+    id: 'barley_malt',
+    baseValue: 11,
+    targetStock: 10,
+    category: 'processed',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  wild_hops: {
+    id: 'wild_hops',
+    baseValue: 8,
+    targetStock: 10,
+    category: 'raw',
+    producedBy: ['agrarian_mill', 'marsh_apothecary'],
+    consumedBy: ['hearth_trade'],
+  },
+  hops_seed: {
+    id: 'hops_seed',
+    baseValue: 7,
+    targetStock: 8,
+    category: 'raw',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['hearth_trade'],
+  },
+  ceramic_crock: {
+    id: 'ceramic_crock',
+    baseValue: 10,
+    targetStock: 9,
+    category: 'processed',
+    producedBy: ['mining_forge', 'hearth_trade'],
+    consumedBy: ['agrarian_mill', 'marsh_apothecary'],
+  },
+  table_ale: {
+    id: 'table_ale',
+    baseValue: 14,
+    targetStock: 9,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  tavern_ale: {
+    id: 'tavern_ale',
+    baseValue: 20,
+    targetStock: 8,
+    category: 'food',
+    producedBy: ['hearth_trade', 'agrarian_mill'],
+    consumedBy: ['mining_forge'],
+  },
+  honey_mead: {
+    id: 'honey_mead',
+    baseValue: 24,
+    targetStock: 6,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge', 'marsh_apothecary'],
+  },
+  spiced_mead: {
+    id: 'spiced_mead',
+    baseValue: 30,
+    targetStock: 4,
+    category: 'food',
+    producedBy: ['hearth_trade'],
+    consumedBy: ['mining_forge', 'marsh_apothecary'],
+  },
+  berry_cider: {
+    id: 'berry_cider',
+    baseValue: 16,
+    targetStock: 7,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  chamomile_herb: {
+    id: 'chamomile_herb',
+    baseValue: 8,
+    targetStock: 10,
+    category: 'raw',
+    producedBy: ['marsh_apothecary', 'agrarian_mill'],
+    consumedBy: ['hearth_trade'],
+  },
+  chamomile_seed: {
+    id: 'chamomile_seed',
+    baseValue: 8,
+    targetStock: 8,
+    category: 'raw',
+    producedBy: ['marsh_apothecary', 'agrarian_mill'],
+    consumedBy: ['hearth_trade'],
+  },
+  yarrow_herb: {
+    id: 'yarrow_herb',
+    baseValue: 9,
+    targetStock: 9,
+    category: 'raw',
+    producedBy: ['marsh_apothecary', 'agrarian_mill'],
+    consumedBy: ['mining_forge'],
+  },
+  willow_bark: {
+    id: 'willow_bark',
+    baseValue: 9,
+    targetStock: 8,
+    category: 'raw',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['hearth_trade', 'mining_forge'],
+  },
+  lavender_herb: {
+    id: 'lavender_herb',
+    baseValue: 10,
+    targetStock: 8,
+    category: 'raw',
+    producedBy: ['marsh_apothecary', 'agrarian_mill'],
+    consumedBy: ['hearth_trade'],
+  },
+  chamomile_tea: {
+    id: 'chamomile_tea',
+    baseValue: 16,
+    targetStock: 6,
+    category: 'medical',
+    producedBy: ['marsh_apothecary', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  willow_draught: {
+    id: 'willow_draught',
+    baseValue: 22,
+    targetStock: 5,
+    category: 'medical',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['mining_forge', 'hearth_trade'],
+  },
+  yarrow_poultice: {
+    id: 'yarrow_poultice',
+    baseValue: 24,
+    targetStock: 5,
+    category: 'medical',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['mining_forge', 'hearth_trade'],
+  },
+  lavender_perfume: {
+    id: 'lavender_perfume',
+    baseValue: 28,
+    targetStock: 4,
+    category: 'processed',
+    producedBy: ['marsh_apothecary', 'hearth_trade'],
+    consumedBy: ['hearth_trade'],
+  },
+  linen_bandage: {
+    id: 'linen_bandage',
+    baseValue: 14,
+    targetStock: 8,
+    category: 'medical',
+    producedBy: ['hearth_trade', 'marsh_apothecary'],
+    consumedBy: ['mining_forge'],
+  },
+  sickle: {
+    id: 'sickle',
+    baseValue: 22,
+    targetStock: 3,
+    category: 'tool',
+    producedBy: ['mining_forge'],
+    consumedBy: ['agrarian_mill'],
+  },
+  hunting_trap: {
+    id: 'hunting_trap',
+    baseValue: 24,
+    targetStock: 4,
+    category: 'tool',
+    producedBy: ['mining_forge', 'hearth_trade'],
+    consumedBy: ['agrarian_mill'],
+  },
+  repair_kit: {
+    id: 'repair_kit',
+    baseValue: 26,
+    targetStock: 4,
+    category: 'tool',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade', 'agrarian_mill'],
+  },
+  iron_lantern: {
+    id: 'iron_lantern',
+    baseValue: 24,
+    targetStock: 4,
+    category: 'structure',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade', 'marsh_apothecary'],
+  },
+  charcoal: {
+    id: 'charcoal',
+    baseValue: 8,
+    targetStock: 14,
+    category: 'processed',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  lime_mortar: {
+    id: 'lime_mortar',
+    baseValue: 10,
+    targetStock: 10,
+    category: 'processed',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade', 'agrarian_mill'],
+  },
+  clay_roof_tile: {
+    id: 'clay_roof_tile',
+    baseValue: 12,
+    targetStock: 8,
+    category: 'structure',
+    producedBy: ['mining_forge', 'marsh_apothecary'],
+    consumedBy: ['hearth_trade'],
+  },
+  iron_hardware: {
+    id: 'iron_hardware',
+    baseValue: 15,
+    targetStock: 8,
+    category: 'processed',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade', 'agrarian_mill'],
+  },
+  oak_stool: {
+    id: 'oak_stool',
+    baseValue: 10,
+    targetStock: 4,
+    category: 'structure',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: [],
+  },
+  cupboard: {
+    id: 'cupboard',
+    baseValue: 22,
+    targetStock: 3,
+    category: 'structure',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: [],
+  },
+  barley_loaf: {
+    id: 'barley_loaf',
+    baseValue: 14,
+    targetStock: 7,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  honey_cake: {
+    id: 'honey_cake',
+    baseValue: 22,
+    targetStock: 5,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  hardtack: {
+    id: 'hardtack',
+    baseValue: 12,
+    targetStock: 9,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  churned_butter: {
+    id: 'churned_butter',
+    baseValue: 14,
+    targetStock: 7,
+    category: 'food',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['hearth_trade', 'mining_forge'],
+  },
+  spiced_sausage: {
+    id: 'spiced_sausage',
+    baseValue: 22,
+    targetStock: 6,
+    category: 'food',
+    producedBy: ['hearth_trade', 'agrarian_mill'],
+    consumedBy: ['mining_forge'],
+  },
+  grain_pottage: {
+    id: 'grain_pottage',
+    baseValue: 15,
+    targetStock: 7,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  mason_bench: {
+    id: 'mason_bench',
+    baseValue: 26,
+    targetStock: 2,
+    category: 'structure',
+    producedBy: ['mining_forge'],
+    consumedBy: ['hearth_trade'],
+  },
+  loom_bench: {
+    id: 'loom_bench',
+    baseValue: 24,
+    targetStock: 2,
+    category: 'structure',
+    producedBy: ['hearth_trade', 'agrarian_mill'],
+    consumedBy: [],
+  },
+  brewing_vat: {
+    id: 'brewing_vat',
+    baseValue: 28,
+    targetStock: 2,
+    category: 'structure',
+    producedBy: ['hearth_trade', 'agrarian_mill'],
+    consumedBy: [],
+  },
+  apiary: {
+    id: 'apiary',
+    baseValue: 24,
+    targetStock: 2,
+    category: 'structure',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['hearth_trade'],
+  },
+  cookbook_bakery: {
+    id: 'cookbook_bakery',
+    baseValue: 34,
+    targetStock: 2,
+    category: 'processed',
+    producedBy: ['hearth_trade', 'agrarian_mill'],
+    consumedBy: [],
+  },
+  manual_brewing: {
+    id: 'manual_brewing',
+    baseValue: 38,
+    targetStock: 2,
+    category: 'processed',
+    producedBy: ['hearth_trade'],
+    consumedBy: [],
+  },
+  herbal_compendium: {
+    id: 'herbal_compendium',
+    baseValue: 40,
+    targetStock: 2,
+    category: 'processed',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: [],
+  },
+  smithing_codex: {
+    id: 'smithing_codex',
+    baseValue: 44,
+    targetStock: 2,
+    category: 'processed',
+    producedBy: ['mining_forge'],
+    consumedBy: [],
   },
 };
 
@@ -1477,6 +1957,7 @@ export function getStructureRepairCost(tile: TileType): StructureRepairCost {
     tile === 'mill' ||
     tile === 'guild_board' ||
     tile === 'alchemy_altar' ||
+    tile === 'mason_bench' ||
     tile === 'stairs_up' ||
     tile === 'stairs_down'
   ) {
@@ -1511,8 +1992,12 @@ export function tickSettlementEconomiesForDawn(
     econ.population = Math.min(18, (town.kind === 'guild_citadel' ? 10 : 8) + builtHomes);
     econ.housingDemand = Number(Math.max(0.65, 1.25 - builtHomes * 0.14).toFixed(2));
 
+    const season = getSeasonForDay(worldSave.day);
+    const seasonMeta = SEASON_META[season];
+    const farmSeasonMult = season === 'winter' ? 0.45 : season === 'autumn' ? 1.25 : 1.0;
+
     for (let d = 0; d < daysElapsed; d++) {
-      // Stage 1: Raw Extraction (Lumber Camp, Quarry/Mine, Farms & Pastures)
+      // Stage 1: Raw Extraction (Lumber Camp, Quarry/Mine, Farms, Apiaries & Pastures)
       const addStock = (id: string, amt: number, cap = 60) => {
         econ.stock[id] = Math.max(0, Math.min(cap, (econ.stock[id] ?? 0) + amt));
       };
@@ -1529,6 +2014,12 @@ export function tickSettlementEconomiesForDawn(
       const hasFisherman = npcs.some(
         (npc) => npc.townName === town.name && npc.occupation === 'fisherman' && !npc.dead && !npc.recruited
       );
+      const hasBeekeeper = npcs.some(
+        (npc) => npc.townName === town.name && npc.occupation === 'beekeeper' && !npc.dead && !npc.recruited
+      );
+      const hasBrewer = npcs.some(
+        (npc) => npc.townName === town.name && npc.occupation === 'brewer' && !npc.dead && !npc.recruited
+      );
 
       addStock('wood', Math.max(1, Math.round((isForge ? 2 : 4) * weatherDisrupt)));
       addStock('softwood_pine', Math.max(1, Math.round(2 * weatherDisrupt)));
@@ -1538,7 +2029,9 @@ export function tickSettlementEconomiesForDawn(
       addStock('coal_ore', Math.max(1, Math.round((isForge ? 3 : 2) * weatherDisrupt)));
       addStock('copper_ore', Math.max(1, Math.round((isForge ? 2 : 1) * weatherDisrupt)));
       addStock('iron_ore', Math.max(1, Math.round((isForge ? 3 : 1) * weatherDisrupt)));
-      addStock('wheat_grain', Math.max(1, Math.round((isFarm ? 5 : 3) * weatherDisrupt)));
+      addStock('wheat_grain', Math.max(1, Math.round((isFarm ? 5 : 3) * weatherDisrupt * farmSeasonMult)));
+      addStock('barley_grain', Math.max(1, Math.round((isFarm ? 4 : 2) * weatherDisrupt * farmSeasonMult)));
+      addStock('wild_hops', Math.max(0, Math.round((isFarm || isMarsh ? 2 : 1) * weatherDisrupt * farmSeasonMult)));
       if (hasFisherman) {
         addStock('raw_fish', Math.max(1, Math.round(2 * weatherDisrupt)));
         addStock('raw_pike', Math.max(1, Math.round(1 * weatherDisrupt)));
@@ -1551,9 +2044,16 @@ export function tickSettlementEconomiesForDawn(
           addStock('fishing_rod', 1);
         }
       }
-      addStock('winter_cabbage', Math.max(1, Math.round((isFarm ? 4 : 2) * weatherDisrupt)));
-      addStock('garlic_bulb', Math.max(1, Math.round((isFarm || isMarsh ? 3 : 2) * weatherDisrupt)));
-      addStock('crimson_poppy', Math.max(1, Math.round((isMarsh ? 3 : 2) * weatherDisrupt)));
+      if (hasBeekeeper && seasonMeta.apiaryActive) {
+        addStock('honeycomb', Math.max(1, Math.round((season === 'summer' ? 3 : 2) * weatherDisrupt)));
+      }
+      addStock('winter_cabbage', Math.max(1, Math.round((isFarm ? 4 : 2) * weatherDisrupt * farmSeasonMult)));
+      addStock('garlic_bulb', Math.max(1, Math.round((isFarm || isMarsh ? 3 : 2) * weatherDisrupt * farmSeasonMult)));
+      addStock('crimson_poppy', Math.max(1, Math.round((isMarsh ? 3 : 2) * weatherDisrupt * farmSeasonMult)));
+      addStock('chamomile_herb', Math.max(0, Math.round((isMarsh || isFarm ? 2 : 1) * farmSeasonMult)));
+      addStock('yarrow_herb', Math.max(0, Math.round((isMarsh ? 2 : 1) * farmSeasonMult)));
+      addStock('willow_bark', isMarsh ? 2 : 1);
+      addStock('lavender_herb', Math.max(0, Math.round((isMarsh || isFarm ? 2 : 1) * farmSeasonMult)));
       if (isMarsh) addStock('mandrake_root', 1);
       addStock('flax_fiber', Math.max(1, Math.round((isFarm ? 3 : 2) * weatherDisrupt)));
       addStock('milk', isFarm ? 3 : 1);
@@ -1562,23 +2062,36 @@ export function tickSettlementEconomiesForDawn(
       // Village Hunters & Pastures bring in carcasses
       addStock('hare_carcass', Math.max(1, Math.round(2 * weatherDisrupt)));
       addStock('deer_carcass', weather === 'blood_moon' ? 1 : 2);
-      addStock('boar_carcass', isFarm || econ.specialization === 'hearth_trade' ? 2 : 1);
+      addStock('boar_carcass', isForge || econ.specialization === 'hearth_trade' ? 2 : 1);
+      addStock('pork_carcass', isFarm || econ.specialization === 'hearth_trade' ? 2 : 1);
       addStock('fowl_carcass', isFarm ? 3 : 1);
       if (isFarm) addStock('beef_carcass', 1);
       addStock('mutton_carcass', isFarm || isForge ? 2 : 1);
       if (isMarsh) addStock('croc_carcass', 1);
 
-      // Stage 2: Processing Workshops (Mill House, Smithy/Kiln, Sawmill/Carpentry, Tannery/Weaver, Preservation, Butchery & Apothecary)
-      // 2a. Mill House, Bakery & Food Preservation: Wheat -> Fine Flour -> Bread & Pastries in Brick Bakery Oven, Milk -> Cheese, Cabbage/Meat -> Pickled/Salted
+      // Stage 2: Processing Workshops (Mill House, Bakery, Apiary, Brewery, Smithy/Kiln/Mason, Sawmill, Tannery/Loom, Butchery & Apothecary)
+      // 2a. Mill House, Bakery & Dairy
       const grainUsed = takeStock('wheat_grain', isFarm ? 4 : 2);
       if (grainUsed > 0) addStock('fine_flour', grainUsed);
       const flourUsed = takeStock('fine_flour', Math.max(1, Math.ceil(econ.population / 5)));
       if (flourUsed > 0) {
         addStock('bread', flourUsed * 2);
-        if (econ.stock.garlic_bulb >= 1 && takeStock('garlic_bulb', 1) > 0) addStock('garlic_flatbread', 1);
+        addStock('hardtack', 1);
+        if ((econ.stock.garlic_bulb ?? 0) >= 1 && takeStock('garlic_bulb', 1) > 0) addStock('garlic_flatbread', 1);
+        if ((econ.stock.honey_jar ?? 0) >= 1 && takeStock('honey_jar', 1) > 0) addStock('honey_cake', 1);
+      }
+      const barleyForBread = takeStock('barley_grain', 2);
+      if (barleyForBread >= 2) {
+        addStock('barley_loaf', 1);
+        addStock('grain_pottage', 1);
+      } else if (barleyForBread > 0) {
+        addStock('barley_grain', barleyForBread);
       }
       const milkUsed = takeStock('milk', 2);
-      if (milkUsed >= 2) addStock('cheese', 1);
+      if (milkUsed >= 2) {
+        addStock('cheese', 1);
+        addStock('churned_butter', 1);
+      }
       const cabbageUsed = takeStock('winter_cabbage', 2);
       const garlicForPickle = takeStock('garlic_bulb', 1);
       if (cabbageUsed >= 2 && garlicForPickle >= 1) {
@@ -1591,28 +2104,78 @@ export function tickSettlementEconomiesForDawn(
       if (meatToCure >= 2) addStock('salted_rations', 2);
       else if (meatToCure > 0) addStock('raw_meat', meatToCure);
 
-      // 2b. Smithy & Brick Kiln: Ore + Coal -> Ingots & Arrows; Clay + Coal -> Fired Brick; Stone -> Cut Stone Wall
+      // 2a-bis. Apiary Rendering & Chandler
+      const combUsed = takeStock('honeycomb', 2);
+      if (combUsed > 0) {
+        addStock('honey_jar', combUsed);
+        addStock('beeswax', combUsed);
+        if (takeStock('beeswax', 1) > 0) addStock('beeswax_candle', 2);
+      }
+
+      // 2a-ter. Brewery & Maltster (Barley -> Malt -> Ale, Honey -> Mead, Berries -> Cider)
+      const barleyForMalt = takeStock('barley_grain', hasBrewer ? 3 : 1);
+      if (barleyForMalt > 0) {
+        addStock('barley_malt', barleyForMalt);
+      }
+      if (hasBrewer || (econ.stock.barley_malt ?? 0) >= 2) {
+        const maltUsed = takeStock('barley_malt', 2);
+        if (maltUsed >= 2) {
+          addStock('table_ale', 2);
+          if (takeStock('wild_hops', 1) > 0) {
+            addStock('tavern_ale', 2);
+          }
+        } else if (maltUsed > 0) {
+          addStock('barley_malt', maltUsed);
+        }
+        if ((econ.stock.honey_jar ?? 0) >= 1 && takeStock('honey_jar', 1) > 0) {
+          addStock('honey_mead', 1);
+          if ((econ.stock.wild_hops ?? 0) >= 1 && takeStock('wild_hops', 1) > 0) {
+            addStock('spiced_mead', 1);
+          }
+        }
+        if ((econ.stock.berries ?? 0) >= 2 && takeStock('berries', 2) > 0) {
+          addStock('berry_cider', 1);
+        }
+      }
+
+      // 2b. Smithy, Kiln & Stonemason
+      const woodForCharcoal = takeStock('wood', 2);
+      if (woodForCharcoal >= 2) addStock('charcoal', 2);
+      else if (woodForCharcoal > 0) addStock('wood', woodForCharcoal);
+
       const ironOreUsed = takeStock('iron_ore', isForge ? 3 : 1);
-      const coalForIron = takeStock('coal_ore', ironOreUsed);
+      const coalForIron = takeStock('coal_ore', ironOreUsed) || takeStock('charcoal', ironOreUsed);
       if (ironOreUsed > 0 && coalForIron > 0) {
-        addStock('iron_ingot', Math.min(ironOreUsed, coalForIron));
+        const smelted = Math.min(ironOreUsed, coalForIron);
+        addStock('iron_ingot', smelted);
         addStock('arrow_bundle', 3);
+        if (takeStock('iron_ingot', 1) > 0) {
+          addStock('iron_hardware', 2);
+        }
       } else if (ironOreUsed > 0) {
-        addStock('iron_ore', ironOreUsed); // refund if out of coal
+        addStock('iron_ore', ironOreUsed);
       }
       const copperUsed = takeStock('copper_ore', 1);
       if (copperUsed > 0) addStock('copper_ingot', copperUsed);
 
-      const clayUsed = takeStock('river_clay', 2);
+      const clayUsed = takeStock('river_clay', 3);
       if (clayUsed >= 2) {
-        const kilnFuel = takeStock('coal_ore', 1) || takeStock('wood', 1);
-        if (kilnFuel > 0) addStock('fired_brick', 2);
-        else addStock('river_clay', clayUsed);
+        const kilnFuel = takeStock('coal_ore', 1) || takeStock('charcoal', 1) || takeStock('wood', 1);
+        if (kilnFuel > 0) {
+          addStock('fired_brick', 2);
+          addStock('ceramic_crock', 1);
+          addStock('clay_roof_tile', 1);
+        } else {
+          addStock('river_clay', clayUsed);
+        }
       }
-      const stoneForBlocks = takeStock('stone', 2);
-      if (stoneForBlocks >= 2) addStock('stone_wall', 1);
+      const stoneForBlocks = takeStock('stone', 3);
+      if (stoneForBlocks >= 2) {
+        addStock('stone_wall', 1);
+        addStock('lime_mortar', 1);
+      }
 
-      // 2c. Sawmill & Carpentry: Timber -> Fencing, Palisades & Plank Walls
+      // 2c. Sawmill & Carpentry
       const woodForMill = takeStock('wood', 2);
       if (woodForMill >= 2) {
         addStock('wood_wall', 1);
@@ -1620,7 +2183,7 @@ export function tickSettlementEconomiesForDawn(
         addStock('wood_fence', 1);
       }
 
-      // 2d. Tannery & Weaver: Raw Hide + Pine Resin -> Cured Leather; Wool/Flax -> Woven Cloth
+      // 2d. Tannery & Loom Weaver
       const hideUsed = takeStock('raw_hide', 2);
       const resinUsed = takeStock('pine_resin', hideUsed);
       if (hideUsed > 0 && resinUsed > 0) {
@@ -1629,9 +2192,12 @@ export function tickSettlementEconomiesForDawn(
         addStock('raw_hide', hideUsed);
       }
       const fiberUsed = takeStock('wool', 2) || takeStock('flax_fiber', 2);
-      if (fiberUsed >= 2) addStock('woven_cloth', 1);
+      if (fiberUsed >= 2) {
+        addStock('woven_cloth', 1);
+        if (takeStock('flax_fiber', 1) > 0) addStock('linen_bandage', 1);
+      }
 
-      // 2e. Chirurgeon & Apothecary: Poppy + Garlic -> Chirurgeon Poultices; Mandrake -> Mandrake Phials
+      // 2e. Chirurgeon & Apothecary
       const poppyUsed = takeStock('crimson_poppy', 2);
       const garlicForMed = takeStock('garlic_bulb', 1);
       if (poppyUsed >= 2 && garlicForMed >= 1) {
@@ -1641,20 +2207,29 @@ export function tickSettlementEconomiesForDawn(
         if (poppyUsed > 0) addStock('crimson_poppy', poppyUsed);
         if (garlicForMed > 0) addStock('garlic_bulb', garlicForMed);
       }
+      if (takeStock('chamomile_herb', 2) >= 2) addStock('chamomile_tea', 1);
+      if (takeStock('willow_bark', 2) >= 2) addStock('willow_draught', 1);
+      if (takeStock('yarrow_herb', 2) >= 2) addStock('yarrow_poultice', 1);
+      if (takeStock('lavender_herb', 2) >= 2) addStock('lavender_perfume', 1);
       const mandrakeUsed = takeStock('mandrake_root', 2);
       if (mandrakeUsed >= 2) addStock('mandrake_elixir', 1);
       else if (mandrakeUsed > 0) addStock('mandrake_root', mandrakeUsed);
 
-      // 2f. Butchery & Smokehouse: Dress Carcasses -> Varied Raw Meats + Pelts/Hides/Fat -> Smoked & Roasted Dishes
+      // 2f. Butchery & Smokehouse
       if (takeStock('deer_carcass', 1) > 0) {
         addStock('raw_venison', 3);
         addStock('wolf_pelt', 1);
         addStock('antler_horn', 1);
       }
       if (takeStock('boar_carcass', 1) > 0) {
-        addStock('raw_pork', 3);
+        addStock('raw_boar', 3);
         addStock('raw_hide', 1);
         addStock('animal_fat', 1);
+      }
+      if (takeStock('pork_carcass', 1) > 0) {
+        addStock('raw_pork', 3);
+        addStock('raw_hide', 1);
+        addStock('animal_fat', 2);
       }
       if (takeStock('hare_carcass', 1) > 0) {
         addStock('raw_poultry', 2);
@@ -1678,13 +2253,21 @@ export function tickSettlementEconomiesForDawn(
         addStock('fang_trophy', 1);
       }
       if (takeStock('raw_venison', 1) > 0) addStock('roast_venison', 1);
-      if (takeStock('raw_pork', 2) >= 2) addStock('smoked_boar_ham', 2);
+      if (takeStock('raw_boar', 2) >= 2) {
+        addStock('smoked_boar_ham', 1);
+        addStock('boar_sausage', 1);
+      }
+      if (takeStock('raw_pork', 2) >= 2) {
+        addStock('smoked_pork_ham', 1);
+        addStock('spiced_sausage', 1);
+      }
       if (takeStock('raw_beef', 1) > 0) addStock('seared_steak', 1);
       const muttonCut = takeStock('raw_mutton', 1);
       if (muttonCut > 0) addStock('mutton_stew', 1);
       if (takeStock('raw_poultry', 1) > 0) addStock('herb_roast_fowl', 1);
 
-      // Stage 3: Citizen Upkeep, Market Distribution & Trade Caravans
+      // Stage 3: Citizen Upkeep, Tavern & Market Distribution
+      const winterConsumptionMult = season === 'winter' ? 1.35 : 1.0;
       for (const [id, meta] of Object.entries(MARKET_ITEM_META)) {
         let qty = econ.stock[id] ?? Math.round(meta.targetStock * 0.6);
         if (
@@ -1695,15 +2278,18 @@ export function tickSettlementEconomiesForDawn(
           qty += bonus;
         }
         if (meta.category === 'food') {
-          const mealsNeeded = Math.max(1, Math.floor(econ.population / 6));
+          const mealsNeeded = Math.max(1, Math.floor((econ.population / 6) * winterConsumptionMult));
           qty = Math.max(0, qty - mealsNeeded);
         }
-        // Inter-settlement balancing now flows physically through Merchants' Guild Trade Caravans
         econ.stock[id] = Math.max(0, Math.min(meta.targetStock * 3, qty));
       }
 
-      // Daily settlement treasury income from taxes + distributed workshop trade minus garrison upkeep
-      const workshopBonus = (econ.stock.iron_ingot ?? 0) > 2 && (econ.stock.bread ?? 0) > 2 ? 6 : 2;
+      const workshopBonus =
+        (econ.stock.iron_ingot ?? 0) > 2 &&
+        (econ.stock.bread ?? 0) > 2 &&
+        ((econ.stock.table_ale ?? 0) > 1 || (econ.stock.tavern_ale ?? 0) > 1)
+          ? 7
+          : 2;
       const taxIncome = Math.round((14 + econ.population * 3.5 + workshopBonus) * econ.roadScore * weatherDisrupt) * 100;
       econ.treasuryGold = Math.min(9500000, Math.max(4000, econ.treasuryGold + taxIncome));
     }

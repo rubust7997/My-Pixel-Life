@@ -28,6 +28,7 @@ import {
   HotbarSlot,
   InventoryItem,
   PlayerStats,
+  ProfessionSkillKey,
   ShieldDef,
   SpellDef,
   WeaponDef,
@@ -37,6 +38,7 @@ import {
   canDualWieldWeapon,
   canPlaceRectInGrid,
   detectFightingStyle,
+  FOOD_QUALITY_META,
   getArmorGridSize,
   getArmorWeight,
   getBackpackDef,
@@ -44,6 +46,7 @@ import {
   getForgingPixelBudget,
   getItemGridSize,
   getItemWeight,
+  getProfessionLevel,
   getShieldWeight,
   getTotalCarriedWeight,
   getWeaponGridSize,
@@ -54,6 +57,7 @@ import {
   LEVEL10_SPECIALIZATIONS,
   MOUNTS,
   PackLayoutEntry,
+  PROFESSION_META,
   RACES,
   solveBackpackLayout,
 } from '../engine/catalog';
@@ -1217,6 +1221,16 @@ export function CharacterEquipModal({
                             {getItemWeight(inspectedTarget.item)} lbs
                           </span>
                         </div>
+                        {inspectedTarget.item.quality && (
+                          <div className="flex justify-between items-center">
+                            <span className="text-[#9fa4b5]">Quality</span>
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded border ${FOOD_QUALITY_META[inspectedTarget.item.quality].badgeColor}`}
+                            >
+                              {FOOD_QUALITY_META[inspectedTarget.item.quality].label}
+                            </span>
+                          </div>
+                        )}
                         {inspectedTarget.item.perishDays && (
                           <div className="flex justify-between">
                             <span className="text-[#9fa4b5]">Freshness</span>
@@ -1233,11 +1247,39 @@ export function CharacterEquipModal({
                             </span>
                           </div>
                         )}
+                        {inspectedTarget.item.craftHistory && (
+                          <div className="pt-1 border-t border-[#1e2433] text-[10px] font-sans text-[#9fa4b5]">
+                            Crafted by {inspectedTarget.item.craftHistory.craftedBy} (Lv.
+                            {inspectedTarget.item.craftHistory.crafterLevel}) ·{' '}
+                            {inspectedTarget.item.craftHistory.originTown}
+                            {inspectedTarget.item.craftHistory.craftedDay
+                              ? ` · Day ${inspectedTarget.item.craftHistory.craftedDay}`
+                              : ''}
+                          </div>
+                        )}
                         <p className="pt-1 border-t border-[#1e2433] text-[11px] font-sans text-[#b8b3a8]">
                           {inspectedTarget.item.description}
                         </p>
                       </>
                     )}
+                    {((inspectedTarget.type === 'weapon' && inspectedTarget.weapon.craftHistory) ||
+                      (inspectedTarget.type === 'shield' && inspectedTarget.shield.craftHistory) ||
+                      (inspectedTarget.type === 'armor' && inspectedTarget.armor.craftHistory)) && (() => {
+                      const hist =
+                        inspectedTarget.type === 'weapon'
+                          ? inspectedTarget.weapon.craftHistory!
+                          : inspectedTarget.type === 'shield'
+                            ? inspectedTarget.shield.craftHistory!
+                            : inspectedTarget.type === 'armor'
+                              ? inspectedTarget.armor.craftHistory!
+                              : null;
+                      if (!hist) return null;
+                      return (
+                        <div className="pt-1 border-t border-[#1e2433] text-[10px] font-sans text-[#9fa4b5]">
+                          Forged by {hist.craftedBy} (Lv.{hist.crafterLevel}) · {hist.qualityLabel} · {hist.originTown}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Primary Action Buttons */}
@@ -1373,14 +1415,19 @@ export function CharacterEquipModal({
                   {inspectedTarget.type === 'item' &&
                     (inspectedTarget.item.healHp ||
                       inspectedTarget.item.restoreFood ||
+                      inspectedTarget.item.restoreStamina ||
                       inspectedTarget.item.restoreMana ||
-                      inspectedTarget.item.restoreWarmth) && (
+                      inspectedTarget.item.restoreWarmth ||
+                      (inspectedTarget.item.unlocksRecipeIds &&
+                        inspectedTarget.item.unlocksRecipeIds.length > 0)) && (
                       <button
                         type="button"
                         onClick={() => onUseConsumable(inspectedTarget.item.id)}
                         className="w-full py-2 px-3 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs cursor-pointer"
                       >
-                        Use {inspectedTarget.item.name}
+                        {inspectedTarget.item.unlocksRecipeIds?.length
+                          ? `Study ${inspectedTarget.item.name}`
+                          : `Use ${inspectedTarget.item.name}`}
                       </button>
                     )}
 
@@ -1492,6 +1539,41 @@ export function CharacterEquipModal({
                     </div>
                   </div>
                 ))}
+              </div>
+
+              <div className="pt-3 border-t border-[#1f2534] space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-[#f5efe4]">Trade &amp; Craft Mastery</span>
+                  <span className="text-[11px] font-mono-tabular text-[#8d93a6]">
+                    {(character.discoveredRecipes ?? []).length} recipes known
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {(Object.keys(PROFESSION_META) as ProfessionSkillKey[]).map((key) => {
+                    const lvl = getProfessionLevel(character, key);
+                    const xp = character.professionXp?.[key] ?? 0;
+                    const pct = Math.min(100, ((xp % 50) / 50) * 100);
+                    return (
+                      <div
+                        key={key}
+                        title={PROFESSION_META[key].desc}
+                        className="bg-[#11141d] border border-[#222838] rounded px-2.5 py-2 space-y-1"
+                      >
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-[#e5e1d8] truncate">
+                            {PROFESSION_META[key].label}
+                          </span>
+                          <span className="font-mono-tabular text-amber-300 font-bold shrink-0">
+                            Lv.{lvl}
+                          </span>
+                        </div>
+                        <div className="h-1 bg-[#1a1f2e] rounded-full overflow-hidden">
+                          <div className="h-full bg-emerald-500" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 

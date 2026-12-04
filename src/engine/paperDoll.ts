@@ -1013,9 +1013,9 @@ export function buildNpcPaperDollSpec(params: {
     });
   }
 
-  // Blacksmith / Miller / Artisan / Stablemaster
-  if (occupation === 'blacksmith' || occupation === 'miller' || occupation === 'stablemaster' || spriteKey === 'artisan') {
-    const isMiller = occupation === 'miller';
+  // Blacksmith / Miller / Baker / Artisan / Stablemaster
+  if (occupation === 'blacksmith' || occupation === 'miller' || occupation === 'baker' || occupation === 'stablemaster' || spriteKey === 'artisan') {
+    const isMiller = occupation === 'miller' || occupation === 'baker';
     const isStable = occupation === 'stablemaster';
     return applyRace({
       skin,
@@ -1045,6 +1045,106 @@ export function buildNpcPaperDollSpec(params: {
       bootHi: '#4a3225',
       bootSole: '#141013',
       heldTool: occupation === 'blacksmith' || spriteKey === 'artisan' ? 'hammer' : 'none',
+    });
+  }
+
+  // Tavernkeeper / Innkeeper
+  if (occupation === 'tavernkeeper') {
+    return applyRace({
+      skin,
+      skinShadow: shadeColor(skin, -26),
+      skinHi: shadeColor(skin, 16),
+      eye: raceEye,
+      hair,
+      hairHi,
+      beard: hasBeard ? hair : undefined,
+      beardHi: hasBeard ? hairHi : undefined,
+      headgear: 'merchant_beret',
+      headgearMain: '#6e2329',
+      headgearHi: '#9e3840',
+      headgearTrim: '#f7d66d',
+      bodyStyle: 'apron',
+      chestMain: '#7d2828',
+      chestHi: '#a83c3c',
+      chestShadow: '#4a1515',
+      chestTrim: '#f2e8d5',
+      sleeveMain: '#e5dccb',
+      sleeveHi: '#fff7e8',
+      forearmColor: skin,
+      forearmHi: shadeColor(skin, 16),
+      gloveColor: skin,
+      pantsMain: '#3b2b22',
+      pantsHi: '#5e4538',
+      bootMain: '#241710',
+      bootHi: '#472f22',
+      bootSole: '#141013',
+      heldTool: 'ledger',
+    });
+  }
+
+  // Brewer / Maltster
+  if (occupation === 'brewer') {
+    return applyRace({
+      skin,
+      skinShadow: shadeColor(skin, -26),
+      skinHi: shadeColor(skin, 16),
+      eye: raceEye,
+      hair,
+      hairHi,
+      beard: race === 'elf' ? undefined : hair,
+      beardHi: race === 'elf' ? undefined : hairHi,
+      headgear: 'smith_cap',
+      headgearMain: '#8f5b2c',
+      headgearHi: '#c78c4c',
+      headgearTrim: '#f7d66d',
+      bodyStyle: 'apron',
+      chestMain: '#6e4527',
+      chestHi: '#9c6137',
+      chestShadow: '#422815',
+      chestTrim: '#cfa16b',
+      sleeveMain: '#b8945e',
+      sleeveHi: '#dec18a',
+      forearmColor: skin,
+      forearmHi: shadeColor(skin, 16),
+      gloveColor: '#472c18',
+      pantsMain: '#332d27',
+      pantsHi: '#544a40',
+      bootMain: '#241912',
+      bootHi: '#473123',
+      bootSole: '#141013',
+      heldTool: 'hammer',
+    });
+  }
+
+  // Beekeeper / Apiarist
+  if (occupation === 'beekeeper') {
+    return applyRace({
+      skin,
+      skinShadow: shadeColor(skin, -26),
+      skinHi: shadeColor(skin, 16),
+      eye: raceEye,
+      hair,
+      hairHi,
+      headgear: 'straw_hat',
+      headgearMain: '#d4ab4e',
+      headgearHi: '#fae084',
+      headgearTrim: '#f2ead8',
+      bodyStyle: 'tunic',
+      chestMain: '#d9cfba',
+      chestHi: '#f5efe2',
+      chestShadow: '#9e927c',
+      chestTrim: '#d4ab4e',
+      sleeveMain: '#cfc3ab',
+      sleeveHi: '#f0e7d5',
+      forearmColor: '#7a5a3a',
+      forearmHi: '#a67b50',
+      gloveColor: '#694a2d',
+      pantsMain: '#4f4638',
+      pantsHi: '#756854',
+      bootMain: '#2e2116',
+      bootHi: '#523b28',
+      bootSole: '#141013',
+      heldTool: 'ledger',
     });
   }
 

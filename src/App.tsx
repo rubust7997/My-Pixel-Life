@@ -6,6 +6,8 @@ import {
   CharacterSave,
   ChronicleEntry,
   ColonistRole,
+  CraftHistory,
+  CraftQuality,
   DetectedClass,
   FactionId,
   HotbarSlot,
@@ -29,13 +31,19 @@ import {
   canDualWieldWeapon,
   canFitItemInPack,
   canFitRectInPack,
+  computeFoodCraftQuality,
   CRAFTING_RECIPES,
   CraftingStationId,
   createDefaultCharacter,
+  DISCOVERABLE_RECIPE_HINTS,
   FACTION_META,
+  FOOD_QUALITY_META,
+  getProfessionLevel,
   getRandomFishSpecies,
   getArmorGridSize,
+  getRecipeProfessionSkill,
   isArmorEquipped,
+  isRecipeDiscovered,
   isTwoHandedWeapon,
   isWeaponEquipped,
   ITEM_CATALOG,
@@ -150,6 +158,8 @@ export default function App() {
     gold: 1800,
     soulShards: 2,
     day: 1,
+    season: 'spring',
+    seasonLabel: 'Spring (1/7)',
     timeOfDay: 0.16,
     phaseLabel: 'Day',
     weather: 'clear',
@@ -593,7 +603,8 @@ export default function App() {
   const activeTitleChar = characters.find((c) => c.id === selectedCharId) || characters[0];
 
   const handleToggleMusic = () => {
-    sfx.startMusic(screen === 'TITLE_MENU' ? 'menu' : 'day');
+    const activeMood = screen === 'TITLE_MENU' ? 'menu' : sfx.getMusicMood();
+    sfx.startMusic(activeMood === 'menu' && screen !== 'TITLE_MENU' ? 'day' : activeMood);
     const enabled = sfx.toggleMusic();
     setMusicEnabled(enabled);
   };
@@ -874,11 +885,15 @@ export default function App() {
         anvil: 'Runic Anvil',
         mill: 'Granite Millstone',
         carpenter_bench: 'Carpenter Bench',
+        mason_bench: "Stonemason's Bench",
         tanning_vat: 'Tanning Vat',
+        loom_bench: "Weaver's Loom",
         butcher_block: 'Butcher Block',
         smoke_rack: 'Smoke Rack',
         drying_rack: 'Drying Rack',
         salting_barrel: 'Brine Barrel',
+        brewing_vat: 'Brewing Vat',
+        apiary: 'Apiary Skep',
         apothecary_bench: 'Apothecary Bench',
       };
       addChronicle(
@@ -888,6 +903,11 @@ export default function App() {
       );
       return false;
     }
+    if (!isRecipeDiscovered(sim.character, rec.id)) {
+      const hint = DISCOVERABLE_RECIPE_HINTS[rec.id]?.hint ?? 'Learn from a village mentor or recipe book.';
+      addChronicle('Recipe Undiscovered', hint, 'system');
+      return false;
+    }
     if (rec.requiredBlueprint && !(sim.character.knownBlueprints ?? []).includes(rec.requiredBlueprint)) {
       const bpName = BLUEPRINT_DEFS[rec.requiredBlueprint]?.name ?? rec.requiredBlueprint;
       addChronicle('Blueprint Required', `Study "${bpName}" from a village mentor before crafting this.`, 'system');
@@ -895,6 +915,34 @@ export default function App() {
     }
     const qty = rec.outputArmor ? 1 : Math.max(1, Math.min(99, Math.floor(batchCount)));
     if (!rec.ingredients.every((ing) => sim.getItemCount(ing.id) >= ing.count * qty)) return false;
+
+    const skillKey = getRecipeProfessionSkill(rec);
+    const profLevel = getProfessionLevel(sim.character, skillKey);
+    const freshSamples: number[] = [];
+    for (const ing of rec.ingredients) {
+      const inv = sim.character.inventory.find((i) => i.id === ing.id);
+      if (inv?.perishDays) {
+        freshSamples.push(inv.freshness ?? 100);
+      }
+    }
+    const avgIngredientFreshness =
+      freshSamples.length > 0
+        ? freshSamples.reduce((a, b) => a + b, 0) / freshSamples.length
+        : 100;
+    const computedQuality = computeFoodCraftQuality({
+      skillLevel: profLevel,
+      avgIngredientFreshness,
+      usedWorkstation: Boolean(rec.station),
+    });
+    const originTown = hud.townHint ?? hud.zoneLabel ?? 'Bastion Hearth';
+    const craftHistory: CraftHistory = {
+      craftedBy: sim.character.name,
+      qualityLabel: FOOD_QUALITY_META[computedQuality].label,
+      originTown,
+      crafterLevel: profLevel,
+      craftedDay: sim.worldSave.day,
+    };
+
     const simulatedChar: CharacterSave = {
       ...sim.character,
       inventory: sim.character.inventory
@@ -912,6 +960,14 @@ export default function App() {
         return false;
       }
       rec.ingredients.forEach((ing) => sim.consumeItem(ing.id, ing.count));
+      const armorQuality: CraftQuality =
+        computedQuality === 'masterwork'
+          ? 'masterwork'
+          : computedQuality === 'excellent' || computedQuality === 'good'
+            ? 'fine'
+            : computedQuality === 'poor'
+              ? 'crude'
+              : 'standard';
       const craftedArmor: ArmorDef = {
         id: `a_craft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
         name: rec.outputArmor.name,
@@ -922,18 +978,20 @@ export default function App() {
         warmthBonus: rec.outputArmor.warmthBonus,
         arcanaBonus: 0,
         stealthBonus: rec.outputArmor.stealthBonus,
-        quality: 'standard',
+        quality: armorQuality,
         valueGold: appraiseEquipmentValue(
-          { material: rec.outputArmor.material, quality: 'standard', temperLevel: 0 },
+          { material: rec.outputArmor.material, quality: armorQuality, temperLevel: 0 },
           'armor'
         ),
         sprite: [...rec.outputArmor.sprite],
         crafted: true,
+        craftHistory,
       };
       sim.character.armors.push(craftedArmor);
       if (slotCurrentlyEmpty) {
         sim.character.equippedArmor[rec.outputArmor.slot] = craftedArmor.id;
       }
+      sim.grantProfessionXp(skillKey, 16);
       sfx.build();
       persistCurrentProgress();
       sim.emitHud();
@@ -945,7 +1003,15 @@ export default function App() {
       return false;
     }
     rec.ingredients.forEach((ing) => sim.consumeItem(ing.id, ing.count * qty));
-    sim.addItem(rec.outputId, rec.outputCount * qty);
+    const outDef = ITEM_CATALOG[rec.outputId];
+    const isConsumableOut = outDef?.category === 'consumable';
+    sim.addItem(
+      rec.outputId,
+      rec.outputCount * qty,
+      isConsumableOut && outDef?.perishDays ? Math.round(avgIngredientFreshness) : undefined,
+      isConsumableOut ? computedQuality : undefined,
+      isConsumableOut ? craftHistory : undefined
+    );
     if (rec.bonusOutputs) {
       const bonusTotals = new Map<string, number>();
       for (let q = 0; q < qty; q++) {
@@ -956,6 +1022,18 @@ export default function App() {
       }
       for (const [id, total] of bonusTotals.entries()) {
         sim.addItem(id, total);
+      }
+    }
+    sim.grantProfessionXp(skillKey, 10 * qty);
+    if (rec.station && profLevel >= 2 && Math.random() < 0.14) {
+      const undiscovered = CRAFTING_RECIPES.find(
+        (candidate) =>
+          candidate.station === rec.station &&
+          !candidate.requiredBlueprint &&
+          !isRecipeDiscovered(sim.character, candidate.id)
+      );
+      if (undiscovered) {
+        sim.discoverRecipe(undiscovered.id, 'Experimentation');
       }
     }
     sfx.build();
@@ -1882,6 +1960,14 @@ export default function App() {
             }}
             onStudyBlueprint={(blueprintId) => {
               const res = sim.studyBlueprintFromNpc(activeNpc, blueprintId);
+              if (res.ok) {
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onLearnRecipe={(recipeId, costGold) => {
+              const res = sim.learnRecipeFromNpc(activeNpc, recipeId, costGold);
               if (res.ok) {
                 persistCurrentProgress();
                 setUiRevision((v) => v + 1);

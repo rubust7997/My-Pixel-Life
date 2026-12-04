@@ -8,17 +8,20 @@ import {
   ChestContainer,
   ChestItemEntry,
   Colonist,
+  CraftHistory,
   CropPlot,
   Enemy,
   EnemyKind,
   FactionId,
   FloatingText,
   FloorMapData,
+  FoodQuality,
   HotbarSlot,
   MessengerBirdFlight,
   MountId,
   PaperDollView,
   Particle,
+  ProfessionSkillKey,
   Projectile,
   Quest,
   RaceId,
@@ -26,6 +29,7 @@ import {
   RemotePlayer,
   ResourceNode,
   ScriptedEventState,
+  SeasonId,
   SettlementEconomy,
   SpellDef,
   StrongholdMarker,
@@ -61,20 +65,30 @@ import {
   canFitItemInPack,
   canFitRectInPack,
   computeArmorStats,
+  DEFAULT_PROFESSIONS,
   detectFightingStyle,
   FACTION_META,
   FISH_SPECIES,
-  getRandomFishSpecies,
   getArmorGridSize,
   getCarryCapacity,
+  getDiscoveredStarterRecipes,
   getEquippedArmorList,
   getFactionDiscount,
+  getItemWeight,
+  getProfessionLevelFromXp,
+  getQualityStatMultiplier,
+  getRandomFishSpecies,
+  getSeasonalCropMultiplier,
+  getSeasonForDay,
+  getSeasonLabel,
   getTotalCarriedWeight,
   isArmorEquipped,
   isTwoHandedWeapon,
   isWeaponEquipped,
   ITEM_CATALOG,
   MOUNTS,
+  PROFESSION_META,
+  SEASON_META,
   STRUCTURE_HP,
   WILDLIFE_BESTIARY_DEFS,
 } from './catalog';
@@ -131,7 +145,8 @@ export function doesNpcJobRequireOutdoors(occupation?: WorldNPC['occupation']): 
     occupation === 'lumberjack' ||
     occupation === 'miner' ||
     occupation === 'hunter' ||
-    occupation === 'stablemaster'
+    occupation === 'stablemaster' ||
+    occupation === 'beekeeper'
   );
 }
 
@@ -150,6 +165,8 @@ export interface HudSnapshot {
   gold: number;
   soulShards: number;
   day: number;
+  season: SeasonId;
+  seasonLabel: string;
   timeOfDay: number;
   phaseLabel: string;
   weather: WeatherType;
@@ -239,6 +256,8 @@ export class GameSimulation {
     returnTx: HEARTH_TX,
     returnTy: HEARTH_TY + 2,
   };
+  private currentInteriorBuildingKind: string | null = null;
+  private inTavernMusicZone = false;
   private savedOverworldEntities: { enemies: Enemy[]; drops: WorldDrop[] } | null = null;
   private overworldReturnPos = { x: HEARTH_TX * TILE_SIZE + 16, y: (HEARTH_TY + 2) * TILE_SIZE + 16 };
   private triggeredDecrees = new Set<string>();
@@ -429,6 +448,16 @@ export class GameSimulation {
     if (!this.character.ownedBackpacks || this.character.ownedBackpacks.length === 0) {
       this.character.ownedBackpacks = ['satchel'];
     }
+    this.character.professions = {
+      ...DEFAULT_PROFESSIONS,
+      ...(this.character.professions ?? {}),
+    };
+    if (!this.character.professionXp) this.character.professionXp = {};
+    if (!this.character.discoveredRecipes || this.character.discoveredRecipes.length === 0) {
+      this.character.discoveredRecipes = getDiscoveredStarterRecipes();
+    }
+    if (!this.worldSave.apiaryReadyDay) this.worldSave.apiaryReadyDay = {};
+    if (!this.worldSave.snareTrapReadyDay) this.worldSave.snareTrapReadyDay = {};
     for (const item of this.character.inventory) {
       const catDef = ITEM_CATALOG[item.id];
       if (catDef?.perishDays && item.freshness === undefined) {
@@ -622,6 +651,8 @@ export class GameSimulation {
       returnTx: HEARTH_TX,
       returnTy: HEARTH_TY + 2,
     };
+    this.currentInteriorBuildingKind = null;
+    this.inTavernMusicZone = false;
     this.savedOverworldEntities = null;
 
     this.drops = [];
@@ -652,9 +683,17 @@ export class GameSimulation {
     return 'Day';
   }
 
-  public addItem(itemId: string, count: number, incomingFreshness?: number): boolean {
+  public addItem(
+    itemId: string,
+    count: number,
+    incomingFreshness?: number,
+    quality?: FoodQuality,
+    craftHistory?: CraftHistory
+  ): boolean {
     const def = ITEM_CATALOG[itemId];
     if (!def || count <= 0) return false;
+    const rankQuality = (q?: FoodQuality): number =>
+      q === 'masterwork' ? 4 : q === 'excellent' ? 3 : q === 'good' ? 2 : q === 'poor' ? 0 : 1;
     const existing = this.character.inventory.find((i) => i.id === itemId && i.count > 0);
     if (existing) {
       if (def.perishDays) {
@@ -663,6 +702,12 @@ export class GameSimulation {
         const total = existing.count + count;
         existing.perishDays = def.perishDays;
         existing.freshness = Math.min(100, Math.round((curFresh * existing.count + addFresh * count) / total));
+      }
+      if (quality && rankQuality(quality) >= rankQuality(existing.quality)) {
+        existing.quality = quality;
+      }
+      if (craftHistory) {
+        existing.craftHistory = craftHistory;
       }
       existing.count += count;
       this.advanceQuestProgress('gather', itemId, count);
@@ -686,9 +731,77 @@ export class GameSimulation {
       ...def,
       count,
       ...(def.perishDays ? { freshness: incomingFreshness ?? 100 } : {}),
+      ...(quality ? { quality } : {}),
+      ...(craftHistory ? { craftHistory } : {}),
     });
     this.advanceQuestProgress('gather', itemId, count);
     return true;
+  }
+
+  public grantProfessionXp(
+    skill: ProfessionSkillKey,
+    xp: number
+  ): { skill: ProfessionSkillKey; leveledUp: boolean; level: number } {
+    if (!this.character.professions) {
+      this.character.professions = { ...DEFAULT_PROFESSIONS };
+    }
+    if (!this.character.professionXp) {
+      this.character.professionXp = {};
+    }
+    const prevLevel = this.character.professions[skill] ?? 1;
+    const nextXp = (this.character.professionXp[skill] ?? 0) + Math.max(1, Math.round(xp));
+    this.character.professionXp[skill] = nextXp;
+    const nextLevel = Math.max(prevLevel, getProfessionLevelFromXp(nextXp));
+    this.character.professions[skill] = nextLevel;
+    const leveledUp = nextLevel > prevLevel;
+    if (leveledUp) {
+      const label = PROFESSION_META[skill]?.label ?? skill;
+      sfx.levelUp();
+      this.spawnFloatingText(this.player.x, this.player.y - 24, `${label} Lv.${nextLevel}!`, '#f7d66d', 1.15);
+      this.callbacks.onChronicle('Craft Mastery', `${label} reached Level ${nextLevel}, improving craft quality.`, 'system');
+    }
+    return { skill, leveledUp, level: nextLevel };
+  }
+
+  public discoverRecipe(recipeId: string, sourceLabel?: string): boolean {
+    if (!this.character.discoveredRecipes) {
+      this.character.discoveredRecipes = getDiscoveredStarterRecipes();
+    }
+    if (this.character.discoveredRecipes.includes(recipeId)) return false;
+    this.character.discoveredRecipes.push(recipeId);
+    sfx.levelUp();
+    this.spawnFloatingText(this.player.x, this.player.y - 22, 'New Recipe Learned!', '#f7d66d', 1.1);
+    if (sourceLabel) {
+      this.callbacks.onChronicle('Recipe Discovered', `${sourceLabel}: unlocked recipe ${recipeId.replace(/^r_/, '').replace(/_/g, ' ')}.`, 'system');
+    }
+    return true;
+  }
+
+  public learnRecipeFromNpc(
+    npc: WorldNPC,
+    recipeId: string,
+    costGold: number
+  ): { ok: boolean; message: string } {
+    if (!this.character.discoveredRecipes) {
+      this.character.discoveredRecipes = getDiscoveredStarterRecipes();
+    }
+    if (this.character.discoveredRecipes.includes(recipeId)) {
+      return { ok: false, message: 'Already learned this recipe.' };
+    }
+    if (this.character.gold < costGold) {
+      return { ok: false, message: `Need ${formatCurrency(costGold)}.` };
+    }
+    this.character.gold -= costGold;
+    this.character.discoveredRecipes.push(recipeId);
+    sfx.levelUp();
+    this.spawnFloatingText(this.player.x, this.player.y - 22, 'Recipe Learned!', '#63e6be', 1.1);
+    this.callbacks.onChronicle(
+      npc.name,
+      `Taught you the guild technique for ${recipeId.replace(/^r_/, '').replace(/_/g, ' ')}.`,
+      'npc'
+    );
+    this.emitHud();
+    return { ok: true, message: 'Recipe learned!' };
   }
 
   public consumeItem(itemId: string, count: number): boolean {
@@ -708,6 +821,25 @@ export class GameSimulation {
   public useConsumableItem(itemId: string): boolean {
     const item = this.character.inventory.find((i) => i.id === itemId);
     if (!item || item.count <= 0 || item.category !== 'consumable') return false;
+
+    const unlockIds = item.unlocksRecipeIds ?? ITEM_CATALOG[item.id]?.unlocksRecipeIds;
+    if (unlockIds && unlockIds.length > 0) {
+      if (!this.character.discoveredRecipes) {
+        this.character.discoveredRecipes = getDiscoveredStarterRecipes();
+      }
+      const newIds = unlockIds.filter((rid) => !this.character.discoveredRecipes!.includes(rid));
+      if (newIds.length === 0) {
+        this.spawnFloatingText(this.player.x, this.player.y - 18, 'Already Mastered These Recipes', '#b8b3a8', 0.95);
+        return false;
+      }
+      if (!this.consumeItem(itemId, 1)) return false;
+      this.character.discoveredRecipes.push(...newIds);
+      sfx.levelUp();
+      this.spawnFloatingText(this.player.x, this.player.y - 22, `Studied ${item.name} (+${newIds.length} Recipes!)`, '#f7d66d', 1.15);
+      this.callbacks.onChronicle('Codex Studied', `Read ${item.name} and unlocked ${newIds.length} medieval recipes.`, 'system');
+      return true;
+    }
+
     const freshness = item.freshness ?? 100;
     const eff = this.getEffectiveStats();
     if (!this.consumeItem(itemId, 1)) return false;
@@ -721,24 +853,31 @@ export class GameSimulation {
     }
 
     const freshMult = item.perishDays ? (freshness < 35 ? 0.55 : freshness < 65 ? 0.8 : 1.0) : 1.0;
+    const qualMult = getQualityStatMultiplier(item.quality);
+    const totalMult = freshMult * qualMult;
     if (item.healHp) {
-      const gain = item.healHp > 0 ? Math.max(1, Math.round(item.healHp * freshMult)) : item.healHp;
+      const gain = item.healHp > 0 ? Math.max(1, Math.round(item.healHp * totalMult)) : item.healHp;
       this.player.hp = Math.max(1, Math.min(eff.maxHp, this.player.hp + gain));
     }
     if (item.restoreFood) {
-      this.player.hunger = Math.min(100, this.player.hunger + Math.max(1, Math.round(item.restoreFood * freshMult)));
+      this.player.hunger = Math.min(100, this.player.hunger + Math.max(1, Math.round(item.restoreFood * totalMult)));
+    }
+    const stamGain = item.restoreStamina ?? ITEM_CATALOG[item.id]?.restoreStamina;
+    if (stamGain) {
+      this.player.stamina = Math.min(this.character.stats.maxStamina, this.player.stamina + Math.max(1, Math.round(stamGain * qualMult)));
     }
     if (item.restoreMana) {
-      this.player.mana = Math.min(this.character.stats.maxMana, this.player.mana + item.restoreMana);
+      this.player.mana = Math.min(this.character.stats.maxMana, this.player.mana + Math.round(item.restoreMana * qualMult));
     }
     if (item.restoreWarmth) {
-      this.player.warmth = Math.min(100, this.player.warmth + item.restoreWarmth);
+      this.player.warmth = Math.min(100, this.player.warmth + Math.round(item.restoreWarmth * qualMult));
     }
     if (itemId === 'warmth_balm') {
       this.player.wetness = Math.max(0, this.player.wetness - 65);
     }
     const staleNote = item.perishDays && freshness < 40 ? ' (Stale)' : '';
-    this.spawnFloatingText(this.player.x, this.player.y - 18, `Used ${item.name}${staleNote}`, '#63e6be');
+    const qualNote = item.quality && item.quality !== 'common' ? ` [${item.quality.charAt(0).toUpperCase() + item.quality.slice(1)}]` : '';
+    this.spawnFloatingText(this.player.x, this.player.y - 18, `Used ${item.name}${qualNote}${staleNote}`, '#63e6be');
     sfx.catchFish();
     return true;
   }
@@ -1288,6 +1427,10 @@ export class GameSimulation {
       anvil: 'Use Anvil',
       mill: 'Use Millstone',
       carpenter_bench: 'Use Carpenter Bench',
+      mason_bench: 'Use Stonemason Bench',
+      loom_bench: 'Use Weaving Loom',
+      brewing_vat: 'Use Brewing Vat',
+      apiary: 'Tend Apiary',
       tanning_vat: 'Use Tanning Vat',
       guild_board: 'Guild Board',
       mirror: 'Standing Mirror',
@@ -1303,6 +1446,9 @@ export class GameSimulation {
       weapon_rack: 'Use Weapon Rack',
       grain_sacks: 'Inspect Grain Sacks',
       oak_bench: 'Sit on Oak Bench',
+      oak_stool: 'Sit on Oak Stool',
+      cupboard: 'Inspect Cupboard',
+      hunting_trap: 'Check Snare Trap',
       butcher_block: 'Use Butcher Block',
       deed_sign: 'Property Deed Sign',
       stronghold_banner: 'Stronghold Banner',
@@ -1328,6 +1474,10 @@ export class GameSimulation {
       'anvil',
       'mill',
       'carpenter_bench',
+      'mason_bench',
+      'loom_bench',
+      'brewing_vat',
+      'apiary',
       'tanning_vat',
       'butcher_block',
       'smoke_rack',
@@ -1440,6 +1590,38 @@ export class GameSimulation {
             y: ty * TILE_SIZE + 16,
           };
         }
+        if (t === 'apiary') {
+          const season = getSeasonForDay(this.worldSave.day);
+          const apiaryActive = SEASON_META[season].apiaryActive;
+          const nowDay = this.worldSave.day + this.worldSave.timeOfDay;
+          const readyDay = this.worldSave.apiaryReadyDay?.[`${tx},${ty}`] ?? 0;
+          const label = !apiaryActive
+            ? 'Apiary (Winter Dormant)'
+            : nowDay >= readyDay
+              ? 'Harvest Apiary Honey'
+              : 'Use Apiary Bench';
+          return {
+            tile: t,
+            tx,
+            ty,
+            label,
+            x: tx * TILE_SIZE + 16,
+            y: ty * TILE_SIZE + 16,
+            stationKind: 'apiary',
+          };
+        }
+        if (t === 'hunting_trap') {
+          const nowDay = this.worldSave.day + this.worldSave.timeOfDay;
+          const readyDay = this.worldSave.snareTrapReadyDay?.[`${tx},${ty}`] ?? 0;
+          return {
+            tile: t,
+            tx,
+            ty,
+            label: nowDay >= readyDay ? 'Collect Snare Catch' : 'Snare Trap (Armed)',
+            x: tx * TILE_SIZE + 16,
+            y: ty * TILE_SIZE + 16,
+          };
+        }
         const label = labels[t];
         if (label) {
           return {
@@ -1488,7 +1670,41 @@ export class GameSimulation {
     const inter = this.getNearestInteractTile();
     if (inter) {
       if (inter.stationKind) {
+        if (inter.tile === 'apiary') {
+          const season = getSeasonForDay(this.worldSave.day);
+          const nowDay = this.worldSave.day + this.worldSave.timeOfDay;
+          const readyDay = this.worldSave.apiaryReadyDay?.[`${inter.tx},${inter.ty}`] ?? 0;
+          if (SEASON_META[season].apiaryActive && nowDay >= readyDay) {
+            if (!this.worldSave.apiaryReadyDay) this.worldSave.apiaryReadyDay = {};
+            this.worldSave.apiaryReadyDay[`${inter.tx},${inter.ty}`] = nowDay + 1.5;
+            this.spawnDrop(inter.x, inter.y, 'honeycomb', 2);
+            this.spawnDrop(inter.x, inter.y, 'beeswax', 1);
+            this.grantProfessionXp('farming', 12);
+            this.spawnParticles(inter.x, inter.y, '#f7d66d', 8, 50);
+            this.spawnFloatingText(inter.x, inter.y - 18, '+2 Honeycomb & Beeswax!', '#f7d66d');
+            sfx.catchFish();
+            return;
+          }
+        }
         this.callbacks.onOpenWorkstation(inter.stationKind);
+        return;
+      }
+      if (inter.tile === 'hunting_trap') {
+        const nowDay = this.worldSave.day + this.worldSave.timeOfDay;
+        const readyDay = this.worldSave.snareTrapReadyDay?.[`${inter.tx},${inter.ty}`] ?? 0;
+        if (nowDay >= readyDay) {
+          if (!this.worldSave.snareTrapReadyDay) this.worldSave.snareTrapReadyDay = {};
+          this.worldSave.snareTrapReadyDay[`${inter.tx},${inter.ty}`] = nowDay + 1.1;
+          const catchId = Math.random() < 0.62 ? 'hare_carcass' : 'fowl_carcass';
+          this.spawnDrop(inter.x, inter.y, catchId, 1);
+          this.spawnDrop(inter.x, inter.y, 'feathers', 1);
+          this.grantProfessionXp('farming', 10);
+          this.spawnParticles(inter.x, inter.y, '#d9a066', 6, 40);
+          this.spawnFloatingText(inter.x, inter.y - 16, 'Snare Yielded Game!', '#f7d66d');
+          sfx.catchFish();
+        } else {
+          this.spawnFloatingText(inter.x, inter.y - 16, 'Trap Armed — Check Later', '#b8b3a8', 0.9);
+        }
         return;
       }
       if (inter.tile === 'deed_sign') {
@@ -1565,7 +1781,7 @@ export class GameSimulation {
         this.sleepAtTile(inter.tx, inter.ty, inter.tile);
         return;
       }
-      if (inter.tile === 'oak_bench') {
+      if (inter.tile === 'oak_bench' || inter.tile === 'oak_stool') {
         this.restOnBenchAt(inter.tx, inter.ty);
         return;
       }
@@ -1624,6 +1840,18 @@ export class GameSimulation {
       this.spawnDrop(cx, cy, 'wheat_grain', 2 + gatherBonus);
       this.spawnDrop(cx, cy, 'wheat_seed', 2);
       this.spawnFloatingText(cx, cy - 16, 'Harvested Grain!', '#f7d66d');
+    } else if (crop.type === 'barley') {
+      this.spawnDrop(cx, cy, 'barley_grain', 2 + gatherBonus);
+      this.spawnDrop(cx, cy, 'barley_seed', 2);
+      this.spawnFloatingText(cx, cy - 16, 'Harvested Barley!', '#e3bf59');
+    } else if (crop.type === 'hops') {
+      this.spawnDrop(cx, cy, 'wild_hops', 2 + gatherBonus);
+      this.spawnDrop(cx, cy, 'hops_seed', 2);
+      this.spawnFloatingText(cx, cy - 16, 'Harvested Hops!', '#8ed156');
+    } else if (crop.type === 'chamomile') {
+      this.spawnDrop(cx, cy, 'chamomile_herb', 2 + gatherBonus);
+      this.spawnDrop(cx, cy, 'chamomile_seed', 2);
+      this.spawnFloatingText(cx, cy - 16, 'Harvested Chamomile!', '#f5f2e6');
     } else if (crop.type === 'sunroot') {
       this.spawnDrop(cx, cy, 'berries', 2 + gatherBonus);
       this.spawnDrop(cx, cy, 'sunroot_seed', 1);
@@ -1656,6 +1884,7 @@ export class GameSimulation {
       this.spawnDrop(cx, cy, 'wood', 5 + gatherBonus);
       this.spawnFloatingText(cx, cy - 16, 'Harvested Timber!', '#9c6137');
     }
+    this.grantProfessionXp('farming', 8);
     sfx.catchFish();
   }
 
@@ -1802,6 +2031,67 @@ export class GameSimulation {
         return;
       }
 
+      // Farming Sickle -> cleanly reap ripe crops and wild herbs
+      if (item.id === 'sickle' && distToCursor <= 105) {
+        this.player.attackCooldown = 0.26;
+        this.player.swingTimer = 0.14;
+        this.player.swingDuration = 0.14;
+        sfx.swing(true);
+        let reaped = false;
+        if (this.currentZone.kind === 'overworld') {
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const crop = this.crops.get(`${tx + dx},${ty + dy}`);
+              if (crop && crop.stage >= 3) {
+                this.harvestCrop(tx + dx, ty + dy, crop);
+                reaped = true;
+              }
+            }
+          }
+        }
+        const activeNodes = this.getActiveNodes();
+        for (let i = activeNodes.length - 1; i >= 0; i--) {
+          const node = activeNodes[i];
+          if (
+            node.type !== 'berry_bush' &&
+            node.type !== 'sunleaf_herb' &&
+            node.type !== 'shadow_herb' &&
+            node.type !== 'mire_mushroom' &&
+            node.type !== 'glowcap_shroom'
+          ) {
+            continue;
+          }
+          const nx = node.tx * TILE_SIZE + 16;
+          const ny = node.ty * TILE_SIZE + 16;
+          if (Math.hypot(nx - worldX, ny - worldY) <= 44) {
+            this.hitResourceNode(i, 99, 'weapon');
+            this.grantProfessionXp('farming', 6);
+            reaped = true;
+            break;
+          }
+        }
+        if (reaped) return;
+      }
+
+      // Field Repair Kit -> mend damaged walls/stations cleanly without raw resource stacks
+      if (item.id === 'repair_kit' && distToCursor <= 95) {
+        const hpObj = this.tileHp.get(`${tx},${ty}`);
+        const tile = this.getTile(tx, ty);
+        if (hpObj && hpObj.hp < hpObj.maxHp) {
+          if (this.consumeItem('repair_kit', 1)) {
+            const nextHp = Math.min(hpObj.maxHp, hpObj.hp + 160);
+            this.syncTileHpState(tx, ty, tile, nextHp, hpObj.maxHp);
+            this.grantProfessionXp('carpentry', 10);
+            sfx.build();
+            this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#63e6be', 7, 45);
+            this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE, 'Field Mended (+160 HP)', '#63e6be');
+          }
+        } else {
+          this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE, 'Target Structure Intact', '#b8b3a8', 0.85);
+        }
+        return;
+      }
+
       // Mason Repair Hammer -> repair damaged walls, gates, towers using matching materials
       if (item.id === 'repair_hammer' && distToCursor <= 95) {
         this.player.attackCooldown = 0.35;
@@ -1812,6 +2102,7 @@ export class GameSimulation {
           if (this.consumeItem(cost.itemId, cost.count)) {
             const nextHp = Math.min(hpObj.maxHp, hpObj.hp + cost.repairAmount);
             this.syncTileHpState(tx, ty, tile, nextHp, hpObj.maxHp);
+            this.grantProfessionXp('carpentry', 8);
             sfx.build();
             this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#f7d66d', 6, 45);
             this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE, `Repaired (-1 ${cost.label})`, '#63e6be');
@@ -1856,6 +2147,13 @@ export class GameSimulation {
           if (this.consumeItem(item.id, 1)) {
             const hp = STRUCTURE_HP[item.tileToPlace] ?? 100;
             this.setTileAndSync(tx, ty, item.tileToPlace, hp, hp);
+            if (item.tileToPlace === 'hunting_trap') {
+              if (!this.worldSave.snareTrapReadyDay) this.worldSave.snareTrapReadyDay = {};
+              this.worldSave.snareTrapReadyDay[`${tx},${ty}`] = this.worldSave.day + this.worldSave.timeOfDay + 0.85;
+            } else if (item.tileToPlace === 'apiary') {
+              if (!this.worldSave.apiaryReadyDay) this.worldSave.apiaryReadyDay = {};
+              this.worldSave.apiaryReadyDay[`${tx},${ty}`] = this.worldSave.day + this.worldSave.timeOfDay + 1.0;
+            }
             this.advanceQuestProgress('build', item.tileToPlace, 1);
             sfx.build();
             this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#cfa16b', 7, 50);
@@ -1967,7 +2265,15 @@ export class GameSimulation {
     const ptx = Math.floor(this.player.x / TILE_SIZE);
     const pty = Math.floor(this.player.y / TILE_SIZE);
     if (this.currentZone.kind === 'interior') {
-      if (tileToPlace === 'stronghold_banner' || tileToPlace === 'wood_palisade' || tileToPlace === 'campfire') return false;
+      if (
+        tileToPlace === 'stronghold_banner' ||
+        tileToPlace === 'wood_palisade' ||
+        tileToPlace === 'campfire' ||
+        tileToPlace === 'apiary' ||
+        tileToPlace === 'hunting_trap'
+      ) {
+        return false;
+      }
       const fm = this.getActiveFloorMap();
       if (!fm || tx <= 0 || ty <= 0 || tx >= fm.width - 1 || ty >= fm.height - 1) return false;
       if (
@@ -2051,6 +2357,7 @@ export class GameSimulation {
     const spawnProj = (ang: number, orbitAngle?: number) => {
       this.projectiles.push({
         id: `pr_${Math.random()}`,
+        kind: 'spell',
         owner: 'player',
         x: this.player.x + Math.cos(ang) * 14,
         y: this.player.y + Math.sin(ang) * 14,
@@ -2125,6 +2432,7 @@ export class GameSimulation {
       const dmg = Math.round(weapon.damage * agiBonus * (isStealthCrit ? weapon.critMultiplier : 1));
       this.projectiles.push({
         id: `arr_${Math.random()}`,
+        kind: isStealthCrit ? 'crit_arrow' : 'arrow',
         owner: 'player',
         x: this.player.x + Math.cos(angle) * 14,
         y: this.player.y + Math.sin(angle) * 14,
@@ -2155,6 +2463,7 @@ export class GameSimulation {
       const dmg = Math.round(weapon.damage * agiBonus * (isStealthCrit ? weapon.critMultiplier : 1));
       this.projectiles.push({
         id: `blt_${Math.random()}`,
+        kind: isStealthCrit ? 'crit_bolt' : 'bolt',
         owner: 'player',
         x: this.player.x + Math.cos(angle) * 14,
         y: this.player.y + Math.sin(angle) * 14,
@@ -2390,6 +2699,7 @@ export class GameSimulation {
         const reedsAmt = scaleAmt(3);
         this.spawnDrop(nx, ny, 'reeds', reedsAmt);
         this.spawnDrop(nx, ny, 'wood', 1);
+        if (Math.random() < 0.55 + gatherSkill * 0.04) this.spawnDrop(nx, ny, 'willow_bark', 1);
         this.spawnFloatingText(nx, ny - 10, `+${reedsAmt} Marsh Reeds`, '#99c94f');
       } else if (node.type === 'clay_bank') {
         const clayAmt = scaleAmt(3);
@@ -2431,16 +2741,23 @@ export class GameSimulation {
         const amt = scaleAmt(3);
         this.spawnDrop(nx, ny, 'berries', amt);
         if (Math.random() < rareChance) this.spawnDrop(nx, ny, 'sunleaf_herb', 1);
-        if (Math.random() < 0.14 + rareChance * 0.5) this.spawnDrop(nx, ny, 'cabbage_seed', 1);
+        if (Math.random() < 0.14 + rareChance * 0.5) {
+          this.spawnDrop(nx, ny, Math.random() < 0.55 ? 'cabbage_seed' : 'hops_seed', 1);
+        }
         this.spawnFloatingText(nx, ny - 10, `+${amt} Berries`, '#e05545');
       } else if (node.type === 'sunleaf_herb') {
         const amt = scaleAmt(2);
         this.spawnDrop(nx, ny, 'sunleaf_herb', amt);
-        if (Math.random() < rareChance) this.spawnDrop(nx, ny, 'flax_seed', 1);
-        if (Math.random() < 0.22 + rareChance * 0.5) {
-          this.spawnDrop(nx, ny, Math.random() < 0.55 ? 'poppy_seed' : 'garlic_seed', 1);
+        const wildHerbs = ['chamomile_herb', 'yarrow_herb', 'lavender_herb'] as const;
+        if (Math.random() < 0.45 + rareChance) {
+          this.spawnDrop(nx, ny, wildHerbs[Math.floor(Math.random() * wildHerbs.length)], 1);
         }
-        this.spawnFloatingText(nx, ny - 10, `+${amt} Sunleaf Herb`, '#a8e05f');
+        if (Math.random() < rareChance) this.spawnDrop(nx, ny, Math.random() < 0.5 ? 'flax_seed' : 'barley_seed', 1);
+        if (Math.random() < 0.25 + rareChance * 0.5) {
+          const seeds = ['poppy_seed', 'garlic_seed', 'chamomile_seed'] as const;
+          this.spawnDrop(nx, ny, seeds[Math.floor(Math.random() * seeds.length)], 1);
+        }
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Meadow Herbs`, '#a8e05f');
       } else if (node.type === 'shadow_herb') {
         const amt = scaleAmt(2) * weatherYield;
         this.spawnDrop(nx, ny, 'shadow_herb', amt);
@@ -2812,12 +3129,19 @@ export class GameSimulation {
   }
 
   private advanceToNextDawn(sleepQuality = 0, newTimeOfDay?: number) {
+    const prevSeason = getSeasonForDay(this.worldSave.day);
     this.worldSave.day += 1;
     if (newTimeOfDay !== undefined) {
       this.worldSave.timeOfDay = newTimeOfDay;
     }
+    const nextSeason = getSeasonForDay(this.worldSave.day);
     this.advanceQuestProgress('survive_night', 'night', 1);
-    this.callbacks.onChronicle('Dawn Breaks', `Day ${this.worldSave.day} dawns over the frontier.`, 'omen');
+    this.callbacks.onChronicle('Dawn Breaks', `Day ${this.worldSave.day} (${getSeasonLabel(this.worldSave.day)}) dawns over the frontier.`, 'omen');
+    if (nextSeason !== prevSeason) {
+      const meta = SEASON_META[nextSeason];
+      this.callbacks.onChronicle('Season Turned', `${meta.label} has arrived — ${meta.desc}`, 'god');
+      this.spawnFloatingText(this.player.x, this.player.y - 34, `Season of ${meta.label}!`, '#f7d66d', 1.3);
+    }
 
     const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
     tickSettlementEconomiesForDawn(
@@ -2889,15 +3213,20 @@ export class GameSimulation {
     if (phase !== this.lastPhase) {
       if (phase === 'Dusk') {
         sfx.duskBell();
-        sfx.setMusicMood('night');
         this.callbacks.onChronicle('Dusk Bell', 'Shadows lengthen. Light your braziers and shut the gates.', 'omen');
       } else if (phase === 'Night') {
-        sfx.setMusicMood('night');
         this.callbacks.onChronicle('Nightfall', 'The fog stirs with encroaching corpses and necromancers!', 'omen');
-      } else if (phase === 'Day' || phase === 'Dawn') {
-        sfx.setMusicMood('day');
       }
       this.lastPhase = phase;
+    }
+
+    const desiredMusicMood = this.isNearTavernMusicZone()
+      ? 'tavern'
+      : phase === 'Dusk' || phase === 'Night'
+        ? 'night'
+        : 'day';
+    if (sfx.getMusicMood() !== desiredMusicMood) {
+      sfx.setMusicMood(desiredMusicMood);
     }
 
     // Weather transitions
@@ -3250,11 +3579,16 @@ export class GameSimulation {
                 ? -2
                 : 0;
     const weatherMod = sheltered ? Math.round(rawWeatherMod * 0.35) : rawWeatherMod;
+    const season = getSeasonForDay(this.worldSave.day);
+    const seasonTempMod =
+      this.currentZone.kind === 'overworld'
+        ? SEASON_META[season].tempOffset
+        : Math.round(SEASON_META[season].tempOffset * 0.35);
     const shelterMod = sheltered && this.currentZone.kind === 'overworld' ? 6 : 0;
     const heatMod = nearHeat ? 16 : 0;
     const wetMod = -Math.round(this.player.wetness * 0.08);
 
-    const ambientTemp = Math.round(baseTemp + timeMod + weatherMod + shelterMod + heatMod);
+    const ambientTemp = Math.round(baseTemp + seasonTempMod + timeMod + weatherMod + shelterMod + heatMod);
     const feelsLikeTemp = Math.round(ambientTemp + wetMod);
 
     return {
@@ -3280,7 +3614,8 @@ export class GameSimulation {
           t === 'torch_post' ||
           t === 'forge' ||
           t === 'smelter' ||
-          t === 'candelabra'
+          t === 'candelabra' ||
+          t === 'iron_lantern'
         )
           return true;
       }
@@ -3394,6 +3729,8 @@ export class GameSimulation {
       | 'apothecary'
       | 'butchery'
       | 'fishery'
+      | 'tavern'
+      | 'brewery'
       | 'house';
     zoneId: string;
     label: string;
@@ -3414,8 +3751,10 @@ export class GameSimulation {
         knownKind === 'smithy' ||
         knownKind === 'storehouse' ||
         knownKind === 'apothecary' ||
-        knownKind === 'butchery';
-      const isStoneFloor = knownKind === 'hall' || knownKind === 'smithy';
+        knownKind === 'butchery' ||
+        knownKind === 'tavern' ||
+        knownKind === 'brewery';
+      const isStoneFloor = knownKind === 'hall' || knownKind === 'smithy' || knownKind === 'brewery';
       return {
         kind: knownKind,
         zoneId: `${knownKind}_${tx}_${ty}`,
@@ -3438,9 +3777,13 @@ export class GameSimulation {
                           ? `${townPrefix}Butchery`
                           : knownKind === 'fishery'
                             ? `${townPrefix}Fishery`
-                          : `${townPrefix}Cottage`,
+                            : knownKind === 'tavern'
+                              ? `${townPrefix}Tavern`
+                              : knownKind === 'brewery'
+                                ? `${townPrefix}Brewery`
+                                : `${townPrefix}Cottage`,
         width:
-          knownKind === 'hall'
+          knownKind === 'hall' || knownKind === 'tavern'
             ? 13
             : knownKind === 'cottage' || knownKind === 'sawmill' || knownKind === 'tannery' || knownKind === 'butchery' || knownKind === 'fishery'
               ? 9
@@ -3534,13 +3877,15 @@ export class GameSimulation {
 
   private updateCrops(dt: number) {
     const isRaining = this.worldSave.weather === 'rain';
+    const season = getSeasonForDay(this.worldSave.day);
     for (const crop of this.crops.values()) {
       if (isRaining || (!crop.watered && this.isTileIrrigated(crop.tx, crop.ty))) {
         crop.watered = true;
       }
       if (crop.stage >= 3) continue;
-      const rate = crop.watered ? 6.5 : 2.2;
-      crop.growthProgress += rate * dt;
+      const baseRate = crop.watered ? 6.5 : 2.2;
+      const seasonMult = Math.max(0.25, getSeasonalCropMultiplier(crop.type, season));
+      crop.growthProgress += baseRate * seasonMult * dt;
       if (crop.growthProgress >= 100) {
         crop.growthProgress = 0;
         crop.stage = Math.min(3, crop.stage + 1);
@@ -3694,6 +4039,7 @@ export class GameSimulation {
             const ang = Math.atan2(dy, dx);
             this.projectiles.push({
               id: `cp_${Math.random()}`,
+              kind: col.role === 'acolyte' ? 'spell' : 'arrow',
               owner: 'colonist',
               x: col.x,
               y: col.y,
@@ -4616,7 +4962,10 @@ export class GameSimulation {
             npc.occupation === 'butcher' ||
             npc.occupation === 'merchant' ||
             npc.occupation === 'elder' ||
-            npc.occupation === 'scholar'
+            npc.occupation === 'scholar' ||
+            npc.occupation === 'tavernkeeper' ||
+            npc.occupation === 'brewer' ||
+            npc.occupation === 'baker'
         );
         npc.insideZoneId = desiredBuilding.zoneId;
         npc.insideFloor = 1;
@@ -4682,7 +5031,10 @@ export class GameSimulation {
           npc.occupation === 'butcher' ||
           npc.occupation === 'merchant' ||
           npc.occupation === 'elder' ||
-          npc.occupation === 'scholar';
+          npc.occupation === 'scholar' ||
+          npc.occupation === 'tavernkeeper' ||
+          npc.occupation === 'brewer' ||
+          npc.occupation === 'baker';
         const spot = this.findWalkableInteriorSpot(fm, npc, isWorkshopNpc);
         const targetX = spot.tx * TILE_SIZE + 16;
         const targetY = spot.ty * TILE_SIZE + 16;
@@ -4801,7 +5153,10 @@ export class GameSimulation {
                 this.adjustTownEconomyStock(npc, { deer_carcass: -1, raw_venison: 3, wolf_pelt: 1, antler_horn: 1 }, 260);
                 dressed = true;
               } else if ((settlement.stock.boar_carcass ?? 0) > 0) {
-                this.adjustTownEconomyStock(npc, { boar_carcass: -1, raw_pork: 3, raw_hide: 1, animal_fat: 1 }, 250);
+                this.adjustTownEconomyStock(npc, { boar_carcass: -1, raw_boar: 3, raw_hide: 1, animal_fat: 1 }, 250);
+                dressed = true;
+              } else if ((settlement.stock.pork_carcass ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { pork_carcass: -1, raw_pork: 3, raw_hide: 1, animal_fat: 2 }, 240);
                 dressed = true;
               } else if ((settlement.stock.beef_carcass ?? 0) > 0) {
                 this.adjustTownEconomyStock(npc, { beef_carcass: -1, raw_beef: 4, raw_hide: 2, animal_fat: 1 }, 320);
@@ -4828,8 +5183,10 @@ export class GameSimulation {
               } else if ((settlement.stock.croc_carcass ?? 0) > 0) {
                 this.adjustTownEconomyStock(npc, { croc_carcass: -1, raw_meat: 2, raw_hide: 2, fang_trophy: 1 }, 290);
                 dressed = true;
+              } else if ((settlement.stock.raw_boar ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { raw_boar: -1, smoked_boar_ham: 1 }, 220);
               } else if ((settlement.stock.raw_pork ?? 0) > 0) {
-                this.adjustTownEconomyStock(npc, { raw_pork: -1, smoked_boar_ham: 1 }, 220);
+                this.adjustTownEconomyStock(npc, { raw_pork: -1, smoked_pork_ham: 1 }, 215);
               } else if ((settlement.stock.raw_venison ?? 0) > 0) {
                 this.adjustTownEconomyStock(npc, { raw_venison: -1, roast_venison: 1 }, 220);
               } else if ((settlement.stock.raw_beef ?? 0) > 0) {
@@ -4853,12 +5210,50 @@ export class GameSimulation {
               }
               npc.workCooldown = 6.0;
             } else if (npc.occupation === 'merchant') {
-              const goodsPool = ['iron_ingot', 'fine_flour', 'cured_leather', 'woven_cloth', 'smoked_boar_ham', 'roast_venison'];
+              const goodsPool = ['iron_ingot', 'fine_flour', 'cured_leather', 'woven_cloth', 'smoked_boar_ham', 'smoked_pork_ham', 'roast_venison'];
               const tradeItem = goodsPool.find((id) => (settlement.stock[id] ?? 0) > 0);
               if (tradeItem) {
                 this.adjustTownEconomyStock(npc, { [tradeItem]: -1 }, 480);
               }
               npc.workCooldown = 14.0;
+            } else if (npc.occupation === 'brewer') {
+              if ((settlement.stock.barley_grain ?? 0) >= 2 && (settlement.stock.wild_hops ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { barley_grain: -2, wild_hops: -1, tavern_ale: 2 }, 250);
+              } else if ((settlement.stock.honey_jar ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { honey_jar: -1, honey_mead: 1 }, 270);
+              } else if ((settlement.stock.berries ?? 0) >= 2) {
+                this.adjustTownEconomyStock(npc, { berries: -2, berry_cider: 1 }, 200);
+              } else if ((settlement.stock.barley_grain ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { barley_grain: -1, barley_malt: 1 }, 170);
+              }
+              if (this.currentZone.kind === 'interior' && this.currentZone.id === npc.insideZoneId) {
+                this.spawnParticles(npc.x, npc.y - 6, '#e3bf59', 4, 24);
+                this.spawnFloatingText(npc.x, npc.y - 18, 'Brewed Ale & Mead', '#e3bf59', 0.72);
+              }
+              npc.workCooldown = 6.4;
+            } else if (npc.occupation === 'tavernkeeper') {
+              if ((settlement.stock.table_ale ?? 0) > 0 || (settlement.stock.tavern_ale ?? 0) > 0) {
+                const aleKey = (settlement.stock.tavern_ale ?? 0) > 0 ? 'tavern_ale' : 'table_ale';
+                this.adjustTownEconomyStock(npc, { [aleKey]: -1 }, 210);
+              } else if ((settlement.stock.raw_meat ?? 0) > 0 && (settlement.stock.barley_grain ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { raw_meat: -1, barley_grain: -1, grain_pottage: 1 }, 190);
+              }
+              if (this.currentZone.kind === 'interior' && this.currentZone.id === npc.insideZoneId) {
+                this.spawnParticles(npc.x, npc.y - 6, '#f29d38', 4, 22);
+                this.spawnFloatingText(npc.x, npc.y - 18, 'Tended Taproom', '#f29d38', 0.72);
+              }
+              npc.workCooldown = 7.2;
+            } else if (npc.occupation === 'baker') {
+              if ((settlement.stock.fine_flour ?? 0) > 0 && (settlement.stock.honey_jar ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { fine_flour: -1, honey_jar: -1, honey_cake: 1 }, 220);
+              } else if ((settlement.stock.fine_flour ?? 0) > 0) {
+                this.adjustTownEconomyStock(npc, { fine_flour: -1, bread: 2 }, 190);
+              }
+              if (this.currentZone.kind === 'interior' && this.currentZone.id === npc.insideZoneId) {
+                this.spawnParticles(npc.x, npc.y - 6, '#f5dea6', 4, 22);
+                this.spawnFloatingText(npc.x, npc.y - 18, 'Baked Fresh Loaves', '#f5dea6', 0.72);
+              }
+              npc.workCooldown = 6.4;
             }
           }
         }
@@ -5151,6 +5546,7 @@ export class GameSimulation {
               const spd = 365;
               this.projectiles.push({
                 id: `gproj_${Date.now()}_${Math.random()}`,
+                kind: 'arrow',
                 owner: 'colonist',
                 killSource: 'village_tower',
                 x: npc.x + Math.cos(aimAng) * 14,
@@ -5812,6 +6208,7 @@ export class GameSimulation {
                 const spd = 355;
                 this.projectiles.push({
                   id: `hproj_${Date.now()}_${Math.random()}`,
+                  kind: 'arrow',
                   owner: 'colonist',
                   hunterNpcId: npc.id,
                   x: npc.x + Math.cos(aimAng) * 14,
@@ -5957,6 +6354,7 @@ export class GameSimulation {
           const isPlayerBuilt = this.tileOverrides.has(key);
           this.projectiles.push({
             id: `wt_${Math.random()}`,
+            kind: 'fire_arrow',
             owner: 'colonist',
             killSource: isPlayerBuilt ? 'player_tower' : 'village_tower',
             x: wx,
@@ -6428,6 +6826,7 @@ export class GameSimulation {
             const spawnEnemyShot = (shotAng: number) => {
               this.projectiles.push({
                 id: `ep_${Math.random()}`,
+                kind: en.kind === 'necromancer' ? 'spell' : 'bone_arrow',
                 owner: 'enemy',
                 x: en.x,
                 y: en.y,
@@ -6627,6 +7026,13 @@ export class GameSimulation {
               bt === 'forge' ||
               bt === 'mill' ||
               bt === 'carpenter_bench' ||
+              bt === 'mason_bench' ||
+              bt === 'loom_bench' ||
+              bt === 'brewing_vat' ||
+              bt === 'apiary' ||
+              bt === 'oak_stool' ||
+              bt === 'cupboard' ||
+              bt === 'iron_lantern' ||
               bt === 'tanning_vat' ||
               bt === 'butcher_block' ||
               bt === 'smoke_rack' ||
@@ -7138,19 +7544,31 @@ export class GameSimulation {
       | 'apothecary'
       | 'butchery'
       | 'fishery'
+      | 'tavern'
+      | 'brewery'
       | 'house',
     overrideDims?: { width: number; height: number; wallTile?: TileType; floorTile?: TileType }
   ): FloorMapData {
     const isStoneWall =
       overrideDims?.wallTile === 'stone_wall' ||
       (overrideDims?.wallTile === undefined &&
-        (kind === 'hall' || kind === 'smithy' || kind === 'storehouse' || kind === 'apothecary' || kind === 'butchery'));
+        (kind === 'hall' ||
+          kind === 'smithy' ||
+          kind === 'storehouse' ||
+          kind === 'apothecary' ||
+          kind === 'butchery' ||
+          kind === 'tavern' ||
+          kind === 'brewery'));
     const isStoneFloor =
       overrideDims?.floorTile === 'stone_floor' ||
-      (overrideDims?.floorTile === undefined && (kind === 'hall' || kind === 'smithy'));
+      (overrideDims?.floorTile === undefined && (kind === 'hall' || kind === 'smithy' || kind === 'brewery'));
     const width =
       overrideDims?.width ??
-      (kind === 'hall' ? 13 : kind === 'cottage' || kind === 'sawmill' || kind === 'tannery' || kind === 'butchery' || kind === 'fishery' ? 9 : 11);
+      (kind === 'hall' || kind === 'tavern'
+        ? 13
+        : kind === 'cottage' || kind === 'sawmill' || kind === 'tannery' || kind === 'butchery' || kind === 'fishery'
+          ? 9
+          : 11);
     const height =
       overrideDims?.height ?? (kind === 'cottage' || kind === 'sawmill' || kind === 'tannery' || kind === 'butchery' || kind === 'fishery' ? 7 : 9);
     const floorTile: TileType = overrideDims?.floorTile ?? (isStoneFloor ? 'stone_floor' : 'wood_floor');
@@ -7180,10 +7598,10 @@ export class GameSimulation {
       tiles[y * width] = wall;
       tiles[y * width + (width - 1)] = wall;
     }
-    const useCandelabra = kind === 'hall' || kind === 'apothecary' || kind === 'cottage';
+    const useCandelabra = kind === 'hall' || kind === 'apothecary' || kind === 'cottage' || kind === 'tavern';
     tiles[1 * width + 1] = useCandelabra ? 'candelabra' : 'torch_post';
     if (width > 3) tiles[1 * width + (width - 2)] = useCandelabra ? 'candelabra' : 'torch_post';
-    if (height > 3) tiles[(height - 2) * width + 1] = 'torch_post';
+    if (height > 3) tiles[(height - 2) * width + 1] = kind === 'tavern' || kind === 'brewery' ? 'iron_lantern' : 'torch_post';
 
     if (floor === 1) {
       tiles[(height - 1) * width + cx] = 'door';
@@ -7198,6 +7616,29 @@ export class GameSimulation {
         set(2, 4, 'mirror');
         set(2, 5, 'weapon_rack');
         set(width - 3, 4, 'oak_bench');
+        set(width - 3, 5, 'chest');
+      } else if (kind === 'tavern') {
+        fillRug(cx - 2, 3, cx + 2, height - 3);
+        set(2, 2, 'brewing_vat');
+        set(3, 2, 'cupboard');
+        set(cx - 1, 2, 'hearth');
+        set(cx + 1, 2, 'bakery_oven');
+        set(width - 3, 2, 'stairs_up');
+        set(2, 4, 'wood_table');
+        set(3, 4, 'oak_stool');
+        set(width - 4, 4, 'wood_table');
+        set(width - 3, 4, 'oak_stool');
+        set(2, 5, 'oak_bench');
+        set(width - 3, 5, 'chest');
+      } else if (kind === 'brewery') {
+        set(2, 2, 'brewing_vat');
+        set(3, 2, 'brewing_vat');
+        set(cx, 2, 'hearth');
+        set(width - 3, 2, 'salting_barrel');
+        set(2, 4, 'grain_sacks');
+        set(3, 4, 'grain_sacks');
+        set(width - 4, 4, 'wood_table');
+        set(width - 3, 4, 'oak_stool');
         set(width - 3, 5, 'chest');
       } else if (kind === 'smithy') {
         set(2, 2, 'smelter');
@@ -7241,7 +7682,7 @@ export class GameSimulation {
         set(width - 3, 4, 'oak_bench');
       } else if (kind === 'tannery') {
         set(2, 2, 'tanning_vat');
-        set(3, 2, 'beast_groomer');
+        set(3, 2, 'loom_bench');
         set(cx, 2, 'hearth');
         set(width - 3, 2, 'smoke_rack');
         set(2, 4, 'salting_barrel');
@@ -7278,8 +7719,8 @@ export class GameSimulation {
         set(3, 2, 'bookshelf');
         set(cx, 2, 'hearth');
         set(width - 3, 2, 'chest');
-        set(2, 4, 'salting_barrel');
-        set(width - 3, 4, 'oak_bench');
+        set(2, 4, 'cupboard');
+        set(width - 3, 4, 'oak_stool');
       }
       // Guarantee unobstructed entry spawn tile in front of the door
       if (tiles[(height - 2) * width + cx] !== 'woven_rug' && tiles[(height - 2) * width + cx] !== floorTile) {
@@ -7298,6 +7739,13 @@ export class GameSimulation {
           set(2, 4, 'candelabra');
           set(3, 4, 'mirror');
           set(width - 4, 4, 'oak_bench');
+          set(width - 3, 4, 'chest');
+        } else if (kind === 'tavern' && floor === 2) {
+          set(2, 2, 'bed');
+          set(3, 2, 'oak_stool');
+          set(width - 4, 2, 'cupboard');
+          set(2, 4, 'iron_lantern');
+          set(width - 4, 4, 'bed');
           set(width - 3, 4, 'chest');
         } else if (kind === 'millhouse' || kind === 'storehouse') {
           set(2, 2, 'grain_sacks');
@@ -7535,10 +7983,37 @@ export class GameSimulation {
     }
   }
 
+  private isNearTavernMusicZone(): boolean {
+    if (this.currentZone.kind === 'interior') {
+      this.inTavernMusicZone =
+        this.currentInteriorBuildingKind === 'tavern' || this.currentInteriorBuildingKind === 'brewery';
+      return this.inTavernMusicZone;
+    }
+    if (this.currentZone.kind !== 'overworld') {
+      this.inTavernMusicZone = false;
+      return false;
+    }
+    const radiusPx = (this.inTavernMusicZone ? 8.5 : 6.8) * TILE_SIZE;
+    let found = false;
+    for (const [doorKey, kind] of this.worldStore.buildingKinds.entries()) {
+      if (kind !== 'tavern' && kind !== 'brewery') continue;
+      const [dtxStr, dtyStr] = doorKey.split(',');
+      const doorX = Number(dtxStr) * TILE_SIZE + 16;
+      const doorY = Number(dtyStr) * TILE_SIZE + 16;
+      if (Math.hypot(this.player.x - doorX, this.player.y - doorY) <= radiusPx) {
+        found = true;
+        break;
+      }
+    }
+    this.inTavernMusicZone = found;
+    return found;
+  }
+
   public exitToOverworld() {
     const returnTx = this.currentZone.returnTx;
     const returnTy = this.currentZone.returnTy;
     const wasInterior = this.currentZone.kind === 'interior';
+    this.currentInteriorBuildingKind = null;
     this.currentZone = {
       kind: 'overworld',
       id: 'overworld',
@@ -7569,6 +8044,13 @@ export class GameSimulation {
     }
     this.projectiles = [];
     sfx.build();
+    const phase = this.getPhase();
+    const exitMood = this.isNearTavernMusicZone()
+      ? 'tavern'
+      : phase === 'Dusk' || phase === 'Night'
+        ? 'night'
+        : 'day';
+    sfx.setMusicMood(exitMood);
     this.emitHud();
   }
 
@@ -7602,6 +8084,7 @@ export class GameSimulation {
         floorTile: info.floorTile,
       });
 
+    this.currentInteriorBuildingKind = kind;
     this.currentZone = {
       kind: 'interior',
       id: zoneId,
@@ -7617,6 +8100,9 @@ export class GameSimulation {
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
     sfx.build();
+    if (kind === 'tavern' || kind === 'brewery') {
+      sfx.setMusicMood('tavern');
+    }
     this.spawnFloatingText(this.player.x, this.player.y - 22, `${name} · 1F`, '#f7d66d', 1.05);
     this.emitHud();
   }
@@ -7719,6 +8205,8 @@ export class GameSimulation {
         | 'apothecary'
         | 'butchery'
         | 'fishery'
+        | 'tavern'
+        | 'brewery'
         | 'house' = this.currentZone.id.startsWith('hall_')
         ? 'hall'
         : this.currentZone.id.startsWith('millhouse_')
@@ -7737,9 +8225,13 @@ export class GameSimulation {
                       ? 'butchery'
                       : this.currentZone.id.startsWith('fishery_')
                         ? 'fishery'
-                      : this.currentZone.id.startsWith('cottage_')
-                        ? 'cottage'
-                        : 'house';
+                        : this.currentZone.id.startsWith('tavern_')
+                          ? 'tavern'
+                          : this.currentZone.id.startsWith('brewery_')
+                            ? 'brewery'
+                            : this.currentZone.id.startsWith('cottage_')
+                              ? 'cottage'
+                              : 'house';
       const baseFm =
         this.interiorMaps.get(`${this.currentZone.id}:1`) ??
         this.interiorMaps.get(`${this.currentZone.id}:${this.currentZone.floor}`);
@@ -7946,6 +8438,26 @@ export class GameSimulation {
         ],
       };
     }
+    if (prop.buildingKind === 'tavern') {
+      return {
+        goldCopper: 950,
+        items: [
+          { id: 'tavern_ale', count: 2 },
+          { id: 'honey_mead', count: 1 },
+          { id: 'honey_cake', count: 1, freshness: 100 },
+        ],
+      };
+    }
+    if (prop.buildingKind === 'brewery') {
+      return {
+        goldCopper: 750,
+        items: [
+          { id: 'barley_malt', count: 3 },
+          { id: 'table_ale', count: 2 },
+          { id: 'wild_hops', count: 2 },
+        ],
+      };
+    }
     if (prop.buildingKind === 'hall') {
       return {
         goldCopper: 1100,
@@ -8094,6 +8606,8 @@ export class GameSimulation {
       | 'apothecary'
       | 'butchery'
       | 'fishery'
+      | 'tavern'
+      | 'brewery'
       | 'house';
   } {
     if (this.currentZone.kind === 'interior') {
@@ -8108,6 +8622,8 @@ export class GameSimulation {
         zid.startsWith('apothecary_') ||
         zid.startsWith('butchery_') ||
         zid.startsWith('fishery_') ||
+        zid.startsWith('tavern_') ||
+        zid.startsWith('brewery_') ||
         zid.startsWith('cottage_');
       const buildingKind:
         | 'hall'
@@ -8120,6 +8636,8 @@ export class GameSimulation {
         | 'apothecary'
         | 'butchery'
         | 'fishery'
+        | 'tavern'
+        | 'brewery'
         | 'house' = zid.startsWith('hall_')
         ? 'hall'
         : zid.startsWith('smithy_')
@@ -8138,9 +8656,13 @@ export class GameSimulation {
                       ? 'butchery'
                       : zid.startsWith('fishery_')
                         ? 'fishery'
-                      : zid.startsWith('cottage_')
-                        ? 'cottage'
-                        : 'house';
+                        : zid.startsWith('tavern_')
+                          ? 'tavern'
+                          : zid.startsWith('brewery_')
+                            ? 'brewery'
+                            : zid.startsWith('cottage_')
+                              ? 'cottage'
+                              : 'house';
 
       let nearestTown: TownInfo | undefined;
       let bestDist = 26;
@@ -8412,7 +8934,7 @@ export class GameSimulation {
             name: def.name,
             count: it.count,
             freshness: def.perishDays ? (it.freshness ?? 100) : undefined,
-            weight: def.weight,
+            weight: getItemWeight({ ...def, count: 1 }),
             category: def.category,
           };
         }),
@@ -8656,6 +9178,13 @@ export class GameSimulation {
             tile === 'apothecary_bench' ||
             tile === 'weapon_rack' ||
             tile === 'carpenter_bench' ||
+            tile === 'mason_bench' ||
+            tile === 'loom_bench' ||
+            tile === 'brewing_vat' ||
+            tile === 'apiary' ||
+            tile === 'oak_stool' ||
+            tile === 'cupboard' ||
+            tile === 'iron_lantern' ||
             tile === 'tanning_vat' ||
             tile === 'grain_sacks' ||
             tile === 'butcher_block'
@@ -8966,6 +9495,8 @@ export class GameSimulation {
       gold: this.character.gold,
       soulShards: this.character.soulShards,
       day: this.worldSave.day,
+      season: getSeasonForDay(this.worldSave.day),
+      seasonLabel: getSeasonLabel(this.worldSave.day),
       timeOfDay: this.worldSave.timeOfDay,
       phaseLabel: this.getPhase(),
       weather: this.worldSave.weather,
@@ -9316,7 +9847,7 @@ export class GameSimulation {
                 : kind === 'sheep'
                   ? 'mutton_carcass'
                   : kind === 'pig'
-                    ? 'boar_carcass'
+                    ? 'pork_carcass'
                     : 'fowl_carcass';
             an.dead = true;
             settlement.stock[carcassId] = Math.min(80, (settlement.stock[carcassId] ?? 0) + 1);
@@ -9892,8 +10423,11 @@ export class GameSimulation {
       const lootList: Array<{ itemId: string; count: number }> = [];
       if (an.kind === 'cow') {
         lootList.push({ itemId: 'beef_carcass', count: 1 });
-      } else if (an.kind === 'pig' || an.kind === 'boar') {
+      } else if (an.kind === 'pig') {
+        lootList.push({ itemId: 'pork_carcass', count: 1 });
+      } else if (an.kind === 'boar') {
         lootList.push({ itemId: 'boar_carcass', count: 1 });
+        if (Math.random() < 0.35) lootList.push({ itemId: 'fang_trophy', count: 1 });
       } else if (an.kind === 'sheep') {
         lootList.push({ itemId: 'mutton_carcass', count: 1 });
       } else if (an.kind === 'goat') {
@@ -10515,6 +11049,9 @@ export class GameSimulation {
         zid.startsWith('storehouse_') ||
         zid.startsWith('apothecary_') ||
         zid.startsWith('butchery_') ||
+        zid.startsWith('fishery_') ||
+        zid.startsWith('tavern_') ||
+        zid.startsWith('brewery_') ||
         zid.startsWith('cottage_')
       ) {
         return false;
@@ -10566,7 +11103,7 @@ export class GameSimulation {
       }
     }
     this.lastPhase = 'Day';
-    sfx.setMusicMood('day');
+    sfx.setMusicMood(this.isNearTavernMusicZone() ? 'tavern' : 'day');
     this.advanceToNextDawn(quality, 0.09);
     sfx.catchFish();
     this.spawnParticles(this.player.x, this.player.y, '#f7d66d', 12, 55);
@@ -11706,6 +12243,7 @@ export class GameSimulation {
             esc.swingTimer = 0.2;
             this.projectiles.push({
               id: `escproj_${Date.now()}_${Math.random()}`,
+              kind: 'bolt',
               owner: 'colonist',
               x: esc.x + Math.cos(aimAng) * 12,
               y: esc.y + Math.sin(aimAng) * 12,

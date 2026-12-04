@@ -5,15 +5,19 @@ import {
   BackpackId,
   CharacterSave,
   CombatStyleUsage,
+  CropType,
   DetectedClass,
   EnemyKind,
   FactionId,
+  FoodQuality,
   InventoryItem,
   MountDef,
   MountId,
   PixelGrid16,
+  ProfessionSkillKey,
   RaceDef,
   RaceId,
+  SeasonId,
   ShieldDef,
   SpellDef,
   SpellDelivery,
@@ -608,11 +612,19 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
   },
   boar_carcass: {
     id: 'boar_carcass',
-    name: 'Boar & Hog Carcass',
+    name: 'Wild Boar Carcass',
     category: 'resource',
     weight: 3.6,
     perishDays: 3.0,
-    description: 'Heavy bristleback carcass. Carve into Pork Cuts, Raw Hide & Tallow Fat.',
+    description: 'Thick-hided tusked boar carcass. Carve on a Butcher Block into Wild Boar Cuts, Raw Hide & Tallow Fat.',
+  },
+  pork_carcass: {
+    id: 'pork_carcass',
+    name: 'Village Hog Carcass',
+    category: 'resource',
+    weight: 3.5,
+    perishDays: 3.0,
+    description: 'Plump farmstead hog carcass. Carve on a Butcher Block into Fresh Pork Cuts, Raw Hide & rich Lard.',
   },
   hare_carcass: {
     id: 'hare_carcass',
@@ -689,12 +701,22 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     restoreFood: 18,
     perishDays: 2.0,
   },
+  raw_boar: {
+    id: 'raw_boar',
+    name: 'Raw Boar Cut',
+    category: 'consumable',
+    weight: 0.75,
+    description: 'Dark, savory wild boar shoulder & loin. Roast with garlic, smoke into Boar Ham, or salt-cure. Spoils in ~1.5 days.',
+    healHp: 9,
+    restoreFood: 18,
+    perishDays: 1.5,
+  },
   raw_pork: {
     id: 'raw_pork',
-    name: 'Raw Boar & Pork Cut',
+    name: 'Raw Pork Cut',
     category: 'consumable',
     weight: 0.7,
-    description: 'Marbled boar & hog flank. Smoke into Boar Ham or brine in barrels. Spoils in ~1.5 days.',
+    description: 'Marbled farmstead pork flank & chop. Roast over coals, cure into Pork Bacon, or grind into Sausage. Spoils in ~1.5 days.',
     healHp: 9,
     restoreFood: 17,
     perishDays: 1.5,
@@ -750,15 +772,48 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     restoreWarmth: 34,
     perishDays: 5.0,
   },
+  roast_boar: {
+    id: 'roast_boar',
+    name: 'Garlic-Seared Boar Haunch',
+    category: 'consumable',
+    weight: 0.55,
+    description: 'Wild boar haunch roasted crisp with crushed garlic. Restores 50 HP, 68 Food & 30 Warmth. Keeps ~4.5 days.',
+    healHp: 50,
+    restoreFood: 68,
+    restoreWarmth: 30,
+    perishDays: 4.5,
+  },
+  roast_pork: {
+    id: 'roast_pork',
+    name: 'Hearth-Roasted Pork Chop',
+    category: 'consumable',
+    weight: 0.5,
+    description: 'Juicy domestic pork chop seared over hearth embers. Restores 46 HP, 64 Food & 28 Warmth. Keeps ~4.5 days.',
+    healHp: 46,
+    restoreFood: 64,
+    restoreWarmth: 28,
+    perishDays: 4.5,
+  },
   smoked_boar_ham: {
     id: 'smoked_boar_ham',
     name: 'Hickory-Smoked Boar Ham',
     category: 'consumable',
     weight: 0.65,
-    description: 'Slow-smoked cured boar ham. Restores 44 HP, 72 Food & 24 Warmth. Keeps 16 days.',
+    description: 'Slow-smoked cured wild boar ham. Restores 44 HP, 72 Food & 24 Warmth. Keeps 16 days.',
     healHp: 44,
     restoreFood: 72,
     restoreWarmth: 24,
+    perishDays: 16.0,
+  },
+  smoked_pork_ham: {
+    id: 'smoked_pork_ham',
+    name: 'Oak-Smoked Pork Bacon',
+    category: 'consumable',
+    weight: 0.6,
+    description: 'Streaky farmstead pork smoked sweet over oak coals. Restores 42 HP, 68 Food & 22 Warmth. Keeps 16 days.',
+    healHp: 42,
+    restoreFood: 68,
+    restoreWarmth: 22,
     perishDays: 16.0,
   },
   seared_steak: {
@@ -881,6 +936,28 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     restoreFood: 40,
     restoreWarmth: 10,
     perishDays: 20,
+  },
+  dried_boar: {
+    id: 'dried_boar',
+    name: 'Wind-Dried Boar Jerky',
+    category: 'consumable',
+    weight: 0.35,
+    description: 'Tough air-cured wild boar strips for deep-wood hunts. Restores 34 HP, 54 Food & 14 Warmth. Keeps 22 days.',
+    healHp: 34,
+    restoreFood: 54,
+    restoreWarmth: 14,
+    perishDays: 22,
+  },
+  dried_pork: {
+    id: 'dried_pork',
+    name: 'Air-Cured Pork Strips',
+    category: 'consumable',
+    weight: 0.3,
+    description: 'Savory rack-dried pork strips for long marches. Restores 32 HP, 52 Food & 14 Warmth. Keeps 22 days.',
+    healHp: 32,
+    restoreFood: 52,
+    restoreWarmth: 14,
+    perishDays: 22,
   },
   egg: {
     id: 'egg',
@@ -1080,12 +1157,23 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     restoreWarmth: 20,
     perishDays: 30.0,
   },
+  salt_cured_boar: {
+    id: 'salt_cured_boar',
+    name: 'Salt-Cured Wild Boar',
+    category: 'consumable',
+    weight: 0.55,
+    description: 'Coarse-brined wild boar shoulder packed in cask salt. Restores 42 HP, 66 Food & 20 Warmth. Keeps 30 days.',
+    healHp: 42,
+    restoreFood: 66,
+    restoreWarmth: 20,
+    perishDays: 30.0,
+  },
   salt_cured_pork: {
     id: 'salt_cured_pork',
     name: 'Salt-Cured Pork',
     category: 'consumable',
     weight: 0.5,
-    description: 'Rich salt-pork slab cured in a brine cask. Restores 40 HP, 64 Food & 20 Warmth. Keeps 30 days.',
+    description: 'Rich domestic salt-pork slab cured in a brine cask. Restores 40 HP, 64 Food & 20 Warmth. Keeps 30 days.',
     healHp: 40,
     restoreFood: 64,
     restoreWarmth: 20,
@@ -1689,6 +1777,467 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     description: 'Heavy cleaver chopping block. Press E with a hunted carcass to dress it into meat cuts, hides & tallow.',
     tileToPlace: 'butcher_block',
   },
+  mason_bench: {
+    id: 'mason_bench',
+    name: "Stonemason's Banker Bench",
+    category: 'structure',
+    weight: 3.0,
+    description: 'Chisel & plumb-line masonry bench. Press E to dress stone walls, brick walls, town gates, and slate roofs.',
+    tileToPlace: 'mason_bench',
+  },
+  loom_bench: {
+    id: 'loom_bench',
+    name: "Weaver's Loom & Tailor Bench",
+    category: 'structure',
+    weight: 2.6,
+    description: 'Upright timber loom and tailor table. Press E to weave wool or flax, stitch bandages, rugs, and padded armor.',
+    tileToPlace: 'loom_bench',
+  },
+  brewing_vat: {
+    id: 'brewing_vat',
+    name: 'Copper-Banded Brewing Vat',
+    category: 'structure',
+    weight: 2.8,
+    description: 'Oak mash tun and fermenting vat. Press E to malt barley and brew table ale, hopped ale, mead, and cider.',
+    tileToPlace: 'brewing_vat',
+  },
+  apiary: {
+    id: 'apiary',
+    name: 'Woven Straw Apiary Skep',
+    category: 'structure',
+    weight: 2.4,
+    description: 'Covered bee skep on oak legs. Press E seasonally to harvest Honeycomb, render Honey Jars, and dip Beeswax Candles.',
+    tileToPlace: 'apiary',
+  },
+  oak_stool: {
+    id: 'oak_stool',
+    name: 'Turned Oak Tavern Stool',
+    category: 'structure',
+    weight: 1.1,
+    description: 'Three-legged oak stool for taverns, workshops, and cottage hearths.',
+    tileToPlace: 'oak_stool',
+  },
+  cupboard: {
+    id: 'cupboard',
+    name: 'Oak Kitchen Cupboard',
+    category: 'structure',
+    weight: 2.2,
+    description: 'Paneled pantry cupboard that raises household comfort and stores dry loaves and crockery.',
+    tileToPlace: 'cupboard',
+  },
+  iron_lantern: {
+    id: 'iron_lantern',
+    name: 'Wrought-Iron Storm Lantern',
+    category: 'structure',
+    weight: 1.6,
+    description: 'Glass-and-iron beeswax lantern casting steady golden warmth through rain and dark nights.',
+    tileToPlace: 'iron_lantern',
+  },
+  hunting_trap: {
+    id: 'hunting_trap',
+    name: 'Iron Snare Trap',
+    category: 'structure',
+    weight: 2.4,
+    description: 'Spring-jawed frontier trap. Place in meadows or woods and check (E) later for snared hare or fowl.',
+    tileToPlace: 'hunting_trap',
+  },
+  sickle: {
+    id: 'sickle',
+    name: 'Curved Iron Sickle',
+    category: 'tool',
+    weight: 1.8,
+    description: 'Crescent reaping blade. Harvests ripe crops and wild herbs cleanly with bonus seed and herb yields.',
+  },
+  repair_kit: {
+    id: 'repair_kit',
+    name: 'Artisan Repair Kit',
+    category: 'tool',
+    weight: 1.5,
+    description: 'Oiled leather roll of whetstone, awl, and pitch. Click damaged structures to mend them in the field.',
+  },
+  honeycomb: {
+    id: 'honeycomb',
+    name: 'Golden Honeycomb',
+    category: 'resource',
+    weight: 0.25,
+    description: 'Waxen comb dripping with wildflower honey. Press at an Apiary into Honey Jars and Beeswax.',
+  },
+  honey_jar: {
+    id: 'honey_jar',
+    name: 'Glazed Honey Jar',
+    category: 'consumable',
+    weight: 0.4,
+    description: 'Pure strained meadow honey sealed in stoneware. Restores 28 HP, 32 Food & 18 Stamina. Keeps 45 days.',
+    healHp: 28,
+    restoreFood: 32,
+    restoreStamina: 18,
+    perishDays: 45,
+  },
+  beeswax: {
+    id: 'beeswax',
+    name: 'Refined Beeswax',
+    category: 'resource',
+    weight: 0.25,
+    description: 'Fragrant rendered wax for dipping long-burning candles, sealing casks, and compounding herbal salves.',
+  },
+  beeswax_candle: {
+    id: 'beeswax_candle',
+    name: 'Dipped Beeswax Candle',
+    category: 'resource',
+    weight: 0.2,
+    description: 'Smokeless golden candle crafted from beeswax and flax wick for candelabras and storm lanterns.',
+  },
+  barley_grain: {
+    id: 'barley_grain',
+    name: 'Harvested Barley',
+    category: 'resource',
+    weight: 0.35,
+    description: 'Hearty bearded barley stalks. Steep at a Brewing Vat for Barley Malt or simmer into pottage.',
+  },
+  barley_seed: {
+    id: 'barley_seed',
+    name: 'Hearty Barley Seeds',
+    category: 'seed',
+    weight: 0.1,
+    description: 'Spring-and-summer malting grain seeds for Brewing Vats and country loaves.',
+    cropToPlant: 'barley',
+  },
+  barley_malt: {
+    id: 'barley_malt',
+    name: 'Kilned Barley Malt',
+    category: 'resource',
+    weight: 0.35,
+    description: 'Sprouted, kiln-dried barley ready for mashing into Table Ale and Tavern Ale.',
+  },
+  wild_hops: {
+    id: 'wild_hops',
+    name: 'Aromatic Hop Cones',
+    category: 'resource',
+    weight: 0.2,
+    description: 'Bitter resinous hop cones that flavor and preserve rich Tavern Ale.',
+  },
+  hops_seed: {
+    id: 'hops_seed',
+    name: 'Hop Bine Cuttings',
+    category: 'seed',
+    weight: 0.1,
+    description: 'Trellis cuttings yielding Wild Hops across warm summer and autumn days.',
+    cropToPlant: 'hops',
+  },
+  ceramic_crock: {
+    id: 'ceramic_crock',
+    name: 'Stoneware Brewing Crock',
+    category: 'resource',
+    weight: 0.45,
+    description: 'Kiln-fired clay jug used to seal ales, mead, honey, and cider.',
+  },
+  table_ale: {
+    id: 'table_ale',
+    name: 'Peasant Table Ale',
+    category: 'consumable',
+    weight: 0.45,
+    description: 'Mild everyday small-beer brewed from malted barley. Restores 14 HP, 22 Food, 24 Stamina & 12 Warmth.',
+    healHp: 14,
+    restoreFood: 22,
+    restoreStamina: 24,
+    restoreWarmth: 12,
+    perishDays: 14,
+  },
+  tavern_ale: {
+    id: 'tavern_ale',
+    name: 'Hopped Tavern Ale',
+    category: 'consumable',
+    weight: 0.5,
+    description: 'Full-bodied oak-aged hopped amber ale. Restores 22 HP, 28 Food, 34 Stamina & 18 Warmth.',
+    healHp: 22,
+    restoreFood: 28,
+    restoreStamina: 34,
+    restoreWarmth: 18,
+    perishDays: 21,
+  },
+  honey_mead: {
+    id: 'honey_mead',
+    name: 'Golden Honey Mead',
+    category: 'consumable',
+    weight: 0.5,
+    description: 'Sweet fermented honey wine prized in halls and feasts. Restores 28 HP, 26 Food, 36 Stamina & 22 Warmth.',
+    healHp: 28,
+    restoreFood: 26,
+    restoreStamina: 36,
+    restoreWarmth: 22,
+    perishDays: 40,
+  },
+  spiced_mead: {
+    id: 'spiced_mead',
+    name: 'Spiced Metheglin Mead',
+    category: 'consumable',
+    weight: 0.5,
+    description: 'Aromatic honey mead infused with sunleaf and chamomile. Restores 36 HP, 30 Food, 42 Stamina & 30 Warmth.',
+    healHp: 36,
+    restoreFood: 30,
+    restoreStamina: 42,
+    restoreWarmth: 30,
+    perishDays: 45,
+  },
+  berry_cider: {
+    id: 'berry_cider',
+    name: 'Spiced Berry Cider',
+    category: 'consumable',
+    weight: 0.45,
+    description: 'Crisp fermented woodland berry draught. Restores 20 HP, 24 Food, 28 Stamina & 14 Warmth.',
+    healHp: 20,
+    restoreFood: 24,
+    restoreStamina: 28,
+    restoreWarmth: 14,
+    perishDays: 18,
+  },
+  chamomile_herb: {
+    id: 'chamomile_herb',
+    name: 'Chamomile Blossoms',
+    category: 'resource',
+    weight: 0.2,
+    description: 'Apple-scented meadow flowers steeped into soothing tea and spiced metheglin.',
+  },
+  chamomile_seed: {
+    id: 'chamomile_seed',
+    name: 'Chamomile Seeds',
+    category: 'seed',
+    weight: 0.1,
+    description: 'Sow in tilled soil for fragrant medicinal Chamomile Blossoms.',
+    cropToPlant: 'chamomile',
+  },
+  yarrow_herb: {
+    id: 'yarrow_herb',
+    name: 'Wild Yarrow Sprig',
+    category: 'resource',
+    weight: 0.2,
+    description: 'Traditional field-surgeon herb gathered in meadows to bind and stanch wounds.',
+  },
+  willow_bark: {
+    id: 'willow_bark',
+    name: 'Marsh Willow Bark',
+    category: 'resource',
+    weight: 0.3,
+    description: 'Stripped pale inner bark from marsh willows brewed into fever-easing pain draughts.',
+  },
+  lavender_herb: {
+    id: 'lavender_herb',
+    name: 'Highland Lavender',
+    category: 'resource',
+    weight: 0.2,
+    description: 'Fragrant purple spikes distilled into luxury perfumes and apothecary sachets.',
+  },
+  chamomile_tea: {
+    id: 'chamomile_tea',
+    name: 'Steaming Chamomile Tea',
+    category: 'consumable',
+    weight: 0.3,
+    description: 'Calming honeyed infusion restoring 26 HP, 20 MP, 25 Stamina & 24 Warmth.',
+    healHp: 26,
+    restoreMana: 20,
+    restoreStamina: 25,
+    restoreWarmth: 24,
+    perishDays: 4,
+  },
+  willow_draught: {
+    id: 'willow_draught',
+    name: 'Willow-Bark Draught',
+    category: 'consumable',
+    weight: 0.35,
+    description: 'Bitter apothecary tonic easing bruises and exhaustion. Restores 52 HP & 30 Stamina.',
+    healHp: 52,
+    restoreStamina: 30,
+    perishDays: 12,
+  },
+  yarrow_poultice: {
+    id: 'yarrow_poultice',
+    name: 'Yarrow & Beeswax Poultice',
+    category: 'consumable',
+    weight: 0.3,
+    description: 'Clean linen dressing coated with yarrow and warm beeswax. Restores 72 HP & 10 Warmth.',
+    healHp: 72,
+    restoreWarmth: 10,
+  },
+  lavender_perfume: {
+    id: 'lavender_perfume',
+    name: 'Distilled Lavender Phial',
+    category: 'resource',
+    weight: 0.25,
+    description: 'Fine aromatic oil sealed in glass. Fetches handsome silver from town merchants and guild patrons.',
+  },
+  linen_bandage: {
+    id: 'linen_bandage',
+    name: 'Linen Field Bandage',
+    category: 'consumable',
+    weight: 0.2,
+    description: 'Woven flax strip rolled cleanly for dressing cuts in combat. Restores 34 HP immediately.',
+    healHp: 34,
+  },
+  charcoal: {
+    id: 'charcoal',
+    name: 'Kiln Hardwood Charcoal',
+    category: 'resource',
+    weight: 0.45,
+    description: 'Clean-burning charred timber used by smelters and smiths in place of raw coal seams.',
+  },
+  lime_mortar: {
+    id: 'lime_mortar',
+    name: 'Slaked Lime Mortar',
+    category: 'resource',
+    weight: 0.75,
+    description: 'Kiln-slaked stone and river-clay binder required by stonemasons to set walls and roofs.',
+  },
+  clay_roof_tile: {
+    id: 'clay_roof_tile',
+    name: 'Terracotta Roof Tiles',
+    category: 'resource',
+    weight: 0.7,
+    description: 'Curved kiln-fired clay roof tiles weatherproofing brick and stone cottages.',
+  },
+  iron_hardware: {
+    id: 'iron_hardware',
+    name: 'Forged Nails & Hinges',
+    category: 'resource',
+    weight: 0.6,
+    description: 'Smithed iron hinges, nails, and clasps required by joiners for doors, gates, chests, and cupboards.',
+  },
+  barley_loaf: {
+    id: 'barley_loaf',
+    name: 'Rustic Barley Loaf',
+    category: 'consumable',
+    weight: 0.4,
+    description: 'Dense peasant hearth loaf baked from barley and wheat flour. Restores 28 HP, 44 Food & 16 Warmth.',
+    healHp: 28,
+    restoreFood: 44,
+    restoreWarmth: 16,
+    perishDays: 7,
+  },
+  honey_cake: {
+    id: 'honey_cake',
+    name: 'Glazed Honey Feast Cake',
+    category: 'consumable',
+    weight: 0.35,
+    description: 'Sweet oven-baked cake drizzled with wildflower honey. Restores 44 HP, 46 Food, 28 Stamina & 18 Warmth.',
+    healHp: 44,
+    restoreFood: 46,
+    restoreStamina: 28,
+    restoreWarmth: 18,
+    perishDays: 10,
+  },
+  hardtack: {
+    id: 'hardtack',
+    name: 'Twice-Baked Hardtack',
+    category: 'consumable',
+    weight: 0.3,
+    description: 'Dry campaign biscuit baked crisp so it lasts 45 days on caravans and winter marches.',
+    healHp: 16,
+    restoreFood: 38,
+    perishDays: 45,
+  },
+  churned_butter: {
+    id: 'churned_butter',
+    name: 'Salted Cask Butter',
+    category: 'consumable',
+    weight: 0.3,
+    description: 'Creamy farmstead butter churned in oak casks. Restores 14 HP & 24 Food.',
+    healHp: 14,
+    restoreFood: 24,
+    perishDays: 8,
+  },
+  spiced_sausage: {
+    id: 'spiced_sausage',
+    name: 'Garlic Pork Sausage',
+    category: 'consumable',
+    weight: 0.4,
+    description: 'Seasoned domestic pork-and-lard links cured over oak smoke. Restores 38 HP, 58 Food & 18 Warmth.',
+    healHp: 38,
+    restoreFood: 58,
+    restoreWarmth: 18,
+    perishDays: 18,
+  },
+  boar_sausage: {
+    id: 'boar_sausage',
+    name: 'Wild Boar Link Sausage',
+    category: 'consumable',
+    weight: 0.45,
+    description: 'Hearty sunleaf-spiced wild boar sausage cured over hickory smoke. Restores 40 HP, 62 Food & 20 Warmth.',
+    healHp: 40,
+    restoreFood: 62,
+    restoreWarmth: 20,
+    perishDays: 18,
+  },
+  boar_pasty: {
+    id: 'boar_pasty',
+    name: 'Savory Boar Pie',
+    category: 'consumable',
+    weight: 0.6,
+    description: 'Thick-crusted tavern pie filled with braised wild boar and garlic. Restores 54 HP, 74 Food & 36 Warmth.',
+    healHp: 54,
+    restoreFood: 74,
+    restoreWarmth: 36,
+    perishDays: 5.0,
+  },
+  pork_pie: {
+    id: 'pork_pie',
+    name: 'Crusty Village Pork Pie',
+    category: 'consumable',
+    weight: 0.55,
+    description: 'Golden glazed shortcrust pie baked with seasoned village pork. Restores 50 HP, 70 Food & 32 Warmth.',
+    healHp: 50,
+    restoreFood: 70,
+    restoreWarmth: 32,
+    perishDays: 5.0,
+  },
+  grain_pottage: {
+    id: 'grain_pottage',
+    name: 'Hearth Barley Pottage',
+    category: 'consumable',
+    weight: 0.5,
+    description: 'Simmered pot of barley, winter cabbage, and garlic. Restores 34 HP, 56 Food & 34 Warmth.',
+    healHp: 34,
+    restoreFood: 56,
+    restoreWarmth: 34,
+    perishDays: 4,
+  },
+  cookbook_bakery: {
+    id: 'cookbook_bakery',
+    name: "Guild Baker's Cookbook",
+    category: 'consumable',
+    weight: 0.4,
+    description: 'Illustrated parchment cookbook. Use to learn Barley Loaf, Honey Cake, Berry Galette, Cheese Pasty & Meat Pies.',
+    unlocksRecipeIds: ['r_barley_loaf', 'r_honey_cake', 'r_berry_tart', 'r_cheese_pastry', 'r_meat_pie', 'r_venison_pasty', 'r_boar_pasty', 'r_pork_pie'],
+  },
+  manual_brewing: {
+    id: 'manual_brewing',
+    name: "Cooper & Brewer's Ledger",
+    category: 'consumable',
+    weight: 0.4,
+    description: 'Monastic cellar ledger. Use to unlock Hopped Tavern Ale, Golden Mead, Spiced Metheglin & Berry Cider.',
+    unlocksRecipeIds: ['r_tavern_ale', 'r_honey_mead', 'r_spiced_mead', 'r_berry_cider'],
+  },
+  herbal_compendium: {
+    id: 'herbal_compendium',
+    name: 'Monastic Herbal Compendium',
+    category: 'consumable',
+    weight: 0.4,
+    description: 'Botanical codex. Use to unlock Chamomile Tea, Willow Draught, Yarrow Poultice, Lavender Perfume & Chirurgeon Tonics.',
+    unlocksRecipeIds: [
+      'r_chamomile_tea',
+      'r_willow_draught',
+      'r_yarrow_poultice',
+      'r_lavender_perfume',
+      'r_chirurgeon_poultice',
+      'r_antidote_tonic',
+    ],
+  },
+  smithing_codex: {
+    id: 'smithing_codex',
+    name: 'Master Builder & Ironwright Codex',
+    category: 'consumable',
+    weight: 0.4,
+    description: 'Guild architectural manual. Use to learn Iron Snare Traps, Storm Lanterns, Slate Roofs, Town Gates & Sentry Towers.',
+    unlocksRecipeIds: ['r_hunting_trap', 'r_iron_lantern', 'r_stone_roof', 'r_slate_roof', 'r_town_gate', 'r_tower'],
+  },
 };
 
 export const FISH_SPECIES = ['raw_fish', 'raw_pike', 'raw_perch', 'raw_carp'] as const;
@@ -1706,11 +2255,15 @@ export type CraftingStationId =
   | 'mill'
   | 'anvil'
   | 'carpenter_bench'
+  | 'mason_bench'
   | 'tanning_vat'
+  | 'loom_bench'
   | 'butcher_block'
   | 'smoke_rack'
   | 'drying_rack'
   | 'salting_barrel'
+  | 'brewing_vat'
+  | 'apiary'
   | 'apothecary_bench';
 
 export interface CraftingRecipe {
@@ -1743,29 +2296,41 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_anvil', outputId: 'anvil', outputCount: 1, category: 'stations', station: 'forge', ingredients: [{ id: 'iron_ingot', count: 3 }, { id: 'stone', count: 4 }] },
   { id: 'r_mill', outputId: 'mill', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 8 }, { id: 'stone', count: 6 }] },
   { id: 'r_carpenter_bench', outputId: 'carpenter_bench', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 5 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_mason_bench', outputId: 'mason_bench', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 5 }, { id: 'stone', count: 3 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_loom_bench', outputId: 'loom_bench', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'flax_fiber', count: 2 }] },
   { id: 'r_tanning_vat', outputId: 'tanning_vat', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 5 }, { id: 'pine_resin', count: 1 }] },
+  { id: 'r_brewing_vat', outputId: 'brewing_vat', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'copper_ingot', count: 2 }, { id: 'iron_hardware', count: 1 }] },
+  { id: 'r_apiary', outputId: 'apiary', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'reeds', count: 4 }] },
   { id: 'r_butcher_block', outputId: 'butcher_block', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_smoke_rack', outputId: 'smoke_rack', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'stone', count: 1 }] },
   { id: 'r_drying_rack', outputId: 'drying_rack', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 3 }, { id: 'flax_fiber', count: 1 }] },
-  { id: 'r_salting_barrel', outputId: 'salting_barrel', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_salting_barrel', outputId: 'salting_barrel', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_apothecary_bench', outputId: 'apothecary_bench', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'stone', count: 2 }, { id: 'crimson_poppy', count: 1 }] },
   { id: 'r_mirror', outputId: 'mirror', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 3 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_groomer', outputId: 'beast_groomer', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 2 }] },
+  { id: 'r_groomer', outputId: 'beast_groomer', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_altar', outputId: 'alchemy_altar', outputCount: 1, category: 'stations', station: 'apothecary_bench', requiredBlueprint: 'bp_arcane_alchemy', ingredients: [{ id: 'stone', count: 5 }, { id: 'runestone', count: 2 }] },
-  { id: 'r_deed_sign', outputId: 'deed_sign', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 3 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_deed_sign', outputId: 'deed_sign', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 3 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_profession_sign', outputId: 'profession_sign', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 2 }, { id: 'copper_ingot', count: 1 }] },
 
-  // Smelter Recipes
+  // Smelter & Kiln Recipes
+  { id: 'r_charcoal', outputId: 'charcoal', outputCount: 3, category: 'survival', station: 'smelter', ingredients: [{ id: 'wood', count: 3 }] },
+  { id: 'r_charcoal_pine', outputId: 'charcoal', outputCount: 3, category: 'survival', station: 'smelter', ingredients: [{ id: 'softwood_pine', count: 3 }] },
   { id: 'r_smelt_copper', outputId: 'copper_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'copper_ore', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_smelt_iron', outputId: 'iron_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ore', count: 2 }, { id: 'wood', count: 2 }] },
+  { id: 'r_smelt_iron_charcoal', outputId: 'iron_ingot', outputCount: 3, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ore', count: 2 }, { id: 'charcoal', count: 1 }] },
   { id: 'r_smelt_iron_coal', outputId: 'iron_ingot', outputCount: 3, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ore', count: 2 }, { id: 'coal_ore', count: 1 }] },
   { id: 'r_smelt_silver', outputId: 'silver_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'silver_ore', count: 2 }, { id: 'coal_ore', count: 1 }] },
   { id: 'r_fire_brick', outputId: 'fired_brick', outputCount: 4, category: 'defense', station: 'smelter', ingredients: [{ id: 'river_clay', count: 3 }, { id: 'coal_ore', count: 1 }] },
+  { id: 'r_fire_brick_charcoal', outputId: 'fired_brick', outputCount: 4, category: 'defense', station: 'smelter', ingredients: [{ id: 'river_clay', count: 3 }, { id: 'charcoal', count: 1 }] },
+  { id: 'r_lime_mortar', outputId: 'lime_mortar', outputCount: 4, category: 'defense', station: 'smelter', ingredients: [{ id: 'stone', count: 2 }, { id: 'river_clay', count: 1 }] },
+  { id: 'r_clay_roof_tile', outputId: 'clay_roof_tile', outputCount: 4, category: 'defense', station: 'smelter', ingredients: [{ id: 'river_clay', count: 3 }, { id: 'wood', count: 1 }] },
+  { id: 'r_ceramic_crock', outputId: 'ceramic_crock', outputCount: 3, category: 'survival', station: 'smelter', ingredients: [{ id: 'river_clay', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_smelt_rune', outputId: 'runesteel_ingot', outputCount: 1, category: 'survival', station: 'smelter', requiredBlueprint: 'bp_runesteel', ingredients: [{ id: 'iron_ingot', count: 2 }, { id: 'runestone', count: 2 }, { id: 'wood', count: 2 }] },
   { id: 'r_smelt_rune_silver', outputId: 'runesteel_ingot', outputCount: 2, category: 'survival', station: 'smelter', requiredBlueprint: 'bp_runesteel', ingredients: [{ id: 'iron_ingot', count: 2 }, { id: 'silver_ingot', count: 1 }, { id: 'runestone', count: 2 }, { id: 'coal_ore', count: 1 }] },
 
   // Millstone Recipes
   { id: 'r_mill_grain', outputId: 'fine_flour', outputCount: 3, category: 'farming', station: 'mill', ingredients: [{ id: 'wheat_grain', count: 2 }] },
+  { id: 'r_mill_barley', outputId: 'fine_flour', outputCount: 2, category: 'farming', station: 'mill', ingredients: [{ id: 'barley_grain', count: 2 }] },
   { id: 'r_mill_powder', outputId: 'arcane_powder', outputCount: 2, category: 'alchemy', station: 'mill', ingredients: [{ id: 'shadow_herb', count: 2 }] },
   {
     id: 'r_mill_bone',
@@ -1779,9 +2344,7 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_mill_antler', outputId: 'antler_powder', outputCount: 2, category: 'alchemy', station: 'mill', ingredients: [{ id: 'antler_horn', count: 1 }] },
   { id: 'r_mill_runestone', outputId: 'arcane_powder', outputCount: 3, category: 'alchemy', station: 'mill', ingredients: [{ id: 'runestone', count: 1 }] },
 
-  // Tanning Vat & Loom Recipes
-  { id: 'r_weave_cloth', outputId: 'woven_cloth', outputCount: 1, category: 'survival', station: 'tanning_vat', ingredients: [{ id: 'wool', count: 2 }] },
-  { id: 'r_spin_flax', outputId: 'woven_cloth', outputCount: 1, category: 'survival', station: 'tanning_vat', ingredients: [{ id: 'flax_fiber', count: 3 }] },
+  // Bark Tanning Vat (Hides, Pelts & Leatherwork)
   { id: 'r_cure_leather', outputId: 'cured_leather', outputCount: 2, category: 'survival', station: 'tanning_vat', ingredients: [{ id: 'raw_hide', count: 2 }, { id: 'pine_resin', count: 1 }] },
   { id: 'r_cure_pelt', outputId: 'cured_leather', outputCount: 2, category: 'survival', station: 'tanning_vat', ingredients: [{ id: 'wolf_pelt', count: 1 }, { id: 'pine_resin', count: 1 }] },
   {
@@ -1821,6 +2384,49 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     },
   },
 
+  // Weaver's Loom & Tailor Bench (Spinning, Weaving, Bandages, Bedding & Cloth Armor)
+  { id: 'r_weave_cloth', outputId: 'woven_cloth', outputCount: 1, category: 'survival', station: 'loom_bench', ingredients: [{ id: 'wool', count: 2 }] },
+  { id: 'r_spin_flax', outputId: 'woven_cloth', outputCount: 1, category: 'survival', station: 'loom_bench', ingredients: [{ id: 'flax_fiber', count: 3 }] },
+  { id: 'r_linen_bandage', outputId: 'linen_bandage', outputCount: 2, category: 'alchemy', station: 'loom_bench', ingredients: [{ id: 'woven_cloth', count: 1 }] },
+  { id: 'r_woven_rug', outputId: 'woven_rug', outputCount: 1, category: 'defense', station: 'loom_bench', ingredients: [{ id: 'woven_cloth', count: 2 }] },
+  { id: 'r_bedroll', outputId: 'bedroll', outputCount: 1, category: 'defense', station: 'loom_bench', ingredients: [{ id: 'wood', count: 2 }, { id: 'woven_cloth', count: 2 }] },
+  {
+    id: 'r_quilted_gambeson',
+    outputId: 'quilted_gambeson',
+    outputCount: 1,
+    category: 'survival',
+    station: 'loom_bench',
+    ingredients: [{ id: 'woven_cloth', count: 3 }, { id: 'flax_fiber', count: 2 }],
+    outputArmor: {
+      name: 'Quilted Linen Gambeson',
+      slot: 'chest',
+      material: 'wood',
+      defense: 5,
+      hpBonus: 14,
+      warmthBonus: 16,
+      stealthBonus: 1,
+      sprite: SPRITE_CHESTPLATE,
+    },
+  },
+  {
+    id: 'r_padded_coif',
+    outputId: 'padded_coif',
+    outputCount: 1,
+    category: 'survival',
+    station: 'loom_bench',
+    ingredients: [{ id: 'woven_cloth', count: 2 }, { id: 'wool', count: 1 }],
+    outputArmor: {
+      name: 'Padded Linen Coif',
+      slot: 'helm',
+      material: 'wood',
+      defense: 3,
+      hpBonus: 8,
+      warmthBonus: 10,
+      stealthBonus: 1,
+      sprite: SPRITE_HELM,
+    },
+  },
+
   // Hand-Craftable Medieval Field Woodwork, Torches, Arrows & Survival
   { id: 'r_split_pine', outputId: 'wood', outputCount: 2, category: 'survival', ingredients: [{ id: 'softwood_pine', count: 1 }] },
   { id: 'r_split_ironwood', outputId: 'wood', outputCount: 3, category: 'survival', ingredients: [{ id: 'ironwood_log', count: 1 }] },
@@ -1834,47 +2440,57 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_cobble_path', outputId: 'cobble_path', outputCount: 4, category: 'defense', ingredients: [{ id: 'stone', count: 3 }] },
   { id: 'r_wood_palisade', outputId: 'wood_palisade', outputCount: 2, category: 'defense', ingredients: [{ id: 'wood', count: 3 }] },
   { id: 'r_wood_fence', outputId: 'wood_fence', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 3 }] },
-  { id: 'r_bedroll', outputId: 'bedroll', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 3 }, { id: 'woven_cloth', count: 1 }] },
   { id: 'r_stronghold_banner', outputId: 'stronghold_banner', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }, { id: 'woven_cloth', count: 1 }] },
 
-  // Forge Tools, Metal Ammo & Castings
+  // Forge Tools, Hardware, Traps, Lighting & Metal Ammo (requires smelted ingots, never raw ore)
+  { id: 'r_iron_hardware', outputId: 'iron_hardware', outputCount: 4, category: 'survival', station: 'forge', ingredients: [{ id: 'iron_ingot', count: 1 }, { id: 'charcoal', count: 1 }] },
+  { id: 'r_iron_hardware_wood', outputId: 'iron_hardware', outputCount: 3, category: 'survival', station: 'forge', ingredients: [{ id: 'iron_ingot', count: 1 }, { id: 'wood', count: 1 }] },
   { id: 'r_axe', outputId: 'axe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_copper_axe', outputId: 'axe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'copper_ingot', count: 2 }] },
   { id: 'r_pickaxe', outputId: 'pickaxe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 2 }] },
   { id: 'r_copper_pick', outputId: 'pickaxe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'copper_ingot', count: 2 }] },
   { id: 'r_shovel', outputId: 'shovel', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_hammer', outputId: 'repair_hammer', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_hoe', outputId: 'hoe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ore', count: 1 }] },
-  { id: 'r_arrows', outputId: 'arrow_bundle', outputCount: 12, category: 'survival', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_hoe', outputId: 'hoe', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_sickle', outputId: 'sickle', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'wood', count: 1 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_hunting_trap', outputId: 'hunting_trap', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'iron_ingot', count: 2 }, { id: 'iron_hardware', count: 1 }] },
+  { id: 'r_repair_kit', outputId: 'repair_kit', outputCount: 1, category: 'tools', station: 'forge', ingredients: [{ id: 'cured_leather', count: 1 }, { id: 'iron_hardware', count: 1 }, { id: 'stone', count: 1 }] },
+  { id: 'r_arrows', outputId: 'arrow_bundle', outputCount: 12, category: 'survival', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_fletched_arrows', outputId: 'arrow_bundle', outputCount: 16, category: 'survival', station: 'forge', ingredients: [{ id: 'softwood_pine', count: 1 }, { id: 'feathers', count: 2 }, { id: 'copper_ingot', count: 1 }] },
   { id: 'r_bolts', outputId: 'bolt_bundle', outputCount: 10, category: 'survival', station: 'forge', ingredients: [{ id: 'wood', count: 2 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_candelabra', outputId: 'candelabra', outputCount: 1, category: 'defense', station: 'forge', ingredients: [{ id: 'copper_ingot', count: 1 }, { id: 'animal_fat', count: 2 }] },
+  { id: 'r_candelabra_wax', outputId: 'candelabra', outputCount: 1, category: 'defense', station: 'forge', ingredients: [{ id: 'copper_ingot', count: 1 }, { id: 'beeswax_candle', count: 2 }] },
+  { id: 'r_iron_lantern', outputId: 'iron_lantern', outputCount: 1, category: 'defense', station: 'forge', ingredients: [{ id: 'iron_ingot', count: 1 }, { id: 'iron_hardware', count: 1 }, { id: 'beeswax_candle', count: 1 }] },
 
-  // Carpenter & Builder Bench: Plank Building Walls, Roofs, Masonry, Gates & Furnishings
+  // Carpenter & Joiner Bench: Timber Walls, Shingles, Bridges, Doors & Furnishings
   { id: 'r_wood_wall', outputId: 'wood_wall', outputCount: 2, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 3 }] },
   { id: 'r_wood_roof', outputId: 'wood_roof', outputCount: 4, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }] },
   { id: 'r_floor', outputId: 'wood_floor', outputCount: 4, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 2 }] },
   { id: 'r_wood_bridge', outputId: 'wood_bridge', outputCount: 2, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }] },
   { id: 'r_pen_gate', outputId: 'pen_gate', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 3 }, { id: 'copper_ingot', count: 1 }] },
-  { id: 'r_gate', outputId: 'gate_closed', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 1 }] },
-  { id: 'r_door', outputId: 'door', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_gate', outputId: 'gate_closed', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_hardware', count: 1 }] },
+  { id: 'r_door', outputId: 'door', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_hardware', count: 1 }] },
   { id: 'r_stairs', outputId: 'stairs_up', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }] },
   { id: 'r_bed', outputId: 'bed', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'woven_cloth', count: 2 }] },
   { id: 'r_wood_table', outputId: 'wood_table', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }] },
   { id: 'r_oak_bench', outputId: 'oak_bench', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 3 }] },
+  { id: 'r_oak_stool', outputId: 'oak_stool', outputCount: 2, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 2 }] },
+  { id: 'r_cupboard', outputId: 'cupboard', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 5 }, { id: 'iron_hardware', count: 1 }] },
   { id: 'r_bookshelf', outputId: 'bookshelf', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 5 }, { id: 'reeds', count: 2 }] },
-  { id: 'r_chest', outputId: 'chest', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'iron_ore', count: 1 }] },
+  { id: 'r_chest', outputId: 'chest', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'iron_hardware', count: 1 }] },
   { id: 'r_market_stall', outputId: 'market_stall', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'woven_cloth', count: 2 }] },
   { id: 'r_weapon_rack', outputId: 'weapon_rack', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_woven_rug', outputId: 'woven_rug', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'woven_cloth', count: 2 }] },
   { id: 'r_grain_sacks', outputId: 'grain_sacks', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'woven_cloth', count: 1 }, { id: 'wheat_grain', count: 2 }] },
-  { id: 'r_stone_wall', outputId: 'stone_wall', outputCount: 2, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'stone', count: 4 }] },
-  { id: 'r_brick_wall', outputId: 'brick_wall', outputCount: 3, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'fired_brick', count: 4 }] },
-  { id: 'r_stone_roof', outputId: 'stone_roof', outputCount: 4, category: 'defense', station: 'carpenter_bench', requiredBlueprint: 'bp_siege_masonry', ingredients: [{ id: 'stone', count: 5 }] },
-  { id: 'r_slate_roof', outputId: 'stone_roof', outputCount: 6, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'slate_stone', count: 4 }] },
-  { id: 'r_town_gate', outputId: 'town_gate', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'stone', count: 4 }, { id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_raven_coop', outputId: 'raven_coop', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'stone', count: 3 }, { id: 'feathers', count: 2 }] },
-  { id: 'r_tower', outputId: 'watchtower', outputCount: 1, category: 'defense', station: 'carpenter_bench', requiredBlueprint: 'bp_siege_masonry', ingredients: [{ id: 'stone', count: 6 }, { id: 'iron_ingot', count: 2 }, { id: 'runestone', count: 1 }] },
+
+  // Stonemason's Banker Bench: Stone Walls, Fired Brick Masonry, Slate & Clay Roofs, Gates & Towers
+  { id: 'r_stone_wall', outputId: 'stone_wall', outputCount: 2, category: 'defense', station: 'mason_bench', ingredients: [{ id: 'stone', count: 4 }, { id: 'lime_mortar', count: 1 }] },
+  { id: 'r_brick_wall', outputId: 'brick_wall', outputCount: 3, category: 'defense', station: 'mason_bench', ingredients: [{ id: 'fired_brick', count: 4 }, { id: 'lime_mortar', count: 1 }] },
+  { id: 'r_stone_roof', outputId: 'stone_roof', outputCount: 4, category: 'defense', station: 'mason_bench', requiredBlueprint: 'bp_siege_masonry', ingredients: [{ id: 'stone', count: 4 }, { id: 'lime_mortar', count: 1 }] },
+  { id: 'r_slate_roof', outputId: 'stone_roof', outputCount: 6, category: 'defense', station: 'mason_bench', ingredients: [{ id: 'slate_stone', count: 4 }, { id: 'lime_mortar', count: 1 }] },
+  { id: 'r_clay_tile_roof', outputId: 'stone_roof', outputCount: 4, category: 'defense', station: 'mason_bench', ingredients: [{ id: 'clay_roof_tile', count: 4 }, { id: 'wood', count: 2 }] },
+  { id: 'r_town_gate', outputId: 'town_gate', outputCount: 1, category: 'defense', station: 'mason_bench', ingredients: [{ id: 'stone', count: 4 }, { id: 'wood', count: 4 }, { id: 'iron_hardware', count: 1 }] },
+  { id: 'r_tower', outputId: 'watchtower', outputCount: 1, category: 'defense', station: 'mason_bench', requiredBlueprint: 'bp_siege_masonry', ingredients: [{ id: 'stone', count: 6 }, { id: 'lime_mortar', count: 2 }, { id: 'iron_ingot', count: 2 }, { id: 'runestone', count: 1 }] },
 
   // Campfire & Hearth Cooking Recipes
   { id: 'r_roast_meat', outputId: 'roast_meat', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_meat', count: 1 }, { id: 'wood', count: 1 }] },
@@ -1883,24 +2499,55 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_roast_perch', outputId: 'grilled_perch', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_perch', count: 1 }, { id: 'wood', count: 1 }] },
   { id: 'r_roast_carp', outputId: 'grilled_carp', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_carp', count: 1 }, { id: 'wood', count: 1 }] },
   { id: 'r_roast_venison', outputId: 'roast_venison', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_venison', count: 1 }, { id: 'wood', count: 1 }] },
+  { id: 'r_roast_boar', outputId: 'roast_boar', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_boar', count: 1 }, { id: 'garlic_bulb', count: 1 }] },
+  { id: 'r_roast_pork', outputId: 'roast_pork', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_pork', count: 1 }, { id: 'wood', count: 1 }] },
   { id: 'r_seared_steak', outputId: 'seared_steak', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_beef', count: 1 }, { id: 'wood', count: 1 }] },
   { id: 'r_herb_roast_fowl', outputId: 'herb_roast_fowl', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_poultry', count: 1 }, { id: 'sunleaf_herb', count: 1 }] },
+  { id: 'r_grain_pottage', outputId: 'grain_pottage', outputCount: 2, category: 'survival', station: 'campfire', ingredients: [{ id: 'barley_grain', count: 1 }, { id: 'winter_cabbage', count: 1 }, { id: 'garlic_bulb', count: 1 }] },
   { id: 'r_mutton_stew', outputId: 'mutton_stew', outputCount: 2, category: 'survival', station: 'campfire', ingredients: [{ id: 'raw_mutton', count: 1 }, { id: 'winter_cabbage', count: 1 }, { id: 'garlic_bulb', count: 1 }] },
   { id: 'r_mushroom_stew', outputId: 'mushroom_stew', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'mire_cap', count: 2 }, { id: 'raw_meat', count: 1 }] },
   { id: 'r_garlic_broth', outputId: 'garlic_broth', outputCount: 2, category: 'survival', station: 'campfire', ingredients: [{ id: 'garlic_bulb', count: 2 }, { id: 'winter_cabbage', count: 1 }, { id: 'raw_meat', count: 1 }] },
   { id: 'r_warmth_balm', outputId: 'warmth_balm', outputCount: 1, category: 'survival', station: 'campfire', ingredients: [{ id: 'animal_fat', count: 1 }, { id: 'sunleaf_herb', count: 1 }] },
 
-  // Medieval Bakery Oven Recipes (loaves, flatbreads, pastries, and savory pies)
+  // Medieval Bakery Oven Recipes (loaves, hardtack, honey cakes, flatbreads, pastries, and savory pies)
   { id: 'r_bread_flour', outputId: 'bread', outputCount: 3, category: 'survival', station: 'bakery_oven', ingredients: [{ id: 'fine_flour', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_trail_bread', outputId: 'bread', outputCount: 2, category: 'survival', station: 'bakery_oven', ingredients: [{ id: 'fine_flour', count: 1 }, { id: 'egg', count: 1 }, { id: 'wood', count: 1 }] },
+  { id: 'r_barley_loaf', outputId: 'barley_loaf', outputCount: 2, category: 'survival', station: 'bakery_oven', ingredients: [{ id: 'barley_grain', count: 2 }, { id: 'fine_flour', count: 1 }, { id: 'wood', count: 1 }] },
+  { id: 'r_hardtack', outputId: 'hardtack', outputCount: 4, category: 'survival', station: 'bakery_oven', ingredients: [{ id: 'fine_flour', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_honey_cake', outputId: 'honey_cake', outputCount: 2, category: 'survival', station: 'bakery_oven', ingredients: [{ id: 'fine_flour', count: 2 }, { id: 'honey_jar', count: 1 }, { id: 'egg', count: 1 }] },
   { id: 'r_garlic_flatbread', outputId: 'garlic_flatbread', outputCount: 2, category: 'survival', station: 'bakery_oven', ingredients: [{ id: 'fine_flour', count: 2 }, { id: 'garlic_bulb', count: 1 }, { id: 'wood', count: 1 }] },
   { id: 'r_berry_tart', outputId: 'berry_tart', outputCount: 2, category: 'survival', station: 'bakery_oven', ingredients: [{ id: 'fine_flour', count: 1 }, { id: 'berries', count: 3 }, { id: 'egg', count: 1 }] },
   { id: 'r_cheese_pastry', outputId: 'cheese_pastry', outputCount: 2, category: 'survival', station: 'bakery_oven', ingredients: [{ id: 'fine_flour', count: 2 }, { id: 'cheese', count: 1 }, { id: 'milk', count: 1 }] },
   { id: 'r_meat_pie', outputId: 'meat_pie', outputCount: 2, category: 'survival', station: 'bakery_oven', ingredients: [{ id: 'fine_flour', count: 2 }, { id: 'raw_meat', count: 1 }, { id: 'egg', count: 1 }] },
   { id: 'r_venison_pasty', outputId: 'venison_pasty', outputCount: 2, category: 'survival', station: 'bakery_oven', ingredients: [{ id: 'fine_flour', count: 2 }, { id: 'raw_venison', count: 1 }, { id: 'garlic_bulb', count: 1 }] },
+  { id: 'r_boar_pasty', outputId: 'boar_pasty', outputCount: 2, category: 'survival', station: 'bakery_oven', ingredients: [{ id: 'fine_flour', count: 2 }, { id: 'raw_boar', count: 1 }, { id: 'garlic_bulb', count: 1 }] },
+  { id: 'r_pork_pie', outputId: 'pork_pie', outputCount: 2, category: 'survival', station: 'bakery_oven', ingredients: [{ id: 'fine_flour', count: 2 }, { id: 'raw_pork', count: 1 }, { id: 'egg', count: 1 }] },
+
+  // Copper-Banded Brewing Vat (Malt, Table Ale, Hopped Ale, Honey Mead, Spiced Metheglin, Berry Cider)
+  { id: 'r_barley_malt', outputId: 'barley_malt', outputCount: 3, category: 'survival', station: 'brewing_vat', ingredients: [{ id: 'barley_grain', count: 3 }, { id: 'wood', count: 1 }] },
+  { id: 'r_table_ale', outputId: 'table_ale', outputCount: 2, category: 'survival', station: 'brewing_vat', ingredients: [{ id: 'barley_malt', count: 2 }, { id: 'ceramic_crock', count: 1 }] },
+  { id: 'r_tavern_ale', outputId: 'tavern_ale', outputCount: 2, category: 'survival', station: 'brewing_vat', ingredients: [{ id: 'barley_malt', count: 2 }, { id: 'wild_hops', count: 2 }, { id: 'ceramic_crock', count: 1 }] },
+  { id: 'r_honey_mead', outputId: 'honey_mead', outputCount: 2, category: 'survival', station: 'brewing_vat', ingredients: [{ id: 'honey_jar', count: 2 }, { id: 'ceramic_crock', count: 1 }] },
+  { id: 'r_spiced_mead', outputId: 'spiced_mead', outputCount: 2, category: 'survival', station: 'brewing_vat', ingredients: [{ id: 'honey_jar', count: 2 }, { id: 'chamomile_herb', count: 1 }, { id: 'sunleaf_herb', count: 1 }, { id: 'ceramic_crock', count: 1 }] },
+  { id: 'r_berry_cider', outputId: 'berry_cider', outputCount: 2, category: 'survival', station: 'brewing_vat', ingredients: [{ id: 'berries', count: 4 }, { id: 'honey_jar', count: 1 }, { id: 'ceramic_crock', count: 1 }] },
+
+  // Apiary Skep Rendering & Candle Dipping
+  {
+    id: 'r_render_honey',
+    outputId: 'honey_jar',
+    outputCount: 2,
+    category: 'survival',
+    station: 'apiary',
+    ingredients: [{ id: 'honeycomb', count: 2 }, { id: 'ceramic_crock', count: 1 }],
+    bonusOutputs: [{ id: 'beeswax', count: 1 }],
+  },
+  { id: 'r_beeswax_candle', outputId: 'beeswax_candle', outputCount: 3, category: 'survival', station: 'apiary', ingredients: [{ id: 'beeswax', count: 2 }, { id: 'flax_fiber', count: 1 }] },
 
   // Smoke Rack, Drying Rack & Brine Barrel Food Preservation
-  { id: 'r_smoked_boar_ham', outputId: 'smoked_boar_ham', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_pork', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_smoked_boar_ham', outputId: 'smoked_boar_ham', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_boar', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_smoked_pork_ham', outputId: 'smoked_pork_ham', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_pork', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_boar_sausage', outputId: 'boar_sausage', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_boar', count: 1 }, { id: 'animal_fat', count: 1 }, { id: 'sunleaf_herb', count: 1 }] },
+  { id: 'r_spiced_sausage', outputId: 'spiced_sausage', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_pork', count: 1 }, { id: 'animal_fat', count: 1 }, { id: 'garlic_bulb', count: 1 }] },
   { id: 'r_cured_jerky', outputId: 'cured_jerky', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_meat', count: 2 }, { id: 'animal_fat', count: 1 }, { id: 'wood', count: 1 }] },
   { id: 'r_smoke_venison', outputId: 'smoked_venison_jerky', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_venison', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_smoke_beef', outputId: 'smoked_beef_jerky', outputCount: 2, category: 'survival', station: 'smoke_rack', ingredients: [{ id: 'raw_beef', count: 2 }, { id: 'wood', count: 1 }] },
@@ -1915,11 +2562,14 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_dry_perch', outputId: 'dried_perch', outputCount: 2, category: 'survival', station: 'drying_rack', ingredients: [{ id: 'raw_perch', count: 2 }] },
   { id: 'r_dry_carp', outputId: 'dried_carp', outputCount: 2, category: 'survival', station: 'drying_rack', ingredients: [{ id: 'raw_carp', count: 2 }] },
   { id: 'r_dry_venison', outputId: 'dried_venison', outputCount: 2, category: 'survival', station: 'drying_rack', ingredients: [{ id: 'raw_venison', count: 2 }] },
+  { id: 'r_dry_boar', outputId: 'dried_boar', outputCount: 2, category: 'survival', station: 'drying_rack', ingredients: [{ id: 'raw_boar', count: 2 }] },
+  { id: 'r_dry_pork', outputId: 'dried_pork', outputCount: 2, category: 'survival', station: 'drying_rack', ingredients: [{ id: 'raw_pork', count: 2 }] },
   { id: 'r_dry_meat', outputId: 'dried_meat', outputCount: 1, category: 'survival', station: 'drying_rack', ingredients: [{ id: 'raw_meat', count: 2 }] },
   { id: 'r_dry_poultry', outputId: 'dried_fowl', outputCount: 1, category: 'survival', station: 'drying_rack', ingredients: [{ id: 'raw_poultry', count: 2 }] },
   { id: 'r_dry_hide', outputId: 'cured_leather', outputCount: 1, category: 'survival', station: 'drying_rack', ingredients: [{ id: 'raw_hide', count: 2 }] },
   { id: 'r_salted_meat', outputId: 'salted_rations', outputCount: 2, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'raw_meat', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_salted_venison', outputId: 'salt_cured_venison', outputCount: 2, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'raw_venison', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_salted_boar', outputId: 'salt_cured_boar', outputCount: 2, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'raw_boar', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_salted_pork', outputId: 'salt_cured_pork', outputCount: 2, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'raw_pork', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_salted_beef', outputId: 'salt_cured_beef', outputCount: 3, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'raw_beef', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_salted_mutton', outputId: 'salt_cured_mutton', outputCount: 2, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'raw_mutton', count: 2 }, { id: 'wood', count: 1 }] },
@@ -1929,11 +2579,17 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_salted_carp', outputId: 'brine_cured_carp', outputCount: 2, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'raw_carp', count: 2 }, { id: 'wood', count: 1 }] },
   { id: 'r_pickled_greens', outputId: 'pickled_greens', outputCount: 2, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'winter_cabbage', count: 2 }, { id: 'garlic_bulb', count: 1 }] },
   { id: 'r_cheese', outputId: 'cheese', outputCount: 1, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'milk', count: 2 }] },
+  { id: 'r_churned_butter', outputId: 'churned_butter', outputCount: 2, category: 'survival', station: 'salting_barrel', ingredients: [{ id: 'milk', count: 2 }] },
 
   // Apothecary & Field First Aid
   { id: 'r_salve', outputId: 'healing_salve', outputCount: 1, category: 'alchemy', ingredients: [{ id: 'berries', count: 2 }, { id: 'shadow_herb', count: 1 }] },
   { id: 'r_apothecary_salve', outputId: 'healing_salve', outputCount: 2, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'sunleaf_herb', count: 2 }, { id: 'crimson_poppy', count: 1 }] },
+  { id: 'r_wax_salve', outputId: 'healing_salve', outputCount: 2, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'honey_jar', count: 1 }, { id: 'beeswax', count: 1 }, { id: 'yarrow_herb', count: 1 }] },
   { id: 'r_antler_powder_salve', outputId: 'healing_salve', outputCount: 2, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'antler_powder', count: 1 }, { id: 'crimson_poppy', count: 1 }] },
+  { id: 'r_chamomile_tea', outputId: 'chamomile_tea', outputCount: 2, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'chamomile_herb', count: 2 }, { id: 'honey_jar', count: 1 }] },
+  { id: 'r_willow_draught', outputId: 'willow_draught', outputCount: 1, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'willow_bark', count: 2 }, { id: 'honey_jar', count: 1 }] },
+  { id: 'r_yarrow_poultice', outputId: 'yarrow_poultice', outputCount: 1, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'yarrow_herb', count: 2 }, { id: 'beeswax', count: 1 }, { id: 'linen_bandage', count: 1 }] },
+  { id: 'r_lavender_perfume', outputId: 'lavender_perfume', outputCount: 1, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'lavender_herb', count: 3 }, { id: 'honey_jar', count: 1 }] },
   { id: 'r_antidote_tonic', outputId: 'antidote_tonic', outputCount: 1, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'sunleaf_herb', count: 2 }, { id: 'mire_cap', count: 1 }] },
   { id: 'r_bone_tonic', outputId: 'antidote_tonic', outputCount: 1, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'bone_meal', count: 2 }, { id: 'sunleaf_herb', count: 1 }] },
   { id: 'r_antler_tonic', outputId: 'antidote_tonic', outputCount: 1, category: 'alchemy', station: 'apothecary_bench', ingredients: [{ id: 'antler_horn', count: 1 }, { id: 'sunleaf_herb', count: 1 }] },
@@ -1944,6 +2600,9 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
 
   // Seeds & Composting (Hand-extracted from crops/spoiled food)
   { id: 'r_wheat', outputId: 'wheat_seed', outputCount: 3, category: 'farming', ingredients: [{ id: 'wheat_grain', count: 1 }] },
+  { id: 'r_barley_seed', outputId: 'barley_seed', outputCount: 3, category: 'farming', ingredients: [{ id: 'barley_grain', count: 1 }] },
+  { id: 'r_hops_seed', outputId: 'hops_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'wild_hops', count: 1 }] },
+  { id: 'r_chamomile_seed', outputId: 'chamomile_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'chamomile_herb', count: 1 }] },
   { id: 'r_compost_seeds', outputId: 'wheat_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'spoiled_food', count: 2 }] },
   { id: 'r_sunroot', outputId: 'sunroot_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'berries', count: 2 }, { id: 'shadow_herb', count: 1 }] },
   { id: 'r_nightshade', outputId: 'nightshade_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'shadow_herb', count: 2 }] },
@@ -1968,7 +2627,7 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   },
   {
     id: 'r_dress_boar',
-    outputId: 'raw_pork',
+    outputId: 'raw_boar',
     outputCount: 3,
     category: 'survival',
     station: 'butcher_block',
@@ -1976,6 +2635,19 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     bonusOutputs: [
       { id: 'raw_hide', count: 1 },
       { id: 'animal_fat', count: 1 },
+      { id: 'fang_trophy', count: 1, chance: 0.45 },
+    ],
+  },
+  {
+    id: 'r_dress_hog',
+    outputId: 'raw_pork',
+    outputCount: 3,
+    category: 'survival',
+    station: 'butcher_block',
+    ingredients: [{ id: 'pork_carcass', count: 1 }],
+    bonusOutputs: [
+      { id: 'raw_hide', count: 1 },
+      { id: 'animal_fat', count: 2 },
     ],
   },
   {
@@ -2110,10 +2782,237 @@ export const STRUCTURE_HP: Partial<Record<TileType, number>> = {
   apothecary_bench: 110,
   weapon_rack: 105,
   carpenter_bench: 110,
+  mason_bench: 130,
+  loom_bench: 95,
+  brewing_vat: 120,
+  apiary: 85,
+  oak_stool: 55,
+  cupboard: 100,
+  iron_lantern: 75,
+  hunting_trap: 65,
   tanning_vat: 110,
   grain_sacks: 70,
   butcher_block: 105,
 };
+
+// =====================================================================
+// SEASONS, FOOD/CRAFT QUALITY, PROFESSION SKILLS & RECIPE DISCOVERY
+// =====================================================================
+
+export const SEASON_ORDER: SeasonId[] = ['spring', 'summer', 'autumn', 'winter'];
+export const DAYS_PER_SEASON = 7;
+
+export interface SeasonMeta {
+  id: SeasonId;
+  label: string;
+  desc: string;
+  tempOffset: number;
+  cropGrowthMult: number;
+  apiaryActive: boolean;
+  forageBonus: number;
+}
+
+export const SEASON_META: Record<SeasonId, SeasonMeta> = {
+  spring: {
+    id: 'spring',
+    label: 'Spring',
+    desc: 'Planting rains, clover honey flow, and lambing meadows.',
+    tempOffset: 2,
+    cropGrowthMult: 1.15,
+    apiaryActive: true,
+    forageBonus: 1,
+  },
+  summer: {
+    id: 'summer',
+    label: 'Summer',
+    desc: 'Long sun, brisk crop ripening, and peak honeycomb harvests.',
+    tempOffset: 8,
+    cropGrowthMult: 1.35,
+    apiaryActive: true,
+    forageBonus: 1.25,
+  },
+  autumn: {
+    id: 'autumn',
+    label: 'Autumn',
+    desc: 'Golden harvest & brewing season before early frost settles.',
+    tempOffset: -2,
+    cropGrowthMult: 1.0,
+    apiaryActive: true,
+    forageBonus: 1.15,
+  },
+  winter: {
+    id: 'winter',
+    label: 'Winter',
+    desc: 'Frozen soil slows outdoor crops and quiets apiaries; rely on cured stores & hearths.',
+    tempOffset: -14,
+    cropGrowthMult: 0.25,
+    apiaryActive: false,
+    forageBonus: 0.45,
+  },
+};
+
+export function getSeasonForDay(day: number): SeasonId {
+  const safeDay = Math.max(1, Math.floor(day));
+  const idx = Math.floor((safeDay - 1) / DAYS_PER_SEASON) % SEASON_ORDER.length;
+  return SEASON_ORDER[idx];
+}
+
+export function getSeasonDayNumber(day: number): number {
+  const safeDay = Math.max(1, Math.floor(day));
+  return ((safeDay - 1) % DAYS_PER_SEASON) + 1;
+}
+
+export function getSeasonLabel(day: number): string {
+  const s = getSeasonForDay(day);
+  return `${SEASON_META[s].label} (${getSeasonDayNumber(day)}/${DAYS_PER_SEASON})`;
+}
+
+export function getSeasonalCropMultiplier(crop: CropType, season: SeasonId): number {
+  const base = SEASON_META[season].cropGrowthMult;
+  if (season === 'winter') {
+    if (crop === 'cabbage' || crop === 'garlic' || crop === 'ironbark') return 0.55;
+    return base;
+  }
+  if (season === 'spring' && (crop === 'wheat' || crop === 'barley' || crop === 'flax' || crop === 'chamomile')) {
+    return base * 1.15;
+  }
+  if (season === 'summer' && (crop === 'hops' || crop === 'sunroot' || crop === 'poppy')) {
+    return base * 1.15;
+  }
+  if (season === 'autumn' && (crop === 'cabbage' || crop === 'garlic' || crop === 'mandrake' || crop === 'nightshade')) {
+    return base * 1.2;
+  }
+  return base;
+}
+
+export const FOOD_QUALITY_META: Record<
+  FoodQuality,
+  { label: string; statMultiplier: number; valueMultiplier: number; badgeColor: string }
+> = {
+  poor: { label: 'Poor', statMultiplier: 0.75, valueMultiplier: 0.72, badgeColor: 'text-stone-400 border-stone-600/50 bg-stone-900/60' },
+  common: { label: 'Common', statMultiplier: 1.0, valueMultiplier: 1.0, badgeColor: 'text-slate-200 border-slate-600/50 bg-slate-900/60' },
+  good: { label: 'Good', statMultiplier: 1.2, valueMultiplier: 1.25, badgeColor: 'text-emerald-300 border-emerald-600/50 bg-emerald-950/60' },
+  excellent: { label: 'Excellent', statMultiplier: 1.4, valueMultiplier: 1.55, badgeColor: 'text-sky-300 border-sky-600/50 bg-sky-950/60' },
+  masterwork: { label: 'Masterwork', statMultiplier: 1.65, valueMultiplier: 1.95, badgeColor: 'text-amber-300 border-amber-500/60 bg-amber-950/60' },
+};
+
+export function getQualityStatMultiplier(quality?: FoodQuality): number {
+  return quality ? FOOD_QUALITY_META[quality].statMultiplier : 1.0;
+}
+
+export function getQualityValueMultiplier(quality?: FoodQuality): number {
+  return quality ? FOOD_QUALITY_META[quality].valueMultiplier : 1.0;
+}
+
+export function getQualityLabel(quality?: FoodQuality): string {
+  return quality ? FOOD_QUALITY_META[quality].label : 'Common';
+}
+
+export const PROFESSION_META: Record<ProfessionSkillKey, { label: string; desc: string }> = {
+  cooking: { label: 'Cookery & Baking', desc: 'Improves hearth stews, roasts, smoked meats, and bakery loaves.' },
+  brewing: { label: 'Brewing & Cooperage', desc: 'Improves table ales, hopped ales, honey mead, and berry cider.' },
+  beekeeping: { label: 'Apiculture', desc: 'Improves apiary honeycomb yields, honey jars, and beeswax rendering.' },
+  carpentry: { label: 'Carpentry & Masonry', desc: 'Improves woodwork, furnishings, and fortified stone masonry.' },
+  tailoring: { label: 'Weaving & Leathercraft', desc: 'Improves loomed cloth, bandages, tanned leather, and padded armor.' },
+  alchemy: { label: 'Apothecary & Herbalism', desc: 'Improves salves, chamomile teas, willow draughts, poultices, and elixirs.' },
+  farming: { label: 'Husbandry & Agronomy', desc: 'Improves seed yields, soil tending, sickle harvests, and milled grain.' },
+};
+
+export const DEFAULT_PROFESSIONS: Record<ProfessionSkillKey, number> = {
+  cooking: 1,
+  brewing: 1,
+  beekeeping: 1,
+  carpentry: 1,
+  tailoring: 1,
+  alchemy: 1,
+  farming: 1,
+};
+
+export function getProfessionLevelFromXp(xp: number): number {
+  return Math.min(10, 1 + Math.floor(Math.max(0, xp) / 50));
+}
+
+export function getProfessionLevel(character: CharacterSave, key: ProfessionSkillKey): number {
+  return Math.max(1, character.professions?.[key] ?? 1);
+}
+
+export function getRecipeProfessionSkill(recipe: CraftingRecipe): ProfessionSkillKey {
+  const st = recipe.station;
+  if (st === 'brewing_vat') return 'brewing';
+  if (st === 'apiary') return 'beekeeping';
+  if (st === 'loom_bench' || st === 'tanning_vat') return 'tailoring';
+  if (st === 'apothecary_bench') return 'alchemy';
+  if (st === 'carpenter_bench' || st === 'mason_bench') return 'carpentry';
+  if (st === 'mill' || recipe.category === 'farming') return 'farming';
+  if (st === 'campfire' || st === 'bakery_oven' || st === 'smoke_rack' || st === 'drying_rack' || st === 'salting_barrel' || st === 'butcher_block') {
+    return 'cooking';
+  }
+  return 'carpentry';
+}
+
+export function computeFoodCraftQuality(params: {
+  skillLevel: number;
+  avgIngredientFreshness?: number;
+  usedWorkstation?: boolean;
+  bonusScore?: number;
+}): FoodQuality {
+  const fresh = params.avgIngredientFreshness ?? 100;
+  const freshOffset = fresh >= 85 ? 12 : fresh >= 60 ? 4 : fresh >= 35 ? -8 : -22;
+  const stationOffset = params.usedWorkstation ? 10 : 0;
+  const score =
+    25 +
+    Math.min(45, Math.max(0, params.skillLevel - 1) * 7) +
+    freshOffset +
+    stationOffset +
+    (params.bonusScore ?? 0);
+  if (score >= 88) return 'masterwork';
+  if (score >= 70) return 'excellent';
+  if (score >= 50) return 'good';
+  if (score >= 28) return 'common';
+  return 'poor';
+}
+
+export const DISCOVERABLE_RECIPE_HINTS: Record<string, { hint: string; teacherOccupations: string[]; bookId?: string }> = {
+  r_barley_loaf: { hint: "Read Guild Baker's Cookbook or learn from a Baker / Tavernkeeper.", teacherOccupations: ['baker', 'tavernkeeper', 'miller'], bookId: 'cookbook_bakery' },
+  r_honey_cake: { hint: "Read Guild Baker's Cookbook or learn from a Baker / Beekeeper.", teacherOccupations: ['baker', 'beekeeper', 'tavernkeeper'], bookId: 'cookbook_bakery' },
+  r_berry_tart: { hint: "Read Guild Baker's Cookbook or learn from a Baker / Tavernkeeper.", teacherOccupations: ['baker', 'tavernkeeper'], bookId: 'cookbook_bakery' },
+  r_cheese_pastry: { hint: "Read Guild Baker's Cookbook or learn from a Baker / Miller.", teacherOccupations: ['baker', 'miller'], bookId: 'cookbook_bakery' },
+  r_meat_pie: { hint: "Read Guild Baker's Cookbook or learn from a Baker / Tavernkeeper.", teacherOccupations: ['baker', 'tavernkeeper', 'butcher'], bookId: 'cookbook_bakery' },
+  r_venison_pasty: { hint: "Read Guild Baker's Cookbook or learn from a Tavernkeeper / Hunter.", teacherOccupations: ['tavernkeeper', 'baker', 'hunter'], bookId: 'cookbook_bakery' },
+  r_boar_pasty: { hint: "Read Guild Baker's Cookbook or learn from a Hunter / Baker / Tavernkeeper.", teacherOccupations: ['baker', 'tavernkeeper', 'hunter'], bookId: 'cookbook_bakery' },
+  r_pork_pie: { hint: "Read Guild Baker's Cookbook or learn from a Baker / Butcher / Tavernkeeper.", teacherOccupations: ['baker', 'butcher', 'tavernkeeper'], bookId: 'cookbook_bakery' },
+  r_tavern_ale: { hint: "Read Cooper & Brewer's Ledger or apprentice with a Brewer / Tavernkeeper.", teacherOccupations: ['brewer', 'tavernkeeper'], bookId: 'manual_brewing' },
+  r_honey_mead: { hint: "Read Cooper & Brewer's Ledger or learn from a Brewer / Beekeeper.", teacherOccupations: ['brewer', 'beekeeper', 'tavernkeeper'], bookId: 'manual_brewing' },
+  r_spiced_mead: { hint: "Read Cooper & Brewer's Ledger or learn from a Brewer / Beekeeper.", teacherOccupations: ['brewer', 'beekeeper'], bookId: 'manual_brewing' },
+  r_berry_cider: { hint: "Read Cooper & Brewer's Ledger or learn from a Brewer / Tavernkeeper.", teacherOccupations: ['brewer', 'tavernkeeper'], bookId: 'manual_brewing' },
+  r_chamomile_tea: { hint: 'Study Monastic Herbal Compendium or consult a Doctor / Scholar.', teacherOccupations: ['doctor', 'scholar', 'beekeeper'], bookId: 'herbal_compendium' },
+  r_willow_draught: { hint: 'Study Monastic Herbal Compendium or learn from a Village Doctor.', teacherOccupations: ['doctor', 'scholar'], bookId: 'herbal_compendium' },
+  r_yarrow_poultice: { hint: 'Study Monastic Herbal Compendium or learn from a Doctor / Beekeeper.', teacherOccupations: ['doctor', 'beekeeper'], bookId: 'herbal_compendium' },
+  r_lavender_perfume: { hint: 'Study Monastic Herbal Compendium or consult a Merchant / Doctor.', teacherOccupations: ['doctor', 'merchant', 'scholar'], bookId: 'herbal_compendium' },
+  r_chirurgeon_poultice: { hint: 'Study Monastic Herbal Compendium or train with a Village Doctor.', teacherOccupations: ['doctor'], bookId: 'herbal_compendium' },
+  r_antidote_tonic: { hint: 'Study Monastic Herbal Compendium or train with a Village Doctor.', teacherOccupations: ['doctor', 'scholar'], bookId: 'herbal_compendium' },
+  r_spiced_sausage: { hint: 'Learn domestic pork curing from a Village Butcher or Tavernkeeper.', teacherOccupations: ['butcher', 'tavernkeeper'] },
+  r_boar_sausage: { hint: 'Learn wild boar curing from a Village Butcher or Frontier Hunter.', teacherOccupations: ['butcher', 'hunter'] },
+  r_quilted_gambeson: { hint: 'Learn padded tailoring from a Tanner, Guard, or Merchant.', teacherOccupations: ['tanner', 'merchant', 'guard'] },
+  r_hunting_trap: { hint: 'Read Master Builder Codex or learn from a Hunter / Blacksmith.', teacherOccupations: ['hunter', 'blacksmith'], bookId: 'smithing_codex' },
+  r_iron_lantern: { hint: 'Read Master Builder Codex or learn from a Blacksmith / Beekeeper.', teacherOccupations: ['blacksmith', 'beekeeper'], bookId: 'smithing_codex' },
+  r_stone_roof: { hint: 'Read Master Builder Codex or learn from a Carpenter / Elder.', teacherOccupations: ['carpenter', 'elder'], bookId: 'smithing_codex' },
+  r_slate_roof: { hint: 'Read Master Builder Codex or learn from a Carpenter / Miner.', teacherOccupations: ['carpenter', 'miner'], bookId: 'smithing_codex' },
+  r_town_gate: { hint: 'Read Master Builder Codex or consult an Elder / Carpenter.', teacherOccupations: ['elder', 'carpenter'], bookId: 'smithing_codex' },
+  r_tower: { hint: 'Read Master Builder Codex or consult an Elder / Guard.', teacherOccupations: ['elder', 'guard'], bookId: 'smithing_codex' },
+};
+
+export function isRecipeDiscovered(character: CharacterSave, recipeId: string): boolean {
+  if (!DISCOVERABLE_RECIPE_HINTS[recipeId]) return true;
+  if (!character.discoveredRecipes) {
+    return false;
+  }
+  return character.discoveredRecipes.includes(recipeId);
+}
+
+export function getDiscoveredStarterRecipes(): string[] {
+  return CRAFTING_RECIPES.filter((r) => !DISCOVERABLE_RECIPE_HINTS[r.id]).map((r) => r.id);
+}
 
 export function getForgingPixelBudget(forgingSkill: number, gridSize: 16 | 32 = 32): number {
   const base16 = Math.min(256, 48 + Math.max(1, forgingSkill) * 10);
@@ -2673,9 +3572,9 @@ export const WILDLIFE_BESTIARY_DEFS: Record<AnimalKind, WildlifeBestiaryDef> = {
     name: 'Village Hog',
     habitat: 'Village Pens',
     temperament: 'Passive',
-    lore: 'Stout farmstead hogs rooting in settlement pens.',
+    lore: 'Stout farmstead hogs rooting in settlement pens for scraps and acorns.',
     behavior: 'Trots around troughs and roots for scraps.',
-    drops: ['boar_carcass'],
+    drops: ['pork_carcass'],
   },
   chicken: {
     name: 'Farm Fowl',
@@ -3110,6 +4009,18 @@ export function solveBackpackLayout(
   return { cols, rows, placed, overflow, grid: occ };
 }
 
+export function getBackpackInventoryUsage(character: CharacterSave): {
+  usedCells: number;
+  totalCells: number;
+} {
+  const layout = solveBackpackLayout(character);
+  const usedCells = layout.placed.reduce((sum, entry) => sum + entry.w * entry.h, 0);
+  return {
+    usedCells,
+    totalCells: layout.cols * layout.rows,
+  };
+}
+
 export function canFitRectInPack(character: CharacterSave, w: number, h: number): boolean {
   const layout = solveBackpackLayout(character);
   for (let y = 0; y <= layout.rows - h; y++) {
@@ -3423,6 +4334,9 @@ export function createDefaultCharacter(
       forging: 2 + rDef.forgingBonus,
       gathering: 2 + (race === 'elf' ? 1 : race === 'dwarf' ? 1 : 0),
     },
+    professions: { ...DEFAULT_PROFESSIONS },
+    professionXp: {},
+    discoveredRecipes: getDiscoveredStarterRecipes(),
     weapons: [
       starterSword,
       starterKnuckles,

@@ -51,7 +51,7 @@ test('waterfront towns have a fishery building and a fisherman on walkable shore
       const [signTx, signTy] = key.split(',').map(Number);
       return (
         label.title === 'Fishery & Tackle' &&
-        Math.hypot(signTx - waterfrontTown.tx, signTy - waterfrontTown.ty) < 30 &&
+        Math.hypot(signTx - waterfrontTown.tx, signTy - waterfrontTown.ty) < 38 &&
         store.getTile(signTx, signTy) === 'profession_sign'
       );
     }),
@@ -76,14 +76,14 @@ test('waterfront towns have a fishery building and a fisherman on walkable shore
   assert.ok(approachHasRoad, 'the fishery entrance should connect to the exterior road');
   const roadTiles = new Set(['dirt_path', 'cobble_path', 'wood_bridge']);
   const roadStarts = [
-    [waterfrontTown.tx - 1, waterfrontTown.ty - 11],
-    [waterfrontTown.tx, waterfrontTown.ty - 11],
+    [waterfrontTown.tx - 1, waterfrontTown.ty - 19],
+    [waterfrontTown.tx, waterfrontTown.ty - 19],
     [waterfrontTown.tx - 1, waterfrontTown.ty + 22],
     [waterfrontTown.tx, waterfrontTown.ty + 22],
-    [waterfrontTown.tx - 16, waterfrontTown.ty],
-    [waterfrontTown.tx - 16, waterfrontTown.ty + 1],
-    [waterfrontTown.tx + 13, waterfrontTown.ty],
-    [waterfrontTown.tx + 13, waterfrontTown.ty + 1],
+    [waterfrontTown.tx - 21, waterfrontTown.ty],
+    [waterfrontTown.tx - 21, waterfrontTown.ty + 1],
+    [waterfrontTown.tx + 20, waterfrontTown.ty],
+    [waterfrontTown.tx + 20, waterfrontTown.ty + 1],
   ];
   const roadTargets = new Set(
     [[0, -1], [1, 0], [0, 1], [-1, 0]]
@@ -151,7 +151,7 @@ test('towns without nearby exterior water do not get a fishery or fisherman', ()
 });
 
 test('non-outdoor town NPCs are classified as indoor and assigned town building doors', () => {
-  const outdoorJobs = ['guard', 'farmer', 'fisherman', 'lumberjack', 'miner', 'hunter', 'stablemaster'] as const;
+  const outdoorJobs = ['guard', 'farmer', 'fisherman', 'lumberjack', 'miner', 'hunter', 'stablemaster', 'beekeeper'] as const;
   const indoorJobs = [
     'elder',
     'blacksmith',
@@ -162,6 +162,9 @@ test('non-outdoor town NPCs are classified as indoor and assigned town building 
     'butcher',
     'merchant',
     'scholar',
+    'tavernkeeper',
+    'brewer',
+    'baker',
     'villager',
   ] as const;
 
@@ -183,6 +186,96 @@ test('non-outdoor town NPCs are classified as indoor and assigned town building 
       npc.workDoorTx !== undefined && npc.workDoorTy !== undefined,
       `expected indoor town NPC ${npc.id} (${npc.occupation}) to have an assigned workshop/hall door`
     );
+  }
+});
+
+test('Oakhaven Guildhall generates tavern, brewery, apiary, and separated medieval stations', () => {
+  const store = new InfiniteWorldStore(12345);
+  const oakhaven = store.towns.find((town) => town.name === 'Oakhaven Guildhall');
+  assert.ok(oakhaven, 'expected Oakhaven Guildhall to exist');
+
+  const nearbyKinds = new Set(
+    [...store.buildingKinds.entries()]
+      .filter(([key]) => {
+        const [tx, ty] = key.split(',').map(Number);
+        return Math.hypot(tx - oakhaven.tx, ty - oakhaven.ty) < 35;
+      })
+      .map(([, kind]) => kind)
+  );
+  assert.ok(nearbyKinds.has('tavern'), 'expected Oakhaven to have a tavern building');
+  assert.ok(nearbyKinds.has('brewery'), 'expected Oakhaven to have a brewery building');
+
+  const nearbyTiles = new Set<string>();
+  for (let ty = oakhaven.ty - 25; ty <= oakhaven.ty + 30; ty++) {
+    for (let tx = oakhaven.tx - 25; tx <= oakhaven.tx + 25; tx++) {
+      nearbyTiles.add(store.getTile(tx, ty));
+    }
+  }
+  for (const expectedStation of ['brewing_vat', 'apiary', 'mason_bench', 'loom_bench'] as const) {
+    assert.ok(nearbyTiles.has(expectedStation), `expected ${expectedStation} in Oakhaven`);
+  }
+
+  // Expanded perimeter walls enclose Tavern, Brewery, Sawmill, Tannery, and Apiary
+  const minWx = oakhaven.tx - 20;
+  const maxWx = oakhaven.tx + 19;
+  const minWy = oakhaven.ty - 18;
+  const maxWy = oakhaven.ty + 21;
+  assert.equal(store.getTile(oakhaven.tx, minWy), 'town_gate');
+  assert.equal(store.getTile(oakhaven.tx, maxWy), 'town_gate');
+  assert.equal(store.getTile(minWx, oakhaven.ty), 'town_gate');
+  assert.equal(store.getTile(maxWx, oakhaven.ty), 'town_gate');
+
+  const isStrictlyInsideWalls = (tx: number, ty: number) =>
+    tx > minWx && tx < maxWx && ty > minWy && ty < maxWy;
+
+  for (const [doorKey, kind] of store.buildingKinds.entries()) {
+    if (!['tavern', 'brewery', 'sawmill', 'tannery'].includes(kind)) continue;
+    const [tx, ty] = doorKey.split(',').map(Number);
+    if (Math.hypot(tx - oakhaven.tx, ty - oakhaven.ty) > 35) continue;
+    assert.ok(isStrictlyInsideWalls(tx, ty), `expected Oakhaven ${kind} (${tx},${ty}) to sit inside fortified walls`);
+  }
+  assert.ok(isStrictlyInsideWalls(oakhaven.tx + 15, oakhaven.ty + 11), 'expected Apiary inside walls');
+  assert.equal(store.getTile(oakhaven.tx + 15, oakhaven.ty + 11), 'apiary');
+
+  // Verify road network connects Central Plaza to Tavern, Brewery, Sawmill, Tannery, Apiary & all 4 gates
+  const roadTiles = new Set(['cobble_path', 'dirt_path', 'wood_bridge', 'town_gate']);
+  const seenRoad = new Set<string>();
+  const bfsQueue: Array<[number, number]> = [[oakhaven.tx, oakhaven.ty]];
+  for (let head = 0; head < bfsQueue.length; head++) {
+    const [tx, ty] = bfsQueue[head];
+    const k = `${tx},${ty}`;
+    if (seenRoad.has(k)) continue;
+    seenRoad.add(k);
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const ntx = tx + dx;
+      const nty = ty + dy;
+      const nk = `${ntx},${nty}`;
+      if (!seenRoad.has(nk) && roadTiles.has(store.getTile(ntx, nty))) {
+        bfsQueue.push([ntx, nty]);
+      }
+    }
+  }
+  const mustReachPoints: Array<[string, number, number]> = [
+    ['North Gate', oakhaven.tx, minWy],
+    ['South Gate', oakhaven.tx, maxWy],
+    ['West Gate', minWx, oakhaven.ty],
+    ['East Gate', maxWx, oakhaven.ty],
+    ['Tavern Doorstep', oakhaven.tx + 5, oakhaven.ty - 11],
+    ['Brewery Doorstep', oakhaven.tx - 6, oakhaven.ty - 11],
+    ['Sawmill Doorstep', oakhaven.tx + 15, oakhaven.ty + 2],
+    ['Tannery Doorstep', oakhaven.tx - 17, oakhaven.ty + 2],
+    ['Apiary Lane', oakhaven.tx + 15, oakhaven.ty + 8],
+  ];
+  for (const [label, tx, ty] of mustReachPoints) {
+    assert.ok(seenRoad.has(`${tx},${ty}`), `expected connected road from plaza to ${label} (${tx},${ty})`);
+  }
+
+  for (const role of ['tavernkeeper', 'brewer', 'beekeeper'] as const) {
+    const npc = store.npcs.find((n) => n.townName === oakhaven.name && n.occupation === role);
+    assert.ok(npc, `expected ${role} NPC in Oakhaven`);
+    const spawnTile = store.getTile(Math.floor(npc.x / 32), Math.floor(npc.y / 32));
+    assert.notEqual(spawnTile, 'water');
+    assert.notEqual(spawnTile, 'stone_wall');
   }
 });
 
