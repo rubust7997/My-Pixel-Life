@@ -5,6 +5,8 @@ import {
   BiomeType,
   CaravanEscort,
   CharacterSave,
+  ChestContainer,
+  ChestItemEntry,
   Colonist,
   CropPlot,
   Enemy,
@@ -121,6 +123,18 @@ import {
   TILE_SIZE,
 } from './worldGen';
 
+export function doesNpcJobRequireOutdoors(occupation?: WorldNPC['occupation']): boolean {
+  return (
+    occupation === 'guard' ||
+    occupation === 'farmer' ||
+    occupation === 'fisherman' ||
+    occupation === 'lumberjack' ||
+    occupation === 'miner' ||
+    occupation === 'hunter' ||
+    occupation === 'stablemaster'
+  );
+}
+
 export interface HudSnapshot {
   hp: number;
   maxHp: number;
@@ -171,6 +185,7 @@ export interface SimulationCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
   onOpenNpc: (npc: WorldNPC) => void;
   onOpenWorkstation: (kind: WorkstationKind) => void;
+  onOpenChest?: (chestKey: string) => void;
   onOpenDeedSign?: (building: VillageBuilding, townName: string, factionId: FactionId) => void;
   onOpenStrongholdBanner?: (marker: StrongholdMarker) => void;
   onScriptedEvent?: (ev: ScriptedEventState) => void;
@@ -228,6 +243,7 @@ export class GameSimulation {
   private overworldReturnPos = { x: HEARTH_TX * TILE_SIZE + 16, y: (HEARTH_TY + 2) * TILE_SIZE + 16 };
   private triggeredDecrees = new Set<string>();
   private openedOverworldChests = new Set<string>();
+  public chestContainers = new Map<string, ChestContainer>();
   private breachedStructures: Array<{ tx: number; ty: number; tile: TileType; maxHp: number; townName: string }> = [];
   private bloodMoonRaidTimer = 2.0;
   private wildlifeHabitatTimer = 14.0;
@@ -429,10 +445,17 @@ export class GameSimulation {
     this.player.wetness = 0;
     this.isDead = false;
 
+    const sanitizedOverrides = (this.worldSave.tileOverrides ?? []).filter(
+      (ov) => (ov.tile as string) !== 'fishery'
+    );
+    if (sanitizedOverrides.length !== (this.worldSave.tileOverrides ?? []).length) {
+      this.worldSave.tileOverrides = sanitizedOverrides;
+    }
+
     const recruitedIds = new Set(this.worldSave.colonists.map((c) => c.id));
     this.worldStore = new InfiniteWorldStore(
       this.worldSave.seed,
-      this.worldSave.tileOverrides,
+      sanitizedOverrides,
       this.worldSave.harvestedNodeIds ?? [],
       recruitedIds,
       this.worldSave.depletedNodes ?? {},
@@ -440,7 +463,7 @@ export class GameSimulation {
     );
 
     this.tileOverrides.clear();
-    for (const ov of this.worldSave.tileOverrides) {
+    for (const ov of sanitizedOverrides) {
       this.tileOverrides.set(`${ov.tx},${ov.ty}`, ov);
     }
 
@@ -557,7 +580,9 @@ export class GameSimulation {
     this.interiorMaps.clear();
     if (this.worldSave.interiorMaps) {
       for (const [k, v] of Object.entries(this.worldSave.interiorMaps)) {
-        const cleanedTiles = v.tiles.map((t) => (t === 'dungeon_chest' ? 'chest' : t));
+        const cleanedTiles = v.tiles.map((t) =>
+          t === 'dungeon_chest' ? 'chest' : (t as string) === 'fishery' ? 'drying_rack' : t
+        );
         this.interiorMaps.set(k, { ...v, tiles: cleanedTiles, openedChests: [...(v.openedChests ?? [])] });
       }
     }
@@ -570,6 +595,21 @@ export class GameSimulation {
     }
 
     this.openedOverworldChests = new Set(this.worldSave.openedChests ?? []);
+    this.chestContainers.clear();
+    if (this.worldSave.chestContainers) {
+      for (const [k, v] of Object.entries(this.worldSave.chestContainers)) {
+        this.chestContainers.set(k, {
+          key: v.key ?? k,
+          seeded: Boolean(v.seeded),
+          goldCopper: Math.max(0, Math.round(v.goldCopper ?? 0)),
+          items: Array.isArray(v.items)
+            ? v.items
+                .filter((it) => it && it.id && it.count > 0)
+                .map((it) => ({ ...it }))
+            : [],
+        });
+      }
+    }
     this.breachedStructures = Array.isArray(this.worldSave.breachedStructures)
       ? this.worldSave.breachedStructures.map((b) => ({ ...b }))
       : [];
@@ -612,16 +652,17 @@ export class GameSimulation {
     return 'Day';
   }
 
-  public addItem(itemId: string, count: number): boolean {
+  public addItem(itemId: string, count: number, incomingFreshness?: number): boolean {
     const def = ITEM_CATALOG[itemId];
     if (!def || count <= 0) return false;
     const existing = this.character.inventory.find((i) => i.id === itemId && i.count > 0);
     if (existing) {
       if (def.perishDays) {
         const curFresh = existing.freshness ?? 100;
+        const addFresh = incomingFreshness ?? 100;
         const total = existing.count + count;
         existing.perishDays = def.perishDays;
-        existing.freshness = Math.min(100, Math.round((curFresh * existing.count + 100 * count) / total));
+        existing.freshness = Math.min(100, Math.round((curFresh * existing.count + addFresh * count) / total));
       }
       existing.count += count;
       this.advanceQuestProgress('gather', itemId, count);
@@ -644,7 +685,7 @@ export class GameSimulation {
     this.character.inventory.push({
       ...def,
       count,
-      ...(def.perishDays ? { freshness: 100 } : {}),
+      ...(def.perishDays ? { freshness: incomingFreshness ?? 100 } : {}),
     });
     this.advanceQuestProgress('gather', itemId, count);
     return true;
@@ -1106,15 +1147,39 @@ export class GameSimulation {
     }
   }
 
+  private spillChestContainerAt(zoneId: string, floor: number, tx: number, ty: number) {
+    const key = this.getChestContainerKey(zoneId, floor, tx, ty);
+    const container = this.chestContainers.get(key);
+    if (!container) return;
+    const cx = tx * TILE_SIZE + 16;
+    const cy = ty * TILE_SIZE + 16;
+    if (container.goldCopper > 0) {
+      this.spawnDrop(cx, cy, 'gold_coin', container.goldCopper);
+    }
+    for (const entry of container.items) {
+      if (entry.count > 0) {
+        this.spawnDrop(cx, cy, entry.id, entry.count);
+      }
+    }
+    this.chestContainers.delete(key);
+  }
+
   public setTileAndSync(tx: number, ty: number, tile: TileType, hp?: number, maxHp?: number) {
     if (this.currentZone.kind !== 'overworld') {
       const fm = this.getActiveFloorMap();
       if (fm && tx >= 0 && ty >= 0 && tx < fm.width && ty < fm.height) {
+        const prevTile = fm.tiles[ty * fm.width + tx];
+        if ((prevTile === 'chest' || prevTile === 'dungeon_chest') && tile !== prevTile) {
+          this.spillChestContainerAt(this.currentZone.id, this.currentZone.floor, tx, ty);
+        }
         fm.tiles[ty * fm.width + tx] = tile;
       }
       return;
     }
     const prevTile = this.getTile(tx, ty);
+    if ((prevTile === 'chest' || prevTile === 'dungeon_chest') && tile !== prevTile) {
+      this.spillChestContainerAt('overworld', 0, tx, ty);
+    }
     if (prevTile === 'stronghold_banner' && tile !== 'stronghold_banner') {
       this.strongholds = this.strongholds.filter((s) => !(s.tx === tx && s.ty === ty));
     }
@@ -1217,6 +1282,7 @@ export class GameSimulation {
     const labels: Partial<Record<TileType, string>> = {
       campfire: 'Cook at Campfire',
       hearth: 'Cook at Hearth',
+      bakery_oven: 'Bake at Bakery Oven',
       smelter: 'Use Smelter',
       forge: 'Use Forge',
       anvil: 'Use Anvil',
@@ -1232,9 +1298,11 @@ export class GameSimulation {
       smoke_rack: 'Use Smoke Rack',
       drying_rack: 'Use Drying Rack',
       apothecary_bench: 'Use Apothecary Bench',
-      bookshelf: 'Read Treatise',
-      market_stall: 'Inspect Market Stall',
-      fishery: 'Inspect Fishery',
+      bookshelf: 'Consult Bookshelf',
+      market_stall: 'Open Market Stall',
+      weapon_rack: 'Use Weapon Rack',
+      grain_sacks: 'Inspect Grain Sacks',
+      oak_bench: 'Sit on Oak Bench',
       butcher_block: 'Use Butcher Block',
       deed_sign: 'Property Deed Sign',
       stronghold_banner: 'Stronghold Banner',
@@ -1254,6 +1322,7 @@ export class GameSimulation {
     const stationKinds = new Set<WorkstationKind>([
       'campfire',
       'hearth',
+      'bakery_oven',
       'smelter',
       'forge',
       'anvil',
@@ -1270,6 +1339,10 @@ export class GameSimulation {
       'beast_groomer',
       'alchemy_altar',
       'raven_coop',
+      'market_stall',
+      'bookshelf',
+      'weapon_rack',
+      'grain_sacks',
     ]);
 
     for (let dy = -1; dy <= 1; dy++) {
@@ -1332,14 +1405,32 @@ export class GameSimulation {
             y: ty * TILE_SIZE + 16,
           };
         }
-        if (t === 'chest') {
+        if (t === 'chest' || t === 'dungeon_chest') {
+          const key = this.getChestContainerKey(this.currentZone.id, this.currentZone.floor, tx, ty);
+          const container = this.chestContainers.get(key);
+          const isEmpty = container
+            ? container.items.length === 0 && container.goldCopper <= 0
+            : this.isRegularChestOpened(tx, ty);
+          if (t === 'dungeon_chest') {
+            return {
+              tile: t,
+              tx,
+              ty,
+              label: isEmpty ? 'Crypt Chest (Empty)' : 'Open Crypt Chest',
+              x: tx * TILE_SIZE + 16,
+              y: ty * TILE_SIZE + 16,
+            };
+          }
           const prop = this.getChestPropertyInfo(tx, ty);
-          const opened = this.isRegularChestOpened(tx, ty);
-          const chestLabel = opened
-            ? 'Chest (Empty)'
-            : prop.isOwned
-              ? 'Loot Chest (Steal)'
-              : 'Open Chest';
+          const chestLabel = prop.isPlayerChest
+            ? isEmpty
+              ? 'Your Chest (Empty)'
+              : 'Your Chest'
+            : isEmpty
+              ? 'Chest (Empty)'
+              : prop.isOwned
+                ? 'Loot Chest (Steal)'
+                : 'Open Chest';
           return {
             tile: t,
             tx,
@@ -1474,103 +1565,8 @@ export class GameSimulation {
         this.sleepAtTile(inter.tx, inter.ty, inter.tile);
         return;
       }
-      if (inter.tile === 'bookshelf') {
-        const treatises = [
-          'Herbal Compendium: Crimson poppy paired with sunleaf binds wounds swiftly in the field.',
-          'Granary Ledger: Salt pork & pickled cabbage endure through frost gales without spoiling.',
-          'Physick Notes: Garlic broth wards off damp chill during mist and winter storms.',
-          'Archival Scroll: Nightshade and mandrake root distill potent violet elixirs for battle mages.',
-          'Mason Charter: Oak timbers and stone blocks keep palisades standing against Blood Moon raids.',
-        ];
-        const tip = treatises[Math.abs(inter.tx + inter.ty * 7 + this.worldSave.day) % treatises.length];
-        this.callbacks.onChronicle('Archive Shelf', tip, 'system');
-        this.spawnFloatingText(inter.x, inter.y - 16, 'Consulted Treatise', '#f7d66d', 0.95);
-        return;
-      }
-      if (inter.tile === 'fishery') {
-        const refTx = this.currentZone.kind === 'overworld' ? inter.tx : this.currentZone.returnTx;
-        const refTy = this.currentZone.kind === 'overworld' ? inter.ty : this.currentZone.returnTy;
-        const nearTown = this.getTownForPoint(refTx, refTy, 32);
-        const econ = nearTown ? ensureAllSettlementEconomies(this.worldSave, this.towns)[nearTown.name] : null;
-        const fishStock = econ?.stock.raw_fish ?? 0;
-        const fisher = nearTown
-          ? this.npcs.find(
-              (npc) =>
-                npc.townName === nearTown.name &&
-                npc.occupation === 'fisherman' &&
-                !npc.dead &&
-                !npc.recruited
-            )
-          : null;
-        this.callbacks.onChronicle(
-          nearTown ? `${nearTown.name} Fishery` : 'Fishery',
-          fisher
-            ? `${fisher.name} supplies the settlement. Local stock: ${fishStock} raw fish.`
-            : `No active fisherman is assigned here. Local fish stock: ${fishStock}.`,
-          'system'
-        );
-        return;
-      }
-      if (inter.tile === 'market_stall') {
-        const refTx = this.currentZone.kind === 'overworld' ? inter.tx : this.currentZone.returnTx;
-        const refTy = this.currentZone.kind === 'overworld' ? inter.ty : this.currentZone.returnTy;
-        const nearTown = this.getTownForPoint(refTx, refTy, 28);
-        if (nearTown) {
-          const econ = ensureAllSettlementEconomies(this.worldSave, this.towns)[nearTown.name];
-          const breadCount = this.getItemCount('bread');
-          const inventoryBread = this.character.inventory.find((item) => item.id === 'bread');
-          const freshness = inventoryBread?.perishDays ? inventoryBread.freshness ?? 100 : 100;
-          if (breadCount > 0) {
-            if ((this.character.factions.guild ?? 0) < 0) {
-              this.callbacks.onChronicle(
-                `${nearTown.name} Market`,
-                'The merchants refuse your bread while your guild standing is Unfriendly.',
-                'system'
-              );
-              return;
-            }
-            const sale = quoteSaleBatch(
-              'bread',
-              breadCount,
-              econ,
-              this.towns,
-              nearTown,
-              this.worldSave.weather,
-              this.character,
-              'guild',
-              freshness
-            );
-            if (sale.count > 0) {
-              this.consumeItem('bread', sale.count);
-              this.character.gold += sale.totalPayout;
-              econ.treasuryGold -= sale.totalPayout;
-              econ.stock.bread = (econ.stock.bread ?? 0) + sale.count;
-              this.emitHud();
-              const staleNote = freshness < 65 ? ' Freshness reduced the offer.' : '';
-              this.callbacks.onChronicle(
-                `${nearTown.name} Bakery Stall`,
-                `Sold ${sale.count} fresh-baked bread to local buyers for ${formatCurrency(sale.totalPayout)}.${staleNote}`,
-                'system'
-              );
-              this.spawnFloatingText(inter.x, inter.y - 16, `Sold ${sale.count} Bread`, '#f7d66d', 0.95);
-              return;
-            }
-          }
-          const scarce = Object.entries(econ.stock)
-            .filter(([, qty]) => qty <= 2)
-            .slice(0, 3)
-            .map(([id]) => ITEM_CATALOG[id]?.name ?? id);
-          const msg =
-            breadCount > 0
-              ? `The ${nearTown.name} market cannot buy your bread right now; local stock or treasury limits have been reached.`
-              : scarce.length > 0
-              ? `${nearTown.name} Market Ledger — High Demand: ${scarce.join(', ')}. Treasury: ${formatCurrency(econ.treasuryGold)}.`
-              : `${nearTown.name} Market Ledger — Stalls are well-stocked. Treasury: ${formatCurrency(econ.treasuryGold)}.`;
-          this.callbacks.onChronicle(`${nearTown.name} Market`, msg, 'system');
-          this.spawnFloatingText(inter.x, inter.y - 16, `${nearTown.name.split(' ')[0]} Market`, '#f7d66d', 0.95);
-        } else {
-          this.spawnFloatingText(inter.x, inter.y - 16, 'Merchant Stall', '#f7d66d', 0.9);
-        }
+      if (inter.tile === 'oak_bench') {
+        this.restOnBenchAt(inter.tx, inter.ty);
         return;
       }
     }
@@ -3280,6 +3276,7 @@ export class GameSimulation {
         if (
           t === 'hearth' ||
           t === 'campfire' ||
+          t === 'bakery_oven' ||
           t === 'torch_post' ||
           t === 'forge' ||
           t === 'smelter' ||
@@ -4362,6 +4359,16 @@ export class GameSimulation {
     return { tx: Math.floor(fm.width / 2), ty: Math.max(2, fm.height - 3) };
   }
 
+  private getTownHallDoor(npc: WorldNPC): { tx: number; ty: number } | null {
+    if (!npc.townName) return null;
+    const town = this.towns.find((t) => t.name === npc.townName);
+    if (!town) return null;
+    const doorTx = town.tx;
+    const doorTy = town.ty - 4;
+    if (this.worldStore.getTile(doorTx, doorTy) !== 'door') return null;
+    return { tx: doorTx, ty: doorTy };
+  }
+
   private updateNpcs(dt: number) {
     const phase = this.getPhase();
     const timeOfDay = this.worldSave.timeOfDay;
@@ -4384,6 +4391,10 @@ export class GameSimulation {
     }
 
     const openListings = this.buildings.filter((b) => b.mode === 'for_sale' || b.mode === 'for_rent');
+    const harshWeather =
+      this.worldSave.weather === 'rain' ||
+      this.worldSave.weather === 'frost_gale' ||
+      this.worldSave.weather === 'blood_moon';
 
     for (const npc of this.npcs) {
       if (npc.recruited || npc.dead) {
@@ -4410,16 +4421,46 @@ export class GameSimulation {
         this.npcDoorCooldowns.set(npc.id, Math.max(0, prevDoorCd - dt));
       }
 
-      // Initialize schedule fields while preserving assigned cottage homeTx/homeTy
+      const isActiveGuard = npc.occupation === 'guard' && !npc.canRecruit;
+      const jobRequiresOutdoors = doesNpcJobRequireOutdoors(npc.occupation);
+      const underBloodMoon = this.worldSave.weather === 'blood_moon';
+      const rawThreat =
+        !isActiveGuard &&
+        npc.faction !== 'patron' &&
+        !npc.canRecruit &&
+        npc.factionId !== 'ashen_order' &&
+        (underBloodMoon || this.hasEnemyWithin(npc.x, npc.y, 280));
+      let siegeHold = this.npcSiegeHoldTimers.get(npc.id) ?? 0;
+      if (rawThreat) {
+        siegeHold = 18.0;
+      } else if (siegeHold > 0) {
+        siegeHold = Math.max(0, siegeHold - dt);
+      }
+      this.npcSiegeHoldTimers.set(npc.id, siegeHold);
+      const localSiegeThreat = siegeHold > 0;
+
+      const hasOpenTownListing =
+        npc.occupation === 'villager' &&
+        !npc.homeBuildingId &&
+        !localSiegeThreat &&
+        phase !== 'Night' &&
+        (this.character.factions[npc.factionId] ?? 0) >= 0 &&
+        !!npc.townName &&
+        openListings.some((b) => b.townName === npc.townName);
+
+      // Initialize schedule fields while keeping indoor-job NPCs sheltered inside their buildings
+      const justInitialized = !npc.schedulePhase;
       if (!npc.schedulePhase) {
         npc.schedulePhase =
-          npc.occupation === 'farmer' ||
-          npc.occupation === 'fisherman' ||
-          npc.occupation === 'blacksmith' ||
-          npc.occupation === 'miller'
-            ? 'work'
-            : 'wander';
-        npc.scheduleTimer = 10 + Math.random() * 12;
+          localSiegeThreat || phase === 'Night'
+            ? 'rest'
+            : phase === 'Dawn' || phase === 'Dusk'
+              ? 'eat'
+              : 'work';
+        npc.scheduleTimer =
+          npc.schedulePhase === 'work' && !jobRequiresOutdoors
+            ? 24 + Math.random() * 16
+            : 12 + Math.random() * 12;
         npc.walkPhase = 0;
         npc.vx = 0;
         npc.vy = 0;
@@ -4462,26 +4503,17 @@ export class GameSimulation {
         continue;
       }
 
-      const isActiveGuard = npc.occupation === 'guard' && !npc.canRecruit;
-      const underBloodMoon = this.worldSave.weather === 'blood_moon';
-      const rawThreat =
-        !isActiveGuard &&
-        npc.faction !== 'patron' &&
-        !npc.canRecruit &&
-        npc.factionId !== 'ashen_order' &&
-        (underBloodMoon || this.hasEnemyWithin(npc.x, npc.y, 280));
-      let siegeHold = this.npcSiegeHoldTimers.get(npc.id) ?? 0;
-      if (rawThreat) {
-        siegeHold = 18.0;
-      } else if (siegeHold > 0) {
-        siegeHold = Math.max(0, siegeHold - dt);
-      }
-      this.npcSiegeHoldTimers.set(npc.id, siegeHold);
-      const localSiegeThreat = siegeHold > 0;
-
       npc.scheduleTimer = (npc.scheduleTimer ?? 0) - dt;
       if (localSiegeThreat) {
         npc.schedulePhase = 'rest';
+      } else if (
+        npc.schedulePhase === 'wander' &&
+        !jobRequiresOutdoors &&
+        !hasOpenTownListing &&
+        (phase === 'Night' || harshWeather)
+      ) {
+        npc.schedulePhase = phase === 'Night' ? 'rest' : 'work';
+        npc.scheduleTimer = 26 + Math.random() * 14;
       } else if ((npc.scheduleTimer ?? 0) <= 0) {
         this.npcWanderGoals.delete(npc.id);
         this.npcPaths.delete(npc.id);
@@ -4502,50 +4534,97 @@ export class GameSimulation {
           npc.schedulePhase = 'eat';
           npc.scheduleTimer = 10 + Math.random() * 6;
         } else {
-          const workChance =
-            npc.occupation === 'farmer' ||
-            npc.occupation === 'fisherman' ||
-            npc.occupation === 'blacksmith' ||
-            npc.occupation === 'miller' ||
-            npc.occupation === 'carpenter' ||
-            npc.occupation === 'tanner' ||
-            npc.occupation === 'lumberjack' ||
-            npc.occupation === 'miner' ||
-            npc.occupation === 'doctor' ||
-            npc.occupation === 'butcher' ||
-            npc.occupation === 'hunter' ||
-            npc.occupation === 'merchant'
-              ? 0.9
-              : 0.52;
+          const workChance = !jobRequiresOutdoors
+            ? harshWeather
+              ? 1.0
+              : 0.94
+            : 0.9;
           const nextPhase = Math.random() < workChance ? 'work' : 'wander';
           npc.schedulePhase = nextPhase;
-          npc.scheduleTimer = nextPhase === 'work' ? 24 + Math.random() * 14 : 12 + Math.random() * 10;
+          npc.scheduleTimer =
+            nextPhase === 'work'
+              ? !jobRequiresOutdoors
+                ? 30 + Math.random() * 16
+                : 24 + Math.random() * 14
+              : !jobRequiresOutdoors
+                ? 7 + Math.random() * 4
+                : 12 + Math.random() * 10;
         }
       }
 
       // Determine which interior building (if any) this NPC wants to be inside right now
       let desiredDoor: { tx: number; ty: number } | null = null;
       if (!isActiveGuard) {
-        if (npc.schedulePhase === 'rest') {
+        if (localSiegeThreat) {
+          desiredDoor =
+            npc.homeDoorTx !== undefined && npc.homeDoorTy !== undefined
+              ? { tx: npc.homeDoorTx, ty: npc.homeDoorTy }
+              : npc.workDoorTx !== undefined && npc.workDoorTy !== undefined
+                ? { tx: npc.workDoorTx, ty: npc.workDoorTy }
+                : this.getTownHallDoor(npc);
+        } else if (npc.schedulePhase === 'rest') {
           if (npc.homeDoorTx !== undefined && npc.homeDoorTy !== undefined) {
             desiredDoor = { tx: npc.homeDoorTx, ty: npc.homeDoorTy };
-          } else if (localSiegeThreat && npc.workDoorTx !== undefined && npc.workDoorTy !== undefined) {
-            desiredDoor = { tx: npc.workDoorTx, ty: npc.workDoorTy };
+          } else if (!jobRequiresOutdoors) {
+            desiredDoor =
+              npc.workDoorTx !== undefined && npc.workDoorTy !== undefined
+                ? { tx: npc.workDoorTx, ty: npc.workDoorTy }
+                : this.getTownHallDoor(npc);
           }
-        } else if (
-          npc.schedulePhase === 'work' &&
-          npc.occupation !== 'merchant' &&
-          npc.occupation !== 'hunter' &&
-          npc.workDoorTx !== undefined &&
-          npc.workDoorTy !== undefined
-        ) {
-          desiredDoor = { tx: npc.workDoorTx, ty: npc.workDoorTy };
+        } else if (npc.schedulePhase === 'eat') {
+          if (npc.homeDoorTx !== undefined && npc.homeDoorTy !== undefined) {
+            desiredDoor = { tx: npc.homeDoorTx, ty: npc.homeDoorTy };
+          } else if (!jobRequiresOutdoors) {
+            desiredDoor =
+              npc.workDoorTx !== undefined && npc.workDoorTy !== undefined
+                ? { tx: npc.workDoorTx, ty: npc.workDoorTy }
+                : this.getTownHallDoor(npc);
+          }
+        } else if (npc.schedulePhase === 'work' && !jobRequiresOutdoors && !hasOpenTownListing) {
+          if (npc.workDoorTx !== undefined && npc.workDoorTy !== undefined) {
+            desiredDoor = { tx: npc.workDoorTx, ty: npc.workDoorTy };
+          } else if (npc.homeDoorTx !== undefined && npc.homeDoorTy !== undefined) {
+            desiredDoor = { tx: npc.homeDoorTx, ty: npc.homeDoorTy };
+          } else {
+            desiredDoor = this.getTownHallDoor(npc);
+          }
         }
       }
       const rawDesiredBuilding = desiredDoor ? this.getBuildingInfoForDoor(desiredDoor.tx, desiredDoor.ty) : null;
       const desiredBuilding =
         rawDesiredBuilding && (!rawDesiredBuilding.isCustom || rawDesiredBuilding.enclosed) ? rawDesiredBuilding : null;
       const doorOnCooldown = (this.npcDoorCooldowns.get(npc.id) ?? 0) > 0;
+
+      // Spawn non-outdoor NPCs directly inside their building at startup / chunk discovery when out of player view
+      if (
+        justInitialized &&
+        !npc.insideZoneId &&
+        desiredBuilding &&
+        (this.currentZone.kind !== 'overworld' || Math.hypot(npc.x - this.player.x, npc.y - this.player.y) > 160)
+      ) {
+        const fm =
+          this.interiorMaps.get(`${desiredBuilding.zoneId}:1`) ??
+          this.buildBuildingFloor(desiredBuilding.zoneId, 1, desiredBuilding.kind);
+        const spot = this.findWalkableInteriorSpot(
+          fm,
+          npc,
+          npc.occupation === 'blacksmith' ||
+            npc.occupation === 'miller' ||
+            npc.occupation === 'carpenter' ||
+            npc.occupation === 'tanner' ||
+            npc.occupation === 'doctor' ||
+            npc.occupation === 'butcher' ||
+            npc.occupation === 'merchant' ||
+            npc.occupation === 'elder' ||
+            npc.occupation === 'scholar'
+        );
+        npc.insideZoneId = desiredBuilding.zoneId;
+        npc.insideFloor = 1;
+        npc.x = spot.tx * TILE_SIZE + 16;
+        npc.y = spot.ty * TILE_SIZE + 16;
+        npc.lookAngle = Math.PI / 2;
+        npc.facing = 1;
+      }
 
       // 1. NPC is currently INSIDE a building interior instance
       if (npc.insideZoneId) {
@@ -4600,7 +4679,10 @@ export class GameSimulation {
           npc.occupation === 'carpenter' ||
           npc.occupation === 'tanner' ||
           npc.occupation === 'doctor' ||
-          npc.occupation === 'butcher';
+          npc.occupation === 'butcher' ||
+          npc.occupation === 'merchant' ||
+          npc.occupation === 'elder' ||
+          npc.occupation === 'scholar';
         const spot = this.findWalkableInteriorSpot(fm, npc, isWorkshopNpc);
         const targetX = spot.tx * TILE_SIZE + 16;
         const targetY = spot.ty * TILE_SIZE + 16;
@@ -4609,7 +4691,35 @@ export class GameSimulation {
           const sweepTarget = Math.PI / 2 + Math.sin(this.simTime * 0.55 + (npc.homeTx ?? 1)) * 0.7;
           npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? Math.PI / 2, sweepTarget, dt * 1.3);
           npc.facing = Math.cos(npc.lookAngle) >= 0 ? 1 : -1;
-          if ((npc.workCooldown ?? 0) <= 0) {
+          if (npc.schedulePhase === 'eat' && (npc.workCooldown ?? 0) <= 0 && npc.faction !== 'patron') {
+            const { settlement } = this.getSettlementEconomyForNpc(npc);
+            const mealPool = [
+              'bread',
+              'roast_venison',
+              'smoked_boar_ham',
+              'seared_steak',
+              'mutton_stew',
+              'herb_roast_fowl',
+              'roast_meat',
+              'raw_fish',
+              'raw_pike',
+              'raw_perch',
+              'raw_carp',
+              'grilled_fish',
+              'smoked_fish',
+              'dried_fish',
+              'cheese',
+              'berries',
+            ];
+            const bought = mealPool.find((id) => (settlement.stock[id] ?? 0) > 0);
+            if (bought) {
+              this.adjustTownEconomyStock(npc, { [bought]: -1 }, 320);
+              if (this.currentZone.kind === 'interior' && this.currentZone.id === npc.insideZoneId) {
+                this.spawnFloatingText(npc.x, npc.y - 16, `Supped on ${ITEM_CATALOG[bought]?.name ?? bought}`, '#b8b3a8', 0.68);
+              }
+            }
+            npc.workCooldown = 14;
+          } else if (npc.schedulePhase === 'work' && (npc.workCooldown ?? 0) <= 0) {
             const { settlement } = this.getSettlementEconomyForNpc(npc);
             if (npc.occupation === 'blacksmith') {
               if ((settlement.stock.iron_ore ?? 0) > 0 && (settlement.stock.coal_ore ?? 0) > 0) {
@@ -4742,6 +4852,13 @@ export class GameSimulation {
                 );
               }
               npc.workCooldown = 6.0;
+            } else if (npc.occupation === 'merchant') {
+              const goodsPool = ['iron_ingot', 'fine_flour', 'cured_leather', 'woven_cloth', 'smoked_boar_ham', 'roast_venison'];
+              const tradeItem = goodsPool.find((id) => (settlement.stock[id] ?? 0) > 0);
+              if (tradeItem) {
+                this.adjustTownEconomyStock(npc, { [tradeItem]: -1 }, 480);
+              }
+              npc.workCooldown = 14.0;
             }
           }
         }
@@ -5171,7 +5288,7 @@ export class GameSimulation {
                 this.adjustTownEconomyStock(npc, { [fishId]: 1 });
                 npc.carryItem = undefined;
                 if (this.currentZone.kind === 'overworld' && Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 240) {
-                  this.spawnFloatingText(npc.x, npc.y - 18, `Delivered ${ITEM_CATALOG[fishId]?.name} to the Fishery`, '#63a6c9', 0.78);
+                  this.spawnFloatingText(npc.x, npc.y - 18, `Delivered ${ITEM_CATALOG[fishId]?.name} to Market`, '#63a6c9', 0.78);
                 }
               }
             }
@@ -5193,6 +5310,7 @@ export class GameSimulation {
               faceWater();
               if ((npc.workCooldown ?? 0) <= 0) {
                 npc.fishingTimer = 3.5;
+                npc.swingTimer = 0.35;
                 npc.workCooldown = 15 + Math.random() * 6;
               }
             }
@@ -6504,6 +6622,7 @@ export class GameSimulation {
               bt === 'door' ||
               bt === 'torch_post' ||
               bt === 'campfire' ||
+              bt === 'bakery_oven' ||
               bt === 'smelter' ||
               bt === 'forge' ||
               bt === 'mill' ||
@@ -6988,6 +7107,16 @@ export class GameSimulation {
     }
     this.worldSave.dungeonMaps = dObj;
     this.worldSave.openedChests = Array.from(this.openedOverworldChests);
+    const chestObj: Record<string, ChestContainer> = {};
+    for (const [k, c] of this.chestContainers.entries()) {
+      chestObj[k] = {
+        key: c.key,
+        seeded: c.seeded,
+        goldCopper: c.goldCopper,
+        items: c.items.map((it) => ({ ...it })),
+      };
+    }
+    this.worldSave.chestContainers = chestObj;
     this.worldSave.breachedStructures = this.breachedStructures.map((b) => ({ ...b }));
     this.worldSave.updatedAt = Date.now();
     return this.worldSave;
@@ -7084,6 +7213,7 @@ export class GameSimulation {
         set(2, 2, 'grain_sacks');
         set(3, 2, 'grain_sacks');
         set(cx, 2, 'mill');
+        set(cx + 2, 2, 'bakery_oven');
         set(width - 3, 2, 'stairs_up');
         set(2, 4, 'salting_barrel');
         set(2, 5, 'chest');
@@ -7136,7 +7266,7 @@ export class GameSimulation {
         set(3, 4, 'oak_bench');
         set(width - 3, 4, 'chest');
       } else if (kind === 'fishery') {
-        set(2, 2, 'fishery');
+        set(2, 2, 'drying_rack');
         set(3, 2, 'wood_table');
         set(cx, 2, 'salting_barrel');
         set(width - 3, 2, 'chest');
@@ -7704,79 +7834,248 @@ export class GameSimulation {
     return picked.name;
   }
 
+  public getChestContainerKey(zoneId: string, floor: number, tx: number, ty: number): string {
+    return zoneId === 'overworld' ? `overworld:${tx},${ty}` : `${zoneId}:${floor}:${tx},${ty}`;
+  }
+
+  public parseChestKey(chestKey: string): { zoneId: string; floor: number; tx: number; ty: number } | null {
+    const parts = chestKey.split(':');
+    if (parts.length === 2 && parts[0] === 'overworld') {
+      const [tx, ty] = parts[1].split(',').map(Number);
+      if (Number.isFinite(tx) && Number.isFinite(ty)) return { zoneId: 'overworld', floor: 0, tx, ty };
+      return null;
+    }
+    if (parts.length === 3) {
+      const floor = Number(parts[1]);
+      const [tx, ty] = parts[2].split(',').map(Number);
+      if (Number.isFinite(floor) && Number.isFinite(tx) && Number.isFinite(ty)) {
+        return { zoneId: parts[0], floor, tx, ty };
+      }
+    }
+    return null;
+  }
+
+  private buildInitialChestLoot(tx: number, ty: number, isDungeon: boolean): { items: ChestItemEntry[]; goldCopper: number } {
+    if (isDungeon) {
+      const depth = Math.max(1, this.currentZone.floor);
+      const items: ChestItemEntry[] = [
+        { id: 'runestone', count: 1 + Math.floor(depth / 2) },
+        { id: depth >= 2 ? 'runesteel_ingot' : 'iron_ingot', count: 1 },
+        { id: 'healing_salve', count: 1 },
+      ];
+      if (depth >= 2) items.push({ id: 'soul_shard', count: 1 });
+      return {
+        items,
+        goldCopper: (6 + depth * 6) * 100,
+      };
+    }
+
+    const prop = this.getChestPropertyInfo(tx, ty);
+    if (!prop.isOwned) {
+      if (prop.isPlayerChest) {
+        return { items: [], goldCopper: 0 };
+      }
+      return {
+        items: [{ id: 'bread', count: 1, freshness: 85 }],
+        goldCopper: 400 + Math.floor(Math.random() * 5) * 100,
+      };
+    }
+
+    if (prop.buildingKind === 'smithy') {
+      return {
+        goldCopper: 600,
+        items: [
+          { id: 'iron_ingot', count: 2 },
+          { id: 'iron_ore', count: 2 },
+        ],
+      };
+    }
+    if (prop.buildingKind === 'millhouse') {
+      return {
+        goldCopper: 500,
+        items: [
+          { id: 'fine_flour', count: 2 },
+          { id: 'wheat_seed', count: 2 },
+          { id: 'bread', count: 1, freshness: 100 },
+        ],
+      };
+    }
+    if (prop.buildingKind === 'apothecary') {
+      return {
+        goldCopper: 700,
+        items: [
+          { id: 'chirurgeon_poultice', count: 2 },
+          { id: 'mandrake_seed', count: 1 },
+        ],
+      };
+    }
+    if (prop.buildingKind === 'sawmill') {
+      return {
+        goldCopper: 500,
+        items: [
+          { id: 'wood', count: 4 },
+          { id: 'arrow_bundle', count: 2 },
+        ],
+      };
+    }
+    if (prop.buildingKind === 'tannery') {
+      return {
+        goldCopper: 550,
+        items: [
+          { id: 'cured_leather', count: 2 },
+          { id: 'woven_cloth', count: 1 },
+        ],
+      };
+    }
+    if (prop.buildingKind === 'storehouse') {
+      return {
+        goldCopper: 850,
+        items: [
+          { id: 'salted_rations', count: 2, freshness: 100 },
+          { id: 'pickled_greens', count: 1, freshness: 100 },
+        ],
+      };
+    }
+    if (prop.buildingKind === 'butchery') {
+      return {
+        goldCopper: 650,
+        items: [
+          { id: 'smoked_boar_ham', count: 1, freshness: 100 },
+          { id: 'raw_venison', count: 2, freshness: 100 },
+          { id: 'salted_rations', count: 1, freshness: 100 },
+        ],
+      };
+    }
+    if (prop.buildingKind === 'hall') {
+      return {
+        goldCopper: 1100,
+        items: [
+          { id: 'healing_salve', count: 1 },
+          { id: 'iron_ingot', count: 1 },
+        ],
+      };
+    }
+    return {
+      goldCopper: 500,
+      items: [
+        { id: 'bread', count: 1, freshness: 100 },
+        { id: 'wool', count: 1 },
+      ],
+    };
+  }
+
+  public getOrCreateChestContainer(tx: number, ty: number, isDungeon: boolean): ChestContainer {
+    const key = this.getChestContainerKey(this.currentZone.id, this.currentZone.floor, tx, ty);
+    const existing = this.chestContainers.get(key);
+    if (existing) return existing;
+
+    const alreadyOpenedLegacy = isDungeon
+      ? Boolean(this.getActiveFloorMap()?.openedChests?.includes(`${tx},${ty}`))
+      : this.isRegularChestOpened(tx, ty);
+    const seed = alreadyOpenedLegacy ? { items: [], goldCopper: 0 } : this.buildInitialChestLoot(tx, ty, isDungeon);
+    const created: ChestContainer = {
+      key,
+      seeded: true,
+      items: seed.items,
+      goldCopper: seed.goldCopper,
+    };
+    this.chestContainers.set(key, created);
+    return created;
+  }
+
+  private markChestTouched(tx: number, ty: number, isDungeon: boolean) {
+    if (isDungeon || this.currentZone.kind !== 'overworld') {
+      const fm = this.getActiveFloorMap();
+      if (fm) {
+        if (!fm.openedChests) fm.openedChests = [];
+        const ck = `${tx},${ty}`;
+        if (!fm.openedChests.includes(ck)) fm.openedChests.push(ck);
+      }
+      return;
+    }
+    this.openedOverworldChests.add(`${tx},${ty}`);
+  }
+
   private openDungeonChest(tx: number, ty: number) {
     const fm = this.getActiveFloorMap();
     if (!fm) return;
-    const chestKey = `${tx},${ty}`;
+    const coordKey = `${tx},${ty}`;
     if (!fm.openedChests) fm.openedChests = [];
-    if (fm.openedChests.includes(chestKey)) return;
-    fm.openedChests.push(chestKey);
-    fm.tiles[ty * fm.width + tx] = this.currentZone.kind === 'dungeon' ? 'ruin_floor' : 'wood_floor';
+    const firstOpen = !fm.openedChests.includes(coordKey);
+    const container = this.getOrCreateChestContainer(tx, ty, true);
     const cx = tx * TILE_SIZE + 16;
     const cy = ty * TILE_SIZE + 16;
-    const depth = Math.max(1, this.currentZone.floor);
-    this.spawnDrop(cx, cy, 'gold_coin', (6 + depth * 6) * 100);
-    this.spawnDrop(cx, cy, 'runestone', 1 + Math.floor(depth / 2));
-    this.spawnDrop(cx, cy, depth >= 2 ? 'runesteel_ingot' : 'iron_ingot', 1);
-    this.spawnDrop(cx, cy, 'healing_salve', 1);
-    if (depth >= 2) this.spawnDrop(cx, cy, 'soul_shard', 1);
-    let bpLearned: string | null = null;
-    if (Math.random() < (depth >= 2 ? 0.45 : 0.25)) {
-      bpLearned = this.tryGrantBlueprintDiscovery();
-    }
-    let foundGear: string | null = null;
-    if (Math.random() < 0.55) {
-      const slotPool: ArmorSlot[] = ['ring', 'boots', 'belt'];
-      const slot = slotPool[Math.floor(Math.random() * slotPool.length)];
-      const mat: WeaponMaterial = depth >= 3 ? 'runesteel' : depth >= 2 ? 'iron' : 'wood';
-      const st = computeArmorStats(slot, mat, Math.max(1, this.character.stats.level), this.character.stats.forging);
-      const sz = getArmorGridSize(slot);
-      if (canFitRectInPack(this.character, sz.w, sz.h)) {
-        const gearName =
-          slot === 'ring'
-            ? depth >= 3
-              ? 'Runesteel Signet'
-              : depth >= 2
-                ? 'Silverwind Band'
-                : 'Copperward Ring'
-            : slot === 'boots'
-              ? depth >= 2
-                ? 'Cryptstrider Boots'
-                : 'Ranger Leather Boots'
-              : depth >= 2
-                ? 'Bastion Warbelt'
-                : 'Quartermaster Belt';
-        const spriteKey = slot === 'ring' ? 'ring' : slot === 'boots' ? 'boots' : 'belt';
-        const newArmor: ArmorDef = {
-          id: `loot_${slot}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
-          name: gearName,
-          slot,
-          material: mat,
-          defense: st.defense,
-          hpBonus: st.hpBonus,
-          arcanaBonus: st.arcanaBonus,
-          stealthBonus: st.stealthBonus,
-          speedBonus: st.speedBonus,
-          carryBonus: st.carryBonus,
-          mightBonus: st.mightBonus,
-          agilityBonus: st.agilityBonus,
-          sprite: [...NAMED_SPRITES[spriteKey]],
-          crafted: false,
-          quality: depth >= 2 ? 'fine' : 'standard',
-        };
-        this.character.armors.push(newArmor);
-        foundGear = gearName;
+
+    if (firstOpen) {
+      fm.openedChests.push(coordKey);
+      const depth = Math.max(1, this.currentZone.floor);
+      let bpLearned: string | null = null;
+      if (Math.random() < (depth >= 2 ? 0.45 : 0.25)) {
+        bpLearned = this.tryGrantBlueprintDiscovery();
       }
+      let foundGear: string | null = null;
+      if (Math.random() < 0.55) {
+        const slotPool: ArmorSlot[] = ['ring', 'boots', 'belt'];
+        const slot = slotPool[Math.floor(Math.random() * slotPool.length)];
+        const mat: WeaponMaterial = depth >= 3 ? 'runesteel' : depth >= 2 ? 'iron' : 'wood';
+        const st = computeArmorStats(slot, mat, Math.max(1, this.character.stats.level), this.character.stats.forging);
+        const sz = getArmorGridSize(slot);
+        if (canFitRectInPack(this.character, sz.w, sz.h)) {
+          const gearName =
+            slot === 'ring'
+              ? depth >= 3
+                ? 'Runesteel Signet'
+                : depth >= 2
+                  ? 'Silverwind Band'
+                  : 'Copperward Ring'
+              : slot === 'boots'
+                ? depth >= 2
+                  ? 'Cryptstrider Boots'
+                  : 'Ranger Leather Boots'
+                : depth >= 2
+                  ? 'Bastion Warbelt'
+                  : 'Quartermaster Belt';
+          const spriteKey = slot === 'ring' ? 'ring' : slot === 'boots' ? 'boots' : 'belt';
+          const newArmor: ArmorDef = {
+            id: `loot_${slot}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+            name: gearName,
+            slot,
+            material: mat,
+            defense: st.defense,
+            hpBonus: st.hpBonus,
+            arcanaBonus: st.arcanaBonus,
+            stealthBonus: st.stealthBonus,
+            speedBonus: st.speedBonus,
+            carryBonus: st.carryBonus,
+            mightBonus: st.mightBonus,
+            agilityBonus: st.agilityBonus,
+            sprite: [...NAMED_SPRITES[spriteKey]],
+            crafted: false,
+            quality: depth >= 2 ? 'fine' : 'standard',
+          };
+          this.character.armors.push(newArmor);
+          foundGear = gearName;
+        }
+      }
+      this.spawnParticles(cx, cy, '#f7d66d', 14, 95);
+      if (foundGear || bpLearned) {
+        this.spawnFloatingText(
+          cx,
+          cy - 18,
+          foundGear ? `Found ${foundGear}!` : `Blueprint: ${bpLearned}`,
+          '#f7d66d',
+          1.15
+        );
+      }
+      sfx.levelUp();
+    } else {
+      sfx.catchFish();
     }
-    this.spawnParticles(cx, cy, '#f7d66d', 14, 95);
-    this.spawnFloatingText(
-      cx,
-      cy - 18,
-      foundGear ? `Found ${foundGear}!` : bpLearned ? `Blueprint: ${bpLearned}` : 'Crypt Loot!',
-      '#f7d66d',
-      1.15
-    );
-    sfx.levelUp();
+
+    if (this.callbacks.onOpenChest) {
+      this.paused = true;
+      this.callbacks.onOpenChest(container.key);
+    }
   }
 
   private getChestPropertyInfo(tx: number, ty: number): {
@@ -7979,110 +8278,286 @@ export class GameSimulation {
     return null;
   }
 
-  private openRegularChest(tx: number, ty: number) {
+  public openRegularChest(tx: number, ty: number): { opened: boolean; key?: string; witnessedBy?: string } {
     const cx = tx * TILE_SIZE + 16;
     const cy = ty * TILE_SIZE + 16;
     const prop = this.getChestPropertyInfo(tx, ty);
 
-    if (this.isRegularChestOpened(tx, ty)) {
-      this.spawnFloatingText(cx, cy - 14, 'Chest is empty', '#b8b3a8', 0.85);
-      return;
-    }
-
-    if (!prop.isOwned) {
-      if (prop.isPlayerChest) {
-        this.spawnFloatingText(cx, cy - 16, 'Your Chest (Safe)', '#63e6be', 0.9);
-        return;
+    if (prop.isOwned) {
+      const witness = this.findCrimeWitness();
+      if (witness) {
+        witness.lookAngle = Math.atan2(this.player.y - witness.y, this.player.x - witness.x);
+        witness.facing = Math.cos(witness.lookAngle) >= 0 ? 1 : -1;
+        const repLoss = 20;
+        this.character.factions[prop.factionId] = (this.character.factions[prop.factionId] ?? 0) - repLoss;
+        if (prop.factionId === 'guild') {
+          this.character.guildPoints = Math.max(0, this.character.guildPoints - 5);
+        }
+        this.spawnFloatingText(witness.x, witness.y - 24, 'Thief!', '#e05545', 1.2);
+        this.spawnFloatingText(
+          cx,
+          cy - 18,
+          `Caught by ${witness.name.split(' ')[0]}! (-${repLoss} Rep)`,
+          '#e05545',
+          1.05
+        );
+        this.callbacks.onChronicle(
+          witness.name,
+          `Spotted you stealing in ${prop.ownerLabel}! (${FACTION_META[prop.factionId].name} -${repLoss} Standing)`,
+          'omen'
+        );
+        sfx.hit(false);
+        this.emitHud();
+        return { opened: false, witnessedBy: witness.name };
       }
-      this.openedOverworldChests.add(`${tx},${ty}`);
-      this.spawnDrop(cx, cy, 'gold_coin', 400 + Math.floor(Math.random() * 5) * 100);
-      this.spawnDrop(cx, cy, 'bread', 1);
-      this.spawnParticles(cx, cy, '#f7d66d', 8, 60);
-      this.spawnFloatingText(cx, cy - 16, 'Found Supplies!', '#f7d66d', 1.0);
+
+      const key = this.getChestContainerKey(this.currentZone.id, this.currentZone.floor, tx, ty);
+      const hadContainer = this.chestContainers.has(key);
+      const container = this.getOrCreateChestContainer(tx, ty, false);
+      if (!hadContainer && prop.buildingKind === 'hall' && Math.random() < 0.28) {
+        this.tryGrantBlueprintDiscovery();
+      }
+      if (!hadContainer && (container.items.length > 0 || container.goldCopper > 0)) {
+        this.spawnParticles(cx, cy, '#f7d66d', 9, 65);
+      }
       sfx.catchFish();
-      return;
-    }
-
-    // Owned property — check NPC vision cones & stealth noise!
-    const witness = this.findCrimeWitness();
-    if (witness) {
-      witness.lookAngle = Math.atan2(this.player.y - witness.y, this.player.x - witness.x);
-      witness.facing = Math.cos(witness.lookAngle) >= 0 ? 1 : -1;
-      const repLoss = 20;
-      this.character.factions[prop.factionId] = (this.character.factions[prop.factionId] ?? 0) - repLoss;
-      if (prop.factionId === 'guild') {
-        this.character.guildPoints = Math.max(0, this.character.guildPoints - 5);
+      if (this.callbacks.onOpenChest) {
+        this.paused = true;
+        this.callbacks.onOpenChest(container.key);
       }
-      this.spawnFloatingText(witness.x, witness.y - 24, 'Thief!', '#e05545', 1.2);
-      this.spawnFloatingText(
-        cx,
-        cy - 18,
-        `Caught by ${witness.name.split(' ')[0]}! (-${repLoss} Rep)`,
-        '#e05545',
-        1.05
-      );
-      this.callbacks.onChronicle(
-        witness.name,
-        `Spotted you stealing in ${prop.ownerLabel}! (${FACTION_META[prop.factionId].name} -${repLoss} Standing)`,
-        'omen'
-      );
-      sfx.hit(false);
-      this.emitHud();
-      return;
+      return { opened: true, key: container.key };
     }
 
-    // Unseen theft succeeds — mark chest looted & grant building-appropriate goods
-    if (this.currentZone.kind !== 'overworld') {
-      const fm = this.getActiveFloorMap();
-      if (!fm) return;
-      if (!fm.openedChests) fm.openedChests = [];
-      fm.openedChests.push(`${tx},${ty}`);
-    } else {
-      this.openedOverworldChests.add(`${tx},${ty}`);
-    }
-
-    if (prop.buildingKind === 'smithy') {
-      this.spawnDrop(cx, cy, 'gold_coin', 600);
-      this.spawnDrop(cx, cy, 'iron_ingot', 2);
-      this.spawnDrop(cx, cy, 'iron_ore', 2);
-    } else if (prop.buildingKind === 'millhouse') {
-      this.spawnDrop(cx, cy, 'gold_coin', 500);
-      this.spawnDrop(cx, cy, 'fine_flour', 2);
-      this.spawnDrop(cx, cy, 'wheat_seed', 2);
-    } else if (prop.buildingKind === 'apothecary') {
-      this.spawnDrop(cx, cy, 'gold_coin', 700);
-      this.spawnDrop(cx, cy, 'chirurgeon_poultice', 2);
-      this.spawnDrop(cx, cy, 'mandrake_seed', 1);
-    } else if (prop.buildingKind === 'sawmill') {
-      this.spawnDrop(cx, cy, 'gold_coin', 500);
-      this.spawnDrop(cx, cy, 'wood', 4);
-      this.spawnDrop(cx, cy, 'arrow_bundle', 2);
-    } else if (prop.buildingKind === 'tannery') {
-      this.spawnDrop(cx, cy, 'gold_coin', 550);
-      this.spawnDrop(cx, cy, 'cured_leather', 2);
-      this.spawnDrop(cx, cy, 'woven_cloth', 1);
-    } else if (prop.buildingKind === 'storehouse') {
-      this.spawnDrop(cx, cy, 'gold_coin', 850);
-      this.spawnDrop(cx, cy, 'salted_rations', 2);
-      this.spawnDrop(cx, cy, 'pickled_greens', 1);
-    } else if (prop.buildingKind === 'butchery') {
-      this.spawnDrop(cx, cy, 'gold_coin', 650);
-      this.spawnDrop(cx, cy, 'smoked_boar_ham', 1);
-      this.spawnDrop(cx, cy, 'raw_venison', 2);
-      this.spawnDrop(cx, cy, 'salted_rations', 1);
-    } else if (prop.buildingKind === 'hall') {
-      this.spawnDrop(cx, cy, 'gold_coin', 1100);
-      this.spawnDrop(cx, cy, 'healing_salve', 1);
-      this.spawnDrop(cx, cy, 'iron_ingot', 1);
-      if (Math.random() < 0.28) this.tryGrantBlueprintDiscovery();
-    } else {
-      this.spawnDrop(cx, cy, 'gold_coin', 500);
-      this.spawnDrop(cx, cy, 'bread', 1);
-      this.spawnDrop(cx, cy, 'wool', 1);
-    }
-    this.spawnParticles(cx, cy, '#f7d66d', 9, 65);
-    this.spawnFloatingText(cx, cy - 16, 'Stolen unseen!', '#f7d66d', 1.0);
+    const container = this.getOrCreateChestContainer(tx, ty, false);
     sfx.catchFish();
+    if (this.callbacks.onOpenChest) {
+      this.paused = true;
+      this.callbacks.onOpenChest(container.key);
+    }
+    return { opened: true, key: container.key };
+  }
+
+  public getChestSession(chestKey: string): {
+    key: string;
+    title: string;
+    ownerLabel: string;
+    isOwned: boolean;
+    isPlayerChest: boolean;
+    isDungeon: boolean;
+    goldCopper: number;
+    items: Array<{
+      id: string;
+      name: string;
+      count: number;
+      freshness?: number;
+      weight: number;
+      category: string;
+    }>;
+  } | null {
+    const parsed = this.parseChestKey(chestKey);
+    const container = this.chestContainers.get(chestKey);
+    if (!parsed && !container) return null;
+
+    let isOwned = false;
+    let isPlayerChest = true;
+    let ownerLabel = 'Storage Chest';
+    let isDungeon = false;
+    if (parsed) {
+      const tile =
+        parsed.zoneId === this.currentZone.id && parsed.floor === this.currentZone.floor
+          ? this.getTile(parsed.tx, parsed.ty)
+          : undefined;
+      isDungeon =
+        tile === 'dungeon_chest' ||
+        parsed.zoneId.startsWith('crypt_') ||
+        parsed.zoneId.startsWith('quarry_') ||
+        parsed.zoneId.startsWith('dungeon_');
+      if (isDungeon) {
+        isOwned = false;
+        isPlayerChest = false;
+        ownerLabel = `Crypt Floor ${Math.max(1, parsed.floor)}`;
+      } else if (parsed.zoneId === this.currentZone.id && parsed.floor === this.currentZone.floor) {
+        const prop = this.getChestPropertyInfo(parsed.tx, parsed.ty);
+        isOwned = prop.isOwned;
+        isPlayerChest = prop.isPlayerChest;
+        ownerLabel = prop.ownerLabel;
+      }
+    }
+
+    const activeContainer = container ?? (parsed ? this.getOrCreateChestContainer(parsed.tx, parsed.ty, isDungeon) : null);
+    if (!activeContainer) return null;
+
+    const title = isDungeon
+      ? 'Crypt Chest'
+      : isPlayerChest
+        ? 'Your Chest'
+        : isOwned
+          ? `${ownerLabel} Chest`
+          : 'Supply Chest';
+
+    return {
+      key: activeContainer.key,
+      title,
+      ownerLabel,
+      isOwned,
+      isPlayerChest,
+      isDungeon,
+      goldCopper: activeContainer.goldCopper,
+      items: activeContainer.items
+        .filter((it) => it.count > 0 && Boolean(ITEM_CATALOG[it.id]))
+        .map((it) => {
+          const def = ITEM_CATALOG[it.id];
+          return {
+            id: it.id,
+            name: def.name,
+            count: it.count,
+            freshness: def.perishDays ? (it.freshness ?? 100) : undefined,
+            weight: def.weight,
+            category: def.category,
+          };
+        }),
+    };
+  }
+
+  public transferChestToPlayer(
+    chestKey: string,
+    itemId: string,
+    requestedCount: number
+  ): { ok: boolean; moved: number; message: string } {
+    const container = this.chestContainers.get(chestKey);
+    if (!container) return { ok: false, moved: 0, message: 'Chest is no longer available.' };
+    const idx = container.items.findIndex((it) => it.id === itemId && it.count > 0);
+    if (idx === -1) return { ok: false, moved: 0, message: 'Item not found in chest.' };
+    const entry = container.items[idx];
+    const def = ITEM_CATALOG[itemId];
+    if (!def) return { ok: false, moved: 0, message: 'Unknown item.' };
+    const take = Math.max(1, Math.min(Math.floor(requestedCount), entry.count));
+    const alreadyInPack = this.character.inventory.some((i) => i.id === itemId && i.count > 0);
+    if (!alreadyInPack && !canFitItemInPack(this.character, itemId)) {
+      return { ok: false, moved: 0, message: 'Backpack is full — clear space first.' };
+    }
+    this.addItem(itemId, take, entry.freshness);
+    entry.count -= take;
+    if (entry.count <= 0) {
+      container.items.splice(idx, 1);
+    }
+    const parsed = this.parseChestKey(chestKey);
+    if (parsed && parsed.zoneId === this.currentZone.id && parsed.floor === this.currentZone.floor) {
+      this.markChestTouched(parsed.tx, parsed.ty, this.currentZone.kind === 'dungeon');
+    }
+    sfx.catchFish();
+    this.emitHud();
+    return { ok: true, moved: take, message: `Took ${take}x ${def.name}.` };
+  }
+
+  public transferPlayerToChest(
+    chestKey: string,
+    itemId: string,
+    requestedCount: number
+  ): { ok: boolean; moved: number; message: string } {
+    const container = this.chestContainers.get(chestKey);
+    if (!container) return { ok: false, moved: 0, message: 'Chest is no longer available.' };
+    const invItem = this.character.inventory.find((i) => i.id === itemId && i.count > 0);
+    if (!invItem) return { ok: false, moved: 0, message: 'Item not found in your pack.' };
+    const def = ITEM_CATALOG[itemId];
+    if (!def) return { ok: false, moved: 0, message: 'Unknown item.' };
+    const give = Math.max(1, Math.min(Math.floor(requestedCount), invItem.count));
+    const incomingFresh = def.perishDays ? (invItem.freshness ?? 100) : undefined;
+    if (!this.consumeItem(itemId, give)) {
+      return { ok: false, moved: 0, message: 'Not enough items in pack.' };
+    }
+
+    const existing = container.items.find((it) => it.id === itemId);
+    if (existing) {
+      if (def.perishDays) {
+        const curFresh = existing.freshness ?? 100;
+        const addFresh = incomingFresh ?? 100;
+        const total = existing.count + give;
+        existing.freshness = Math.min(100, Math.round((curFresh * existing.count + addFresh * give) / total));
+      }
+      existing.count += give;
+    } else {
+      container.items.push({
+        id: itemId,
+        count: give,
+        ...(def.perishDays ? { freshness: incomingFresh ?? 100 } : {}),
+      });
+    }
+    sfx.build();
+    this.emitHud();
+    return { ok: true, moved: give, message: `Stored ${give}x ${def.name}.` };
+  }
+
+  public transferAllChestToPlayer(chestKey: string): {
+    ok: boolean;
+    itemsMoved: number;
+    copperMoved: number;
+    message: string;
+  } {
+    const container = this.chestContainers.get(chestKey);
+    if (!container) return { ok: false, itemsMoved: 0, copperMoved: 0, message: 'Chest unavailable.' };
+    let copperMoved = 0;
+    if (container.goldCopper > 0) {
+      copperMoved = container.goldCopper;
+      this.character.gold += copperMoved;
+      container.goldCopper = 0;
+    }
+    let itemsMoved = 0;
+    let packBlocked = false;
+    for (const entry of [...container.items]) {
+      const res = this.transferChestToPlayer(chestKey, entry.id, entry.count);
+      if (res.ok) {
+        itemsMoved += res.moved;
+      } else {
+        packBlocked = true;
+      }
+    }
+    const parsed = this.parseChestKey(chestKey);
+    if (parsed && parsed.zoneId === this.currentZone.id && parsed.floor === this.currentZone.floor) {
+      this.markChestTouched(parsed.tx, parsed.ty, this.currentZone.kind === 'dungeon');
+    }
+    this.emitHud();
+    if (itemsMoved === 0 && copperMoved === 0) {
+      return {
+        ok: false,
+        itemsMoved: 0,
+        copperMoved: 0,
+        message: packBlocked ? 'Backpack is full — clear space first.' : 'Chest is already empty.',
+      };
+    }
+    return {
+      ok: true,
+      itemsMoved,
+      copperMoved,
+      message: packBlocked ? 'Took what fit in your backpack; some items remain in the chest.' : 'Cleared chest into your backpack.',
+    };
+  }
+
+  public transferChestCoin(
+    chestKey: string,
+    direction: 'take' | 'store',
+    copperAmount: number
+  ): { ok: boolean; moved: number; message: string } {
+    const container = this.chestContainers.get(chestKey);
+    if (!container) return { ok: false, moved: 0, message: 'Chest unavailable.' };
+    const req = Math.max(0, Math.floor(copperAmount));
+    if (req <= 0) return { ok: false, moved: 0, message: 'Enter an amount.' };
+    if (direction === 'take') {
+      const amt = Math.min(req, container.goldCopper);
+      if (amt <= 0) return { ok: false, moved: 0, message: 'No coin left in chest.' };
+      container.goldCopper -= amt;
+      this.character.gold += amt;
+      sfx.catchFish();
+      this.emitHud();
+      return { ok: true, moved: amt, message: 'Withdrew coin from chest.' };
+    }
+    const amt = Math.min(req, this.character.gold);
+    if (amt <= 0) return { ok: false, moved: 0, message: 'No coin in purse to deposit.' };
+    this.character.gold -= amt;
+    container.goldCopper += amt;
+    sfx.build();
+    this.emitHud();
+    return { ok: true, moved: amt, message: 'Deposited coin into chest.' };
   }
 
   // ---------------- STRONGHOLD BANNERS & VILLAGE REAL ESTATE ----------------
@@ -10305,8 +10780,18 @@ export class GameSimulation {
     let best = this.towns[0] ?? { name: 'Oakhaven Guildhall', tx: 37, ty: 38, kind: 'guild_citadel' as const };
     let bestD = Infinity;
     for (const t of this.towns) {
-      const refTx = npc.insideZoneId ? this.currentZone.returnTx : npc.x / TILE_SIZE;
-      const refTy = npc.insideZoneId ? this.currentZone.returnTy : npc.y / TILE_SIZE;
+      let refTx = npc.x / TILE_SIZE;
+      let refTy = npc.y / TILE_SIZE;
+      if (npc.insideZoneId) {
+        if (this.currentZone.kind === 'interior' && this.currentZone.id === npc.insideZoneId) {
+          refTx = this.currentZone.returnTx;
+          refTy = this.currentZone.returnTy;
+        } else {
+          const m = npc.insideZoneId.match(/_(-?\d+)_(-?\d+)$/);
+          refTx = m ? Number(m[1]) : (npc.workDoorTx ?? npc.homeDoorTx ?? npc.homeTx ?? refTx);
+          refTy = m ? Number(m[2]) : (npc.workDoorTy ?? npc.homeDoorTy ?? npc.homeTy ?? refTy);
+        }
+      }
       const d = Math.hypot(t.tx - refTx, t.ty - refTy);
       if (d < bestD) {
         bestD = d;
@@ -10559,6 +11044,246 @@ export class GameSimulation {
     sfx.catchFish();
     this.emitHud();
     return { ok: true, message: `Sold ${name} to ${npc.name.split(' ')[0]} for ${formatCurrency(value)}.` };
+  }
+
+  public restOnBenchAt(tx: number, ty: number): void {
+    const eff = this.getEffectiveStats();
+    const maxStam = this.character.stats.maxStamina;
+    const prevStam = this.player.stamina;
+    const prevWarmth = this.player.warmth;
+    this.player.stamina = Math.min(maxStam, this.player.stamina + 26);
+    if (this.currentZone.kind === 'interior') {
+      this.player.warmth = Math.min(100, this.player.warmth + 10);
+      this.player.hp = Math.min(eff.maxHp, this.player.hp + 2);
+    } else {
+      this.player.warmth = Math.min(100, this.player.warmth + 4);
+    }
+    const gainedStam = Math.round(this.player.stamina - prevStam);
+    const gainedWarmth = Math.round(this.player.warmth - prevWarmth);
+    const bx = tx * TILE_SIZE + 16;
+    const by = ty * TILE_SIZE + 12;
+    this.spawnParticles(bx, by, '#f7d66d', 6, 36);
+    const note =
+      gainedStam > 0 || gainedWarmth > 0
+        ? `Rested on Bench${gainedStam > 0 ? ` · +${gainedStam} Stamina` : ''}${gainedWarmth > 0 ? ` · +${gainedWarmth} Warmth` : ''}`
+        : 'Seated on Oak Bench';
+    this.spawnFloatingText(bx, by - 14, note, '#f7d66d', 0.95);
+    this.emitHud();
+  }
+
+  public getNearestMarketContext(): {
+    town: TownInfo;
+    settlement: SettlementEconomy;
+    towns: TownInfo[];
+    weather: WeatherType;
+    factionId: FactionId;
+    isRemoteStall: boolean;
+  } {
+    const refTx =
+      this.currentZone.kind === 'overworld'
+        ? Math.floor(this.player.x / TILE_SIZE)
+        : this.currentZone.returnTx;
+    const refTy =
+      this.currentZone.kind === 'overworld'
+        ? Math.floor(this.player.y / TILE_SIZE)
+        : this.currentZone.returnTy;
+    const exactTown = this.getTownForPoint(refTx, refTy, 28);
+    let town = exactTown;
+    if (!town) {
+      let best: TownInfo = this.towns[0] ?? { name: 'Oakhaven Guildhall', tx: 37, ty: 38, kind: 'guild_citadel' };
+      let bestD = Infinity;
+      for (const t of this.towns) {
+        const d = Math.hypot(t.tx - refTx, t.ty - refTy);
+        if (d < bestD) {
+          bestD = d;
+          best = t;
+        }
+      }
+      town = best;
+    }
+    const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
+    const factionId: FactionId =
+      town.kind === 'guild_citadel'
+        ? 'guild'
+        : town.kind === 'marsh_haven'
+          ? 'ashen_order'
+          : 'hearthwardens';
+    return {
+      town,
+      settlement: econMap[town.name],
+      towns: this.towns,
+      weather: this.worldSave.weather,
+      factionId,
+      isRemoteStall: !exactTown,
+    };
+  }
+
+  public buyItemAtMarketStall(itemId: string, count: number): { ok: boolean; message: string } {
+    if (!Number.isSafeInteger(count) || count <= 0) {
+      return { ok: false, message: 'Select a valid quantity to buy.' };
+    }
+    const { town, settlement, towns, weather, factionId } = this.getNearestMarketContext();
+    const quote = quoteItemInSettlement(itemId, settlement, towns, town, weather, this.character, factionId);
+    if (quote.lockedReason) return { ok: false, message: quote.lockedReason };
+    if (quote.stock < count) return { ok: false, message: `Only ${quote.stock} left at this stall.` };
+    const totalCost = quote.buyPrice * count;
+    if (this.character.gold < totalCost) return { ok: false, message: `Requires ${formatCurrency(totalCost)}.` };
+    if (!canFitItemInPack(this.character, itemId)) {
+      return { ok: false, message: 'Pack Full! Drop items or buy a larger pack.' };
+    }
+    this.character.gold -= totalCost;
+    settlement.treasuryGold += totalCost;
+    settlement.stock[itemId] = Math.max(0, (settlement.stock[itemId] ?? 0) - count);
+    this.addItem(itemId, count);
+    sfx.catchFish();
+    this.emitHud();
+    return {
+      ok: true,
+      message: `Bought ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} for ${formatCurrency(totalCost)}.`,
+    };
+  }
+
+  public sellItemAtMarketStall(itemId: string, count: number): { ok: boolean; message: string } {
+    if (!Number.isSafeInteger(count) || count <= 0) {
+      return { ok: false, message: 'Select a valid quantity to sell.' };
+    }
+    const have = this.getItemCount(itemId);
+    if (have < count) return { ok: false, message: 'Not enough in pack.' };
+    const { town, settlement, towns, weather, factionId } = this.getNearestMarketContext();
+    if ((this.character.factions[factionId] ?? 0) < 0) {
+      return { ok: false, message: 'Merchants refuse trade while your standing is Unfriendly.' };
+    }
+    const inventoryItem = this.character.inventory.find((item) => item.id === itemId);
+    const freshness = inventoryItem?.perishDays ? inventoryItem.freshness ?? 100 : 100;
+    const quote = quoteItemInSettlement(itemId, settlement, towns, town, weather, this.character, factionId, freshness);
+    const sale = quoteSaleBatch(itemId, count, settlement, towns, town, weather, this.character, factionId, freshness);
+    if (sale.count !== count) {
+      if (sale.count === 0 && settlement.treasuryGold < quote.sellPrice) {
+        return { ok: false, message: `${town.name} stall purse cannot afford this trade right now.` };
+      }
+      const capacity = Math.max(0, (MARKET_ITEM_META[itemId]?.targetStock ?? 8) * 3 - quote.stock);
+      return {
+        ok: false,
+        message:
+          capacity < count
+            ? `Stall bin can only take ${capacity} more at current stock.`
+            : `Stall purse can only afford ${sale.count} at current demand.`,
+      };
+    }
+    this.consumeItem(itemId, count);
+    this.character.gold += sale.totalPayout;
+    settlement.treasuryGold -= sale.totalPayout;
+    settlement.stock[itemId] = (settlement.stock[itemId] ?? 0) + count;
+    sfx.catchFish();
+    this.emitHud();
+    return {
+      ok: true,
+      message: `Sold ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} for ${formatCurrency(sale.totalPayout)}${
+        inventoryItem?.perishDays && freshness < 65 ? ' (reduced for freshness)' : ''
+      }.`,
+    };
+  }
+
+  public sellEquipAtMarketStall(kind: 'weapon' | 'shield' | 'armor', equipId: string): { ok: boolean; message: string } {
+    const { town, settlement, factionId } = this.getNearestMarketContext();
+    if ((this.character.factions[factionId] ?? 0) < 0) {
+      return { ok: false, message: 'Merchants refuse trade while your standing is Unfriendly.' };
+    }
+    let name = '';
+    let value = 0;
+    if (kind === 'weapon') {
+      if (isWeaponEquipped(this.character, equipId)) return { ok: false, message: 'Unequip before selling.' };
+      const w = this.character.weapons.find((x) => x.id === equipId);
+      if (!w) return { ok: false, message: 'Weapon not found.' };
+      value = Math.max(500, Math.round(appraiseEquipmentValue(w, 'weapon') * 0.8));
+      name = w.name;
+      if (settlement.treasuryGold < value) {
+        return { ok: false, message: `Stall purse (${formatCurrency(settlement.treasuryGold)}) cannot afford ${formatCurrency(value)}.` };
+      }
+      this.character.weapons = this.character.weapons.filter((x) => x.id !== equipId);
+      if (this.character.backpackGrid) delete this.character.backpackGrid[`weapon:${equipId}`];
+      this.character.hotbar = this.character.hotbar.map((s) => (s && s.kind === 'weapon' && s.refId === equipId ? null : s));
+    } else if (kind === 'shield') {
+      if (equipId === this.character.equippedShieldId) return { ok: false, message: 'Unequip before selling.' };
+      const s = this.character.shields.find((x) => x.id === equipId);
+      if (!s) return { ok: false, message: 'Shield not found.' };
+      value = Math.max(500, Math.round(appraiseEquipmentValue(s, 'shield') * 0.8));
+      name = s.name;
+      if (settlement.treasuryGold < value) {
+        return { ok: false, message: `Stall purse (${formatCurrency(settlement.treasuryGold)}) cannot afford ${formatCurrency(value)}.` };
+      }
+      this.character.shields = this.character.shields.filter((x) => x.id !== equipId);
+      if (this.character.backpackGrid) delete this.character.backpackGrid[`shield:${equipId}`];
+      this.character.hotbar = this.character.hotbar.map((slot) => (slot && slot.kind === 'shield' && slot.refId === equipId ? null : slot));
+    } else {
+      if (isArmorEquipped(this.character, equipId)) return { ok: false, message: 'Unequip before selling.' };
+      const a = this.character.armors.find((x) => x.id === equipId);
+      if (!a) return { ok: false, message: 'Armor not found.' };
+      value = Math.max(500, Math.round(appraiseEquipmentValue(a, 'armor') * 0.8));
+      name = a.name;
+      if (settlement.treasuryGold < value) {
+        return { ok: false, message: `Stall purse (${formatCurrency(settlement.treasuryGold)}) cannot afford ${formatCurrency(value)}.` };
+      }
+      this.character.armors = this.character.armors.filter((x) => x.id !== equipId);
+      if (this.character.backpackGrid) delete this.character.backpackGrid[`armor:${equipId}`];
+    }
+    settlement.treasuryGold -= value;
+    this.character.gold += value;
+    sfx.catchFish();
+    this.emitHud();
+    return { ok: true, message: `Sold ${name} at ${town.name} stall for ${formatCurrency(value)}.` };
+  }
+
+  public studyTreatiseAtBookshelf(treatiseId: string, title: string, xpReward: number): { ok: boolean; message: string } {
+    const studied = this.character.studiedTreatises ?? [];
+    if (studied.includes(treatiseId)) {
+      return { ok: true, message: `Reviewed "${title}".` };
+    }
+    this.character.studiedTreatises = [...studied, treatiseId];
+    this.addXp(xpReward);
+    sfx.levelUp();
+    this.callbacks.onChronicle('Archive Bookshelf', `Studied "${title}" (+${xpReward} XP).`, 'system');
+    this.emitHud();
+    return { ok: true, message: `Studied "${title}" (+${xpReward} XP gained)!` };
+  }
+
+  public whetWeaponOnRack(weaponId: string, catalyst: 'stone' | 'animal_fat'): { ok: boolean; message: string } {
+    const w = this.character.weapons.find((x) => x.id === weaponId);
+    if (!w) return { ok: false, message: 'Weapon not found.' };
+    if (w.isUnique) return { ok: false, message: 'Unique relics keep a timeless edge and cannot be ground down.' };
+    if (this.getItemCount(catalyst) < 1) {
+      return { ok: false, message: `Requires 1 ${ITEM_CATALOG[catalyst]?.name ?? catalyst}.` };
+    }
+    if (catalyst === 'stone') {
+      if (w.quality === 'crude') {
+        this.consumeItem('stone', 1);
+        w.quality = 'standard';
+        w.damage += 2;
+        sfx.build();
+        this.emitHud();
+        return { ok: true, message: `Honed ${w.name} from Crude to Standard (+2 DMG).` };
+      }
+      if ((w.temperLevel ?? 0) < 1) {
+        this.consumeItem('stone', 1);
+        w.temperLevel = 1;
+        w.damage += 2;
+        sfx.build();
+        this.emitHud();
+        return { ok: true, message: `Sharpened ${w.name} on the whetstone (+1 Honed, +2 DMG).` };
+      }
+      return { ok: false, message: `${w.name} is already whetted. Use a Runic Anvil for deeper tempering.` };
+    }
+    // Tallow / animal_fat oil conditioning (+1 speed tier / +1 DMG if not oiled/honed yet)
+    if ((w.temperLevel ?? 0) < 1) {
+      this.consumeItem('animal_fat', 1);
+      w.temperLevel = 1;
+      w.damage += 1;
+      w.speed = Number(Math.min(4.5, w.speed + 0.1).toFixed(2));
+      sfx.build();
+      this.emitHud();
+      return { ok: true, message: `Oiled & balanced ${w.name} (+1 DMG, +0.10 Speed).` };
+    }
+    return { ok: false, message: `${w.name} is already oiled and honed.` };
   }
 
   public studyBlueprintFromNpc(npc: WorldNPC, blueprintId: string): { ok: boolean; message: string } {

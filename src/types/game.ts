@@ -66,17 +66,18 @@ export type TileType =
   | 'smoke_rack'
   | 'drying_rack'
   | 'market_stall'
-  | 'fishery'
   | 'apothecary_bench'
   | 'weapon_rack'
   | 'carpenter_bench'
   | 'tanning_vat'
   | 'grain_sacks'
-  | 'butcher_block';
+  | 'butcher_block'
+  | 'bakery_oven';
 
 export type WorkstationKind =
   | 'campfire'
   | 'hearth'
+  | 'bakery_oven'
   | 'smelter'
   | 'forge'
   | 'anvil'
@@ -88,6 +89,10 @@ export type WorkstationKind =
   | 'drying_rack'
   | 'salting_barrel'
   | 'apothecary_bench'
+  | 'market_stall'
+  | 'bookshelf'
+  | 'weapon_rack'
+  | 'grain_sacks'
   | 'guild_board'
   | 'mirror'
   | 'beast_groomer'
@@ -387,6 +392,7 @@ export interface CharacterSave {
   bestiary?: Partial<Record<EnemyKind, BestiaryEntry>>;
   wildlifeBestiary?: Partial<Record<AnimalKind, BestiaryEntry>>;
   knownBlueprints?: string[];
+  studiedTreatises?: string[];
   gold: number;
   currencyVersion?: number;
   soulShards: number;
@@ -748,6 +754,19 @@ export interface FloorMapData {
   cleared?: boolean;
 }
 
+export interface ChestItemEntry {
+  id: string;
+  count: number;
+  freshness?: number;
+}
+
+export interface ChestContainer {
+  key: string;
+  seeded: boolean;
+  items: ChestItemEntry[];
+  goldCopper: number;
+}
+
 export interface VillageBuilding {
   id: string;
   townName: string;
@@ -925,6 +944,7 @@ export interface WorldSave {
   interiorMaps?: Record<string, FloorMapData>;
   dungeonMaps?: Record<string, FloorMapData>;
   openedChests?: string[];
+  chestContainers?: Record<string, ChestContainer>;
   villageFarmsSeeded?: boolean;
   economyState?: Record<string, SettlementEconomy>;
   signLabels?: Record<string, { title: string; profession: string }>;

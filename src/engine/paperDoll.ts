@@ -1,5 +1,6 @@
 import { AnimalKind, ArmorDef, Enemy, EnemyKind, PaperDollView, PixelGrid16, RaceId, WeaponKind, WorldAnimal } from '../types/game';
 import {
+  ITEM_SPRITES,
   PAPER_DOLL_H,
   PAPER_DOLL_LEN,
   PAPER_DOLL_W,
@@ -57,7 +58,8 @@ export type PaperDollHeldTool =
   | 'pitchfork'
   | 'staff'
   | 'ledger'
-  | 'cleaver';
+  | 'cleaver'
+  | 'fishing_rod';
 
 export interface PaperDollSpec {
   skin: string;
@@ -1153,6 +1155,40 @@ export function buildNpcPaperDollSpec(params: {
     });
   }
 
+  // Fisherman / Angler
+  if (occupation === 'fisherman' || spriteKey === 'fisherman') {
+    return applyRace({
+      skin,
+      skinShadow: shadeColor(skin, -26),
+      skinHi: shadeColor(skin, 16),
+      eye: raceEye,
+      hair,
+      hairHi,
+      beard: hasBeard ? hair : undefined,
+      beardHi: hasBeard ? hairHi : undefined,
+      headgear: race === 'elf' ? 'ranger_hood' : 'straw_hat',
+      headgearMain: race === 'elf' ? '#2c4c5c' : '#9c8353',
+      headgearHi: race === 'elf' ? '#46748a' : '#cfa16b',
+      headgearTrim: '#2d5980',
+      bodyStyle: 'overalls',
+      chestMain: '#385769',
+      chestHi: '#537b94',
+      chestShadow: '#233742',
+      chestTrim: '#cfa16b',
+      sleeveMain: '#63533d',
+      sleeveHi: '#8a7456',
+      forearmColor: skin,
+      forearmHi: shadeColor(skin, 16),
+      gloveColor: '#473023',
+      pantsMain: '#2e3c47',
+      pantsHi: '#4a5d6e',
+      bootMain: '#241a14',
+      bootHi: '#453226',
+      bootSole: '#141013',
+      heldTool: 'fishing_rod',
+    });
+  }
+
   // Merchant
   if (occupation === 'merchant' || spriteKey === 'merchant') {
     return applyRace({
@@ -2119,6 +2155,20 @@ function drawHeldToolInHand(
     ctx.fillRect(-1, -12, 1.5, 9);
     ctx.fillStyle = '#a32929';
     ctx.fillRect(1, -5, 1.5, 2);
+  } else if (tool === 'fishing_rod') {
+    const rodGrid = ITEM_SPRITES.fishing_rod;
+    if (isValidSpriteGrid(rodGrid)) {
+      const rodCanvas = getSpriteCanvas(rodGrid);
+      ctx.save();
+      ctx.rotate(-0.18);
+      ctx.drawImage(rodCanvas, -4, -14, 16, 16);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#693c21';
+      ctx.fillRect(0, -14, 2, 18);
+      ctx.fillStyle = '#cfa16b';
+      ctx.fillRect(0, -2, 2, 2);
+    }
   }
 
   ctx.restore();
@@ -2158,6 +2208,7 @@ export interface DrawPaperDollOptions {
   shieldSprite?: PixelGrid16 | null;
   blocking?: boolean;
   showWeaponsInSwing?: boolean;
+  hideHeldTool?: boolean;
   scale?: number;
 }
 
@@ -2557,7 +2608,9 @@ export function drawPaperDoll(
 
     // Held Tool or Weapon/Shield on Center View
     if (spec.heldTool && spec.heldTool !== 'none') {
-      drawHeldToolInHand(ctx, spec.heldTool, -9, -2 - bob, opts.swingTimer ?? 0);
+      if (!opts.hideHeldTool) {
+        drawHeldToolInHand(ctx, spec.heldTool, -9, -2 - bob, opts.swingTimer ?? 0);
+      }
     } else {
       drawCustomDollWeaponsAndShield(ctx, opts, 'center', bob, stride);
     }
@@ -2680,7 +2733,9 @@ export function drawPaperDoll(
   ctx.drawImage(frontArmCanvas, -4, -1);
 
   if (spec.heldTool && spec.heldTool !== 'none') {
-    drawHeldToolInHand(ctx, spec.heldTool, 2, 10, opts.swingTimer ?? 0);
+    if (!opts.hideHeldTool) {
+      drawHeldToolInHand(ctx, spec.heldTool, 2, 10, opts.swingTimer ?? 0);
+    }
   } else if (opts.showWeaponsInSwing || !opts.swingTimer || opts.swingTimer <= 0) {
     if (isValidSpriteGrid(opts.weaponSprite)) {
       const wCanvas = getSpriteCanvas(opts.weaponSprite);

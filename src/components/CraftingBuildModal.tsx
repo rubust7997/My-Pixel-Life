@@ -18,6 +18,7 @@ type CraftCategoryFilter = 'all' | 'defense' | 'stations' | 'tools' | 'survival'
 
 const STATION_LABELS: Record<CraftingStationId, string> = {
   campfire: 'Campfire / Hearth',
+  bakery_oven: 'Bakery Oven',
   smelter: 'Stone Smelter',
   forge: 'Bastion Forge',
   anvil: 'Runic Anvil',

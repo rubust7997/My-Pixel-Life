@@ -2401,7 +2401,7 @@ export const SPRITE_ITEM_SMOKED_FISH: PixelGrid16 = parseSprite16(
     '................',
     '................',
   ],
-  { o: '#141013', C: '#68402f', c: '#a66b47', W: '#d9b786' }
+  { o: '#141013', C: '#4a5568', c: '#8b8378', W: '#d9d2c5' }
 );
 
 export const SPRITE_ITEM_DRIED_FISH: PixelGrid16 = parseSprite16(
@@ -2423,7 +2423,7 @@ export const SPRITE_ITEM_DRIED_FISH: PixelGrid16 = parseSprite16(
     '................',
     '................',
   ],
-  { o: '#141013', C: '#8b6b47', c: '#c5a06a', W: '#e8d2a7' }
+  { o: '#141013', C: '#6b7c8a', c: '#b0b8bd', W: '#ebe7de' }
 );
 
 export const SPRITE_ITEM_FISHING_BAIT: PixelGrid16 = parseSprite16(
@@ -2841,7 +2841,7 @@ export const SPRITE_ITEM_GRILLED_FISH: PixelGrid16 = parseSprite16(
     '................',
     '................',
   ],
-  { o: '#141013', G: '#b8763e', g: '#e0a463', B: '#4f2814' }
+  { o: '#141013', G: '#5b7285', g: '#a6bac9', B: '#3b2416' }
 );
 
 export const SPRITE_ITEM_TORCH: PixelGrid16 = parseSprite16(
@@ -4750,15 +4750,15 @@ export const SPRITE_ITEM_MANDRAKE: PixelGrid16 = parseSprite16(
 export const SPRITE_ITEM_SALTED_RATIONS: PixelGrid16 = parseSprite16(
   [
     '................',
-    '....oooooooo....',
-    '...oBBBBBBBBo...',
-    '...oWWWWWWWWo...',
-    '..oIIIIIIIIIIo..',
-    '..oBBbBBBBbBBo..',
-    '..oBBbBBBBbBBo..',
-    '..oIIIIIIIIIIo..',
-    '...oBBBBBBBBo...',
-    '....oooooooo....',
+    '................',
+    '....ooooooo.....',
+    '...oRRrSWWRRo...',
+    '..oRRWWRrRRrRo..',
+    '.oRRRrWWWRRSrRo.',
+    '.oRrSRRRRRrWRRo.',
+    '..oRRRRWWRRRRo..',
+    '...ooRRRSRRoo...',
+    '.....oooooo.....',
     '................',
     '................',
     '................',
@@ -4766,7 +4766,689 @@ export const SPRITE_ITEM_SALTED_RATIONS: PixelGrid16 = parseSprite16(
     '................',
     '................',
   ],
-  { o: '#141013', B: '#754624', b: '#a86b3d', I: '#6e7685', W: '#e6e0d4' }
+  { o: '#141013', R: '#6e2220', r: '#963b33', W: '#d9c5a9', S: '#f5f4f0' }
+);
+
+export const SPRITE_ITEM_BRINE_TROUT: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCScCcoo...',
+    '..ooCcSWccCcCo..',
+    '.oCCccSccSccCCo.',
+    '.oCcoCccScCcCCo.',
+    '..ooCccScccSCo..',
+    '....ooCcSccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#496f8a', c: '#8ab8cf', W: '#e8e6e1', S: '#f7f7f5' }
+);
+
+export const SPRITE_ITEM_BRINE_PIKE: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCScCcoo...',
+    '..ooCcSWccCcCo..',
+    '.oCCccSccSccCCo.',
+    '.oCcoCccScCcCCo.',
+    '..ooCccScccSCo..',
+    '....ooCcSccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#5e7355', c: '#a6ba86', W: '#e8e6e1', S: '#f7f7f5' }
+);
+
+export const SPRITE_ITEM_BRINE_PERCH: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCScCcoo...',
+    '..ooCcSWccCcCo..',
+    '.oCCccSccSccCCo.',
+    '.oCcoCccScCcCCo.',
+    '..ooCccScccSCo..',
+    '....ooCcSccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#9c784c', c: '#e0b879', W: '#e8e6e1', S: '#f7f7f5' }
+);
+
+export const SPRITE_ITEM_BRINE_CARP: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCScCcoo...',
+    '..ooCcSWccCcCo..',
+    '.oCCccSccSccCCo.',
+    '.oCcoCccScCcCCo.',
+    '..ooCccScccSCo..',
+    '....ooCcSccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#8c5d45', c: '#cc9168', W: '#e8e6e1', S: '#f7f7f5' }
+);
+
+export const SPRITE_ITEM_SALTED_VENISON: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '....oooooooo....',
+    '..ooMMmSmMMMoo..',
+    '.oMMmSSmMmmMMMo.',
+    '.oMmMMmSWmmMMMo.',
+    '..oMMSmMMMmMMo..',
+    '...oooooooooo...',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', M: '#692422', m: '#993d35', W: '#e6dfd3', S: '#f7f7f5' }
+);
+
+export const SPRITE_ITEM_SALTED_PORK: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '...oooooooooo...',
+    '..oPPpSSppPPPo..',
+    '..oWWWWWWWWWWo..',
+    '..oPPpSWppPPPo..',
+    '..oSSppppSSPPo..',
+    '...oooooooooo...',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', P: '#9c483d', p: '#cf7463', W: '#ebd9c5', S: '#f7f7f5' }
+);
+
+export const SPRITE_ITEM_SALTED_BEEF: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '...oooooooooo...',
+    '..oRRrSWWRRrrRo.',
+    '.oRRrSSRrRRrRRo.',
+    '.oRRWWrrRRSSrRo.',
+    '..oRRrRRRRrRRo..',
+    '...oooooooooo...',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', R: '#5e1a1a', r: '#8f302c', W: '#e3cbb5', S: '#f7f7f5' }
+);
+
+export const SPRITE_ITEM_SALTED_MUTTON: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '....ooooooo.....',
+    '...oMMmSmMMoo...',
+    '..oMmMMmSMmmWWo.',
+    '..oMMSmMMMmMWBo.',
+    '...ooMMMmMMooo..',
+    '.....oooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', M: '#7a332a', m: '#ad5344', W: '#f0ece1', B: '#d1c7b8', S: '#f7f7f5' }
+);
+
+export const SPRITE_ITEM_GRILLED_PIKE: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '.......ooooo....',
+    '....oooGGbGgo...',
+    '..ooGGgBBbBGgo..',
+    '.oGGgBBooBBgGGoo',
+    '.oGGgBBbBBBgGggo',
+    '..ooGGgBBgGGoo..',
+    '....ooGGGGoo....',
+    '......oooo......',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', G: '#6b7547', g: '#a3b366', B: '#3b2414', b: '#4f321c' }
+);
+
+export const SPRITE_ITEM_GRILLED_PERCH: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '.......ooooo....',
+    '....oooGGbGgo...',
+    '..ooGGgBBbBGgo..',
+    '.oGGgBBooBBgGGoo',
+    '.oGGgBBbBBBgGggo',
+    '..ooGGgBBgGGoo..',
+    '....ooGGGGoo....',
+    '......oooo......',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', G: '#b87635', g: '#eab25d', B: '#422210', b: '#593018' }
+);
+
+export const SPRITE_ITEM_GRILLED_CARP: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '.......ooooo....',
+    '....oooGGbGgo...',
+    '..ooGGgBBbBGgo..',
+    '.oGGgBBooBBgGGoo',
+    '.oGGgBBbBBBgGggo',
+    '..ooGGgBBgGGoo..',
+    '....ooGGGGoo....',
+    '......oooo......',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', G: '#8c4b2c', g: '#c77a4a', B: '#381a0c', b: '#4f2714' }
+);
+
+export const SPRITE_ITEM_SMOKED_PIKE: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCccccoo...',
+    '..ooCccWccccCo..',
+    '.oCCccccccccCCo.',
+    '.oCcoCccccccCCo.',
+    '..ooCcccccccCo..',
+    '....ooCccccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#4a4c32', c: '#8c7e4e', W: '#d9c89a' }
+);
+
+export const SPRITE_ITEM_SMOKED_PERCH: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCccccoo...',
+    '..ooCccWccccCo..',
+    '.oCCccccccccCCo.',
+    '.oCcoCccccccCCo.',
+    '..ooCcccccccCo..',
+    '....ooCccccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#7a4923', c: '#c4833d', W: '#edd09c' }
+);
+
+export const SPRITE_ITEM_SMOKED_CARP: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCccccoo...',
+    '..ooCccWccccCo..',
+    '.oCCccccccccCCo.',
+    '.oCcoCccccccCCo.',
+    '..ooCcccccccCo..',
+    '....ooCccccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#5c2f1f', c: '#995335', W: '#cfa682' }
+);
+
+export const SPRITE_ITEM_DRIED_PIKE: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCccccoo...',
+    '..ooCccWccccCo..',
+    '.oCCccccccccCCo.',
+    '.oCcoCccccccCCo.',
+    '..ooCcccccccCo..',
+    '....ooCccccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#7a8262', c: '#b8be91', W: '#e8e4c8' }
+);
+
+export const SPRITE_ITEM_DRIED_PERCH: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCccccoo...',
+    '..ooCccWccccCo..',
+    '.oCCccccccccCCo.',
+    '.oCcoCccccccCCo.',
+    '..ooCcccccccCo..',
+    '....ooCccccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#9e8557', c: '#d6be89', W: '#f2e4c2' }
+);
+
+export const SPRITE_ITEM_DRIED_CARP: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......ooooo.....',
+    '....ooCccccoo...',
+    '..ooCccWccccCo..',
+    '.oCCccccccccCCo.',
+    '.oCcoCccccccCCo.',
+    '..ooCcccccccCo..',
+    '....ooCccccoo...',
+    '......ooooo.....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#876045', c: '#bd906b', W: '#e6cbb0' }
+);
+
+export const SPRITE_ITEM_JERKY_VENISON: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '....oooo........',
+    '...oRRRRo..ooo..',
+    '...oRRrRRoRRRRo.',
+    '..oRRRRroRRRRro.',
+    '..oRRrRRoRRRro..',
+    '..oRRRRRoRRRo...',
+    '...oooo..ooo....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', R: '#59161b', r: '#8f2930' }
+);
+
+export const SPRITE_ITEM_JERKY_BEEF: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '....oooo........',
+    '...oRRRRo..ooo..',
+    '...oRRrRRoRRRRo.',
+    '..oRRRRroRRRRro.',
+    '..oRRrRRoRRRro..',
+    '..oRRRRRoRRRo...',
+    '...oooo..ooo....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', R: '#4f1e14', r: '#7d3423' }
+);
+
+export const SPRITE_ITEM_JERKY_MUTTON: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '....oooo........',
+    '...oRRRRo..ooo..',
+    '...oRRrRRoRRRRo.',
+    '..oRRRRroRRRRro.',
+    '..oRRrRRoRRRro..',
+    '..oRRRRRoRRRo...',
+    '...oooo..ooo....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', R: '#6e341f', r: '#a35633' }
+);
+
+export const SPRITE_ITEM_SMOKED_FOWL: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '....oooo........',
+    '...oRRRRo..ooo..',
+    '...oRRrRRoRRRRo.',
+    '..oRRRRroRRRRro.',
+    '..oRRrRRoRRRro..',
+    '..oRRRRRoRRRo...',
+    '...oooo..ooo....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', R: '#945724', r: '#c9843e' }
+);
+
+export const SPRITE_ITEM_DRIED_VENISON: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '.....ooo...ooo..',
+    '....oRRRo.oRrrO.',
+    '...oRrRRo.oRRRo.',
+    '...oRRrRo.oRrRo.',
+    '....oRRo...oRo..',
+    '.....oo.....o...',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', O: '#141013', R: '#7a2c2b', r: '#ad5049' }
+);
+
+export const SPRITE_ITEM_DRIED_MEAT: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '.....ooo...ooo..',
+    '....oRRRo.oRrrO.',
+    '...oRrRRo.oRRRo.',
+    '...oRRrRo.oRrRo.',
+    '....oRRo...oRo..',
+    '.....oo.....o...',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', O: '#141013', R: '#8a4836', r: '#b86c54' }
+);
+
+export const SPRITE_ITEM_DRIED_FOWL: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '.....ooo...ooo..',
+    '....oRRRo.oRrrO.',
+    '...oRrRRo.oRRRo.',
+    '...oRRrRo.oRrRo.',
+    '....oRRo...oRo..',
+    '.....oo.....o...',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', O: '#141013', R: '#b58a57', r: '#dec08e' }
+);
+
+export const SPRITE_ITEM_BONE_MEAL: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '.......oo.......',
+    '......oWWo......',
+    '.....oWwwWo.....',
+    '....oWwBBwWo....',
+    '...oWWwwwwWWo...',
+    '..oWWwWWWWwWWo..',
+    '..oooooooooooo..',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', W: '#ebe7dc', w: '#d1cab8', B: '#b5ac98' }
+);
+
+export const SPRITE_ITEM_ANTLER_POWDER: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '.......oo.......',
+    '......oAAo......',
+    '.....oAaaAo.....',
+    '....oAaBBaAo....',
+    '...oAAaaaaAAo...',
+    '..oAAaAAAAaAAo..',
+    '..oooooooooooo..',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', A: '#9e7c52', a: '#cfa978', B: '#735634' }
+);
+
+export const SPRITE_ITEM_CURED_LEATHER: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '...oooooooooo...',
+    '..oBBBBBBbbBBo..',
+    '.oBBbBBBBBBbBBo.',
+    '.oBBbBBwwBBbBBo.',
+    '..oBBBBwwBBBBo..',
+    '..oBBbBBBBbBBo..',
+    '...oooooooooo...',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#6e3a1a', b: '#a35d2e', w: '#d9be91' }
+);
+
+export const SPRITE_ITEM_ANTIDOTE_TONIC: PixelGrid16 = parseSprite16(
+  [
+    '......oooo......',
+    '.....oBbbBo.....',
+    '......oooo......',
+    '....ooGGGGoo....',
+    '...oGEeeEEeGo...',
+    '...oGEeeeeEGo...',
+    '...oGEEEEEEGo...',
+    '....oooooooo....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#693c21', b: '#9c6137', G: '#767185', E: '#357a49', e: '#65c479' }
+);
+
+export const SPRITE_ITEM_GLOWCAP_ELIXIR: PixelGrid16 = parseSprite16(
+  [
+    '......oooo......',
+    '.....oBbbBo.....',
+    '......oooo......',
+    '....ooMMMMoo....',
+    '...oMTTttTTMo...',
+    '...oMTttttTMo...',
+    '...oMTTTTTTMo...',
+    '....oooooooo....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#693c21', b: '#9c6137', M: '#b4b7c4', T: '#1f7a8c', t: '#5ce1e6' }
+);
+
+export const SPRITE_ITEM_PINE_LOG: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '...oooooooooo...',
+    '..oBBBBBBBbYYo..',
+    '.oBBbBBBBBYyyYo.',
+    '.oBBBBbBBBYbBYo.',
+    '..oBBBBBBBbYYo..',
+    '...oooooooooo...',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#7a4b2a', b: '#a86e42', Y: '#d9a441', y: '#f2cb6b' }
+);
+
+export const SPRITE_ITEM_BOLT_BUNDLE: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '..........oooo..',
+    '.........oMMmo..',
+    '........oSSmo...',
+    '.......oSSSo....',
+    '......oSSSo.....',
+    '.....oYYYo......',
+    '....oYYYo.......',
+    '....oooo........',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', M: '#8c94a8', m: '#e8ecf2', S: '#4e5566', Y: '#c79748' }
 );
 
 export const SPRITE_ITEM_PICKLED_GREENS: PixelGrid16 = parseSprite16(
@@ -5605,6 +6287,138 @@ export const SPRITE_ITEM_RAVEN_COOP: PixelGrid16 = parseSprite16(
   { o: '#141013', S: '#4e586e', s: '#7683a1', B: '#6b4022', b: '#8f5830', W: '#f0ece1', Y: '#f2b84b' }
 );
 
+export const SPRITE_ITEM_BAKERY_OVEN: PixelGrid16 = parseSprite16(
+  [
+    '......oooo......',
+    '.....oSSsso.....',
+    '....ooSSSSoo....',
+    '...ooRRRRRRoo...',
+    '..oRRrRRRRrRRo..',
+    '..oRRRRrRRRRRo..',
+    '.ooRRRooooRRRoo.',
+    '.oRRRoFFFFoRRRo.',
+    '.oRRRoFOOFoRRRo.',
+    '.oRRRoFOOFoRRRo.',
+    '.oSSSSSSSSSSSSo.',
+    '.oSsSSSSSSSSsSo.',
+    '.oSSSSSSSSSSSSo.',
+    '..oooooooooooo..',
+    '................',
+    '................',
+  ],
+  { o: '#141013', R: '#8c442b', r: '#b56141', S: '#555a6b', s: '#7c8299', F: '#e86a2e', O: '#ffd966' }
+);
+
+export const SPRITE_ITEM_GARLIC_FLATBREAD: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '................',
+    '....oooooooo....',
+    '..ooBBBBBBBBoo..',
+    '.oBBbGGbbGGbBBo.',
+    '.oBbbBBbbWbbbBo.',
+    '.oBBbGGbbGGbBBo.',
+    '..ooBBBBBBBBoo..',
+    '....oooooooo....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#b87a3d', b: '#deb06d', G: '#4a8540', W: '#f4eedd' }
+);
+
+export const SPRITE_ITEM_BERRY_TART: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '....oooooooo....',
+    '..ooCCCCCCCCoo..',
+    '.oCCrrrrrrrrCCo.',
+    '.oCrpRrrpRrrRCo.',
+    '.oCrRRRRrRRRRCo.',
+    '.oCrRrprRrprRCo.',
+    '.oCCrrrrrrrrCCo.',
+    '..ooCCCCCCCCoo..',
+    '....oooooooo....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', C: '#cf954c', r: '#80203a', R: '#a82a4c', p: '#e66789' }
+);
+
+export const SPRITE_ITEM_CHEESE_PASTRY: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '.....oooooo.....',
+    '...ooBBBBBBoo...',
+    '..oBBbYYYYbBBo..',
+    '.oBBYYyYYyYYBBo.',
+    '.oBBbYYYYYYbBBo.',
+    '..oBBBBBBBBBBoo.',
+    '...oooooooooo...',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#c78842', b: '#e3b06b', Y: '#ebd05b', y: '#fff099' }
+);
+
+export const SPRITE_ITEM_MEAT_PIE: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '....oooooooo....',
+    '..ooBBBBBBBBoo..',
+    '.oBBbBooooBbBBo.',
+    '.oBbBBMrrMBBBbo.',
+    '.oBBBBMMMMBBBBo.',
+    '.oBBbBBBBBBbBBo.',
+    '..ooCCCCCCCCoo..',
+    '....oooooooo....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#b87635', b: '#e3af68', C: '#875123', M: '#7a2c24', r: '#a84438' }
+);
+
+export const SPRITE_ITEM_VENISON_PASTY: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '................',
+    '....oooooooo....',
+    '..ooBBBBBBBBoo..',
+    '.oBBbBBBBBBbBBo.',
+    '.oBbMMGGGMMBBbo.',
+    '.oBBBBBBBBBBBBo.',
+    '..ooCCCCCCCCoo..',
+    '....oooooooo....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141013', B: '#b06d2e', b: '#db9e56', C: '#7d491f', M: '#692424', G: '#538a46' }
+);
+
 const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   gold_coin: SPRITE_ITEM_GOLD,
   soul_shard: SPRITE_ITEM_SOUL_SHARD,
@@ -5618,6 +6432,8 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   wheat_grain: SPRITE_ITEM_GRAIN,
   fine_flour: SPRITE_ITEM_FLOUR,
   arcane_powder: SPRITE_ITEM_POWDER,
+  bone_meal: SPRITE_ITEM_BONE_MEAL,
+  antler_powder: SPRITE_ITEM_ANTLER_POWDER,
   bone_shard: SPRITE_ITEM_BONE,
   wool: SPRITE_ITEM_WOOL,
   woven_cloth: SPRITE_ITEM_CLOTH,
@@ -5627,7 +6443,13 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   raw_perch: SPRITE_ITEM_PERCH,
   raw_carp: SPRITE_ITEM_CARP,
   smoked_fish: SPRITE_ITEM_SMOKED_FISH,
+  smoked_pike: SPRITE_ITEM_SMOKED_PIKE,
+  smoked_perch: SPRITE_ITEM_SMOKED_PERCH,
+  smoked_carp: SPRITE_ITEM_SMOKED_CARP,
   dried_fish: SPRITE_ITEM_DRIED_FISH,
+  dried_pike: SPRITE_ITEM_DRIED_PIKE,
+  dried_perch: SPRITE_ITEM_DRIED_PERCH,
+  dried_carp: SPRITE_ITEM_DRIED_CARP,
   fishing_bait: SPRITE_ITEM_FISHING_BAIT,
   raw_meat: SPRITE_ITEM_RAW_MEAT,
   roast_meat: SPRITE_ITEM_ROAST_MEAT,
@@ -5636,7 +6458,7 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   healing_salve: SPRITE_ITEM_SALVE,
   mana_vial: SPRITE_ITEM_MANA,
   arrow_bundle: SPRITE_ITEM_AMMO,
-  bolt_bundle: SPRITE_ITEM_AMMO,
+  bolt_bundle: SPRITE_ITEM_BOLT_BUNDLE,
   axe: SPRITE_ITEM_TOOL_AXE,
   pickaxe: SPRITE_ITEM_TOOL_PICKAXE,
   shovel: SPRITE_ITEM_TOOL_SHOVEL,
@@ -5659,6 +6481,9 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   torch_post: SPRITE_ITEM_TORCH,
   campfire: SPRITE_ITEM_CAMPFIRE,
   grilled_fish: SPRITE_ITEM_GRILLED_FISH,
+  grilled_pike: SPRITE_ITEM_GRILLED_PIKE,
+  grilled_perch: SPRITE_ITEM_GRILLED_PERCH,
+  grilled_carp: SPRITE_ITEM_GRILLED_CARP,
   watchtower: SPRITE_ITEM_STONE,
   raven_coop: SPRITE_ITEM_RAVEN_COOP,
   bedroll: SPRITE_ITEM_STRUCTURE,
@@ -5688,7 +6513,7 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   silver_ore: SPRITE_ITEM_SILVER_ORE,
   silver_ingot: SPRITE_ITEM_SILVER_INGOT,
   raw_gem: SPRITE_ITEM_RAW_GEM,
-  softwood_pine: SPRITE_ITEM_WOOD,
+  softwood_pine: SPRITE_ITEM_PINE_LOG,
   ironwood_log: SPRITE_ITEM_IRONWOOD,
   pine_resin: SPRITE_ITEM_RESIN,
   reeds: SPRITE_ITEM_REEDS,
@@ -5708,16 +6533,23 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   milk: SPRITE_ITEM_MILK,
   cheese: SPRITE_ITEM_CHEESE,
   raw_hide: SPRITE_ITEM_HIDE,
-  cured_leather: SPRITE_ITEM_HIDE,
+  cured_leather: SPRITE_ITEM_CURED_LEATHER,
   feathers: SPRITE_ITEM_FEATHER,
   mushroom_stew: SPRITE_ITEM_STEW,
-  antidote_tonic: SPRITE_ITEM_SALVE,
-  glowcap_elixir: SPRITE_ITEM_MANA,
+  antidote_tonic: SPRITE_ITEM_ANTIDOTE_TONIC,
+  glowcap_elixir: SPRITE_ITEM_GLOWCAP_ELIXIR,
   animal_fat: SPRITE_ITEM_FAT,
   wolf_pelt: SPRITE_ITEM_PELT,
   antler_horn: SPRITE_ITEM_ANTLER,
   fang_trophy: SPRITE_ITEM_FANG,
   cured_jerky: SPRITE_ITEM_JERKY,
+  smoked_venison_jerky: SPRITE_ITEM_JERKY_VENISON,
+  smoked_beef_jerky: SPRITE_ITEM_JERKY_BEEF,
+  smoked_mutton_jerky: SPRITE_ITEM_JERKY_MUTTON,
+  smoked_fowl_strips: SPRITE_ITEM_SMOKED_FOWL,
+  dried_venison: SPRITE_ITEM_DRIED_VENISON,
+  dried_meat: SPRITE_ITEM_DRIED_MEAT,
+  dried_fowl: SPRITE_ITEM_DRIED_FOWL,
   warmth_balm: SPRITE_ITEM_WARMTH_BALM,
   spoiled_food: SPRITE_ITEM_SPOILED,
   fur_mantle: SPRITE_ITEM_FUR_COAT,
@@ -5731,6 +6563,14 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   poppy_seed: SPRITE_ITEM_SEED,
   mandrake_seed: SPRITE_ITEM_HERB,
   salted_rations: SPRITE_ITEM_SALTED_RATIONS,
+  salt_cured_venison: SPRITE_ITEM_SALTED_VENISON,
+  salt_cured_pork: SPRITE_ITEM_SALTED_PORK,
+  salt_cured_beef: SPRITE_ITEM_SALTED_BEEF,
+  salt_cured_mutton: SPRITE_ITEM_SALTED_MUTTON,
+  brine_cured_trout: SPRITE_ITEM_BRINE_TROUT,
+  brine_cured_pike: SPRITE_ITEM_BRINE_PIKE,
+  brine_cured_perch: SPRITE_ITEM_BRINE_PERCH,
+  brine_cured_carp: SPRITE_ITEM_BRINE_CARP,
   pickled_greens: SPRITE_ITEM_PICKLED_GREENS,
   garlic_broth: SPRITE_ITEM_GARLIC_BROTH,
   chirurgeon_poultice: SPRITE_ITEM_POULTICE,
@@ -5768,6 +6608,12 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   seared_steak: SPRITE_ITEM_SEARED_STEAK,
   mutton_stew: SPRITE_ITEM_MUTTON_STEW,
   herb_roast_fowl: SPRITE_ITEM_ROAST_FOWL,
+  bakery_oven: SPRITE_ITEM_BAKERY_OVEN,
+  garlic_flatbread: SPRITE_ITEM_GARLIC_FLATBREAD,
+  berry_tart: SPRITE_ITEM_BERRY_TART,
+  cheese_pastry: SPRITE_ITEM_CHEESE_PASTRY,
+  meat_pie: SPRITE_ITEM_MEAT_PIE,
+  venison_pasty: SPRITE_ITEM_VENISON_PASTY,
 };
 
 export const ITEM_SPRITES: Record<string, PixelGrid16> = Object.fromEntries(

@@ -74,6 +74,9 @@ import { DeedSignModal } from './components/DeedSignModal';
 import { VillageTrialModal } from './components/VillageTrialModal';
 import { StrongholdBannerModal } from './components/StrongholdBannerModal';
 import { MessengerModal, MessengerTab } from './components/MessengerModal';
+import { MarketStallModal } from './components/MarketStallModal';
+import { FurnitureToolKind, FurnitureToolModal } from './components/FurnitureToolModal';
+import { ChestModal } from './components/ChestModal';
 
 type ActiveModal =
   | 'pixel'
@@ -105,6 +108,7 @@ export default function App() {
   const [activeNpc, setActiveNpc] = useState<WorldNPC | null>(null);
   const [activeMountVendor, setActiveMountVendor] = useState<WorldNPC | null>(null);
   const [activeStation, setActiveStation] = useState<WorkstationKind | null>(null);
+  const [activeChestKey, setActiveChestKey] = useState<string | null>(null);
   const [activeDeedSign, setActiveDeedSign] = useState<{
     building: VillageBuilding;
     townName: string;
@@ -348,6 +352,10 @@ export default function App() {
               setActiveStation(kind);
             }
           },
+          onOpenChest: (chestKey) => {
+            if (simRef.current) simRef.current.paused = true;
+            setActiveChestKey(chestKey);
+          },
           onOpenDeedSign: (building, townName, factionId) => {
             if (simRef.current) simRef.current.paused = true;
             setActiveDeedSign({ building: { ...building }, townName, factionId });
@@ -426,6 +434,7 @@ export default function App() {
         activeNpc ||
         activeMountVendor ||
         activeStation ||
+        activeChestKey ||
         activeDeedSign ||
         activeStrongholdBanner ||
         activeScriptedEvent ||
@@ -439,6 +448,7 @@ export default function App() {
     activeNpc,
     activeMountVendor,
     activeStation,
+    activeChestKey,
     activeDeedSign,
     activeStrongholdBanner,
     activeScriptedEvent,
@@ -476,6 +486,7 @@ export default function App() {
         else if (activeDeedSign) setActiveDeedSign(null);
         else if (activeMountVendor) setActiveMountVendor(null);
         else if (activeNpc) setActiveNpc(null);
+        else if (activeChestKey) setActiveChestKey(null);
         else if (activeStation) setActiveStation(null);
         else if (fishingOpen) setFishingOpen(false);
         else setActiveModal((m) => (m ? null : 'pause'));
@@ -487,6 +498,7 @@ export default function App() {
         activeNpc ||
         activeMountVendor ||
         activeStation ||
+        activeChestKey ||
         activeDeedSign ||
         activeStrongholdBanner ||
         activeScriptedEvent ||
@@ -570,6 +582,7 @@ export default function App() {
     activeNpc,
     activeMountVendor,
     activeStation,
+    activeChestKey,
     activeDeedSign,
     activeStrongholdBanner,
     activeScriptedEvent,
@@ -754,7 +767,100 @@ export default function App() {
     sim.consumeItem('runestone', cost.runestone);
   };
 
-  const craftRecipeById = (recipeId: string, fromStation?: WorkstationKind): boolean => {
+  const equipMainWeaponById = (id: string) => {
+    if (!sim) return;
+    const targetW = sim.character.weapons.find((w) => w.id === id);
+    if (!targetW) return;
+    const twoHand = isTwoHandedWeapon(targetW);
+    const sameAsOffhand = sim.character.equippedOffhandWeaponId === id;
+    const simulated: CharacterSave = {
+      ...sim.character,
+      equippedWeaponId: id,
+      equippedShieldId: twoHand ? null : sim.character.equippedShieldId,
+      equippedOffhandWeaponId: twoHand || sameAsOffhand ? null : sim.character.equippedOffhandWeaponId,
+    };
+    if (solveBackpackLayout(simulated).overflow.length > 0) {
+      addChronicle('Backpack Full', 'No space in pack for swapped-out weapon or offhand gear.', 'system');
+      return;
+    }
+    const hadOffhand = Boolean(sim.character.equippedShieldId || sim.character.equippedOffhandWeaponId);
+    sim.character.equippedWeaponId = id;
+    if (twoHand) {
+      sim.character.equippedShieldId = null;
+      sim.character.equippedOffhandWeaponId = null;
+      if (hadOffhand) {
+        addChronicle('Two-Handed Grip', `${targetW.name} requires both hands — offhand gear stowed in pack.`, 'system');
+      }
+    } else if (sameAsOffhand) {
+      sim.character.equippedOffhandWeaponId = null;
+    }
+    sim.character.hotbar[0] = { kind: 'weapon', refId: id };
+    sim.activeHotbarIndex = 0;
+    persistCurrentProgress();
+    sim.emitHud();
+    setUiRevision((v) => v + 1);
+  };
+
+  const equipShieldById = (id: string | null) => {
+    if (!sim) return;
+    if (id !== null) {
+      const mainW = sim.character.weapons.find((w) => w.id === sim.character.equippedWeaponId);
+      if (isTwoHandedWeapon(mainW)) {
+        addChronicle('Two-Handed Grip', 'Cannot equip a shield while wielding a two-handed weapon.', 'system');
+        return;
+      }
+    }
+    const simulated: CharacterSave = {
+      ...sim.character,
+      equippedShieldId: id,
+      equippedOffhandWeaponId: id ? null : sim.character.equippedOffhandWeaponId,
+    };
+    if (solveBackpackLayout(simulated).overflow.length > 0) {
+      addChronicle('Backpack Full', 'No space in pack to stow offhand gear.', 'system');
+      return;
+    }
+    sim.character.equippedShieldId = id;
+    if (id) sim.character.equippedOffhandWeaponId = null;
+    persistCurrentProgress();
+    sim.emitHud();
+    setUiRevision((v) => v + 1);
+  };
+
+  const equipOffhandWeaponById = (id: string | null) => {
+    if (!sim) return;
+    if (id !== null) {
+      const offW = sim.character.weapons.find((w) => w.id === id);
+      if (!canDualWieldWeapon(offW)) {
+        addChronicle('Offhand Restricted', 'Only one-handed melee weapons can be wielded in your offhand.', 'system');
+        return;
+      }
+      const mainW = sim.character.weapons.find((w) => w.id === sim.character.equippedWeaponId);
+      if (isTwoHandedWeapon(mainW)) {
+        addChronicle('Two-Handed Grip', 'Switch to a one-handed weapon before dual wielding.', 'system');
+        return;
+      }
+      if (id === sim.character.equippedWeaponId) {
+        addChronicle('Already Equipped', 'That weapon is already equipped in your main hand.', 'system');
+        return;
+      }
+    }
+    const simulated: CharacterSave = {
+      ...sim.character,
+      equippedOffhandWeaponId: id,
+      equippedShieldId: id ? null : sim.character.equippedShieldId,
+    };
+    if (solveBackpackLayout(simulated).overflow.length > 0) {
+      addChronicle('Backpack Full', 'No space in pack to stow swapped-out offhand gear.', 'system');
+      return;
+    }
+    sim.character.equippedOffhandWeaponId = id;
+    if (id) sim.character.equippedShieldId = null;
+    persistCurrentProgress();
+    sim.emitHud();
+    setUiRevision((v) => v + 1);
+  };
+
+  const craftRecipeById = (recipeId: string, fromStation?: WorkstationKind, batchCount = 1): boolean => {
     if (!sim) return false;
     const rec = CRAFTING_RECIPES.find((r) => r.id === recipeId);
     if (!rec) return false;
@@ -762,6 +868,7 @@ export default function App() {
     if (rec.station && rec.station !== effectiveStation) {
       const stationNames: Record<CraftingStationId, string> = {
         campfire: 'Campfire or Hearth',
+        bakery_oven: 'Medieval Bakery Oven',
         smelter: 'Stone Smelter',
         forge: 'Bastion Forge',
         anvil: 'Runic Anvil',
@@ -786,13 +893,14 @@ export default function App() {
       addChronicle('Blueprint Required', `Study "${bpName}" from a village mentor before crafting this.`, 'system');
       return false;
     }
-    if (!rec.ingredients.every((ing) => sim.getItemCount(ing.id) >= ing.count)) return false;
+    const qty = rec.outputArmor ? 1 : Math.max(1, Math.min(99, Math.floor(batchCount)));
+    if (!rec.ingredients.every((ing) => sim.getItemCount(ing.id) >= ing.count * qty)) return false;
     const simulatedChar: CharacterSave = {
       ...sim.character,
       inventory: sim.character.inventory
         .map((item) => {
           const used = rec.ingredients.find((ing) => ing.id === item.id);
-          return used ? { ...item, count: item.count - used.count } : { ...item };
+          return used ? { ...item, count: item.count - used.count * qty } : { ...item };
         })
         .filter((item) => item.count > 0),
     };
@@ -836,12 +944,18 @@ export default function App() {
       addChronicle('Backpack Full', 'No room in your pack for crafted goods. Drop items or buy a bigger pack.', 'system');
       return false;
     }
-    rec.ingredients.forEach((ing) => sim.consumeItem(ing.id, ing.count));
-    sim.addItem(rec.outputId, rec.outputCount);
+    rec.ingredients.forEach((ing) => sim.consumeItem(ing.id, ing.count * qty));
+    sim.addItem(rec.outputId, rec.outputCount * qty);
     if (rec.bonusOutputs) {
-      for (const b of rec.bonusOutputs) {
-        if (b.chance !== undefined && Math.random() >= b.chance) continue;
-        sim.addItem(b.id, b.count);
+      const bonusTotals = new Map<string, number>();
+      for (let q = 0; q < qty; q++) {
+        for (const b of rec.bonusOutputs) {
+          if (b.chance !== undefined && Math.random() >= b.chance) continue;
+          bonusTotals.set(b.id, (bonusTotals.get(b.id) ?? 0) + b.count);
+        }
+      }
+      for (const [id, total] of bonusTotals.entries()) {
+        sim.addItem(id, total);
       }
     }
     sfx.build();
@@ -1203,94 +1317,9 @@ export default function App() {
             sim.emitHud();
             setUiRevision((v) => v + 1);
           }}
-          onEquipWeapon={(id) => {
-            const targetW = sim.character.weapons.find((w) => w.id === id);
-            if (!targetW) return;
-            const twoHand = isTwoHandedWeapon(targetW);
-            const sameAsOffhand = sim.character.equippedOffhandWeaponId === id;
-            const simulated: CharacterSave = {
-              ...sim.character,
-              equippedWeaponId: id,
-              equippedShieldId: twoHand ? null : sim.character.equippedShieldId,
-              equippedOffhandWeaponId:
-                twoHand || sameAsOffhand ? null : sim.character.equippedOffhandWeaponId,
-            };
-            if (solveBackpackLayout(simulated).overflow.length > 0) {
-              addChronicle('Backpack Full', 'No space in pack for swapped-out weapon or offhand gear.', 'system');
-              return;
-            }
-            const hadOffhand = Boolean(sim.character.equippedShieldId || sim.character.equippedOffhandWeaponId);
-            sim.character.equippedWeaponId = id;
-            if (twoHand) {
-              sim.character.equippedShieldId = null;
-              sim.character.equippedOffhandWeaponId = null;
-              if (hadOffhand) {
-                addChronicle('Two-Handed Grip', `${targetW.name} requires both hands — offhand gear stowed in pack.`, 'system');
-              }
-            } else if (sameAsOffhand) {
-              sim.character.equippedOffhandWeaponId = null;
-            }
-            sim.character.hotbar[0] = { kind: 'weapon', refId: id };
-            sim.activeHotbarIndex = 0;
-            persistCurrentProgress();
-            sim.emitHud();
-            setUiRevision((v) => v + 1);
-          }}
-          onEquipShield={(id) => {
-            if (id !== null) {
-              const mainW = sim.character.weapons.find((w) => w.id === sim.character.equippedWeaponId);
-              if (isTwoHandedWeapon(mainW)) {
-                addChronicle('Two-Handed Grip', 'Cannot equip a shield while wielding a two-handed weapon.', 'system');
-                return;
-              }
-            }
-            const simulated: CharacterSave = {
-              ...sim.character,
-              equippedShieldId: id,
-              equippedOffhandWeaponId: id ? null : sim.character.equippedOffhandWeaponId,
-            };
-            if (solveBackpackLayout(simulated).overflow.length > 0) {
-              addChronicle('Backpack Full', 'No space in pack to stow offhand gear.', 'system');
-              return;
-            }
-            sim.character.equippedShieldId = id;
-            if (id) sim.character.equippedOffhandWeaponId = null;
-            persistCurrentProgress();
-            sim.emitHud();
-            setUiRevision((v) => v + 1);
-          }}
-          onEquipOffhandWeapon={(id: string | null) => {
-            if (id !== null) {
-              const offW = sim.character.weapons.find((w) => w.id === id);
-              if (!canDualWieldWeapon(offW)) {
-                addChronicle('Offhand Restricted', 'Only one-handed melee weapons can be wielded in your offhand.', 'system');
-                return;
-              }
-              const mainW = sim.character.weapons.find((w) => w.id === sim.character.equippedWeaponId);
-              if (isTwoHandedWeapon(mainW)) {
-                addChronicle('Two-Handed Grip', 'Switch to a one-handed weapon before dual wielding.', 'system');
-                return;
-              }
-              if (id === sim.character.equippedWeaponId) {
-                addChronicle('Already Equipped', 'That weapon is already equipped in your main hand.', 'system');
-                return;
-              }
-            }
-            const simulated: CharacterSave = {
-              ...sim.character,
-              equippedOffhandWeaponId: id,
-              equippedShieldId: id ? null : sim.character.equippedShieldId,
-            };
-            if (solveBackpackLayout(simulated).overflow.length > 0) {
-              addChronicle('Backpack Full', 'No space in pack to stow swapped-out offhand gear.', 'system');
-              return;
-            }
-            sim.character.equippedOffhandWeaponId = id;
-            if (id) sim.character.equippedShieldId = null;
-            persistCurrentProgress();
-            sim.emitHud();
-            setUiRevision((v) => v + 1);
-          }}
+          onEquipWeapon={equipMainWeaponById}
+          onEquipShield={equipShieldById}
+          onEquipOffhandWeapon={equipOffhandWeaponById}
           onEquipArmor={(slot: ArmorSlot | 'ring2', id: string | null) => {
             const nextEquippedArmor = {
               ...sim.character.equippedArmor,
@@ -1464,13 +1493,124 @@ export default function App() {
         />
       )}
 
-      {/* Functional Workstation Modal */}
-      {sim && activeStation && (
-        <WorkstationModal
-          kind={activeStation}
+      {/* Interactive Market Stall Modal */}
+      {sim && activeStation === 'market_stall' && (
+        <MarketStallModal
           character={sim.character}
-          onCraftRecipe={(id) => craftRecipeById(id, activeStation)}
-          onHardenEquipped={(kind, id) => {
+          marketContext={sim.getNearestMarketContext()}
+          onBuyItem={(itemId, count) => {
+            const res = sim.buyItemAtMarketStall(itemId, count);
+            if (res.ok) {
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
+            return res;
+          }}
+          onSellItem={(itemId, count) => {
+            const res = sim.sellItemAtMarketStall(itemId, count);
+            if (res.ok) {
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
+            return res;
+          }}
+          onSellEquip={(kind, equipId) => {
+            const res = sim.sellEquipAtMarketStall(kind, equipId);
+            if (res.ok) {
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
+            return res;
+          }}
+          onClose={() => setActiveStation(null)}
+        />
+      )}
+
+      {/* Two-Way Chest Storage Modal */}
+      {sim && activeChestKey && (() => {
+        const chestSession = sim.getChestSession(activeChestKey);
+        if (!chestSession) return null;
+        return (
+          <ChestModal
+            session={chestSession}
+            character={sim.character}
+            onTakeItem={(itemId, count) => {
+              const res = sim.transferChestToPlayer(activeChestKey, itemId, count);
+              if (res.ok) {
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onStoreItem={(itemId, count) => {
+              const res = sim.transferPlayerToChest(activeChestKey, itemId, count);
+              if (res.ok) {
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onTakeAll={() => {
+              const res = sim.transferAllChestToPlayer(activeChestKey);
+              if (res.ok) {
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onTransferCoin={(direction, copperAmount) => {
+              const res = sim.transferChestCoin(activeChestKey, direction, copperAmount);
+              if (res.ok) {
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onClose={() => setActiveChestKey(null)}
+          />
+        );
+      })()}
+
+      {/* Interactive Furniture / Utility Tool Modal (Bookshelf, Weapon Rack, Grain Sacks) */}
+      {sim &&
+        (activeStation === 'bookshelf' || activeStation === 'weapon_rack' || activeStation === 'grain_sacks') && (
+          <FurnitureToolModal
+            kind={activeStation as FurnitureToolKind}
+            character={sim.character}
+            onStudyTreatise={(treatiseId, title, xpReward) => {
+              const res = sim.studyTreatiseAtBookshelf(treatiseId, title, xpReward);
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+              return res;
+            }}
+            onEquipMainWeapon={equipMainWeaponById}
+            onEquipOffhandWeapon={equipOffhandWeaponById}
+            onEquipShield={equipShieldById}
+            onWhetWeapon={(weaponId, catalyst) => {
+              const res = sim.whetWeaponOnRack(weaponId, catalyst);
+              if (res.ok) {
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onWinnowRecipe={(recipeId, count) => craftRecipeById(recipeId, undefined, count)}
+            onClose={() => setActiveStation(null)}
+          />
+        )}
+
+      {/* Functional Workstation Modal */}
+      {sim &&
+        activeStation &&
+        activeStation !== 'market_stall' &&
+        activeStation !== 'bookshelf' &&
+        activeStation !== 'weapon_rack' &&
+        activeStation !== 'grain_sacks' && (
+          <WorkstationModal
+            kind={activeStation}
+            character={sim.character}
+            onCraftRecipe={(id, count) => craftRecipeById(id, activeStation, count ?? 1)}
+            onHardenEquipped={(kind, id) => {
             if (sim.getItemCount('iron_ingot') < 1 || sim.getItemCount('wood') < 1) {
               return { ok: false, message: 'Requires 1 Iron Ingot and 1 Wood to harden equipped gear.' };
             }

@@ -1403,7 +1403,6 @@ function getStaticTileCanvas(tile: TileType, tx: number, ty: number): HTMLCanvas
       });
 
     case 'market_stall':
-    case 'fishery':
       return getCachedTileVariant('market_stall_ovl', (px, ctx) => {
         ctx.fillStyle = 'rgba(0,0,0,0.32)';
         ctx.fillRect(2, 26, 28, 4);
@@ -1577,6 +1576,7 @@ const FURNITURE_FLOOR_DEFAULT: Partial<Record<TileType, TileType>> = {
   torch_post: 'grass',
   hearth: 'stone_floor',
   smelter: 'stone_floor',
+  bakery_oven: 'stone_floor',
   mill: 'stone_floor',
   stronghold_banner: 'grass',
   candelabra: 'wood_floor',
@@ -1596,14 +1596,14 @@ const FURNITURE_FLOOR_DEFAULT: Partial<Record<TileType, TileType>> = {
   raven_coop: 'cobble_path',
 };
 
-function resolveUnderlyingFloor(
+export function resolveUnderlyingFloor(
   tx: number,
   ty: number,
   getTile: (tx: number, ty: number) => TileType,
   zoneKind: 'overworld' | 'interior' | 'dungeon' | undefined,
   fallback: TileType
 ): TileType {
-  const dirs = [
+  const dirs1 = [
     [1, 0],
     [-1, 0],
     [0, 1],
@@ -1614,25 +1614,74 @@ function resolveUnderlyingFloor(
     [-1, -1],
   ];
   const floorCounts = new Map<TileType, number>();
+  const groundCounts = new Map<TileType, number>();
   let hasWoodWall = false;
   let hasStoneWall = false;
-  for (let i = 0; i < dirs.length; i++) {
-    const nt = getTile(tx + dirs[i][0], ty + dirs[i][1]);
-    const weight = i < 4 ? 2 : 1;
-    if (nt === 'wood_wall') hasWoodWall = true;
-    else if (nt === 'stone_wall' || nt === 'brick_wall') hasStoneWall = true;
+  let hasAnyWall = false;
+
+  const normalizeNeighborSurface = (nt: TileType): { kind: 'floor' | 'ground'; tile: TileType } | null => {
+    if (nt === 'wood_floor' || nt === 'stone_floor' || nt === 'ruin_floor') {
+      return { kind: 'floor', tile: nt };
+    }
+    if (nt === 'wood_bridge') {
+      return { kind: 'floor', tile: 'wood_floor' };
+    }
+    if (nt === 'tilled_soil' || nt === 'trench') {
+      return { kind: 'ground', tile: 'dirt_path' };
+    }
     if (
-      nt === 'wood_floor' ||
-      nt === 'stone_floor' ||
-      nt === 'ruin_floor' ||
+      nt === 'grass' ||
       nt === 'cobble_path' ||
       nt === 'dirt_path' ||
       nt === 'forest_floor' ||
       nt === 'stone_ground' ||
-      nt === 'marsh' ||
-      nt === 'grass'
+      nt === 'marsh'
     ) {
-      floorCounts.set(nt, (floorCounts.get(nt) ?? 0) + weight);
+      return { kind: 'ground', tile: nt };
+    }
+    return null;
+  };
+
+  for (let i = 0; i < dirs1.length; i++) {
+    const nt = getTile(tx + dirs1[i][0], ty + dirs1[i][1]);
+    const weight = i < 4 ? 2 : 1;
+    if (nt === 'wood_wall') {
+      hasWoodWall = true;
+      hasAnyWall = true;
+    } else if (nt === 'stone_wall' || nt === 'brick_wall') {
+      hasStoneWall = true;
+      hasAnyWall = true;
+    } else if (nt === 'door') {
+      hasAnyWall = true;
+    }
+    const surf = normalizeNeighborSurface(nt);
+    if (surf?.kind === 'floor') {
+      floorCounts.set(surf.tile, (floorCounts.get(surf.tile) ?? 0) + weight);
+    } else if (surf?.kind === 'ground') {
+      groundCounts.set(surf.tile, (groundCounts.get(surf.tile) ?? 0) + weight);
+    }
+  }
+
+  // If surrounded solely by walls or adjacent furniture/benches, scan radius 2 for ambient terrain
+  if (floorCounts.size === 0 && groundCounts.size === 0) {
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) continue;
+        const nt = getTile(tx + dx, ty + dy);
+        if (nt === 'wood_wall') {
+          hasWoodWall = true;
+          hasAnyWall = true;
+        } else if (nt === 'stone_wall' || nt === 'brick_wall') {
+          hasStoneWall = true;
+          hasAnyWall = true;
+        }
+        const surf = normalizeNeighborSurface(nt);
+        if (surf?.kind === 'floor') {
+          floorCounts.set(surf.tile, (floorCounts.get(surf.tile) ?? 0) + 1);
+        } else if (surf?.kind === 'ground') {
+          groundCounts.set(surf.tile, (groundCounts.get(surf.tile) ?? 0) + 1);
+        }
+      }
     }
   }
 
@@ -1654,7 +1703,7 @@ function resolveUnderlyingFloor(
     return fallback === 'stone_floor' ? 'stone_floor' : 'wood_floor';
   }
 
-  // Overworld: respect nearby interior/building floors (e.g., player-built wood_floor/stone_floor houses!)
+  // Overworld: respect built interior floors (e.g., player-built wood_floor/stone_floor houses)
   const interiorFloors: TileType[] = ['wood_floor', 'stone_floor', 'ruin_floor'];
   let bestFloor: TileType | null = null;
   let bestScore = 0;
@@ -1665,21 +1714,29 @@ function resolveUnderlyingFloor(
       bestFloor = ft;
     }
   }
-  if (bestFloor && bestScore >= 2) return bestFloor;
 
-  const groundTypes: TileType[] = ['cobble_path', 'dirt_path', 'stone_ground', 'forest_floor', 'marsh'];
+  const groundTypes: TileType[] = ['grass', 'cobble_path', 'dirt_path', 'stone_ground', 'forest_floor', 'marsh'];
   let bestGround: TileType | null = null;
   let bestGroundScore = 0;
   for (const gt of groundTypes) {
-    const sc = floorCounts.get(gt) ?? 0;
+    const sc = groundCounts.get(gt) ?? 0;
     if (sc > bestGroundScore) {
       bestGroundScore = sc;
       bestGround = gt;
     }
   }
-  if (bestGround && bestGroundScore >= 4 && fallback === 'grass') return bestGround;
+
+  if (
+    bestFloor &&
+    (bestScore >= 3 ||
+      (bestScore >= 1 && bestGroundScore === 0) ||
+      (bestScore >= 2 && hasAnyWall && bestScore >= bestGroundScore))
+  ) {
+    return bestFloor;
+  }
+  if (bestGround && bestGroundScore > 0) return bestGround;
   if (bestFloor && bestScore >= 1) return bestFloor;
-  return fallback;
+  return hasAnyWall ? fallback : 'grass';
 }
 
 function drawTile(
@@ -1877,7 +1934,8 @@ function drawTile(
     ctx.fillRect(px + 14 + sway, py + 12 - Math.round(sparkY), 1, 1);
     ctx.fillRect(px + 18 - sway, py + 14 - Math.round((sparkY + 4) % 9), 1, 1);
   } else if (tile === 'wood_fence') {
-    const bg = getStaticTileCanvas('grass', tx, ty);
+    const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'grass');
+    const bg = getStaticTileCanvas(under, tx, ty);
     if (bg) ctx.drawImage(bg, px, py);
     const conn = (nt: TileType) =>
       nt === 'wood_fence' || nt === 'pen_gate' || nt === 'wood_wall' || nt === 'wood_palisade';
@@ -2010,6 +2068,64 @@ function drawTile(
     ctx.fillRect(px + 12, py + 18, 8, 7);
     ctx.fillStyle = '#fff3a1';
     ctx.fillRect(px + 14, py + 20, 4, 3);
+  } else if (tile === 'bakery_oven') {
+    const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'stone_floor');
+    const bg = getStaticTileCanvas(under, tx, ty);
+    if (bg) ctx.drawImage(bg, px, py);
+    const base = getCachedTileVariant('bakery_oven_ovl', (p, cctx) => {
+      // Chimney flue at top back
+      cctx.fillStyle = '#262830';
+      cctx.fillRect(19, 1, 7, 7);
+      cctx.fillStyle = '#4e5263';
+      cctx.fillRect(20, 2, 5, 5);
+      p(20, 2, '#72788f');
+      // Stone hearth foundation & protruding baking sill
+      cctx.fillStyle = '#2e313d';
+      cctx.fillRect(4, 15, 24, 14);
+      cctx.fillStyle = '#4e5263';
+      cctx.fillRect(5, 16, 22, 12);
+      cctx.fillStyle = '#6c7287';
+      cctx.fillRect(5, 23, 22, 4);
+      for (let x = 6; x < 26; x += 4) p(x, 25, '#3b3e4b');
+      // Domed terracotta brick oven chamber
+      cctx.fillStyle = '#4a2117';
+      cctx.fillRect(5, 8, 22, 11);
+      cctx.fillRect(7, 5, 18, 4);
+      cctx.fillRect(10, 3, 12, 3);
+      cctx.fillStyle = '#9e472c';
+      cctx.fillRect(6, 9, 20, 10);
+      cctx.fillRect(8, 6, 16, 4);
+      cctx.fillRect(11, 4, 10, 3);
+      // Warm clay brick courses & dome highlights
+      for (let x = 11; x < 21; x++) p(x, 5, '#c96f4b');
+      for (let x = 8; x < 24; x += 3) p(x, 8, '#c96f4b');
+      for (let x = 7; x < 25; x += 4) p(x, 11, '#7a311e');
+      for (let x = 6; x < 26; x += 4) p(x, 14, '#7a311e');
+      // Arched oven mouth
+      cctx.fillStyle = '#141013';
+      cctx.fillRect(10, 15, 12, 9);
+      cctx.fillRect(12, 13, 8, 2);
+      // Stone arch voussoirs around mouth
+      p(10, 14, '#8d93a8');
+      p(11, 13, '#8d93a8');
+      p(14, 12, '#8d93a8');
+      p(17, 12, '#8d93a8');
+      p(20, 13, '#8d93a8');
+      p(21, 14, '#8d93a8');
+      // Leaning wooden baker's peel on the left side
+      cctx.fillStyle = '#6b4226';
+      cctx.fillRect(2, 10, 2, 16);
+      cctx.fillStyle = '#cfa16b';
+      cctx.fillRect(1, 22, 4, 6);
+    });
+    ctx.drawImage(base, px, py);
+    const flicker = Math.sin(time * 8.5 + tx * 1.7 + ty) * 0.14 + 0.86;
+    ctx.fillStyle = `rgba(242, 132, 44, ${flicker})`;
+    ctx.fillRect(px + 12, py + 17, 8, 6);
+    ctx.fillStyle = '#ffd56b';
+    ctx.fillRect(px + 13, py + 19, 6, 4);
+    ctx.fillStyle = '#fff5b8';
+    ctx.fillRect(px + 15, py + 20, 2, 2);
   } else if (tile === 'mill') {
     const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'stone_floor');
     const bg = getStaticTileCanvas(under, tx, ty);
@@ -2244,7 +2360,6 @@ function drawStructureDamageOverlay(
     tile === 'smoke_rack' ||
     tile === 'drying_rack' ||
     tile === 'market_stall' ||
-    tile === 'fishery' ||
     tile === 'weapon_rack' ||
     tile === 'carpenter_bench' ||
     tile === 'tanning_vat' ||
@@ -2883,6 +2998,11 @@ export function renderGameWorld(
         const walkPhase = (npc.walkPhase ?? 0) + (moving ? interpolationTime * 0.72 : 0);
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
         ctx.fillRect(npcX - 10, npcY + 10, 20, 5);
+        const isCastingRod =
+          npc.occupation === 'fisherman' &&
+          (npc.fishingTimer ?? 0) > 0 &&
+          npc.fishingWaterTx !== undefined &&
+          npc.fishingWaterTy !== undefined;
         ctx.save();
         ctx.translate(Math.round(npcX), Math.round(npcY));
         ctx.scale(npc.facing ?? 1, 1);
@@ -2891,39 +3011,50 @@ export function renderGameWorld(
           isMoving: moving,
           swingTimer: Math.max(0, (npc.swingTimer ?? 0) - interpolationTime),
           swingDuration: 0.35,
+          hideHeldTool: isCastingRod,
         });
         ctx.restore();
 
-        if (
-          npc.occupation === 'fisherman' &&
-          (npc.fishingTimer ?? 0) > 0 &&
-          npc.fishingWaterTx !== undefined &&
-          npc.fishingWaterTy !== undefined
-        ) {
+        if (isCastingRod && npc.fishingWaterTx !== undefined && npc.fishingWaterTy !== undefined) {
           ctx.save();
           const waterX = npc.fishingWaterTx * TILE_SIZE + 16;
           const waterY = npc.fishingWaterTy * TILE_SIZE + 16;
-          const baseX = npc.x + (npc.facing ?? 1) * 2;
-          const baseY = npc.y - 8;
+          const baseX = npcX + (npc.facing ?? 1) * 4;
+          const baseY = npcY - 5;
           const dx = waterX - baseX;
           const dy = waterY - baseY;
-          const distance = Math.max(1, Math.hypot(dx, dy));
-          const tipX = baseX + (dx / distance) * 18;
-          const tipY = baseY + (dy / distance) * 18;
-          ctx.strokeStyle = '#6f4729';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(baseX, baseY);
-          ctx.lineTo(tipX, tipY);
-          ctx.stroke();
-          ctx.strokeStyle = '#d9e8e8';
+          const aimAngle = Math.atan2(dy, dx);
+          const tipLen = 17;
+          const tipX = baseX + Math.cos(aimAngle) * tipLen;
+          const tipY = baseY + Math.sin(aimAngle) * tipLen;
+          const rodGrid = ITEM_SPRITES.fishing_rod;
+          if (isValidSpriteGrid(rodGrid)) {
+            const rodCanvas = getSpriteCanvas(rodGrid);
+            ctx.save();
+            ctx.translate(baseX, baseY);
+            // SPRITE_ITEM_TOOL_ROD extends diagonally from handle (4,10) to tip (15,2) -> angle ~ -0.63 rad
+            ctx.rotate(aimAngle + 0.63);
+            ctx.drawImage(rodCanvas, -4, -12, 18, 18);
+            ctx.restore();
+          } else {
+            ctx.strokeStyle = '#6f4729';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(baseX, baseY);
+            ctx.lineTo(tipX, tipY);
+            ctx.stroke();
+          }
+          ctx.strokeStyle = '#e8e6e1';
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(tipX, tipY);
           ctx.lineTo(waterX, waterY);
           ctx.stroke();
+          const bobble = Math.sin(state.time * 5.2 + npcX * 0.1) > 0.25 ? 1 : 0;
+          ctx.fillStyle = '#e05545';
+          ctx.fillRect(waterX - 1, waterY - 2 + bobble, 2, 2);
           ctx.fillStyle = '#63a6c9';
-          ctx.fillRect(waterX - 2, waterY, 5, 1);
+          ctx.fillRect(waterX - 3, waterY + 1, 6, 1);
           ctx.restore();
         }
 
@@ -3666,6 +3797,8 @@ export function renderGameWorld(
           cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 260 + Math.sin(state.time * 6) * 8);
         } else if (t === 'campfire') {
           cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 195 + Math.sin(state.time * 9 + tx * 2 + ty) * 7);
+        } else if (t === 'bakery_oven') {
+          cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 180 + Math.sin(state.time * 8 + tx * 1.5 + ty) * 6);
         } else if (
           t === 'torch_post' ||
           t === 'candelabra' ||

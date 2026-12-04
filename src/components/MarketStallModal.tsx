@@ -1,0 +1,874 @@
+import { useMemo, useState } from 'react';
+import { Lock, Minus, Plus, Scale, ShoppingBag, Store, X } from 'lucide-react';
+import {
+  CharacterSave,
+  FactionId,
+  SettlementEconomy,
+  TownInfo,
+  TownSpecialization,
+  WeatherType,
+} from '../types/game';
+import {
+  canFitItemInPack,
+  FACTION_META,
+  getFactionStanding,
+  isArmorEquipped,
+  isWeaponEquipped,
+  ITEM_CATALOG,
+} from '../engine/catalog';
+import {
+  appraiseEquipmentValue,
+  getQualityLabel,
+  MARKET_ITEM_META,
+  MarketItemMeta,
+  quoteItemInSettlement,
+  quoteSaleBatch,
+} from '../engine/economy';
+import { formatCurrency } from '../engine/currency';
+import { ITEM_SPRITES } from '../engine/pixelArt';
+import { CoinAmount } from './CoinAmount';
+import { PixelCanvasIcon } from './PixelCanvasIcon';
+
+const SPEC_LABELS: Record<TownSpecialization, string> = {
+  hearth_trade: 'Frontier Trade Post',
+  mining_forge: 'Mining & Forge Hub',
+  agrarian_mill: 'Agrarian & Mill Hub',
+  marsh_apothecary: 'Marsh Apothecary',
+};
+
+type StallMode = 'sell' | 'buy';
+type StallFilter = 'all' | 'food' | 'raw' | 'processed' | 'medical' | 'tool';
+
+type SelectedSellTarget =
+  | { kind: 'item'; itemId: string }
+  | { kind: 'weapon'; equipId: string }
+  | { kind: 'shield'; equipId: string }
+  | { kind: 'armor'; equipId: string };
+
+interface MarketStallModalProps {
+  character: CharacterSave;
+  marketContext: {
+    town: TownInfo;
+    settlement: SettlementEconomy;
+    towns: TownInfo[];
+    weather: WeatherType;
+    factionId: FactionId;
+    isRemoteStall: boolean;
+  };
+  onBuyItem: (itemId: string, count: number) => { ok: boolean; message: string };
+  onSellItem: (itemId: string, count: number) => { ok: boolean; message: string };
+  onSellEquip: (kind: 'weapon' | 'shield' | 'armor', equipId: string) => { ok: boolean; message: string };
+  onClose: () => void;
+}
+
+const FILTER_LABELS: { id: StallFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'food', label: 'Provisions' },
+  { id: 'raw', label: 'Raw Goods' },
+  { id: 'processed', label: 'Crafted' },
+  { id: 'medical', label: 'Apothecary' },
+  { id: 'tool', label: 'Tools & Build' },
+];
+
+function matchesStallFilter(category: MarketItemMeta['category'] | undefined, filter: StallFilter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'medical') return category === 'medical' || category === 'arcane';
+  if (filter === 'tool') return category === 'tool' || category === 'structure';
+  return category === filter;
+}
+
+export function MarketStallModal({
+  character,
+  marketContext,
+  onBuyItem,
+  onSellItem,
+  onSellEquip,
+  onClose,
+}: MarketStallModalProps) {
+  const { town, settlement, towns, weather, factionId, isRemoteStall } = marketContext;
+  const factionMeta = FACTION_META[factionId] ?? FACTION_META.guild;
+  const rep = character.factions[factionId] ?? 0;
+  const standing = getFactionStanding(rep);
+  const unfriendly = rep < 0;
+
+  const [mode, setMode] = useState<StallMode>('sell');
+  const [filter, setFilter] = useState<StallFilter>('all');
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [selectedSell, setSelectedSell] = useState<SelectedSellTarget | null>(() => {
+    const first = character.inventory.find((it) => it.count > 0 && it.id !== 'gold_coin');
+    return first ? { kind: 'item', itemId: first.id } : null;
+  });
+  const [selectedBuyId, setSelectedBuyId] = useState<string | null>(() => {
+    const firstStock = Object.entries(settlement.stock).find(([, qty]) => qty > 0);
+    return firstStock ? firstStock[0] : 'bread';
+  });
+  const [qty, setQty] = useState<number>(1);
+
+  const sellableItems = useMemo(() => {
+    return character.inventory.filter((it) => {
+      if (it.count <= 0 || it.id === 'gold_coin') return false;
+      const meta = MARKET_ITEM_META[it.id];
+      return matchesStallFilter(meta?.category ?? (it.category === 'consumable' ? 'food' : 'raw'), filter);
+    });
+  }, [character.inventory, filter]);
+
+  const spareWeapons = useMemo(
+    () => (filter === 'all' || filter === 'tool' ? character.weapons.filter((w) => !isWeaponEquipped(character, w.id)) : []),
+    [character, filter]
+  );
+  const spareShields = useMemo(
+    () => (filter === 'all' || filter === 'tool' ? character.shields.filter((s) => s.id !== character.equippedShieldId) : []),
+    [character, filter]
+  );
+  const spareArmors = useMemo(
+    () => (filter === 'all' || filter === 'tool' ? character.armors.filter((a) => !isArmorEquipped(character, a.id)) : []),
+    [character, filter]
+  );
+
+  const buyableEntries = useMemo(() => {
+    return Object.keys(MARKET_ITEM_META)
+      .filter((id) => matchesStallFilter(MARKET_ITEM_META[id].category, filter))
+      .map((id) => {
+        const quote = quoteItemInSettlement(id, settlement, towns, town, weather, character, factionId);
+        return {
+          id,
+          name: ITEM_CATALOG[id]?.name ?? id,
+          desc: ITEM_CATALOG[id]?.description ?? '',
+          meta: MARKET_ITEM_META[id],
+          quote,
+        };
+      })
+      .filter((e) => e.quote.stock > 0 || e.quote.demandTag === 'Shortage')
+      .sort((a, b) => b.quote.stock - a.quote.stock || a.name.localeCompare(b.name));
+  }, [character, factionId, filter, settlement, town, towns, weather]);
+
+  // Resolve active Sell Target (falls back safely if item count dropped to 0)
+  const resolvedSell: SelectedSellTarget | null = useMemo(() => {
+    if (selectedSell?.kind === 'item') {
+      if (character.inventory.some((i) => i.id === selectedSell.itemId && i.count > 0)) return selectedSell;
+    } else if (selectedSell?.kind === 'weapon') {
+      if (character.weapons.some((w) => w.id === selectedSell.equipId && !isWeaponEquipped(character, w.id))) return selectedSell;
+    } else if (selectedSell?.kind === 'shield') {
+      if (character.shields.some((s) => s.id === selectedSell.equipId && s.id !== character.equippedShieldId)) return selectedSell;
+    } else if (selectedSell?.kind === 'armor') {
+      if (character.armors.some((a) => a.id === selectedSell.equipId && !isArmorEquipped(character, a.id))) return selectedSell;
+    }
+    if (sellableItems.length > 0) return { kind: 'item', itemId: sellableItems[0].id };
+    if (spareWeapons.length > 0) return { kind: 'weapon', equipId: spareWeapons[0].id };
+    if (spareShields.length > 0) return { kind: 'shield', equipId: spareShields[0].id };
+    if (spareArmors.length > 0) return { kind: 'armor', equipId: spareArmors[0].id };
+    return null;
+  }, [character, selectedSell, sellableItems, spareArmors, spareShields, spareWeapons]);
+
+  const resolvedBuyId: string | null = useMemo(() => {
+    if (selectedBuyId && buyableEntries.some((b) => b.id === selectedBuyId)) return selectedBuyId;
+    return buyableEntries[0]?.id ?? null;
+  }, [buyableEntries, selectedBuyId]);
+
+  const selectSellTarget = (target: SelectedSellTarget) => {
+    setSelectedSell(target);
+    setQty(1);
+    setFeedback(null);
+  };
+
+  const selectBuyTarget = (id: string) => {
+    setSelectedBuyId(id);
+    setQty(1);
+    setFeedback(null);
+  };
+
+  // Details for active Sell item
+  const activeSellItem =
+    resolvedSell?.kind === 'item'
+      ? character.inventory.find((i) => i.id === resolvedSell.itemId && i.count > 0) ?? null
+      : null;
+  const activeSellFreshness = activeSellItem?.perishDays ? activeSellItem.freshness ?? 100 : 100;
+  const activeSellQuote = activeSellItem
+    ? quoteItemInSettlement(
+        activeSellItem.id,
+        settlement,
+        towns,
+        town,
+        weather,
+        character,
+        factionId,
+        activeSellFreshness
+      )
+    : null;
+  const activeSellCapacity = activeSellItem
+    ? Math.max(0, (MARKET_ITEM_META[activeSellItem.id]?.targetStock ?? 8) * 3 - (activeSellQuote?.stock ?? 0))
+    : 0;
+  const maxSellBatch = activeSellItem
+    ? quoteSaleBatch(
+        activeSellItem.id,
+        activeSellItem.count,
+        settlement,
+        towns,
+        town,
+        weather,
+        character,
+        factionId,
+        activeSellFreshness
+      )
+    : null;
+  const clampedSellQty = activeSellItem
+    ? Math.max(1, Math.min(qty, Math.max(1, maxSellBatch?.count ?? activeSellItem.count)))
+    : 1;
+  const selectedSellBatch = activeSellItem
+    ? quoteSaleBatch(
+        activeSellItem.id,
+        clampedSellQty,
+        settlement,
+        towns,
+        town,
+        weather,
+        character,
+        factionId,
+        activeSellFreshness
+      )
+    : null;
+
+  // Details for active Buy item
+  const activeBuyEntry = resolvedBuyId ? buyableEntries.find((b) => b.id === resolvedBuyId) ?? null : null;
+  const maxBuyAffordable = activeBuyEntry
+    ? Math.min(
+        activeBuyEntry.quote.stock,
+        Math.max(1, Math.floor(character.gold / Math.max(1, activeBuyEntry.quote.buyPrice)))
+      )
+    : 1;
+  const clampedBuyQty = activeBuyEntry
+    ? Math.max(1, Math.min(qty, Math.max(1, activeBuyEntry.quote.stock)))
+    : 1;
+  const totalBuyCost = activeBuyEntry ? activeBuyEntry.quote.buyPrice * clampedBuyQty : 0;
+  const buyFitsPack = activeBuyEntry ? canFitItemInPack(character, activeBuyEntry.id) : true;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-[#252b3a] px-5 py-3.5 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-lg bg-[#0b0d12] border border-[#2c3347] flex items-center justify-center shrink-0">
+              <Store className="w-5 h-5 text-amber-400" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display text-lg font-bold text-[#f5efe4] truncate">
+                {isRemoteStall ? `Outpost Stall · Linked to ${town.name}` : `${town.name} Market Stall`}
+              </h2>
+              <p className="text-xs text-[#9fa4b5] flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono-tabular">
+                <span>{SPEC_LABELS[settlement.specialization]}</span>
+                <span aria-hidden="true">·</span>
+                <span className={unfriendly ? 'text-red-400' : 'text-emerald-300'}>
+                  {factionMeta.shortName}: {standing}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Stall Purse <CoinAmount copper={settlement.treasuryGold} />
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Yours <CoinAmount copper={character.gold} />
+                </span>
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Mode & Category Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 border-b border-[#222736] bg-[#0e1118] shrink-0">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('sell');
+                setQty(1);
+                setFeedback(null);
+              }}
+              className={`px-3 py-1.5 rounded text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+                mode === 'sell'
+                  ? 'bg-amber-500 text-[#0d0f14]'
+                  : 'bg-[#171b27] text-[#9fa4b5] hover:text-[#e5e1d8]'
+              }`}
+            >
+              <Scale className="w-3.5 h-3.5" />
+              Sell Goods
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('buy');
+                setQty(1);
+                setFeedback(null);
+              }}
+              className={`px-3 py-1.5 rounded text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+                mode === 'buy'
+                  ? 'bg-amber-500 text-[#0d0f14]'
+                  : 'bg-[#171b27] text-[#9fa4b5] hover:text-[#e5e1d8]'
+              }`}
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              Buy Stock
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            {FILTER_LABELS.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFilter(f.id)}
+                className={`px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                  filter === f.id
+                    ? 'bg-[#252d42] text-amber-300 border border-amber-500/40'
+                    : 'text-[#8d93a6] hover:text-[#e5e1d8] border border-transparent'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {feedback && (
+          <div
+            className={`mx-5 mt-3 px-3 py-2 rounded text-xs border shrink-0 ${
+              feedback.ok
+                ? 'bg-emerald-950/40 border-emerald-800/50 text-emerald-200'
+                : 'bg-red-950/40 border-red-800/50 text-red-200'
+            }`}
+          >
+            {feedback.text}
+          </div>
+        )}
+
+        {/* Two-Pane Select & Trade Workbench */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 p-5 overflow-y-auto flex-1 min-h-0">
+          {/* Left Selection List */}
+          <div className="md:col-span-7 bg-[#0b0d12] border border-[#252b3b] rounded-lg p-2.5 space-y-1.5 max-h-[52vh] overflow-y-auto">
+            {mode === 'sell' ? (
+              sellableItems.length === 0 &&
+              spareWeapons.length === 0 &&
+              spareShields.length === 0 &&
+              spareArmors.length === 0 ? (
+                <div className="p-6 text-center text-xs text-[#8d93a6]">
+                  No goods matching this category in your pack to place on the counter.
+                </div>
+              ) : (
+                <>
+                  {sellableItems.map((it) => {
+                    const freshness = it.perishDays ? it.freshness ?? 100 : 100;
+                    const quote = quoteItemInSettlement(
+                      it.id,
+                      settlement,
+                      towns,
+                      town,
+                      weather,
+                      character,
+                      factionId,
+                      freshness
+                    );
+                    const isSelected = resolvedSell?.kind === 'item' && resolvedSell.itemId === it.id;
+                    return (
+                      <button
+                        key={it.id}
+                        type="button"
+                        onClick={() => selectSellTarget({ kind: 'item', itemId: it.id })}
+                        className={`w-full text-left rounded-lg px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-[#192030] border-amber-500/60'
+                            : 'bg-[#121621] border-[#252c3d] hover:border-[#3b4561]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {ITEM_SPRITES[it.id] && <PixelCanvasIcon grid={ITEM_SPRITES[it.id]} size={24} />}
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-[#f5efe4] truncate">
+                              {it.name} <span className="text-amber-300 font-mono-tabular">x{it.count}</span>
+                            </div>
+                            <div className="text-[11px] text-[#8d93a6] font-mono-tabular truncate">
+                              <span
+                                className={
+                                  quote.demandTag === 'Shortage'
+                                    ? 'text-emerald-300'
+                                    : quote.demandTag === 'Surplus'
+                                      ? 'text-amber-300'
+                                      : 'text-[#b8b3a8]'
+                                }
+                              >
+                                {quote.demandTag}
+                              </span>
+                              {' · '}Stock {quote.stock}
+                              {it.perishDays ? ` · ${Math.round(freshness)}% fresh` : ''}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-xs font-semibold font-mono-tabular text-amber-300 shrink-0">
+                          {formatCurrency(quote.sellPrice)} <span className="text-[#7c8296] font-normal">ea</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  {spareWeapons.map((w) => {
+                    const qMeta = getQualityLabel(w.quality);
+                    const price = Math.max(500, Math.round(appraiseEquipmentValue(w, 'weapon') * 0.8));
+                    const isSelected = resolvedSell?.kind === 'weapon' && resolvedSell.equipId === w.id;
+                    return (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => selectSellTarget({ kind: 'weapon', equipId: w.id })}
+                        className={`w-full text-left rounded-lg px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#192030] border-amber-500/60'
+                            : 'bg-[#121621] border-[#252c3d] hover:border-[#3b4561]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <PixelCanvasIcon grid={w.sprite} size={24} />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-[#f5efe4] truncate">{w.name}</div>
+                            <div className="text-[11px] font-mono-tabular" style={{ color: qMeta.color }}>
+                              {qMeta.label} · {w.damage} DMG
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-xs font-semibold font-mono-tabular text-amber-300 shrink-0">
+                          {formatCurrency(price)}
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  {spareShields.map((s) => {
+                    const qMeta = getQualityLabel(s.quality);
+                    const price = Math.max(500, Math.round(appraiseEquipmentValue(s, 'shield') * 0.8));
+                    const isSelected = resolvedSell?.kind === 'shield' && resolvedSell.equipId === s.id;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => selectSellTarget({ kind: 'shield', equipId: s.id })}
+                        className={`w-full text-left rounded-lg px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#192030] border-amber-500/60'
+                            : 'bg-[#121621] border-[#252c3d] hover:border-[#3b4561]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <PixelCanvasIcon grid={s.sprite} size={24} />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-[#f5efe4] truncate">{s.name}</div>
+                            <div className="text-[11px] font-mono-tabular" style={{ color: qMeta.color }}>
+                              {qMeta.label} · {Math.round(s.blockMitigation * 100)}% Block
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-xs font-semibold font-mono-tabular text-amber-300 shrink-0">
+                          {formatCurrency(price)}
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  {spareArmors.map((a) => {
+                    const qMeta = getQualityLabel(a.quality);
+                    const price = Math.max(500, Math.round(appraiseEquipmentValue(a, 'armor') * 0.8));
+                    const isSelected = resolvedSell?.kind === 'armor' && resolvedSell.equipId === a.id;
+                    return (
+                      <button
+                        key={a.id}
+                        type="button"
+                        onClick={() => selectSellTarget({ kind: 'armor', equipId: a.id })}
+                        className={`w-full text-left rounded-lg px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#192030] border-amber-500/60'
+                            : 'bg-[#121621] border-[#252c3d] hover:border-[#3b4561]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <PixelCanvasIcon grid={a.sprite} size={24} />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-[#f5efe4] truncate">{a.name}</div>
+                            <div className="text-[11px] font-mono-tabular" style={{ color: qMeta.color }}>
+                              {qMeta.label} · +{a.defense} Def
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-xs font-semibold font-mono-tabular text-amber-300 shrink-0">
+                          {formatCurrency(price)}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </>
+              )
+            ) : buyableEntries.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[#8d93a6]">
+                No wares stocked in this category right now.
+              </div>
+            ) : (
+              buyableEntries.map((entry) => {
+                const isSelected = resolvedBuyId === entry.id;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => selectBuyTarget(entry.id)}
+                    className={`w-full text-left rounded-lg px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'bg-[#192030] border-amber-500/60'
+                        : 'bg-[#121621] border-[#252c3d] hover:border-[#3b4561]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {ITEM_SPRITES[entry.id] && <PixelCanvasIcon grid={ITEM_SPRITES[entry.id]} size={24} />}
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#f5efe4] truncate">{entry.name}</div>
+                        <div className="text-[11px] text-[#8d93a6] font-mono-tabular truncate">
+                          {entry.quote.lockedReason ? (
+                            <span className="text-amber-300 inline-flex items-center gap-1">
+                              <Lock className="w-3 h-3" />
+                              {entry.quote.lockedReason}
+                            </span>
+                          ) : (
+                            <>
+                              Stock {entry.quote.stock} ·{' '}
+                              <span
+                                className={
+                                  entry.quote.demandTag === 'Shortage'
+                                    ? 'text-red-400'
+                                    : entry.quote.demandTag === 'Surplus'
+                                      ? 'text-emerald-300'
+                                      : 'text-[#b8b3a8]'
+                                }
+                              >
+                                {entry.quote.demandTag}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-xs font-semibold font-mono-tabular text-amber-300 shrink-0">
+                      {entry.quote.stock <= 0 ? 'Out' : formatCurrency(entry.quote.buyPrice)}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {/* Right Counter Inspector */}
+          <div className="md:col-span-5 bg-[#0b0d12] border border-[#252b3b] rounded-lg p-4 flex flex-col justify-between gap-4">
+            {mode === 'sell' ? (
+              activeSellItem && activeSellQuote ? (
+                <>
+                  <div className="space-y-3">
+                    <div className="flex items-start gap-3">
+                      {ITEM_SPRITES[activeSellItem.id] && (
+                        <div className="w-12 h-12 rounded-lg bg-[#141824] border border-[#2c3347] flex items-center justify-center shrink-0">
+                          <PixelCanvasIcon grid={ITEM_SPRITES[activeSellItem.id]} size={34} />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-[#f5efe4]">{activeSellItem.name}</h3>
+                        <div className="text-[11px] font-mono-tabular text-[#9fa4b5] mt-0.5">
+                          In Pack: <span className="text-amber-300">{activeSellItem.count}</span> · Stall Cap Room:{' '}
+                          <span className="text-[#e5e1d8]">{activeSellCapacity}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-[#b8b3a8] leading-relaxed">{activeSellItem.description}</p>
+
+                    <div className="bg-[#121621] border border-[#252c3d] rounded-lg p-3 space-y-1.5 text-xs font-mono-tabular">
+                      <div className="flex justify-between">
+                        <span className="text-[#8d93a6]">Unit Offer</span>
+                        <CoinAmount copper={activeSellQuote.sellPrice} />
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#8d93a6]">Demand</span>
+                        <span
+                          className={
+                            activeSellQuote.demandTag === 'Shortage'
+                              ? 'text-emerald-300'
+                              : activeSellQuote.demandTag === 'Surplus'
+                                ? 'text-amber-300'
+                                : 'text-[#e5e1d8]'
+                          }
+                        >
+                          {activeSellQuote.demandTag}
+                          {activeSellQuote.weatherNote ? ` · ${activeSellQuote.weatherNote}` : ''}
+                        </span>
+                      </div>
+                      {activeSellItem.perishDays && (
+                        <div className="flex justify-between">
+                          <span className="text-[#8d93a6]">Freshness</span>
+                          <span className={activeSellFreshness < 65 ? 'text-amber-300' : 'text-emerald-300'}>
+                            {Math.round(activeSellFreshness)}%
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Quantity Selector */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs text-[#9fa4b5]">
+                        <span>Select Quantity</span>
+                        <span className="font-mono-tabular text-[#f5efe4] font-semibold">
+                          {clampedSellQty} / {activeSellItem.count}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setQty((q) => Math.max(1, q - 1))}
+                          className="p-1.5 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-[#e5e1d8] cursor-pointer"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        {[1, 5].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setQty(Math.min(activeSellItem.count, n))}
+                            className="px-2.5 py-1 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-xs font-mono-tabular text-[#d4cfc4] cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            x{n}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setQty(Math.max(1, maxSellBatch?.count ?? activeSellItem.count))}
+                          className="px-2.5 py-1 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-xs font-mono-tabular text-amber-300 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Max ({maxSellBatch?.count ?? activeSellItem.count})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setQty((q) => Math.min(Math.max(1, maxSellBatch?.count ?? activeSellItem.count), q + 1))
+                          }
+                          className="p-1.5 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-[#e5e1d8] cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 border-t border-[#222736] pt-3">
+                    <div className="flex items-center justify-between text-xs font-mono-tabular">
+                      <span className="text-[#9fa4b5]">Total Payout</span>
+                      <span className="text-sm font-bold text-amber-300">
+                        <CoinAmount copper={selectedSellBatch?.totalPayout ?? 0} />
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={unfriendly || !selectedSellBatch || selectedSellBatch.count <= 0}
+                      onClick={() => {
+                        const res = onSellItem(activeSellItem.id, clampedSellQty);
+                        setFeedback({ ok: res.ok, text: res.message });
+                        setQty(1);
+                      }}
+                      className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-[#1a1e29] disabled:text-[#5c6378] text-white font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      {unfriendly
+                        ? 'Refused (Unfriendly)'
+                        : !selectedSellBatch || selectedSellBatch.count <= 0
+                          ? activeSellCapacity <= 0
+                            ? 'Stall Bin Full'
+                            : 'Stall Purse Too Low'
+                          : `Sell ${selectedSellBatch.count}x ${activeSellItem.name}`}
+                    </button>
+                  </div>
+                </>
+              ) : resolvedSell && resolvedSell.kind !== 'item' ? (
+                (() => {
+                  const eq =
+                    resolvedSell.kind === 'weapon'
+                      ? spareWeapons.find((w) => w.id === resolvedSell.equipId)
+                      : resolvedSell.kind === 'shield'
+                        ? spareShields.find((s) => s.id === resolvedSell.equipId)
+                        : spareArmors.find((a) => a.id === resolvedSell.equipId);
+                  if (!eq) return null;
+                  const price = Math.max(500, Math.round(appraiseEquipmentValue(eq, resolvedSell.kind) * 0.8));
+                  const qMeta = getQualityLabel(eq.quality);
+                  const canAfford = !unfriendly && settlement.treasuryGold >= price;
+                  return (
+                    <>
+                      <div className="space-y-3">
+                        <div className="flex items-start gap-3">
+                          <div className="w-12 h-12 rounded-lg bg-[#141824] border border-[#2c3347] flex items-center justify-center shrink-0">
+                            <PixelCanvasIcon grid={eq.sprite} size={34} />
+                          </div>
+                          <div>
+                            <h3 className="text-sm font-bold text-[#f5efe4]">{eq.name}</h3>
+                            <div className="text-[11px] font-mono-tabular mt-0.5" style={{ color: qMeta.color }}>
+                              {qMeta.label} · Appraised Gear
+                            </div>
+                          </div>
+                        </div>
+                        <div className="bg-[#121621] border border-[#252c3d] rounded-lg p-3 flex justify-between text-xs font-mono-tabular">
+                          <span className="text-[#8d93a6]">Merchant Offer</span>
+                          <CoinAmount copper={price} />
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canAfford}
+                        onClick={() => {
+                          const res = onSellEquip(resolvedSell.kind as 'weapon' | 'shield' | 'armor', eq.id);
+                          setFeedback({ ok: res.ok, text: res.message });
+                        }}
+                        className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-[#1a1e29] disabled:text-[#5c6378] text-white font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {unfriendly ? 'Refused' : canAfford ? `Sell (${formatCurrency(price)})` : 'Stall Purse Too Low'}
+                      </button>
+                    </>
+                  );
+                })()
+              ) : (
+                <div className="text-xs text-[#8d93a6] my-auto text-center">
+                  Select an item from your pack on the left to appraise and sell.
+                </div>
+              )
+            ) : activeBuyEntry ? (
+              <>
+                <div className="space-y-3">
+                  <div className="flex items-start gap-3">
+                    {ITEM_SPRITES[activeBuyEntry.id] && (
+                      <div className="w-12 h-12 rounded-lg bg-[#141824] border border-[#2c3347] flex items-center justify-center shrink-0">
+                        <PixelCanvasIcon grid={ITEM_SPRITES[activeBuyEntry.id]} size={34} />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold text-[#f5efe4]">{activeBuyEntry.name}</h3>
+                      <div className="text-[11px] font-mono-tabular text-[#9fa4b5] mt-0.5">
+                        Available: <span className="text-amber-300">{activeBuyEntry.quote.stock}</span> · In Pack:{' '}
+                        <span className="text-[#e5e1d8]">
+                          {character.inventory.find((i) => i.id === activeBuyEntry.id)?.count ?? 0}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-[#b8b3a8] leading-relaxed">{activeBuyEntry.desc}</p>
+
+                  <div className="bg-[#121621] border border-[#252c3d] rounded-lg p-3 space-y-1.5 text-xs font-mono-tabular">
+                    <div className="flex justify-between">
+                      <span className="text-[#8d93a6]">Unit Price</span>
+                      <CoinAmount copper={activeBuyEntry.quote.buyPrice} />
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#8d93a6]">Local Supply</span>
+                      <span>
+                        {activeBuyEntry.quote.demandTag}
+                        {activeBuyEntry.quote.transportPct > 0 ? ` · +${activeBuyEntry.quote.transportPct}% route` : ''}
+                      </span>
+                    </div>
+                    {activeBuyEntry.quote.lockedReason && (
+                      <div className="text-amber-300 pt-1">{activeBuyEntry.quote.lockedReason}</div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs text-[#9fa4b5]">
+                      <span>Select Quantity</span>
+                      <span className="font-mono-tabular text-[#f5efe4] font-semibold">
+                        {clampedBuyQty} / {activeBuyEntry.quote.stock}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setQty((q) => Math.max(1, q - 1))}
+                        className="p-1.5 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-[#e5e1d8] cursor-pointer"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      {[1, 5].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setQty(Math.min(Math.max(1, activeBuyEntry.quote.stock), n))}
+                          className="px-2.5 py-1 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-xs font-mono-tabular text-[#d4cfc4] cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          x{n}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setQty(Math.max(1, maxBuyAffordable))}
+                        className="px-2.5 py-1 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-xs font-mono-tabular text-amber-300 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Max ({maxBuyAffordable})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQty((q) => Math.min(Math.max(1, activeBuyEntry.quote.stock), q + 1))}
+                        className="p-1.5 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-[#e5e1d8] cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2 border-t border-[#222736] pt-3">
+                  <div className="flex items-center justify-between text-xs font-mono-tabular">
+                    <span className="text-[#9fa4b5]">Total Cost</span>
+                    <span className="text-sm font-bold text-amber-300">
+                      <CoinAmount copper={totalBuyCost} />
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={
+                      unfriendly ||
+                      Boolean(activeBuyEntry.quote.lockedReason) ||
+                      activeBuyEntry.quote.stock < clampedBuyQty ||
+                      character.gold < totalBuyCost ||
+                      !buyFitsPack
+                    }
+                    onClick={() => {
+                      const res = onBuyItem(activeBuyEntry.id, clampedBuyQty);
+                      setFeedback({ ok: res.ok, text: res.message });
+                      setQty(1);
+                    }}
+                    className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-[#1a1e29] disabled:text-[#5c6378] text-[#0d0f14] font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {unfriendly
+                      ? 'Refused (Unfriendly)'
+                      : activeBuyEntry.quote.lockedReason
+                        ? 'Locked'
+                        : activeBuyEntry.quote.stock <= 0
+                          ? 'Sold Out'
+                          : !buyFitsPack
+                            ? 'Pack Full'
+                            : character.gold < totalBuyCost
+                              ? 'Not Enough Coin'
+                              : `Buy ${clampedBuyQty}x ${activeBuyEntry.name}`}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="text-xs text-[#8d93a6] my-auto text-center">
+                Select an item from the stall stock on the left to inspect and buy.
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

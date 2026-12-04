@@ -367,6 +367,10 @@ export class InfiniteWorldStore {
         homeTy: oakhavenTy - 3,
         homeDoorTx: oakhavenTx,
         homeDoorTy: oakhavenTy - 4,
+        workTx: oakhavenTx,
+        workTy: oakhavenTy - 3,
+        workDoorTx: oakhavenTx,
+        workDoorTy: oakhavenTy - 4,
       },
       {
         id: 'npc_oak_smith',
@@ -628,6 +632,14 @@ export class InfiniteWorldStore {
         occupation: 'scholar',
         race: 'ashborn',
         townName: 'Grimford Crossing',
+        workTx: grimfordTx,
+        workTy: grimfordTy - 3,
+        workDoorTx: grimfordTx,
+        workDoorTy: grimfordTy - 4,
+        homeTx: grimfordTx,
+        homeTy: grimfordTy - 3,
+        homeDoorTx: grimfordTx,
+        homeDoorTy: grimfordTy - 4,
       },
       {
         id: 'npc_bran_stable',
@@ -688,6 +700,10 @@ export class InfiniteWorldStore {
         homeTy: grimfordTy - 3,
         homeDoorTx: grimfordTx,
         homeDoorTy: grimfordTy - 4,
+        workTx: grimfordTx,
+        workTy: grimfordTy - 3,
+        workDoorTx: grimfordTx,
+        workDoorTy: grimfordTy - 4,
       },
       {
         id: 'npc_grim_smith',
@@ -1477,6 +1493,7 @@ export class InfiniteWorldStore {
         { tx: cx + 6, ty: cy - 1, tile: 'torch_post', hp: 55 },
         { tx: cx + 5, ty: cy - 1, tile: 'grain_sacks', hp: 70 },
         { tx: cx + 9, ty: cy - 1, tile: 'salting_barrel', hp: 95 },
+        { tx: cx + 10, ty: cy - 1, tile: 'bakery_oven', hp: 170 },
       ]
     );
     this.carveRoad(cx + 7, cy - 1, cx + 7, cy, 'cobble_path');
@@ -2177,7 +2194,6 @@ export class InfiniteWorldStore {
       title: 'Fishery & Tackle',
       profession: 'Fisherman',
     });
-    this.safeWriteTownTile(bestSite.stationTx, bestSite.stationTy, 'fishery', false, 150, 150);
 
     const id = `npc_v_fisher_${cx}_${cy}`;
     const factionId = town.kind === 'guild_citadel' ? 'guild' : 'hearthwardens';
@@ -2199,6 +2215,8 @@ export class InfiniteWorldStore {
       workTy: bestSite.workTy,
       homeTx: bestSite.workTx,
       homeTy: bestSite.workTy,
+      homeDoorTx: bestSite.doorTx,
+      homeDoorTy: bestSite.doorTy,
       fishingSpotTx: bestSite.fishingSpotTx,
       fishingSpotTy: bestSite.fishingSpotTy,
       fishingWaterTx: bestSite.fishingWaterTx,
@@ -2307,6 +2325,7 @@ export class InfiniteWorldStore {
       tile === 'forge' ||
       tile === 'anvil' ||
       tile === 'smelter' ||
+      tile === 'bakery_oven' ||
       tile === 'mill' ||
       tile === 'guild_board' ||
       tile === 'bedroll' ||
@@ -2481,6 +2500,10 @@ export class InfiniteWorldStore {
       homeTy: bp.cy - 3,
       homeDoorTx: bp.cx,
       homeDoorTy: bp.cy - 4,
+      workTx: bp.cx,
+      workTy: bp.cy - 3,
+      workDoorTx: bp.cx,
+      workDoorTy: bp.cy - 4,
     };
     this.npcs.push(trader);
     createdNpcs.push(trader);
@@ -3136,6 +3159,7 @@ export function isTileSolid(tile: TileType): boolean {
     tile === 'forge' ||
     tile === 'anvil' ||
     tile === 'smelter' ||
+    tile === 'bakery_oven' ||
     tile === 'mill' ||
     tile === 'guild_board' ||
     tile === 'alchemy_altar' ||
@@ -3157,7 +3181,6 @@ export function isTileSolid(tile: TileType): boolean {
     tile === 'smoke_rack' ||
     tile === 'drying_rack' ||
     tile === 'market_stall' ||
-    tile === 'fishery' ||
     tile === 'apothecary_bench' ||
     tile === 'weapon_rack' ||
     tile === 'carpenter_bench' ||

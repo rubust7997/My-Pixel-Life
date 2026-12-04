@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import { X, Flame, Hammer, Palette, CircleDot, Lock, Wrench, FlaskConical, Utensils } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { X, Flame, Hammer, Palette, CircleDot, Lock, Wrench, FlaskConical, Utensils, Minus, Plus } from 'lucide-react';
 import { CharacterSave, WorkstationKind } from '../types/game';
-import { CRAFTING_RECIPES, CraftingStationId, ITEM_CATALOG } from '../engine/catalog';
+import { CRAFTING_RECIPES, CraftingRecipe, CraftingStationId, ITEM_CATALOG } from '../engine/catalog';
 import { BLUEPRINT_DEFS } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
@@ -10,7 +10,7 @@ import { StudioEditTarget } from './PixelStudioModal';
 interface WorkstationModalProps {
   kind: WorkstationKind;
   character: CharacterSave;
-  onCraftRecipe: (recipeId: string) => boolean;
+  onCraftRecipe: (recipeId: string, count?: number) => boolean;
   onHardenEquipped: (kind: 'weapon' | 'shield' | 'armor', id: string) => { ok: boolean; message: string };
   onOpenForgeStudio: () => void;
   onOpenAnvilCustomize: (target: StudioEditTarget) => void;
@@ -22,72 +22,116 @@ type ModalStationKey = CraftingStationId | 'hearth';
 const STATION_META: Record<ModalStationKey, { title: string; desc: string; verb: string }> = {
   campfire: {
     title: 'Campfire',
-    desc: 'Roast hunted meat & fish, simmer broths, bake trail bread, and warm tallow balm over open flames.',
+    desc: 'Select meats, freshwater catches, mushrooms, or herbs from your pack to sear, boil, or simmer.',
     verb: 'Cook',
   },
   hearth: {
     title: 'Sanctuary Hearth',
-    desc: 'Roar of the central hearth fire. Cook hearty meals, bake loaves, and simmer broths.',
+    desc: 'Select cuts, game, or broth ingredients to cook over the central hearth fire.',
     verb: 'Cook',
+  },
+  bakery_oven: {
+    title: 'Medieval Bakery Oven',
+    desc: 'Select milled flour, butter, berries, cheese, or dressed meats to bake loaves, tarts, and meat pies.',
+    verb: 'Bake',
   },
   smelter: {
     title: 'Stone Smelter',
-    desc: 'Refine Raw Copper & Iron Ore into ingots, fire clay bricks, and fuse Runesteel alloys.',
+    desc: 'Select ore, clay, or alloys to refine into copper, iron, silver, bricks, and runesteel.',
     verb: 'Smelt',
   },
   forge: {
     title: 'Bastion Forge',
-    desc: 'Heat ingots to forge custom weapons, shields, armor, iron tools, and fletched bolts.',
+    desc: 'Forge custom arms & armor in the studio or select tools, fletching, and fittings to batch-smith.',
     verb: 'Forge',
   },
   anvil: {
     title: 'Runic Anvil',
-    desc: 'Reshape & harden your currently equipped weapon, shield, or armor.',
+    desc: 'Select equipped gear to reshape its pixel silhouette or harden its edge with iron and timber.',
     verb: 'Work',
   },
   mill: {
     title: 'Granite Millstone',
-    desc: 'Rotary stone quern for grinding harvested wheat into fine flour and night-moss into arcane powder.',
+    desc: 'Select grain, herbs, bone, antler, or runestones to grind between the rotary millstones.',
     verb: 'Mill',
   },
   carpenter_bench: {
     title: 'Carpenter Sawhorse Bench',
-    desc: 'Plane sawn plank walls, shingle roofs, timber floors, doors, masonry walls, and oak furnishings.',
+    desc: 'Select timber structures, roofs, masonry, gates, or furnishings to plane and assemble.',
     verb: 'Build',
   },
   tanning_vat: {
     title: 'Bark Tanning Vat & Loom',
-    desc: 'Soak raw hides in pine resin, weave wool & flax into cloth, and stitch fur coats.',
+    desc: 'Select raw hides, pelts, wool, or flax to cure leather, weave cloth, and stitch winter garments.',
     verb: 'Tan',
   },
   butcher_block: {
     title: 'Oak Butcher Block',
-    desc: 'Dress hunted carcasses into prime meat cuts, raw hides, pelts, tallow fat, and trophies.',
+    desc: 'Select hunted carcasses from your pack to dress prime cuts, hides, pelts, tallow, and trophies.',
     verb: 'Dress',
   },
   smoke_rack: {
     title: 'Timber Smoke Rack',
-    desc: 'Smoke pork, meat, and every freshwater catch over wood fuel into long-keeping food.',
+    desc: 'Select raw meat, game, pork, or fish to slow-smoke over hardwood into lasting rations.',
     verb: 'Smoke',
   },
   drying_rack: {
     title: 'Timber Drying Rack',
-    desc: 'Air-dry every freshwater catch into light, long-keeping travel food without fuel.',
+    desc: 'Select fish, venison, cuts, or raw hide to sun-dry on timber frames without burning fuel.',
     verb: 'Dry',
   },
   salting_barrel: {
     title: 'Brine Preservation Barrel',
-    desc: 'Pack meat, fish, and winter cabbage in salt brine or age milk into cellar cheese.',
+    desc: 'Select meats, fish, cabbage, or milk to pack in brine salt or age into cellar cheese.',
     verb: 'Preserve',
   },
   apothecary_bench: {
     title: 'Apothecary Herb Bench',
-    desc: 'Compound poppy poultices, herbal tonics, and luminous mana phials.',
+    desc: 'Select wild herbs, roots, and arcane powder to compound salves, tonics, and elixirs.',
     verb: 'Brew',
   },
 };
 
 const VALID_STATIONS = new Set<ModalStationKey>(Object.keys(STATION_META) as ModalStationKey[]);
+
+function getCarpenterGroup(rec: CraftingRecipe): 'all' | 'masonry' | 'timber' | 'furniture' {
+  const id = rec.outputId;
+  if (
+    id === 'stone_wall' ||
+    id === 'brick_wall' ||
+    id === 'stone_roof' ||
+    id === 'town_gate' ||
+    id === 'watchtower'
+  ) {
+    return 'masonry';
+  }
+  if (
+    id === 'wood_wall' ||
+    id === 'wood_roof' ||
+    id === 'wood_floor' ||
+    id === 'wood_bridge' ||
+    id === 'pen_gate' ||
+    id === 'gate_closed' ||
+    id === 'door' ||
+    id === 'stairs_up'
+  ) {
+    return 'timber';
+  }
+  return 'furniture';
+}
+
+function getCookingGroup(rec: CraftingRecipe): 'all' | 'roast' | 'stew' | 'remedy' {
+  const id = rec.outputId;
+  if (id === 'warmth_balm') return 'remedy';
+  if (id === 'mutton_stew' || id === 'mushroom_stew' || id === 'garlic_broth') return 'stew';
+  return 'roast';
+}
+
+function getBakeryGroup(rec: CraftingRecipe): 'all' | 'loaves' | 'pastries' {
+  const id = rec.outputId;
+  if (id === 'bread' || id === 'garlic_flatbread') return 'loaves';
+  return 'pastries';
+}
 
 export function WorkstationModal({
   kind,
@@ -98,7 +142,12 @@ export function WorkstationModal({
   onOpenAnvilCustomize,
   onClose,
 }: WorkstationModalProps) {
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null);
+  const [selectedAnvilId, setSelectedAnvilId] = useState<string | null>(null);
+  const [batchQty, setBatchQty] = useState<number>(1);
+  const [subFilter, setSubFilter] = useState<string>('all');
+
   const stationKey: ModalStationKey = VALID_STATIONS.has(kind as ModalStationKey)
     ? (kind as ModalStationKey)
     : 'forge';
@@ -106,295 +155,621 @@ export function WorkstationModal({
   const meta = STATION_META[stationKey];
 
   const countOf = (id: string) => character.inventory.find((i) => i.id === id)?.count ?? 0;
-  const recipes = CRAFTING_RECIPES.filter((r) => r.station === recipeStation);
 
-  const equippedWeapon = character.weapons.find((w) => w.id === character.equippedWeaponId);
-  const equippedOffhand = character.weapons.find((w) => w.id === character.equippedOffhandWeaponId);
-  const equippedShield = character.shields.find((s) => s.id === character.equippedShieldId);
-  const equippedArmors = [
-    character.armors.find((a) => a.id === character.equippedArmor.helm),
-    character.armors.find((a) => a.id === character.equippedArmor.chest),
-    character.armors.find((a) => a.id === character.equippedArmor.legs),
-    character.armors.find((a) => a.id === character.equippedArmor.boots),
-    character.armors.find((a) => a.id === character.equippedArmor.belt),
-    character.armors.find((a) => a.id === character.equippedArmor.ring),
-    character.armors.find((a) => a.id === character.equippedArmor.ring2),
-  ];
+  const allStationRecipes = useMemo(
+    () => CRAFTING_RECIPES.filter((r) => r.station === recipeStation),
+    [recipeStation]
+  );
 
-  const equippedGearList: {
-    kind: 'weapon' | 'shield' | 'armor';
-    tab: 'weapon' | 'shield' | 'armor';
-    id: string;
-    name: string;
-    statLine: string;
-    temperLevel: number;
-    isUnique?: boolean;
-    sprite: string[];
-  }[] = [];
+  const filteredRecipes = useMemo(() => {
+    const base = allStationRecipes.filter((rec) => {
+      if (subFilter === 'all') return true;
+      if (subFilter === 'ready') {
+        const hasBp = !rec.requiredBlueprint || (character.knownBlueprints ?? []).includes(rec.requiredBlueprint);
+        return hasBp && rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
+      }
+      if (stationKey === 'carpenter_bench') return getCarpenterGroup(rec) === subFilter;
+      if (stationKey === 'campfire' || stationKey === 'hearth') return getCookingGroup(rec) === subFilter;
+      if (stationKey === 'bakery_oven') return getBakeryGroup(rec) === subFilter;
+      return true;
+    });
 
-  if (equippedWeapon) {
-    equippedGearList.push({
-      kind: 'weapon',
-      tab: 'weapon',
-      id: equippedWeapon.id,
-      name: `${equippedWeapon.name} (Main)`,
-      statLine: `${equippedWeapon.damage} DMG · ${equippedWeapon.kind}`,
-      temperLevel: equippedWeapon.temperLevel ?? 0,
-      isUnique: equippedWeapon.isUnique,
-      sprite: equippedWeapon.sprite,
+    // Sort ready-to-craft items first so available materials appear immediately
+    return [...base].sort((a, b) => {
+      const aHasBp = !a.requiredBlueprint || (character.knownBlueprints ?? []).includes(a.requiredBlueprint);
+      const bHasBp = !b.requiredBlueprint || (character.knownBlueprints ?? []).includes(b.requiredBlueprint);
+      const aReady = aHasBp && a.ingredients.every((ing) => countOf(ing.id) >= ing.count);
+      const bReady = bHasBp && b.ingredients.every((ing) => countOf(ing.id) >= ing.count);
+      if (aReady !== bReady) return aReady ? -1 : 1;
+      return 0;
     });
-  }
-  if (equippedOffhand) {
-    equippedGearList.push({
-      kind: 'weapon',
-      tab: 'weapon',
-      id: equippedOffhand.id,
-      name: `${equippedOffhand.name} (Offhand)`,
-      statLine: `${equippedOffhand.damage} DMG · ${equippedOffhand.kind}`,
-      temperLevel: equippedOffhand.temperLevel ?? 0,
-      isUnique: equippedOffhand.isUnique,
-      sprite: equippedOffhand.sprite,
-    });
-  }
-  if (equippedShield) {
-    equippedGearList.push({
-      kind: 'shield',
-      tab: 'shield',
-      id: equippedShield.id,
-      name: equippedShield.name,
-      statLine: `${Math.round(equippedShield.blockMitigation * 100)}% Block · +${equippedShield.armorBonus} Def`,
-      temperLevel: equippedShield.temperLevel ?? 0,
-      isUnique: equippedShield.isUnique,
-      sprite: equippedShield.sprite,
-    });
-  }
-  for (const ar of equippedArmors) {
-    if (ar) {
-      equippedGearList.push({
-        kind: 'armor',
-        tab: 'armor',
-        id: ar.id,
-        name: ar.name,
-        statLine: `${ar.slot} · +${ar.defense} Def · +${ar.hpBonus} HP`,
-        temperLevel: ar.temperLevel ?? 0,
-        isUnique: ar.isUnique,
-        sprite: ar.sprite,
+  }, [allStationRecipes, character.inventory, character.knownBlueprints, stationKey, subFilter]);
+
+  const activeRecipe = useMemo(() => {
+    if (selectedRecipeId && filteredRecipes.some((r) => r.id === selectedRecipeId)) {
+      return filteredRecipes.find((r) => r.id === selectedRecipeId) ?? null;
+    }
+    return filteredRecipes[0] ?? null;
+  }, [filteredRecipes, selectedRecipeId]);
+
+  const equippedGearList = useMemo(() => {
+    const list: {
+      kind: 'weapon' | 'shield' | 'armor';
+      tab: 'weapon' | 'shield' | 'armor';
+      id: string;
+      name: string;
+      statLine: string;
+      temperLevel: number;
+      isUnique?: boolean;
+      sprite: string[];
+    }[] = [];
+    const equippedWeapon = character.weapons.find((w) => w.id === character.equippedWeaponId);
+    const equippedOffhand = character.weapons.find((w) => w.id === character.equippedOffhandWeaponId);
+    const equippedShield = character.shields.find((s) => s.id === character.equippedShieldId);
+    const equippedArmors = [
+      character.armors.find((a) => a.id === character.equippedArmor.helm),
+      character.armors.find((a) => a.id === character.equippedArmor.chest),
+      character.armors.find((a) => a.id === character.equippedArmor.legs),
+      character.armors.find((a) => a.id === character.equippedArmor.boots),
+      character.armors.find((a) => a.id === character.equippedArmor.belt),
+      character.armors.find((a) => a.id === character.equippedArmor.ring),
+      character.armors.find((a) => a.id === character.equippedArmor.ring2),
+    ];
+
+    if (equippedWeapon) {
+      list.push({
+        kind: 'weapon',
+        tab: 'weapon',
+        id: equippedWeapon.id,
+        name: `${equippedWeapon.name} (Main)`,
+        statLine: `${equippedWeapon.damage} DMG · ${equippedWeapon.kind}`,
+        temperLevel: equippedWeapon.temperLevel ?? 0,
+        isUnique: equippedWeapon.isUnique,
+        sprite: equippedWeapon.sprite,
       });
     }
-  }
+    if (equippedOffhand) {
+      list.push({
+        kind: 'weapon',
+        tab: 'weapon',
+        id: equippedOffhand.id,
+        name: `${equippedOffhand.name} (Offhand)`,
+        statLine: `${equippedOffhand.damage} DMG · ${equippedOffhand.kind}`,
+        temperLevel: equippedOffhand.temperLevel ?? 0,
+        isUnique: equippedOffhand.isUnique,
+        sprite: equippedOffhand.sprite,
+      });
+    }
+    if (equippedShield) {
+      list.push({
+        kind: 'shield',
+        tab: 'shield',
+        id: equippedShield.id,
+        name: equippedShield.name,
+        statLine: `${Math.round(equippedShield.blockMitigation * 100)}% Block · +${equippedShield.armorBonus} Def`,
+        temperLevel: equippedShield.temperLevel ?? 0,
+        isUnique: equippedShield.isUnique,
+        sprite: equippedShield.sprite,
+      });
+    }
+    for (const ar of equippedArmors) {
+      if (ar) {
+        list.push({
+          kind: 'armor',
+          tab: 'armor',
+          id: ar.id,
+          name: ar.name,
+          statLine: `${ar.slot} · +${ar.defense} Def · +${ar.hpBonus} HP`,
+          temperLevel: ar.temperLevel ?? 0,
+          isUnique: ar.isUnique,
+          sprite: ar.sprite,
+        });
+      }
+    }
+    return list;
+  }, [character]);
+
+  const activeAnvilItem = useMemo(() => {
+    if (selectedAnvilId && equippedGearList.some((g) => g.id === selectedAnvilId)) {
+      return equippedGearList.find((g) => g.id === selectedAnvilId) ?? null;
+    }
+    return equippedGearList[0] ?? null;
+  }, [equippedGearList, selectedAnvilId]);
+
+  // Compute batch limits for the selected recipe
+  const activeHasBlueprint = activeRecipe
+    ? !activeRecipe.requiredBlueprint || (character.knownBlueprints ?? []).includes(activeRecipe.requiredBlueprint)
+    : false;
+  const maxBatchCount = activeRecipe
+    ? activeRecipe.outputArmor
+      ? activeHasBlueprint && activeRecipe.ingredients.every((ing) => countOf(ing.id) >= ing.count)
+        ? 1
+        : 0
+      : Math.min(
+          99,
+          ...activeRecipe.ingredients.map((ing) => Math.floor(countOf(ing.id) / Math.max(1, ing.count)))
+        )
+    : 0;
+  const effectiveQty = activeRecipe?.outputArmor ? 1 : Math.max(1, Math.min(batchQty, Math.max(1, maxBatchCount)));
+  const canCraftBatch = Boolean(activeRecipe && activeHasBlueprint && maxBatchCount >= effectiveQty && effectiveQty >= 1);
+
+  const filterTabs: { id: string; label: string }[] =
+    stationKey === 'carpenter_bench'
+      ? [
+          { id: 'all', label: 'All' },
+          { id: 'ready', label: 'Ready' },
+          { id: 'timber', label: 'Timber & Doors' },
+          { id: 'masonry', label: 'Masonry' },
+          { id: 'furniture', label: 'Furnishings' },
+        ]
+      : stationKey === 'campfire' || stationKey === 'hearth'
+        ? [
+            { id: 'all', label: 'All' },
+            { id: 'ready', label: 'Ready' },
+            { id: 'roast', label: 'Roast & Sear' },
+            { id: 'stew', label: 'Stews & Broths' },
+            { id: 'remedy', label: 'Balms' },
+          ]
+        : stationKey === 'bakery_oven'
+          ? [
+              { id: 'all', label: 'All Baked Goods' },
+              { id: 'ready', label: 'Ready in Pack' },
+              { id: 'loaves', label: 'Loaves & Flatbread' },
+              { id: 'pastries', label: 'Tarts & Meat Pies' },
+            ]
+          : [
+              { id: 'all', label: 'All Options' },
+              { id: 'ready', label: 'Ready in Pack' },
+            ];
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-2xl w-full max-h-[88vh] overflow-y-auto p-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-[#252b3a] pb-3">
-          <div className="flex items-center gap-2.5">
-            {(stationKey === 'campfire' ||
-              stationKey === 'hearth' ||
-              stationKey === 'smelter' ||
-              stationKey === 'smoke_rack') && <Flame className="w-5 h-5 text-amber-400" />}
-            {stationKey === 'forge' && <Hammer className="w-5 h-5 text-amber-400" />}
-            {stationKey === 'carpenter_bench' && <Wrench className="w-5 h-5 text-amber-400" />}
-            {stationKey === 'anvil' && <Palette className="w-5 h-5 text-amber-400" />}
-            {stationKey === 'mill' && <CircleDot className="w-5 h-5 text-amber-400" />}
-            {stationKey === 'drying_rack' && <CircleDot className="w-5 h-5 text-amber-400" />}
-            {stationKey === 'butcher_block' && <Utensils className="w-5 h-5 text-amber-400" />}
-            {(stationKey === 'apothecary_bench' ||
-              stationKey === 'tanning_vat' ||
-              stationKey === 'salting_barrel') && <FlaskConical className="w-5 h-5 text-amber-400" />}
-            <div>
-              <h2 className="font-display text-xl font-bold text-[#f5efe4]">{meta.title}</h2>
-              <p className="text-xs text-[#9fa4b5]">{meta.desc}</p>
+      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-[#252b3a] px-5 py-3.5 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-lg bg-[#0b0d12] border border-[#2c3347] flex items-center justify-center shrink-0">
+              {(stationKey === 'campfire' ||
+                stationKey === 'hearth' ||
+                stationKey === 'bakery_oven' ||
+                stationKey === 'smelter' ||
+                stationKey === 'smoke_rack') && <Flame className="w-5 h-5 text-amber-400" />}
+              {stationKey === 'forge' && <Hammer className="w-5 h-5 text-amber-400" />}
+              {stationKey === 'carpenter_bench' && <Wrench className="w-5 h-5 text-amber-400" />}
+              {stationKey === 'anvil' && <Palette className="w-5 h-5 text-amber-400" />}
+              {(stationKey === 'mill' || stationKey === 'drying_rack') && (
+                <CircleDot className="w-5 h-5 text-amber-400" />
+              )}
+              {stationKey === 'butcher_block' && <Utensils className="w-5 h-5 text-amber-400" />}
+              {(stationKey === 'apothecary_bench' ||
+                stationKey === 'tanning_vat' ||
+                stationKey === 'salting_barrel') && <FlaskConical className="w-5 h-5 text-amber-400" />}
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display text-lg font-bold text-[#f5efe4] truncate">{meta.title}</h2>
+              <p className="text-xs text-[#9fa4b5] truncate">{meta.desc}</p>
             </div>
           </div>
-          <button type="button" onClick={onClose} className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer shrink-0"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {msg && (
-          <div className="text-xs text-emerald-300 bg-emerald-950/40 border border-emerald-800/50 px-3 py-2 rounded">
-            {msg}
-          </div>
-        )}
-
+        {/* Forge Studio Shortcut */}
         {stationKey === 'forge' && (
-          <div className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3.5 space-y-2.5">
-            <div className="text-sm font-semibold text-[#f5efe4]">Forge Brand-New Arms &amp; Armor</div>
-            <p className="text-xs text-[#9fa4b5]">
-              Smelt ingots and cast new weapons, shields, and armor pieces scaled by your Forging skill (Lv.{character.stats.forging}) and character level.
-            </p>
+          <div className="px-5 py-2.5 bg-[#0d1017] border-b border-[#222736] flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div className="text-xs text-[#b8b3a8]">
+              Forge custom weapons, shields, and armor scaled by Forging Lv.{character.stats.forging}.
+            </div>
             <button
               type="button"
               onClick={onOpenForgeStudio}
-              className="w-full py-2 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0d0f14] font-semibold text-xs cursor-pointer"
+              className="px-3.5 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-[#0d0f14] font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Open Forge Studio (Craft New Gear)
+              Open Forge Studio (Custom Gear)
             </button>
           </div>
         )}
 
-        {stationKey === 'anvil' && (
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between text-xs text-[#9fa4b5] px-1">
-              <span>Currently Equipped Gear (Max Harden +5)</span>
-              <span className="font-mono-tabular">
-                Iron Ingots: <span className="text-amber-300">{countOf('iron_ingot')}</span> · Wood: <span className="text-amber-300">{countOf('wood')}</span>
-              </span>
-            </div>
-
-            {equippedGearList.length === 0 ? (
-              <div className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-4 text-xs text-[#9fa4b5]">
-                Equip a weapon, shield, or armor piece first to customize or harden it on the anvil.
-              </div>
-            ) : (
-              equippedGearList.map((item) => {
-                const canHarden = !item.isUnique && item.temperLevel < 5 && countOf('iron_ingot') >= 1 && countOf('wood') >= 1;
-                return (
-                  <div
-                    key={item.id}
-                    className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3 flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded bg-[#141824] border border-[#2c3347] flex items-center justify-center shrink-0">
-                        <PixelCanvasIcon grid={item.sprite} size={30} />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-[#f5efe4] truncate">
-                          {item.name}{' '}
-                          {item.temperLevel > 0 && (
-                            <span className="text-amber-300 font-mono-tabular text-xs">+{item.temperLevel} Hardened</span>
-                          )}
-                        </div>
-                        <div className="text-xs text-[#9fa4b5] font-mono-tabular">
-                          {item.statLine} · {item.isUnique ? 'Unique Relic (Immutable)' : 'Cost: 1 Iron Ingot · 1 Wood'}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {item.isUnique ? (
-                        <span className="inline-flex items-center gap-1 text-xs text-amber-300 px-2.5 py-1.5">
-                          <Lock className="w-3.5 h-3.5" /> Locked
-                        </span>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => onOpenAnvilCustomize({ tab: item.tab, itemId: item.id })}
-                            className="px-3 py-1.5 rounded bg-[#1b202e] hover:bg-[#262d40] border border-[#323a50] text-xs font-semibold text-[#e5e1d8] cursor-pointer"
-                          >
-                            Customize Shape
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!canHarden}
-                            onClick={() => {
-                              const res = onHardenEquipped(item.kind, item.id);
-                              setMsg(res.message);
-                            }}
-                            className={`px-3 py-1.5 rounded text-xs font-semibold ${
-                              canHarden
-                                ? 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14] cursor-pointer'
-                                : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
-                            }`}
-                          >
-                            {item.temperLevel >= 5 ? 'Maxed' : 'Harden'}
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
-            )}
+        {/* Filter Bar (for recipe stations) */}
+        {stationKey !== 'anvil' && allStationRecipes.length > 0 && (
+          <div className="px-5 py-2 bg-[#0e1118] border-b border-[#222736] flex flex-wrap items-center gap-1.5 shrink-0">
+            {filterTabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setSubFilter(t.id);
+                  setBatchQty(1);
+                }}
+                className={`px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                  subFilter === t.id
+                    ? 'bg-[#252d40] text-amber-300 border border-[#3a4562]'
+                    : 'bg-[#141824] text-[#8d93a6] border border-transparent hover:text-[#e5e1d8]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
         )}
 
-        {recipes.length > 0 && (
-          <div className="space-y-2">
-            {recipes.map((rec) => {
-              const out = ITEM_CATALOG[rec.outputId];
-              const displayName = rec.outputArmor?.name ?? out?.name ?? rec.outputId;
-              const hasBlueprint =
-                !rec.requiredBlueprint ||
-                (character.knownBlueprints ?? []).includes(rec.requiredBlueprint);
-              const canCraft =
-                hasBlueprint && rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
-              return (
-                <div
-                  key={rec.id}
-                  className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3 flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-start gap-3 min-w-0">
-                    {ITEM_SPRITES[rec.outputId] && (
-                      <div className="w-9 h-9 rounded bg-[#141824] border border-[#282f42] flex items-center justify-center shrink-0 mt-0.5">
-                        <PixelCanvasIcon grid={ITEM_SPRITES[rec.outputId]} size={26} />
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-[#f5efe4] flex flex-wrap items-center gap-2">
-                        <span>
-                          {displayName} <span className="text-amber-300 font-mono-tabular">x{rec.outputCount}</span>
-                        </span>
-                        {rec.outputArmor && (
-                          <span className="text-[10px] font-mono-tabular text-sky-300 bg-sky-950/50 border border-sky-700/40 px-1.5 py-0.5 rounded">
-                            +{rec.outputArmor.defense} Def · +{rec.outputArmor.warmthBonus} Cold
-                          </span>
-                        )}
-                        {!hasBlueprint && rec.requiredBlueprint && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-300 bg-amber-950/50 border border-amber-700/50 px-1.5 py-0.5 rounded">
-                            <Lock className="w-3 h-3" />
-                            Blueprint: {BLUEPRINT_DEFS[rec.requiredBlueprint]?.name ?? rec.requiredBlueprint}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-[#9fa4b5] mt-0.5">{out?.description}</div>
-                      {rec.bonusOutputs && rec.bonusOutputs.length > 0 && (
-                        <div className="text-[11px] text-amber-200/80 mt-1">
-                          Also yields:{' '}
-                          {rec.bonusOutputs
-                            .map(
-                              (b) =>
-                                `${ITEM_CATALOG[b.id]?.name ?? b.id} x${b.count}${b.chance ? ` (${Math.round(b.chance * 100)}%)` : ''}`
-                            )
-                            .join(' · ')}
+        {msg && (
+          <div
+            className={`mx-5 mt-3 text-xs px-3 py-2 rounded border shrink-0 ${
+              msg.ok
+                ? 'text-emerald-300 bg-emerald-950/40 border-emerald-800/50'
+                : 'text-amber-300 bg-amber-950/40 border-amber-800/50'
+            }`}
+          >
+            {msg.text}
+          </div>
+        )}
+
+        {/* Two-Pane Body */}
+        {stationKey === 'anvil' ? (
+          <div className="grid grid-cols-1 md:grid-cols-12 flex-1 min-h-0 overflow-hidden">
+            {/* Left List: Equipped Gear */}
+            <div className="md:col-span-6 border-b md:border-b-0 md:border-r border-[#222736] overflow-y-auto p-4 space-y-1.5 max-h-[42vh] md:max-h-none">
+              <div className="flex items-center justify-between text-[11px] text-[#8d93a6] px-1 pb-1 font-mono-tabular">
+                <span>Equipped Arms &amp; Armor</span>
+                <span>
+                  Iron <span className="text-amber-300">{countOf('iron_ingot')}</span> · Wood{' '}
+                  <span className="text-amber-300">{countOf('wood')}</span>
+                </span>
+              </div>
+              {equippedGearList.length === 0 ? (
+                <div className="text-xs text-[#8d93a6] bg-[#0b0d12] border border-[#222736] rounded-lg p-4 text-center">
+                  Equip a weapon, shield, or armor piece first to customize or harden it here.
+                </div>
+              ) : (
+                equippedGearList.map((item) => {
+                  const selected = activeAnvilItem?.id === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedAnvilId(item.id);
+                        setMsg(null);
+                      }}
+                      className={`w-full text-left px-3 py-2.5 rounded-lg border flex items-center justify-between gap-2.5 cursor-pointer transition-colors ${
+                        selected
+                          ? 'bg-[#192030] border-amber-500/70'
+                          : 'bg-[#0b0d12] border-[#222736] hover:border-[#343c52]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded bg-[#141824] border border-[#282f42] flex items-center justify-center shrink-0">
+                          <PixelCanvasIcon grid={item.sprite} size={26} />
                         </div>
-                      )}
-                      <div className="flex flex-wrap gap-3 mt-1.5 text-[11px] font-mono-tabular">
-                        {rec.ingredients.map((ing) => {
-                          const have = countOf(ing.id);
-                          return (
-                            <span key={ing.id} className={have >= ing.count ? 'text-emerald-300' : 'text-red-400'}>
-                              {ITEM_CATALOG[ing.id]?.name ?? ing.id}: {have}/{ing.count}
-                            </span>
-                          );
-                        })}
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[#f5efe4] truncate">{item.name}</div>
+                          <div className="text-[11px] font-mono-tabular text-[#8d93a6] truncate">{item.statLine}</div>
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-mono-tabular text-amber-300 shrink-0">
+                        {item.isUnique ? 'Relic' : `+${item.temperLevel}/5`}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Right Pane: Selected Anvil Action */}
+            <div className="md:col-span-6 p-5 flex flex-col justify-between bg-[#0d1017] overflow-y-auto">
+              {activeAnvilItem ? (
+                <>
+                  <div className="space-y-4">
+                    <div className="flex items-start gap-3">
+                      <div className="w-12 h-12 rounded-lg bg-[#141824] border border-[#2c3347] flex items-center justify-center shrink-0">
+                        <PixelCanvasIcon grid={activeAnvilItem.sprite} size={34} />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-[#f5efe4]">{activeAnvilItem.name}</h3>
+                        <div className="text-[11px] font-mono-tabular text-[#9fa4b5] mt-0.5">
+                          {activeAnvilItem.statLine} · Harden +{activeAnvilItem.temperLevel}/5
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="bg-[#121621] border border-[#252c3d] rounded-lg p-3 space-y-1.5 text-xs font-mono-tabular">
+                      <div className="flex justify-between">
+                        <span className="text-[#8d93a6]">Iron Ingot</span>
+                        <span className={countOf('iron_ingot') >= 1 ? 'text-emerald-300' : 'text-red-400'}>
+                          {countOf('iron_ingot')}/1
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#8d93a6]">Wood</span>
+                        <span className={countOf('wood') >= 1 ? 'text-emerald-300' : 'text-red-400'}>
+                          {countOf('wood')}/1
+                        </span>
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled={!canCraft}
-                    onClick={() => {
-                      if (onCraftRecipe(rec.id)) {
-                        setMsg(`Produced ${displayName} x${rec.outputCount}`);
-                      }
-                    }}
-                    className={`px-3.5 py-2 rounded text-xs font-semibold shrink-0 ${
-                      canCraft
-                        ? 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14] cursor-pointer'
-                        : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
-                    }`}
-                  >
-                    {!hasBlueprint ? 'Locked' : meta.verb}
-                  </button>
+
+                  {activeAnvilItem.isUnique ? (
+                    <div className="flex items-center gap-2 text-xs text-amber-300 pt-4 border-t border-[#222736]">
+                      <Lock className="w-4 h-4 shrink-0" />
+                      <span>Unique relics are immutable and cannot be reshaped or hardened.</span>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2.5 pt-4 border-t border-[#222736]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenAnvilCustomize({ tab: activeAnvilItem.tab, itemId: activeAnvilItem.id })
+                        }
+                        className="px-3 py-2.5 rounded-lg bg-[#1b202e] hover:bg-[#262d40] border border-[#323a50] text-xs font-semibold text-[#e5e1d8] whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Customize Shape
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          activeAnvilItem.temperLevel >= 5 ||
+                          countOf('iron_ingot') < 1 ||
+                          countOf('wood') < 1
+                        }
+                        onClick={() => {
+                          const res = onHardenEquipped(activeAnvilItem.kind, activeAnvilItem.id);
+                          setMsg({ ok: res.ok, text: res.message });
+                        }}
+                        className="px-3 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-[#1a1e29] disabled:text-[#5c6378] text-[#0d0f14] font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {activeAnvilItem.temperLevel >= 5 ? 'Max Harden (+5)' : 'Harden (+1)'}
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="text-xs text-[#8d93a6] my-auto text-center">
+                  Select an equipped item on the left to customize or harden it.
                 </div>
-              );
-            })}
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-12 flex-1 min-h-0 overflow-hidden">
+            {/* Left List: Select Input / Recipe */}
+            <div className="md:col-span-6 border-b md:border-b-0 md:border-r border-[#222736] overflow-y-auto p-4 space-y-1.5 max-h-[42vh] md:max-h-none">
+              {filteredRecipes.length === 0 ? (
+                <div className="text-xs text-[#8d93a6] bg-[#0b0d12] border border-[#222736] rounded-lg p-4 text-center">
+                  No matching items in your pack for this filter.
+                </div>
+              ) : (
+                filteredRecipes.map((rec) => {
+                  const out = ITEM_CATALOG[rec.outputId];
+                  const displayName = rec.outputArmor?.name ?? out?.name ?? rec.outputId;
+                  const hasBp =
+                    !rec.requiredBlueprint ||
+                    (character.knownBlueprints ?? []).includes(rec.requiredBlueprint);
+                  const ready = hasBp && rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
+                  const selected = activeRecipe?.id === rec.id;
+                  const primaryIng = rec.ingredients[0];
+                  const primaryName = ITEM_CATALOG[primaryIng.id]?.name ?? primaryIng.id;
+
+                  return (
+                    <button
+                      key={rec.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedRecipeId(rec.id);
+                        setBatchQty(1);
+                        setMsg(null);
+                      }}
+                      className={`w-full text-left px-3 py-2 rounded-lg border flex items-center justify-between gap-2.5 cursor-pointer transition-colors ${
+                        selected
+                          ? 'bg-[#192030] border-amber-500/70'
+                          : ready
+                            ? 'bg-[#0b0d12] border-[#26322b] hover:border-emerald-600/60'
+                            : 'bg-[#0b0d12] border-[#222736] hover:border-[#343c52] opacity-75'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {ITEM_SPRITES[rec.outputId] && (
+                          <div className="w-8 h-8 rounded bg-[#141824] border border-[#282f42] flex items-center justify-center shrink-0">
+                            <PixelCanvasIcon grid={ITEM_SPRITES[rec.outputId]} size={24} />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[#f5efe4] truncate">
+                            {displayName}{' '}
+                            <span className="text-amber-300 font-mono-tabular">x{rec.outputCount}</span>
+                          </div>
+                          <div className="text-[11px] font-mono-tabular text-[#8d93a6] truncate">
+                            Uses {primaryName} ({countOf(primaryIng.id)}/{primaryIng.count})
+                            {rec.ingredients.length > 1 ? ` +${rec.ingredients.length - 1} more` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`text-[11px] font-mono-tabular shrink-0 ${
+                          !hasBp ? 'text-amber-300' : ready ? 'text-emerald-300' : 'text-[#6c7388]'
+                        }`}
+                      >
+                        {!hasBp ? 'Locked' : ready ? 'Ready' : 'Need Mats'}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Right Pane: Selected Action + Batch Quantity */}
+            <div className="md:col-span-6 p-5 flex flex-col justify-between bg-[#0d1017] overflow-y-auto">
+              {activeRecipe ? (
+                (() => {
+                  const out = ITEM_CATALOG[activeRecipe.outputId];
+                  const displayName = activeRecipe.outputArmor?.name ?? out?.name ?? activeRecipe.outputId;
+                  const totalOut = activeRecipe.outputCount * effectiveQty;
+
+                  return (
+                    <>
+                      <div className="space-y-4">
+                        <div className="flex items-start gap-3">
+                          {ITEM_SPRITES[activeRecipe.outputId] && (
+                            <div className="w-12 h-12 rounded-lg bg-[#141824] border border-[#2c3347] flex items-center justify-center shrink-0">
+                              <PixelCanvasIcon grid={ITEM_SPRITES[activeRecipe.outputId]} size={34} />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <h3 className="text-sm font-bold text-[#f5efe4]">
+                              {displayName}{' '}
+                              <span className="text-amber-300 font-mono-tabular">x{totalOut}</span>
+                            </h3>
+                            <div className="text-[11px] font-mono-tabular text-[#9fa4b5] mt-0.5">
+                              In Pack: <span className="text-[#e5e1d8]">{countOf(activeRecipe.outputId)}</span>
+                              {activeRecipe.outputArmor && (
+                                <>
+                                  {' · '}+{activeRecipe.outputArmor.defense} Def · +{activeRecipe.outputArmor.warmthBonus}{' '}
+                                  Cold
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {out?.description && (
+                          <p className="text-xs text-[#b8b3a8] leading-relaxed">{out.description}</p>
+                        )}
+
+                        {!activeHasBlueprint && activeRecipe.requiredBlueprint && (
+                          <div className="flex items-center gap-2 text-xs text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded-lg px-3 py-2">
+                            <Lock className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              Requires Blueprint:{' '}
+                              {BLUEPRINT_DEFS[activeRecipe.requiredBlueprint]?.name ?? activeRecipe.requiredBlueprint}
+                            </span>
+                          </div>
+                        )}
+
+                        {/* Selected Materials Breakdown */}
+                        <div className="bg-[#121621] border border-[#252c3d] rounded-lg p-3 space-y-1.5 text-xs font-mono-tabular">
+                          <div className="text-[11px] text-[#8d93a6] pb-0.5">Selected Inputs Required</div>
+                          {activeRecipe.ingredients.map((ing) => {
+                            const have = countOf(ing.id);
+                            const need = ing.count * effectiveQty;
+                            return (
+                              <div key={ing.id} className="flex justify-between">
+                                <span className="text-[#d4cfc4]">{ITEM_CATALOG[ing.id]?.name ?? ing.id}</span>
+                                <span className={have >= need ? 'text-emerald-300' : 'text-red-400'}>
+                                  {have}/{need}
+                                </span>
+                              </div>
+                            );
+                          })}
+                          {activeRecipe.bonusOutputs && activeRecipe.bonusOutputs.length > 0 && (
+                            <div className="pt-1.5 mt-1 border-t border-[#1f2536] text-[11px] text-amber-200/85">
+                              Bonus yield:{' '}
+                              {activeRecipe.bonusOutputs
+                                .map(
+                                  (b) =>
+                                    `${ITEM_CATALOG[b.id]?.name ?? b.id} x${b.count * effectiveQty}${
+                                      b.chance ? ` (${Math.round(b.chance * 100)}%)` : ''
+                                    }`
+                                )
+                                .join(' · ')}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Batch Quantity Selector */}
+                        {!activeRecipe.outputArmor && (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs text-[#9fa4b5]">
+                              <span>Batch Quantity</span>
+                              <span className="font-mono-tabular text-[#f5efe4] font-semibold">
+                                {effectiveQty} / {Math.max(1, maxBatchCount)} max
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setBatchQty((q) => Math.max(1, q - 1))}
+                                className="p-1.5 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-[#e5e1d8] cursor-pointer"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              {[1, 5].map((n) => (
+                                <button
+                                  key={n}
+                                  type="button"
+                                  onClick={() => setBatchQty(Math.min(Math.max(1, maxBatchCount), n))}
+                                  className="px-2.5 py-1 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-xs font-mono-tabular text-[#d4cfc4] cursor-pointer whitespace-nowrap shrink-0"
+                                >
+                                  x{n}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => setBatchQty(Math.max(1, maxBatchCount))}
+                                className="px-2.5 py-1 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-xs font-mono-tabular text-amber-300 cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                Max ({maxBatchCount})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBatchQty((q) => Math.min(Math.max(1, maxBatchCount), q + 1))
+                                }
+                                className="p-1.5 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-[#e5e1d8] cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="pt-4 border-t border-[#222736] mt-4">
+                        <button
+                          type="button"
+                          disabled={!canCraftBatch}
+                          onClick={() => {
+                            const ok = onCraftRecipe(activeRecipe.id, effectiveQty);
+                            if (ok) {
+                              setMsg({
+                                ok: true,
+                                text: `Produced ${displayName} x${totalOut}.`,
+                              });
+                              setBatchQty(1);
+                            } else {
+                              setMsg({
+                                ok: false,
+                                text: 'Check pack space or required ingredients.',
+                              });
+                            }
+                          }}
+                          className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-[#1a1e29] disabled:text-[#5c6378] text-[#0d0f14] font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          {!activeHasBlueprint
+                            ? 'Blueprint Locked'
+                            : maxBatchCount <= 0
+                              ? 'Missing Materials'
+                              : effectiveQty > 1
+                                ? `${meta.verb} ${effectiveQty}x (${totalOut} ${displayName})`
+                                : `${meta.verb} ${displayName}`}
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()
+              ) : (
+                <div className="text-xs text-[#8d93a6] my-auto text-center">
+                  Select an item from the list on the left to inspect and process.
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
     </div>
   );
 }
-
