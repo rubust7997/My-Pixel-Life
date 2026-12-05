@@ -18,6 +18,7 @@ import { CARAVAN_CAPACITY, getCaravanCargoTotal } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
+import { PixelCornerRivets } from './MedievalChrome';
 
 export type MessengerTab = 'elders' | 'caravans' | 'players';
 
@@ -170,19 +171,20 @@ export function MessengerModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-      <div className="rpg-panel max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-4">
+      <div className="rpg-panel relative max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+        <PixelCornerRivets size={8} />
         {/* Header */}
         <div className="rpg-header-band flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
           <div className="flex items-center gap-3">
-            <div className="rpg-slot w-9 h-9 flex items-center justify-center">
-              <Feather className="w-5 h-5 text-sky-300" />
+            <div className="rpg-slot w-9 h-9 flex items-center justify-center shrink-0">
+              <Feather className="w-5 h-5 text-[#9fc7f0]" />
             </div>
             <div>
-              <h2 className="font-display text-lg font-bold text-[#f5efe4]">
+              <h2 className="font-display text-lg font-bold text-[#f6ecd7]">
                 Messenger Birds &amp; Merchants&apos; Guild Ledger
               </h2>
-              <p className="text-xs text-[#9fa4b5]">
+              <p className="text-xs text-[#bfa989]">
                 Remote Elder diplomacy, Elder-to-Elder supply orders, 1-per-town Guild Caravans, and Co-op bird post.
               </p>
             </div>
@@ -190,14 +192,14 @@ export function MessengerModal({
 
           <div className="flex items-center gap-2">
             {/* Bird Picker */}
-            <div className="flex items-center bg-[#090b10] border border-[#2a3040] rounded-lg p-0.5 text-xs">
+            <div className="flex items-center rpg-inset p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setBirdKind('raven')}
-                className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                className={`px-2.5 py-1 font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                   birdKind === 'raven'
-                    ? 'bg-slate-700 text-[#f5efe4]'
-                    : 'text-[#8c92a6] hover:text-[#e5e1d8]'
+                    ? 'bg-[#2a1f12] text-[#f0cf7b] border border-[#8a683a]'
+                    : 'text-[#9e8969] hover:text-[#efe5d1] border border-transparent'
                 }`}
               >
                 Raven
@@ -205,10 +207,10 @@ export function MessengerModal({
               <button
                 type="button"
                 onClick={() => setBirdKind('pigeon')}
-                className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                className={`px-2.5 py-1 font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                   birdKind === 'pigeon'
-                    ? 'bg-sky-700 text-white'
-                    : 'text-[#8c92a6] hover:text-[#e5e1d8]'
+                    ? 'bg-[#192b3d] text-[#a8d4ff] border border-[#4a7ba8]'
+                    : 'text-[#9e8969] hover:text-[#efe5d1] border border-transparent'
                 }`}
               >
                 Pigeon
@@ -217,22 +219,23 @@ export function MessengerModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer"
+              className="rpg-btn p-1.5 text-[#d6cab3] cursor-pointer"
+              aria-label="Close messenger ledger"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-1.5 px-5 pt-3 border-b border-[#232838] bg-[#10131c]">
+        <div className="flex flex-wrap items-center gap-1.5 px-5 pt-2.5 border-b border-[#4a3925] rpg-tex-stone">
           <button
             type="button"
             onClick={() => setTab('elders')}
-            className={`px-3.5 py-2 text-xs font-semibold border-b-2 inline-flex items-center gap-1.5 cursor-pointer ${
+            className={`px-3.5 py-2 text-xs font-semibold border-b-2 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
               tab === 'elders'
-                ? 'border-amber-400 text-amber-300'
-                : 'border-transparent text-[#9fa4b5] hover:text-[#e5e1d8]'
+                ? 'border-[#e6c16c] text-[#f0cf7b]'
+                : 'border-transparent text-[#bfa989] hover:text-[#f6ecd7]'
             }`}
           >
             <ScrollText className="w-3.5 h-3.5" />
@@ -241,10 +244,10 @@ export function MessengerModal({
           <button
             type="button"
             onClick={() => setTab('caravans')}
-            className={`px-3.5 py-2 text-xs font-semibold border-b-2 inline-flex items-center gap-1.5 cursor-pointer ${
+            className={`px-3.5 py-2 text-xs font-semibold border-b-2 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
               tab === 'caravans'
-                ? 'border-amber-400 text-amber-300'
-                : 'border-transparent text-[#9fa4b5] hover:text-[#e5e1d8]'
+                ? 'border-[#e6c16c] text-[#f0cf7b]'
+                : 'border-transparent text-[#bfa989] hover:text-[#f6ecd7]'
             }`}
           >
             <Truck className="w-3.5 h-3.5" />
@@ -253,10 +256,10 @@ export function MessengerModal({
           <button
             type="button"
             onClick={() => setTab('players')}
-            className={`px-3.5 py-2 text-xs font-semibold border-b-2 inline-flex items-center gap-1.5 cursor-pointer ${
+            className={`px-3.5 py-2 text-xs font-semibold border-b-2 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
               tab === 'players'
-                ? 'border-amber-400 text-amber-300'
-                : 'border-transparent text-[#9fa4b5] hover:text-[#e5e1d8]'
+                ? 'border-[#e6c16c] text-[#f0cf7b]'
+                : 'border-transparent text-[#bfa989] hover:text-[#f6ecd7]'
             }`}
           >
             <Users className="w-3.5 h-3.5" />
@@ -265,13 +268,13 @@ export function MessengerModal({
         </div>
 
         {/* Body */}
-        <div className="p-5 overflow-y-auto flex-1 space-y-4">
+        <div className="p-5 overflow-y-auto flex-1 space-y-4 bg-[#120e0b]">
           {feedback && (
             <div
-              className={`rounded-lg px-3.5 py-2 text-xs border ${
+              className={`px-3.5 py-2 text-xs border ${
                 feedback.ok
-                  ? 'bg-emerald-950/45 border-emerald-700/50 text-emerald-200'
-                  : 'bg-red-950/45 border-red-700/50 text-red-200'
+                  ? 'bg-[#16291c] border-[#437851] text-[#96e3ab]'
+                  : 'bg-[#2a1211] border-[#82332c] text-[#f2b3ac]'
               }`}
             >
               {feedback.text}
@@ -279,11 +282,11 @@ export function MessengerModal({
           )}
 
           {snapshot.activeFlights.length > 0 && (
-            <div className="bg-[#0b0d12] border border-sky-800/40 rounded-lg px-3 py-2 flex flex-wrap items-center gap-2 text-[11px] text-sky-200">
-              <Feather className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <div className="rpg-inset border-[#4a6f94] px-3 py-2 flex flex-wrap items-center gap-2 text-[11px] text-[#a8d4ff]">
+              <Feather className="w-3.5 h-3.5 text-[#88bce8] shrink-0" />
               <span className="font-semibold">In the Air:</span>
               {snapshot.activeFlights.slice(0, 4).map((f) => (
-                <span key={f.id} className="bg-[#151a26] border border-[#273045] rounded px-2 py-0.5 font-mono-tabular">
+                <span key={f.id} className="bg-[#17120e] border border-[#4a3925] px-2 py-0.5 font-mono-tabular text-[#efe5d1]">
                   {f.birdKind === 'raven' ? 'Raven' : 'Pigeon'} {f.senderName.split(' ')[0]} →{' '}
                   {f.recipientName.split(' ')[0]} ({Math.round(f.progress * 100)}%)
                 </span>
@@ -296,7 +299,7 @@ export function MessengerModal({
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
               {/* Settlements list */}
               <div className="md:col-span-4 space-y-2">
-                <div className="text-xs font-semibold text-[#b8b3a8] uppercase tracking-wide">
+                <div className="text-xs font-semibold text-[#bfa989] uppercase tracking-wide">
                   Settlement Elders
                 </div>
                 <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
@@ -309,19 +312,19 @@ export function MessengerModal({
                         key={`${entry.town.name}_${entry.town.tx}_${entry.town.ty}`}
                         type="button"
                         onClick={() => setSelectedTownName(entry.town.name)}
-                        className={`w-full text-left rounded-lg border p-3 transition-colors cursor-pointer space-y-1.5 ${
+                        className={`w-full text-left border p-3 transition-colors cursor-pointer space-y-1.5 ${
                           isSelected
-                            ? 'bg-[#1a2030] border-amber-500/70'
-                            : 'bg-[#0b0d12] border-[#252b3b] hover:border-[#39425a]'
+                            ? 'bg-[#241b12] border-[#e6c16c]'
+                            : 'bg-[#17120e] border-[#3a2d1e] hover:border-[#8a683a]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-[#f5efe4]">{entry.town.name}</span>
+                          <span className="text-sm font-semibold text-[#f6ecd7]">{entry.town.name}</span>
                           <span
-                            className={`text-[10px] font-mono-tabular px-1.5 py-0.5 rounded ${
+                            className={`text-[10px] font-mono-tabular px-1.5 py-0.5 border ${
                               entry.caravan?.status === 'loading'
-                                ? 'bg-amber-950/60 text-amber-300 border border-amber-700/40'
-                                : 'bg-sky-950/60 text-sky-300 border border-sky-700/40'
+                                ? 'bg-[#2a1f12] text-[#f0cf7b] border-[#7a5b2d]'
+                                : 'bg-[#162433] text-[#a8d4ff] border-[#4a7ba8]'
                             }`}
                           >
                             {entry.caravan?.status === 'loading'
@@ -329,15 +332,15 @@ export function MessengerModal({
                               : `In Transit`}
                           </span>
                         </div>
-                        <div className="text-xs text-[#9fa4b5]">Elder {entry.elderName}</div>
+                        <div className="text-xs text-[#bfa989]">Elder {entry.elderName}</div>
                         <div className="flex flex-wrap gap-1 text-[10px]">
                           {entry.shortages.slice(0, 2).map((s) => (
-                            <span key={s.itemId} className="text-red-300 bg-red-950/40 border border-red-800/40 rounded px-1.5 py-0.5">
+                            <span key={s.itemId} className="text-[#f2b3ac] bg-[#2a1211] border border-[#702d28] px-1.5 py-0.5">
                               Low {ITEM_CATALOG[s.itemId]?.name ?? s.itemId}
                             </span>
                           ))}
                           {entry.surpluses.slice(0, 2).map((s) => (
-                            <span key={s.itemId} className="text-emerald-300 bg-emerald-950/40 border border-emerald-800/40 rounded px-1.5 py-0.5">
+                            <span key={s.itemId} className="text-[#96e3ab] bg-[#16291c] border border-[#3e6e4b] px-1.5 py-0.5">
                               +{s.surplus} {ITEM_CATALOG[s.itemId]?.name ?? s.itemId}
                             </span>
                           ))}
@@ -351,20 +354,20 @@ export function MessengerModal({
               {/* Compose & Missive History */}
               <div className="md:col-span-8 space-y-3">
                 {selectedTownEntry && (
-                  <div className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3.5 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1d2230] pb-2.5">
+                  <div className="rpg-inset p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#4a3925] pb-2.5">
                       <div>
-                        <div className="text-sm font-bold text-[#f5efe4]">
+                        <div className="text-sm font-bold text-[#f6ecd7]">
                           {selectedTownEntry.elderName} — Elder of {selectedTownEntry.town.name}
                         </div>
-                        <div className="text-xs text-[#9fa4b5] font-mono-tabular flex flex-wrap items-center gap-2 mt-0.5">
+                        <div className="text-xs text-[#bfa989] font-mono-tabular flex flex-wrap items-center gap-2 mt-0.5">
                           <span>Coords ({selectedTownEntry.town.tx}, {selectedTownEntry.town.ty})</span>
                           <span>·</span>
                           <span>Treasury: <CoinAmount copper={selectedTownEntry.settlement.treasuryGold} /></span>
                           {selectedTownEntry.caravan && (
                             <>
                               <span>·</span>
-                              <span className="text-amber-300">
+                              <span className="text-[#f0cf7b]">
                                 {selectedTownEntry.caravan.status === 'loading'
                                   ? `Guild Wagon loading (${getCaravanCargoTotal(selectedTownEntry.caravan.cargo)}/${selectedTownEntry.caravan.capacity})`
                                   : `Guild Wagon -> ${selectedTownEntry.caravan.status === 'traveling_outbound' ? selectedTownEntry.caravan.targetName : selectedTownEntry.caravan.homeTownName}`}
@@ -386,7 +389,7 @@ export function MessengerModal({
                           key={prompt}
                           type="button"
                           onClick={() => handleDispatchElder(prompt)}
-                          className="px-2.5 py-1 rounded bg-[#161b28] hover:bg-[#22293c] border border-[#2f3649] text-[11px] text-[#d4cfc4] cursor-pointer"
+                          className="rpg-btn px-2.5 py-1 text-[11px] text-[#efe5d1] cursor-pointer"
                         >
                           {prompt}
                         </button>
@@ -406,12 +409,12 @@ export function MessengerModal({
                         value={elderMsg}
                         onChange={(e) => setElderMsg(e.target.value)}
                         placeholder={`Send a ${birdKind} scroll to ${selectedTownEntry.elderName}...`}
-                        className="flex-1 bg-[#121622] border border-[#303647] rounded-lg px-3 py-2 text-sm text-[#f5efe4] focus:outline-none focus:border-amber-500"
+                        className="flex-1 bg-[#17120e] border border-[#4a3925] px-3 py-2 text-sm text-[#f6ecd7] placeholder-[#826f55] focus:outline-none focus:border-[#c49a58]"
                       />
                       <button
                         type="submit"
                         disabled={!elderMsg.trim()}
-                        className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-[#232836] disabled:text-[#666d80] text-[#0d0f14] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                        className="rpg-btn-gold px-4 py-2 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
                       >
                         <Send className="w-3.5 h-3.5" />
                         Send {birdKind === 'raven' ? 'Raven' : 'Pigeon'}
@@ -421,29 +424,29 @@ export function MessengerModal({
                 )}
 
                 {/* Missives feed */}
-                <div className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3.5 space-y-2">
-                  <div className="text-xs font-semibold text-[#b8b3a8]">Recent Dispatch Scrolls</div>
+                <div className="rpg-inset p-3.5 space-y-2">
+                  <div className="text-xs font-semibold text-[#bfa989]">Recent Dispatch Scrolls</div>
                   <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                     {snapshot.missives.length === 0 ? (
-                      <div className="text-xs text-[#6d7387] py-4 text-center">
+                      <div className="text-xs text-[#9e8969] py-4 text-center">
                         No messenger birds dispatched yet. Send a raven or carrier pigeon above.
                       </div>
                     ) : (
                       snapshot.missives.map((m) => (
-                        <div key={m.id} className="bg-[#121622] border border-[#242a3a] rounded-lg p-2.5 space-y-1">
-                          <div className="flex items-center justify-between text-[11px] text-[#8d93a6]">
+                        <div key={m.id} className="bg-[#17120e] border border-[#3a2d1e] p-2.5 space-y-1">
+                          <div className="flex items-center justify-between text-[11px] text-[#9e8969]">
                             <span>
-                              <span className="text-amber-300 font-semibold">{m.senderName}</span>
+                              <span className="text-[#f0cf7b] font-semibold">{m.senderName}</span>
                               {' → '}
-                              <span className="text-[#e5e1d8] font-semibold">{m.recipientName}</span>
+                              <span className="text-[#f6ecd7] font-semibold">{m.recipientName}</span>
                             </span>
                             <span className="font-mono-tabular">
                               {m.birdKind === 'raven' ? 'Raven' : 'Pigeon'} · {m.timestamp}
                             </span>
                           </div>
-                          <p className="text-xs text-[#d4cfc4]">&ldquo;{m.message}&rdquo;</p>
+                          <p className="text-xs text-[#efe5d1]">&ldquo;{m.message}&rdquo;</p>
                           {m.reply && (
-                            <p className="text-xs text-emerald-200/90 border-l-2 border-emerald-600/60 pl-2 mt-1">
+                            <p className="text-xs text-[#96e3ab] border-l-2 border-[#437851] pl-2 mt-1">
                               Reply: &ldquo;{m.reply}&rdquo;
                             </p>
                           )}
@@ -462,25 +465,25 @@ export function MessengerModal({
               {/* Broker Elder-to-Elder or Stronghold Supply Request */}
               <form
                 onSubmit={handleSupplySubmit}
-                className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-4 space-y-3"
+                className="rpg-inset p-4 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-[#f5efe4]">
-                    <Package className="w-4 h-4 text-amber-400" />
+                  <div className="flex items-center gap-2 text-sm font-semibold text-[#f6ecd7]">
+                    <Package className="w-4 h-4 text-[#f0cf7b]" />
                     <span>Dispatch Supply Bird (Elder-to-Elder or Stronghold Support)</span>
                   </div>
-                  <span className="text-[11px] text-[#9fa4b5]">
+                  <span className="text-[11px] text-[#bfa989]">
                     1 caravan per settlement · Waits until {CARAVAN_CAPACITY}/{CARAVAN_CAPACITY} full before departing
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end">
                   <div>
-                    <label className="block text-[11px] text-[#9fa4b5] mb-1">From Supplier Elder</label>
+                    <label className="block text-[11px] text-[#bfa989] mb-1">From Supplier Elder</label>
                     <select
                       value={supplierTown}
                       onChange={(e) => setSupplierTown(e.target.value)}
-                      className="w-full bg-[#121622] border border-[#303647] rounded-lg px-2.5 py-2 text-xs text-[#f5efe4]"
+                      className="w-full bg-[#17120e] border border-[#4a3925] px-2.5 py-2 text-xs text-[#f6ecd7] focus:outline-none focus:border-[#c49a58]"
                     >
                       {snapshot.towns.map((t) => (
                         <option key={`${t.town.name}_${t.town.tx}_${t.town.ty}`} value={t.town.name}>
@@ -491,11 +494,11 @@ export function MessengerModal({
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-[#9fa4b5] mb-1">Deliver To</label>
+                    <label className="block text-[11px] text-[#bfa989] mb-1">Deliver To</label>
                     <select
                       value={destValue}
                       onChange={(e) => setDestValue(e.target.value)}
-                      className="w-full bg-[#121622] border border-[#303647] rounded-lg px-2.5 py-2 text-xs text-[#f5efe4]"
+                      className="w-full bg-[#17120e] border border-[#4a3925] px-2.5 py-2 text-xs text-[#f6ecd7] focus:outline-none focus:border-[#c49a58]"
                     >
                       {snapshot.strongholds.length > 0 && (
                         <optgroup label="Player Strongholds">
@@ -519,11 +522,11 @@ export function MessengerModal({
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-[#9fa4b5] mb-1">Commodity</label>
+                    <label className="block text-[11px] text-[#bfa989] mb-1">Commodity</label>
                     <select
                       value={requestItemId}
                       onChange={(e) => setRequestItemId(e.target.value)}
-                      className="w-full bg-[#121622] border border-[#303647] rounded-lg px-2.5 py-2 text-xs text-[#f5efe4]"
+                      className="w-full bg-[#17120e] border border-[#4a3925] px-2.5 py-2 text-xs text-[#f6ecd7] focus:outline-none focus:border-[#c49a58]"
                     >
                       {availableRequestItems.map((it) => (
                         <option key={it.id} value={it.id}>
@@ -534,20 +537,20 @@ export function MessengerModal({
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-[#9fa4b5] mb-1">Crates ({requestCount})</label>
+                    <label className="block text-[11px] text-[#bfa989] mb-1">Crates ({requestCount})</label>
                     <input
                       type="range"
                       min={2}
                       max={12}
                       value={requestCount}
                       onChange={(e) => setRequestCount(Number(e.target.value))}
-                      className="w-full accent-amber-400"
+                      className="w-full accent-[#dfbc72]"
                     />
                   </div>
 
                   <button
                     type="submit"
-                    className="py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0d0f14] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="rpg-btn-gold py-2 px-3 text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Feather className="w-3.5 h-3.5" />
                     Send Supply Bird
@@ -558,7 +561,7 @@ export function MessengerModal({
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                 {/* Guild Caravan Fleet (1 per Settlement) */}
                 <div className="lg:col-span-7 space-y-2">
-                  <div className="text-xs font-semibold text-[#b8b3a8] uppercase tracking-wide">
+                  <div className="text-xs font-semibold text-[#bfa989] uppercase tracking-wide">
                     Merchants&apos; Guild Caravans (1 Per Settlement)
                   </div>
                   <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
@@ -567,56 +570,56 @@ export function MessengerModal({
                       const pct = Math.min(100, Math.round((total / Math.max(1, c.capacity)) * 100));
                       const cargoEntries = Object.entries(c.cargo).filter(([, n]) => n > 0);
                       return (
-                        <div key={c.id} className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3 space-y-2">
+                        <div key={c.id} className="bg-[#17120e] border border-[#4a3925] p-3 space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
-                              <div className="text-sm font-semibold text-[#f5efe4] flex items-center gap-1.5">
-                                <Truck className="w-3.5 h-3.5 text-amber-400" />
+                              <div className="text-sm font-semibold text-[#f6ecd7] flex items-center gap-1.5">
+                                <Truck className="w-3.5 h-3.5 text-[#f0cf7b]" />
                                 <span>{c.homeTownName} Caravan</span>
-                                <span className="text-xs font-normal text-[#8d93a6]">· {c.guildOverseerName}</span>
+                                <span className="text-xs font-normal text-[#9e8969]">· {c.guildOverseerName}</span>
                               </div>
-                              <div className="text-[11px] text-[#9fa4b5] mt-0.5 flex items-center gap-1.5">
+                              <div className="text-[11px] text-[#bfa989] mt-0.5 flex items-center gap-1.5">
                                 {c.status === 'loading' ? (
                                   <>
-                                    <Clock className="w-3 h-3 text-amber-300" />
+                                    <Clock className="w-3 h-3 text-[#f0cf7b]" />
                                     <span>Waiting at gate until full ({total}/{c.capacity} crates)</span>
                                   </>
                                 ) : c.status === 'traveling_outbound' ? (
                                   <>
-                                    <ArrowRight className="w-3 h-3 text-emerald-300" />
-                                    <span className="text-emerald-200">
+                                    <ArrowRight className="w-3 h-3 text-[#86d496]" />
+                                    <span className="text-[#96e3ab]">
                                       En route to {c.targetName} ({c.targetKind === 'stronghold' ? 'Stronghold' : 'Village'})
                                     </span>
                                   </>
                                 ) : (
                                   <>
-                                    <ArrowRight className="w-3 h-3 text-sky-300" />
-                                    <span className="text-sky-200">Returning to {c.homeTownName} from {c.targetName}</span>
+                                    <ArrowRight className="w-3 h-3 text-[#9fc7f0]" />
+                                    <span className="text-[#a8d4ff]">Returning to {c.homeTownName} from {c.targetName}</span>
                                   </>
                                 )}
                               </div>
                             </div>
                             <span
-                              className={`text-[11px] font-mono-tabular px-2 py-0.5 rounded font-semibold ${
+                              className={`text-[11px] font-mono-tabular px-2 py-0.5 border font-semibold ${
                                 c.status === 'loading'
-                                  ? 'bg-amber-950/60 text-amber-300 border border-amber-700/40'
+                                  ? 'bg-[#2a1f12] text-[#f0cf7b] border-[#7a5b2d]'
                                   : c.status === 'traveling_outbound'
-                                    ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-700/40'
-                                    : 'bg-sky-950/60 text-sky-300 border border-sky-700/40'
+                                    ? 'bg-[#16291c] text-[#96e3ab] border-[#3e6e4b]'
+                                    : 'bg-[#162433] text-[#a8d4ff] border-[#4a7ba8]'
                               }`}
                             >
                               {total}/{c.capacity}
                             </span>
                           </div>
 
-                          <div className="h-1.5 bg-[#1a1f2d] rounded-sm overflow-hidden">
+                          <div className="h-1.5 bg-[#0e0b09] border border-[#3a2d1e] overflow-hidden">
                             <div
                               className={`h-full ${
                                 c.status === 'loading'
-                                  ? 'bg-amber-500'
+                                  ? 'bg-[#d7ae5b]'
                                   : c.status === 'traveling_outbound'
-                                    ? 'bg-emerald-500'
-                                    : 'bg-sky-400'
+                                    ? 'bg-[#4f9e66]'
+                                    : 'bg-[#6ca6db]'
                               }`}
                               style={{ width: `${pct}%` }}
                             />
@@ -627,7 +630,7 @@ export function MessengerModal({
                               {cargoEntries.map(([itemId, count]) => (
                                 <span
                                   key={itemId}
-                                  className="inline-flex items-center gap-1 bg-[#141824] border border-[#282f42] rounded px-1.5 py-0.5 text-[10px] text-[#d4cfc4] font-mono-tabular"
+                                  className="inline-flex items-center gap-1 bg-[#0e0b09] border border-[#3a2d1e] px-1.5 py-0.5 text-[10px] text-[#efe5d1] font-mono-tabular"
                                 >
                                   {ITEM_SPRITES[itemId] && <PixelCanvasIcon grid={ITEM_SPRITES[itemId]} size={12} />}
                                   {ITEM_CATALOG[itemId]?.name ?? itemId} x{count}
@@ -643,28 +646,28 @@ export function MessengerModal({
 
                 {/* Supply Orders */}
                 <div className="lg:col-span-5 space-y-2">
-                  <div className="text-xs font-semibold text-[#b8b3a8] uppercase tracking-wide">
+                  <div className="text-xs font-semibold text-[#bfa989] uppercase tracking-wide">
                     Supply Orders ({snapshot.supplyRequests.length})
                   </div>
                   <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                     {snapshot.supplyRequests.length === 0 ? (
-                      <div className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-4 text-xs text-[#6d7387] text-center">
+                      <div className="rpg-inset p-4 text-xs text-[#9e8969] text-center">
                         No supply requests yet. Send a bird above or wait for Elders to request scarce goods.
                       </div>
                     ) : (
                       [...snapshot.supplyRequests].reverse().map((req) => (
-                        <div key={req.id} className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-2.5 space-y-1">
+                        <div key={req.id} className="bg-[#17120e] border border-[#4a3925] p-2.5 space-y-1">
                           <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="font-semibold text-[#f5efe4]">
+                            <span className="font-semibold text-[#f6ecd7]">
                               {req.count}x {ITEM_CATALOG[req.itemId]?.name ?? req.itemId}
                             </span>
                             <span
-                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded inline-flex items-center gap-1 ${
+                              className={`text-[10px] font-semibold px-1.5 py-0.5 border inline-flex items-center gap-1 ${
                                 req.status === 'fulfilled'
-                                  ? 'bg-emerald-950/60 text-emerald-300'
+                                  ? 'bg-[#16291c] text-[#96e3ab] border-[#3e6e4b]'
                                   : req.status === 'in_transit'
-                                    ? 'bg-sky-950/60 text-sky-300'
-                                    : 'bg-amber-950/60 text-amber-300'
+                                    ? 'bg-[#162433] text-[#a8d4ff] border-[#4a7ba8]'
+                                    : 'bg-[#2a1f12] text-[#f0cf7b] border-[#7a5b2d]'
                               }`}
                             >
                               {req.status === 'fulfilled' && <CheckCircle2 className="w-3 h-3" />}
@@ -677,7 +680,7 @@ export function MessengerModal({
                                     : 'Ordered'}
                             </span>
                           </div>
-                          <div className="text-[11px] text-[#9fa4b5]">
+                          <div className="text-[11px] text-[#bfa989]">
                             {req.fromTownName} → {req.toTownName} ({req.targetKind === 'stronghold' ? 'Stronghold' : 'Town'})
                           </div>
                         </div>
@@ -692,29 +695,29 @@ export function MessengerModal({
           {/* TAB 3: CO-OP PLAYER MISSIVES */}
           {tab === 'players' && (
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-              <div className="md:col-span-5 bg-[#0b0d12] border border-[#252b3b] rounded-lg p-4 space-y-3">
+              <div className="md:col-span-5 rpg-inset p-4 space-y-3">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[#f5efe4] inline-flex items-center gap-1.5">
-                    <Radio className={`w-3.5 h-3.5 ${coopConnected ? 'text-emerald-400' : 'text-[#6c7387]'}`} />
+                  <span className="font-semibold text-[#f6ecd7] inline-flex items-center gap-1.5">
+                    <Radio className={`w-3.5 h-3.5 ${coopConnected ? 'text-[#86d496]' : 'text-[#8c785c]'}`} />
                     {coopRoomCode ? `Co-op Bastion ${coopRoomCode}` : 'Solo Session'}
                   </span>
-                  <span className={coopConnected ? 'text-emerald-300 font-mono-tabular' : 'text-[#8d93a6]'}>
+                  <span className={coopConnected ? 'text-[#86d496] font-mono-tabular' : 'text-[#9e8969]'}>
                     {coopConnected ? `${snapshot.remotePlayers.length} Allies Online` : 'Local Only'}
                   </span>
                 </div>
 
                 {!coopRoomCode ? (
-                  <p className="text-xs text-[#9fa4b5] leading-relaxed">
+                  <p className="text-xs text-[#bfa989] leading-relaxed">
                     Launch or join a Co-op Room from the Title Screen to send long-distance Carrier Pigeons &amp; Ravens directly to other players across the map.
                   </p>
                 ) : (
                   <form onSubmit={handleCoopBirdSubmit} className="space-y-3">
                     <div>
-                      <label className="block text-[11px] text-[#9fa4b5] mb-1">Recipient Player</label>
+                      <label className="block text-[11px] text-[#bfa989] mb-1">Recipient Player</label>
                       <select
                         value={targetPlayerId}
                         onChange={(e) => setTargetPlayerId(e.target.value)}
-                        className="w-full bg-[#121622] border border-[#303647] rounded-lg px-2.5 py-2 text-xs text-[#f5efe4]"
+                        className="w-full bg-[#17120e] border border-[#4a3925] px-2.5 py-2 text-xs text-[#f6ecd7] focus:outline-none focus:border-[#c49a58]"
                       >
                         <option value="all">All Connected Allies</option>
                         {snapshot.remotePlayers.map((rp) => (
@@ -726,21 +729,21 @@ export function MessengerModal({
                     </div>
 
                     <div>
-                      <label className="block text-[11px] text-[#9fa4b5] mb-1">Scroll Message ({playerName})</label>
+                      <label className="block text-[11px] text-[#bfa989] mb-1">Scroll Message ({playerName})</label>
                       <textarea
                         rows={3}
                         maxLength={220}
                         value={coopBirdText}
                         onChange={(e) => setCoopBirdText(e.target.value)}
                         placeholder="Request aid, mark ruins, or coordinate supply caravans..."
-                        className="w-full bg-[#121622] border border-[#303647] rounded-lg px-3 py-2 text-xs text-[#f5efe4] focus:outline-none focus:border-amber-500"
+                        className="w-full bg-[#17120e] border border-[#4a3925] px-3 py-2 text-xs text-[#f6ecd7] placeholder-[#826f55] focus:outline-none focus:border-[#c49a58]"
                       />
                     </div>
 
                     <button
                       type="submit"
                       disabled={!coopBirdText.trim() || !coopConnected}
-                      className="w-full py-2 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:bg-[#232836] disabled:text-[#666d80] text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                      className="rpg-btn-gold w-full py-2 px-3 text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
                     >
                       <Feather className="w-3.5 h-3.5" />
                       Dispatch {birdKind === 'raven' ? 'Raven' : 'Carrier Pigeon'}
@@ -749,29 +752,29 @@ export function MessengerModal({
                 )}
               </div>
 
-              <div className="md:col-span-7 bg-[#0b0d12] border border-[#252b3b] rounded-lg p-4 space-y-2">
-                <div className="text-xs font-semibold text-[#b8b3a8]">Player Bird Post Log</div>
+              <div className="md:col-span-7 rpg-inset p-4 space-y-2">
+                <div className="text-xs font-semibold text-[#bfa989]">Player Bird Post Log</div>
                 <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
                   {snapshot.missives.filter((m) => m.kindType === 'player_missive').length === 0 ? (
-                    <div className="text-xs text-[#6d7387] py-6 text-center">
+                    <div className="text-xs text-[#9e8969] py-6 text-center">
                       No player-to-player messenger flights recorded yet.
                     </div>
                   ) : (
                     snapshot.missives
                       .filter((m) => m.kindType === 'player_missive')
                       .map((m) => (
-                        <div key={m.id} className="bg-[#121622] border border-[#242a3a] rounded-lg p-2.5 space-y-1">
-                          <div className="flex items-center justify-between text-[11px] text-[#8d93a6]">
+                        <div key={m.id} className="bg-[#17120e] border border-[#3a2d1e] p-2.5 space-y-1">
+                          <div className="flex items-center justify-between text-[11px] text-[#9e8969]">
                             <span>
-                              <span className="text-sky-300 font-semibold">{m.senderName}</span>
+                              <span className="text-[#9fc7f0] font-semibold">{m.senderName}</span>
                               {' → '}
-                              <span className="text-[#f5efe4] font-semibold">{m.recipientName}</span>
+                              <span className="text-[#f6ecd7] font-semibold">{m.recipientName}</span>
                             </span>
                             <span className="font-mono-tabular">
                               {m.birdKind === 'raven' ? 'Raven' : 'Pigeon'} · {m.timestamp}
                             </span>
                           </div>
-                          <p className="text-xs text-[#d4cfc4]">&ldquo;{m.message}&rdquo;</p>
+                          <p className="text-xs text-[#efe5d1]">&ldquo;{m.message}&rdquo;</p>
                         </div>
                       ))
                   )}

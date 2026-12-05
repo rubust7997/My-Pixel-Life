@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/engine/multiplayer.test.ts src/engine/caravanSimulation.test.ts src/engine/combatRewards.test.ts src/engine/floorNavigation.test.ts src/engine/worldGen.test.ts src/engine/economy.test.ts",
+    "test": "tsx --test src/engine/multiplayer.test.ts src/engine/caravanSimulation.test.ts src/engine/combatRewards.test.ts src/engine/floorNavigation.test.ts src/engine/worldGen.test.ts src/engine/economy.test.ts src/engine/minimap.test.ts",
     "electron:dev": "vite build && electron .",
     "electron:build": "vite build && electron-builder --publish never",
     "electron:linux": "vite build && electron-builder --linux --publish never",

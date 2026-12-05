@@ -87,6 +87,8 @@ import { MessengerModal, MessengerTab } from './components/MessengerModal';
 import { MarketStallModal } from './components/MarketStallModal';
 import { FurnitureToolKind, FurnitureToolModal } from './components/FurnitureToolModal';
 import { ChestModal } from './components/ChestModal';
+import { WorldAtlasModal } from './components/WorldAtlasModal';
+import { OriginIntroSlideshow } from './components/OriginIntroSlideshow';
 
 type ActiveModal =
   | 'pixel'
@@ -99,6 +101,7 @@ type ActiveModal =
   | 'guild'
   | 'bestiary'
   | 'messenger'
+  | 'atlas'
   | null;
 
 export default function App() {
@@ -111,6 +114,7 @@ export default function App() {
   );
 
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [minimapOpen, setMinimapOpen] = useState(true);
   const [openBagIndices, setOpenBagIndices] = useState<number[]>([]);
   const openBagIndicesRef = useRef<number[]>([]);
   openBagIndicesRef.current = openBagIndices;
@@ -147,6 +151,7 @@ export default function App() {
   const [activeStrongholdBanner, setActiveStrongholdBanner] = useState<StrongholdMarker | null>(null);
   const [activeScriptedEvent, setActiveScriptedEvent] = useState<ScriptedEventState | null>(null);
   const [fishingOpen, setFishingOpen] = useState(false);
+  const [originIntroOpen, setOriginIntroOpen] = useState(false);
   const [muted, setMuted] = useState(false);
   const [musicEnabled, setMusicEnabled] = useState(true);
   const [coopConnected, setCoopConnected] = useState(false);
@@ -211,6 +216,12 @@ export default function App() {
     sheltered: false,
     coldResist: 0,
     isDead: false,
+    activeRegionId: 'heartlands',
+    regionName: 'Ashen Heartlands',
+    regionSubtitle: 'Old Crown Shire & Hearth Sanctuary',
+    regionClimate: 'temperate',
+    discoveredRegions: ['heartlands'],
+    snowyTileCount: 0,
   });
 
   const [, setUiRevision] = useState(0);
@@ -402,6 +413,10 @@ export default function App() {
             if (simRef.current) simRef.current.paused = true;
             setActiveStrongholdBanner({ ...marker });
           },
+          onOpenAtlas: () => {
+            if (simRef.current) simRef.current.paused = true;
+            setActiveModal('atlas');
+          },
           onScriptedEvent: (ev) => {
             if (simRef.current) simRef.current.paused = true;
             setActiveScriptedEvent(ev);
@@ -446,6 +461,11 @@ export default function App() {
       setActiveStrongholdBanner(null);
       setActiveScriptedEvent(null);
       setFishingOpen(false);
+      const shouldShowIntro = !world.introSeen;
+      if (shouldShowIntro) {
+        sim.paused = true;
+      }
+      setOriginIntroOpen(shouldShowIntro);
 
       if (roomToJoin) {
         mp.connect(roomToJoin, {
@@ -476,7 +496,8 @@ export default function App() {
         activeDeedSign ||
         activeStrongholdBanner ||
         activeScriptedEvent ||
-        fishingOpen
+        fishingOpen ||
+        originIntroOpen
     );
     if (simRef.current.paused) {
       simRef.current.clearInputs();
@@ -491,6 +512,7 @@ export default function App() {
     activeStrongholdBanner,
     activeScriptedEvent,
     fishingOpen,
+    originIntroOpen,
   ]);
 
   // Isolated 60fps Canvas Loop + Window Input Listeners
@@ -519,7 +541,7 @@ export default function App() {
       if (!sim) return;
 
       if (k === 'escape') {
-        if (activeScriptedEvent) return;
+        if (originIntroOpen || activeScriptedEvent) return;
         if (activeStrongholdBanner) setActiveStrongholdBanner(null);
         else if (activeDeedSign) setActiveDeedSign(null);
         else if (activeMountVendor) setActiveMountVendor(null);
@@ -546,7 +568,8 @@ export default function App() {
         !activeDeedSign &&
         !activeStrongholdBanner &&
         !activeScriptedEvent &&
-        !fishingOpen
+        !fishingOpen &&
+        !originIntroOpen
       ) {
         toggleAllBags();
         return;
@@ -566,7 +589,8 @@ export default function App() {
         activeDeedSign ||
         activeStrongholdBanner ||
         activeScriptedEvent ||
-        fishingOpen
+        fishingOpen ||
+        originIntroOpen
       ) {
         return;
       }
@@ -582,10 +606,24 @@ export default function App() {
       if (k === 'i') { setActiveModal('character'); return; }
       if (k === 'j') { setActiveModal('guild'); return; }
       if (k === 'u') { setActiveModal('bestiary'); return; }
+      if (k === 'n') { setActiveModal('atlas'); return; }
       if (k === 'v') {
         sim.toggleMount();
         persistCurrentProgress();
         setUiRevision((v) => v + 1);
+        return;
+      }
+      if (k === 'tab') {
+        e.preventDefault();
+        setMinimapOpen((v) => !v);
+        return;
+      }
+      if (k === 'q') {
+        if (sim.quickUseProvision()) {
+          persistCurrentProgress();
+          sim.emitHud();
+          setUiRevision((v) => v + 1);
+        }
         return;
       }
       if (k === 'e') { sim.handleInteract(); return; }
@@ -650,6 +688,7 @@ export default function App() {
     activeStrongholdBanner,
     activeScriptedEvent,
     fishingOpen,
+    originIntroOpen,
     persistCurrentProgress,
     toggleAllBags,
   ]);
@@ -1135,6 +1174,13 @@ export default function App() {
           if (e.button === 0) s.mouse.leftDown = false;
           else if (e.button === 2) s.mouse.rightDown = false;
         }}
+        onWheel={(e) => {
+          const s = simRef.current;
+          if (!s || s.paused || s.isDead || Math.abs(e.deltaY) < 1) return;
+          const dir = e.deltaY > 0 ? 1 : -1;
+          s.activeHotbarIndex = (s.activeHotbarIndex + dir + 9) % 9;
+          s.emitHud();
+        }}
         className="block w-full h-full cursor-crosshair"
       />
 
@@ -1148,6 +1194,9 @@ export default function App() {
           coopConnected={coopConnected}
           coopRoomCode={coopRoomCode}
           coopConnectionError={coopConnectionError}
+          minimapOpen={minimapOpen}
+          onToggleMinimap={() => setMinimapOpen((v) => !v)}
+          getMinimapSnapshot={() => (simRef.current ? simRef.current.getMinimapSnapshot(24) : null)}
           onToggleMute={() => {
             sfx.muted = !sfx.muted;
             setMuted(sfx.muted);
@@ -1157,6 +1206,13 @@ export default function App() {
             sim.toggleMount();
             persistCurrentProgress();
             setUiRevision((v) => v + 1);
+          }}
+          onQuickProvision={() => {
+            if (sim.quickUseProvision()) {
+              persistCurrentProgress();
+              sim.emitHud();
+              setUiRevision((v) => v + 1);
+            }
           }}
           onSelectHotbar={(idx) => {
             sim.activeHotbarIndex = idx;
@@ -2008,21 +2064,29 @@ export default function App() {
             setStudioTarget(target);
             setActiveModal('pixel');
           }}
-          onOpenStorage={
-            activeStation === 'salting_barrel' && activeStationTile
-              ? () => {
-                  const tile = activeStationTile;
-                  setActiveStation(null);
-                  setActiveStationTile(null);
-                  const res = sim.openRegularChest(tile.tx, tile.ty);
-                  if (!res.opened) sim.paused = false;
-                }
-              : undefined
-          }
-          onClose={() => {
-            setActiveStation(null);
-            setActiveStationTile(null);
-          }}
+            onOpenStorage={
+              activeStation === 'salting_barrel' && activeStationTile
+                ? () => {
+                    const tile = activeStationTile;
+                    setActiveStation(null);
+                    setActiveStationTile(null);
+                    const res = sim.openRegularChest(tile.tx, tile.ty);
+                    if (!res.opened) sim.paused = false;
+                  }
+                : undefined
+            }
+            onSalvageGear={(gearKind, gearId) => {
+              const res = sim.salvageGear(gearKind, gearId);
+              if (res.ok) {
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onClose={() => {
+              setActiveStation(null);
+              setActiveStationTile(null);
+            }}
         />
       )}
 
@@ -2095,14 +2159,29 @@ export default function App() {
             persistCurrentProgress();
             addChronicle('System', 'Hero & World saved locally.', 'system');
           }}
+          onReplayIntro={() => setOriginIntroOpen(true)}
           onReturnTitle={() => {
             persistCurrentProgress();
             mpRef.current?.disconnect();
             sfx.setMusicMood('menu');
+            setOriginIntroOpen(false);
             setActiveModal(null);
             setScreen('TITLE_MENU');
           }}
           onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* Origin Story Intro Slideshow */}
+      {sim && originIntroOpen && (
+        <OriginIntroSlideshow
+          characterName={sim.character.name}
+          worldName={sim.worldSave.name}
+          onComplete={() => {
+            sim.worldSave.introSeen = true;
+            setOriginIntroOpen(false);
+            persistCurrentProgress();
+          }}
         />
       )}
 
@@ -2440,6 +2519,24 @@ export default function App() {
             });
             persistCurrentProgress();
             setUiRevision((v) => v + 1);
+          }}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* World Atlas & Regional Fast Travel Modal */}
+      {sim && activeModal === 'atlas' && (
+        <WorldAtlasModal
+          activeRegionId={hud.activeRegionId}
+          discoveredRegions={hud.discoveredRegions}
+          inOverworld={hud.zoneKind === 'overworld'}
+          snowyTileCount={hud.snowyTileCount}
+          onTravelToRegion={(regionId) => {
+            if (sim.travelToRegion(regionId)) {
+              setActiveModal(null);
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
           }}
           onClose={() => setActiveModal(null)}
         />

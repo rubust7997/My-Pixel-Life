@@ -18,7 +18,7 @@ import {
   MOUNTS,
   WILDLIFE_BESTIARY_DEFS,
 } from './catalog';
-import { createSettlementEconomy, MARKET_ITEM_META, quoteItemInSettlement, quoteSaleBatch, tickSettlementEconomiesForDawn } from './economy';
+import { computeGearSalvageYield, createSettlementEconomy, MARKET_ITEM_META, quoteItemInSettlement, quoteSaleBatch, tickSettlementEconomiesForDawn } from './economy';
 import {
   computeEquippedArmorProfile,
   createForgedArmor,
@@ -818,4 +818,78 @@ test('NPC tavern socializing runs during late afternoon, dusk, and early night w
   assert.ok(pickTavernRevelryLine('Flagon of Tavern Ale').includes('Tavern Ale'));
   assert.ok(pickTavernGreeting('Maren').includes('Maren'));
 });
+
+test('computeGearSalvageYield recovers materials for modular and standard gear while blocking uniques', () => {
+  const uniqueSword = {
+    id: 'w_uniq',
+    name: 'Dawnbreaker',
+    kind: 'sword' as const,
+    damage: 45,
+    speed: 2.2,
+    range: 46,
+    staminaCost: 14,
+    critMultiplier: 1.8,
+    material: 'runesteel' as const,
+    quality: 'masterwork' as const,
+    crafted: false,
+    isUnique: true,
+    sprite: ITEM_SPRITES.iron_ingot,
+  };
+  assert.deepEqual(computeGearSalvageYield({ kind: 'weapon', weapon: uniqueSword }), []);
+
+  const breastplate = MODULAR_TEMPLATES.find((t) => t.id === 'tpl_breastplate')!;
+  const modularPreview = previewModularCraft(
+    breastplate,
+    { core: 'iron_ingot', shoulders: 'bronze_ingot', straps: 'leather_straps', lining: 'woven_cloth' },
+    5,
+    2
+  );
+  const forgedArmor = createForgedArmor(modularPreview, 'Brigand Guard', {
+    name: 'Test',
+    level: 5,
+    town: 'Oakhaven',
+    day: 2,
+  });
+  const modYield = computeGearSalvageYield({ kind: 'armor', armor: forgedArmor });
+  assert.ok(modYield.length >= 1);
+  assert.ok(modYield.every((entry) => entry.count >= 1 && Boolean(ITEM_CATALOG[entry.id])));
+
+  const temperedHelm = {
+    id: 'a_iron_helm',
+    name: 'Tempered Iron Helm',
+    slot: 'helm' as const,
+    armorClass: 'heavy' as const,
+    defense: 9,
+    hpBonus: 12,
+    arcanaBonus: 0,
+    stealthBonus: 0,
+    material: 'iron' as const,
+    quality: 'fine' as const,
+    temperLevel: 2,
+    crafted: true,
+    sprite: ITEM_SPRITES.iron_ingot,
+  };
+  const helmYield = computeGearSalvageYield({ kind: 'armor', armor: temperedHelm });
+  assert.equal(helmYield.find((y) => y.id === 'iron_ingot')?.count, 2);
+  assert.equal(helmYield.find((y) => y.id === 'leather_straps')?.count, 1);
+
+  const clothRobe = {
+    id: 'a_cloth_robe',
+    name: 'Scholar Robe',
+    slot: 'chest' as const,
+    armorClass: 'cloth' as const,
+    defense: 3,
+    hpBonus: 0,
+    arcanaBonus: 10,
+    stealthBonus: 4,
+    material: 'iron' as const,
+    quality: 'fine' as const,
+    crafted: true,
+    sprite: ITEM_SPRITES.woven_cloth,
+  };
+  const clothYield = computeGearSalvageYield({ kind: 'armor', armor: clothRobe });
+  assert.equal(clothYield.find((y) => y.id === 'woven_cloth')?.count, 2);
+  assert.equal(clothYield.find((y) => y.id === 'leather_straps')?.count, 1);
+});
+
 

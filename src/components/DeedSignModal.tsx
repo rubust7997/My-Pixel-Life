@@ -73,40 +73,40 @@ export function DeedSignModal({
           </button>
         </div>
 
-        <div className="bg-[#0b0d12] border border-[#262c3b] rounded-lg p-3.5 space-y-2 text-xs font-mono-tabular">
+        <div className="rpg-inset p-3.5 space-y-2 text-xs font-mono-tabular">
           <div className="flex justify-between">
-            <span className="text-[#9fa4b5]">Surveyed Footprint</span>
-            <span className="text-[#f5efe4]">
+            <span className="text-[#bfa989]">Surveyed Footprint</span>
+            <span className="text-[#f5ead4]">
               {building.tileCount} tiles · {building.floors} floor{building.floors > 1 ? 's' : ''}
             </span>
           </div>
           <div className="flex justify-between">
-            <span className="text-[#9fa4b5]">Housing Demand · Fair Appraisal</span>
-            <span className="text-emerald-300">
+            <span className="text-[#bfa989]">Housing Demand · Fair Appraisal</span>
+            <span className="text-[#96e3ab]">
               {housingDemand.toFixed(2)}x · ~<CoinAmount copper={fairAppraisal} />
             </span>
           </div>
           {townTreasury !== undefined && (
             <div className="flex justify-between">
-              <span className="text-[#9fa4b5]">{townName} Treasury</span>
+              <span className="text-[#bfa989]">{townName} Treasury</span>
               <CoinAmount copper={townTreasury} />
             </div>
           )}
           <div className="flex justify-between">
-            <span className="text-[#9fa4b5]">Current Deed Status</span>
-            <span className="text-amber-300 font-semibold">{statusLabel}</span>
+            <span className="text-[#bfa989]">Current Deed Status</span>
+            <span className="text-[#f0cf7b] font-semibold">{statusLabel}</span>
           </div>
         </div>
 
         {isFinalized ? (
-          <div className="bg-[#0b0d12] border border-[#262c3b] rounded-lg p-3.5 text-xs text-[#b8b3a8] leading-relaxed">
+          <div className="rpg-inset p-3.5 text-xs text-[#d6c8b0] leading-relaxed">
             This structure&apos;s deed has already been transferred to {townName}. Build another cottage or hall with walls, floors, a door, and a Deed Sign to expand the settlement further.
           </div>
         ) : (
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-[#9fa4b5] mb-1">
+                <label className="block text-xs text-[#bfa989] mb-1">
                   Sale Price (Silver · <CoinAmount copper={priceGold} />)
                 </label>
                 <input
@@ -115,11 +115,11 @@ export function DeedSignModal({
                   max={5000}
                   value={priceSilver}
                   onChange={(e) => setPriceSilver(Math.max(15, Number(e.target.value) || 15))}
-                  className="w-full bg-[#0b0d12] border border-[#32384a] rounded px-2.5 py-1.5 text-sm font-mono-tabular text-[#f5efe4]"
+                  className="w-full rpg-inset px-2.5 py-1.5 text-sm font-mono-tabular text-[#f5ead4]"
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#9fa4b5] mb-1">
+                <label className="block text-xs text-[#bfa989] mb-1">
                   Daily Rent (Silver · <CoinAmount copper={rentPerDay} />)
                 </label>
                 <input
@@ -128,12 +128,12 @@ export function DeedSignModal({
                   max={500}
                   value={rentSilver}
                   onChange={(e) => setRentSilver(Math.max(5, Number(e.target.value) || 5))}
-                  className="w-full bg-[#0b0d12] border border-[#32384a] rounded px-2.5 py-1.5 text-sm font-mono-tabular text-[#f5efe4]"
+                  className="w-full rpg-inset px-2.5 py-1.5 text-sm font-mono-tabular text-[#f5ead4]"
                 />
               </div>
             </div>
 
-            <p className="text-[11px] text-[#9fa4b5] leading-relaxed">
+            <p className="text-[11px] text-[#bfa989] leading-relaxed">
               Unhomed villagers inspect signs and only buy or lease homes priced reasonably near appraisal ({townTreasury !== undefined ? `capped by ${townName}'s ${formatCurrency(townTreasury)} treasury` : 'within village budget'}). Rent is collected automatically at each dawn.
             </p>
 
@@ -144,7 +144,7 @@ export function DeedSignModal({
                   onUpdateListing(building.id, 'for_sale', priceGold, rentPerDay);
                   onClose();
                 }}
-                className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0d0f14] font-semibold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="rpg-btn-gold w-full py-2.5 px-4 text-xs inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
               >
                 <Coins className="w-4 h-4" />
                 Post For Sale ({formatCurrency(priceGold)})
@@ -155,9 +155,9 @@ export function DeedSignModal({
                   onUpdateListing(building.id, 'for_rent', priceGold, rentPerDay);
                   onClose();
                 }}
-                className="w-full py-2.5 px-4 rounded-lg bg-[#1d2333] hover:bg-[#272f45] border border-[#353e56] text-[#f5efe4] font-semibold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="rpg-btn w-full py-2.5 px-4 text-[#f5ead4] font-semibold text-xs inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
               >
-                <Home className="w-4 h-4 text-teal-300" />
+                <Home className="w-4 h-4 text-[#7cd4c6]" />
                 Post For Rent ({formatCurrency(rentPerDay)} / Dawn)
               </button>
               <button
@@ -166,7 +166,7 @@ export function DeedSignModal({
                   onUpdateListing(building.id, 'donated', priceGold, rentPerDay);
                   onClose();
                 }}
-                className="w-full py-2.5 px-4 rounded-lg bg-emerald-900/45 hover:bg-emerald-800/55 border border-emerald-700/60 text-emerald-200 font-semibold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="rpg-btn-emerald w-full py-2.5 px-4 text-xs inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
               >
                 <HeartHandshake className="w-4 h-4" />
                 Donate to {townName} (+25 Reputation)

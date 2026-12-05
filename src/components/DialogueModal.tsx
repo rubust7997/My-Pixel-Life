@@ -52,6 +52,7 @@ import { formatCurrency } from '../engine/currency';
 import { pickTavernGreeting } from '../engine/tavernSocial';
 import { PaperDollPortrait, PixelCanvasIcon } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
+import { PixelCornerRivets } from './MedievalChrome';
 
 const SPEC_LABELS: Record<TownSpecialization, string> = {
   hearth_trade: 'Frontier Trade Post',
@@ -223,12 +224,13 @@ export function DialogueModal({
   const pendingTradeFits = pendingTrade ? canFitItemInPack(character, pendingTrade.giveItemId) : true;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-      <div className="rpg-panel max-w-3xl w-full max-h-[92vh] overflow-y-auto p-5 space-y-4">
+    <div className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-4">
+      <div className="rpg-panel relative max-w-3xl w-full max-h-[92vh] overflow-y-auto p-5 space-y-4">
+        <PixelCornerRivets size={8} />
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#4a3b2a] pb-3">
-          <div className="flex items-center gap-3">
-            <div className="rpg-slot w-12 h-12 flex items-center justify-center">
+        <div className="flex items-center justify-between border-b border-[#4a3925] pb-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="rpg-slot w-12 h-12 flex items-center justify-center shrink-0">
               <PaperDollPortrait
                 id={npc.id}
                 name={npc.name}
@@ -240,12 +242,12 @@ export function DialogueModal({
                 size={40}
               />
             </div>
-            <div>
-              <h2 className="font-display text-lg font-bold text-[#f5efe4]">{npc.name}</h2>
-              <p className="text-xs text-[#9fa4b5] flex flex-wrap items-center gap-1.5">
+            <div className="min-w-0">
+              <h2 className="font-display text-lg font-bold text-[#f6ecd7] truncate">{npc.name}</h2>
+              <p className="text-xs text-[#bfa989] flex flex-wrap items-center gap-1.5">
                 {npc.race && (
                   <>
-                    <span className="capitalize text-[#d4cfc4] font-medium">{npc.race}</span>
+                    <span className="capitalize text-[#efe5d1] font-medium">{npc.race}</span>
                     <span aria-hidden="true">·</span>
                   </>
                 )}
@@ -253,50 +255,55 @@ export function DialogueModal({
                 {isAtTavern && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="text-amber-300 font-medium">At the Tavern</span>
+                    <span className="text-[#f0cf7b] font-medium">At the Tavern</span>
                   </>
                 )}
                 <span aria-hidden="true">·</span>
-                <span className={discount.hostile ? 'text-red-400 font-medium' : 'text-emerald-300 font-medium'}>
+                <span className={discount.hostile ? 'text-[#ea867e] font-medium' : 'text-[#86d496] font-medium'}>
                   {factionMeta.name}: {standing} ({factionRep})
                 </span>
                 {discount.mult < 1 && (
-                  <span className="text-amber-300 font-mono-tabular">({discount.label})</span>
+                  <span className="text-[#f0cf7b] font-mono-tabular">({discount.label})</span>
                 )}
                 <span aria-hidden="true">·</span>
                 <CoinAmount copper={playerGold} />
               </p>
             </div>
           </div>
-          <button type="button" onClick={onClose} className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer">
-            <X className="w-5 h-5" />
+          <button
+            type="button"
+            onClick={onClose}
+            className="rpg-btn p-1.5 text-[#d6cab3] cursor-pointer shrink-0"
+            aria-label="Close dialogue"
+          >
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Conversation Log */}
-        <div className="bg-[#0b0d12] border border-[#232838] rounded-lg p-3.5 max-h-48 overflow-y-auto space-y-2.5">
+        <div className="rpg-inset p-3.5 max-h-48 overflow-y-auto space-y-2.5">
           {turns.map((t, i) => (
             <div key={i} className="space-y-0.5">
               <div className="flex items-center gap-2 text-xs">
-                <span className={t.speaker === playerName ? 'font-semibold text-amber-300' : 'font-semibold text-[#f5efe4]'}>
+                <span className={t.speaker === playerName ? 'font-semibold text-[#f0cf7b]' : 'font-semibold text-[#f6ecd7]'}>
                   {t.speaker}
                 </span>
-                {t.mood && <span className="text-[11px] text-[#7c8296]">· {t.mood}</span>}
+                {t.mood && <span className="text-[11px] text-[#9e8969]">· {t.mood}</span>}
               </div>
-              <p className="text-sm text-[#d4cfc4] leading-relaxed">{t.text}</p>
+              <p className="text-sm text-[#e5d8bf] leading-relaxed">{t.text}</p>
             </div>
           ))}
-          {loading && <div className="text-xs text-amber-300/80">Consulting the Dungeon Master...</div>}
+          {loading && <div className="text-xs text-[#f0cf7b]">Consulting the Dungeon Master...</div>}
         </div>
 
         {errorMsg && (
-          <div className="p-3 rounded-lg bg-red-950/50 border border-red-800/60 text-xs text-red-200">
+          <div className="p-3 bg-[#2a1211] border border-[#82332c] text-xs text-[#f2b3ac]">
             {errorMsg}
           </div>
         )}
 
         {tradeFeedback && (
-          <div className="p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-800/50 text-xs text-emerald-200">
+          <div className="p-2.5 bg-[#16291c] border border-[#437851] text-xs text-[#96e3ab]">
             {tradeFeedback}
           </div>
         )}
@@ -305,14 +312,14 @@ export function DialogueModal({
         {(pendingQuest || pendingTrade) && (
           <div className="flex flex-wrap gap-2">
             {pendingQuest && (
-              <div className="w-full bg-[#161b26] border border-purple-500/40 rounded-lg p-3 flex items-center justify-between gap-3">
+              <div className="w-full bg-[#1e1526] border border-[#724e91] p-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold text-purple-200 inline-flex items-center gap-1.5">
+                  <div className="text-xs font-semibold text-[#d9b8f5] inline-flex items-center gap-1.5">
                     <ScrollText className="w-3.5 h-3.5" />
                     {pendingQuest.title}
                   </div>
-                  <p className="text-xs text-[#b8b3a8] mt-0.5">{pendingQuest.description}</p>
-                  <div className="text-[11px] font-mono-tabular text-amber-300 mt-1">
+                  <p className="text-xs text-[#d6c8b0] mt-0.5">{pendingQuest.description}</p>
+                  <div className="text-[11px] font-mono-tabular text-[#f0cf7b] mt-1">
                     Reward: <CoinAmount copper={pendingQuest.rewardGold} /> · {pendingQuest.rewardXp} XP · +15 {factionMeta.shortName} Rep
                   </div>
                 </div>
@@ -336,7 +343,7 @@ export function DialogueModal({
                     });
                     setPendingQuest(null);
                   }}
-                  className="px-3 py-1.5 rounded bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                  className="rpg-btn px-3 py-1.5 bg-[#3e2654] border-[#8b5eb8] text-[#f3e8ff] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Accept Quest
                 </button>
@@ -344,17 +351,17 @@ export function DialogueModal({
             )}
 
             {pendingTrade && (
-              <div className="w-full bg-[#161b26] border border-amber-500/40 rounded-lg p-3 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 text-xs text-[#e5e1d8]">
+              <div className="w-full bg-[#1c1610] border border-[#8a683a] p-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-xs text-[#efe5d1]">
                   {ITEM_SPRITES[pendingTrade.giveItemId] && (
                     <PixelCanvasIcon grid={ITEM_SPRITES[pendingTrade.giveItemId]} size={24} />
                   )}
                   <div>
-                    <span className="font-semibold text-amber-300">{pendingTrade.label}</span> —{' '}
+                    <span className="font-semibold text-[#f0cf7b]">{pendingTrade.label}</span> —{' '}
                     {pendingTrade.giveCount}x {ITEM_CATALOG[pendingTrade.giveItemId]?.name ?? pendingTrade.giveItemId} for{' '}
                     <CoinAmount copper={tradeCost} />
                     {discount.mult < 1 && (
-                      <span className="ml-1.5 text-[11px] text-emerald-300">(Faction Discount)</span>
+                      <span className="ml-1.5 text-[11px] text-[#86d496]">(Faction Discount)</span>
                     )}
                   </div>
                 </div>
@@ -367,7 +374,7 @@ export function DialogueModal({
                       setPendingTrade(null);
                     }
                   }}
-                  className="px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-400 disabled:bg-[#232836] disabled:text-[#666d80] text-[#0d0f14] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                  className="rpg-btn-gold px-3 py-1.5 text-xs inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Coins className="w-3.5 h-3.5" />
                   {discount.hostile ? 'Refused' : !pendingTradeFits ? 'Pack Full' : `Buy (${formatCurrency(tradeCost)})`}
@@ -379,33 +386,31 @@ export function DialogueModal({
 
         {/* Profession-Locked Settlement Market (Buy & Sell) */}
         {npc.canTrade && professionCatalog.length > 0 && (
-          <div className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3 space-y-2.5">
+          <div className="rpg-inset p-3 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#f5efe4]">
-                <ShoppingBag className="w-4 h-4 text-amber-400" />
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#f6ecd7]">
+                <ShoppingBag className="w-4 h-4 text-[#f0cf7b]" />
                 <span className="capitalize">
                   {npc.occupation ?? npc.faction} Wares
                 </span>
                 {economyContext && (
-                  <span className="text-[11px] font-normal text-[#9fa4b5] font-mono-tabular">
+                  <span className="text-[11px] font-normal text-[#bfa989] font-mono-tabular">
                     · {SPEC_LABELS[economyContext.settlement.specialization]} · Treasury{' '}
                     <CoinAmount copper={economyContext.settlement.treasuryGold} /> · Routes{' '}
-                    <span className="text-emerald-300">{economyContext.settlement.roadScore.toFixed(2)}x</span>
+                    <span className="text-[#86d496]">{economyContext.settlement.roadScore.toFixed(2)}x</span>
                   </span>
                 )}
               </div>
 
               <div className="flex items-center gap-1.5">
                 {discount.hostile && (
-                  <span className="text-[11px] text-red-400 font-semibold mr-1">Refused</span>
+                  <span className="text-[11px] text-[#ea867e] font-semibold mr-1">Refused</span>
                 )}
                 <button
                   type="button"
                   onClick={() => setShopMode('buy')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer ${
-                    shopMode === 'buy'
-                      ? 'bg-amber-500 text-[#0d0f14]'
-                      : 'bg-[#171b27] text-[#9fa4b5] hover:text-[#e5e1d8]'
+                  className={`px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                    shopMode === 'buy' ? 'rpg-btn-gold' : 'rpg-btn text-[#d6cab3]'
                   }`}
                 >
                   Buy Stock
@@ -413,10 +418,8 @@ export function DialogueModal({
                 <button
                   type="button"
                   onClick={() => setShopMode('sell')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer ${
-                    shopMode === 'sell'
-                      ? 'bg-amber-500 text-[#0d0f14]'
-                      : 'bg-[#171b27] text-[#9fa4b5] hover:text-[#e5e1d8]'
+                  className={`px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                    shopMode === 'sell' ? 'rpg-btn-gold' : 'rpg-btn text-[#d6cab3]'
                   }`}
                 >
                   Sell Goods
@@ -466,24 +469,24 @@ export function DialogueModal({
                   return (
                     <div
                       key={entry.id}
-                      className="bg-[#121621] border border-[#272e40] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
+                      className="bg-[#17120e] border border-[#3a2d1e] px-2.5 py-2 flex items-center justify-between gap-2"
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         {ITEM_SPRITES[entry.id] ? (
                           <PixelCanvasIcon grid={ITEM_SPRITES[entry.id]} size={24} />
                         ) : (
-                          <Backpack className="w-5 h-5 text-amber-300 shrink-0" />
+                          <Backpack className="w-5 h-5 text-[#f0cf7b] shrink-0" />
                         )}
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold text-[#f5efe4] truncate">
+                          <div className="text-xs font-semibold text-[#f6ecd7] truncate">
                             {entry.label}{' '}
                             {!isPack && count > 1 && (
-                              <span className="text-amber-300 font-mono-tabular">x{count}</span>
+                              <span className="text-[#f0cf7b] font-mono-tabular">x{count}</span>
                             )}
                           </div>
-                          <div className="text-[10px] text-[#8d93a6] truncate">
+                          <div className="text-[10px] text-[#9e8969] truncate">
                             {lockReason ? (
-                              <span className="text-amber-300 inline-flex items-center gap-1">
+                              <span className="text-[#f0cf7b] inline-flex items-center gap-1">
                                 <Lock className="w-2.5 h-2.5" />
                                 {lockReason}
                               </span>
@@ -493,10 +496,10 @@ export function DialogueModal({
                                 <span
                                   className={
                                     quote.demandTag === 'Shortage'
-                                      ? 'text-red-400'
+                                      ? 'text-[#ea867e]'
                                       : quote.demandTag === 'Surplus'
-                                        ? 'text-emerald-300'
-                                        : 'text-[#b8b3a8]'
+                                        ? 'text-[#86d496]'
+                                        : 'text-[#d6c8b0]'
                                   }
                                 >
                                   {quote.demandTag}
@@ -527,14 +530,12 @@ export function DialogueModal({
                             setTradeFeedback(`Purchased ${count}x ${entry.label} for ${formatCurrency(cost)}.`);
                           }
                         }}
-                        className={`px-2.5 py-1 rounded text-[11px] font-semibold font-mono-tabular shrink-0 ${
+                        className={`px-2.5 py-1 text-[11px] font-semibold font-mono-tabular whitespace-nowrap shrink-0 ${
                           isEquippedPack
-                            ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-700/50 cursor-default'
+                            ? 'bg-[#16291c] text-[#96e3ab] border border-[#437851] cursor-default'
                             : alreadyOwnedPack
-                              ? 'bg-[#1a1e29] text-[#7c8296] cursor-default'
-                              : disabled
-                                ? 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
-                                : 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14] cursor-pointer'
+                              ? 'bg-[#1b1612] text-[#9e8969] border border-[#3a2d1e] cursor-default'
+                              : 'rpg-btn-gold cursor-pointer disabled:cursor-not-allowed'
                         }`}
                       >
                         {isEquippedPack
@@ -600,22 +601,22 @@ export function DialogueModal({
                     return (
                       <div
                         key={it.id}
-                        className="bg-[#121621] border border-[#272e40] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
+                        className="bg-[#17120e] border border-[#3a2d1e] px-2.5 py-2 flex items-center justify-between gap-2"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           {ITEM_SPRITES[it.id] && <PixelCanvasIcon grid={ITEM_SPRITES[it.id]} size={22} />}
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold text-[#f5efe4] truncate">
-                              {it.name} <span className="text-amber-300 font-mono-tabular">x{it.count}</span>
+                            <div className="text-xs font-semibold text-[#f6ecd7] truncate">
+                              {it.name} <span className="text-[#f0cf7b] font-mono-tabular">x{it.count}</span>
                             </div>
-                            <div className="text-[10px] text-[#8d93a6] font-mono-tabular">
+                            <div className="text-[10px] text-[#9e8969] font-mono-tabular">
                               Pays {formatCurrency(unitSell)} ea ·{' '}
                               <span
                                 className={
                                   quote?.demandTag === 'Shortage'
-                                    ? 'text-emerald-300'
+                                    ? 'text-[#86d496]'
                                     : quote?.demandTag === 'Surplus'
-                                      ? 'text-amber-300'
+                                      ? 'text-[#f0cf7b]'
                                       : ''
                                 }
                               >
@@ -635,11 +636,7 @@ export function DialogueModal({
                               const res = onVendorSellItem(it.id, 1);
                               setTradeFeedback(res.message);
                             }}
-                            className={`px-2 py-1 rounded text-[11px] font-semibold font-mono-tabular ${
-                              canBuyOne && onVendorSellItem
-                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
-                                : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
-                            }`}
+                            className="rpg-btn-emerald px-2 py-1 text-[11px] font-semibold font-mono-tabular whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                           >
                             +1 ({formatCurrency(unitSell)})
                           </button>
@@ -650,7 +647,7 @@ export function DialogueModal({
                                 const res = onVendorSellItem(it.id, bulkCount);
                                 setTradeFeedback(res.message);
                               }}
-                              className="px-2 py-1 rounded bg-[#1b202e] hover:bg-[#262d40] border border-[#323a50] text-[11px] font-semibold font-mono-tabular text-amber-300 cursor-pointer"
+                              className="rpg-btn px-2 py-1 text-[11px] font-semibold font-mono-tabular text-[#f0cf7b] whitespace-nowrap shrink-0 cursor-pointer"
                             >
                               x{bulkCount} ({formatCurrency(bulkPayout)})
                             </button>
@@ -676,12 +673,12 @@ export function DialogueModal({
                     return (
                       <div
                         key={w.id}
-                        className="bg-[#121621] border border-[#272e40] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
+                        className="bg-[#17120e] border border-[#3a2d1e] px-2.5 py-2 flex items-center justify-between gap-2"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <PixelCanvasIcon grid={w.sprite} size={22} />
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold text-[#f5efe4] truncate">{w.name}</div>
+                            <div className="text-xs font-semibold text-[#f6ecd7] truncate">{w.name}</div>
                             <div className="text-[10px] font-mono-tabular" style={{ color: qMeta.color }}>
                               {qMeta.label} · {w.damage} DMG
                             </div>
@@ -695,11 +692,7 @@ export function DialogueModal({
                             const res = onVendorSellEquip('weapon', w.id);
                             setTradeFeedback(res.message);
                           }}
-                          className={`px-2.5 py-1 rounded text-[11px] font-semibold font-mono-tabular shrink-0 ${
-                            canAffordTown && onVendorSellEquip
-                              ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
-                              : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
-                          }`}
+                          className="rpg-btn-emerald px-2.5 py-1 text-[11px] font-semibold font-mono-tabular whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                         >
                           Sell ({formatCurrency(price)})
                         </button>
@@ -722,12 +715,12 @@ export function DialogueModal({
                     return (
                       <div
                         key={s.id}
-                        className="bg-[#121621] border border-[#272e40] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
+                        className="bg-[#17120e] border border-[#3a2d1e] px-2.5 py-2 flex items-center justify-between gap-2"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <PixelCanvasIcon grid={s.sprite} size={22} />
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold text-[#f5efe4] truncate">{s.name}</div>
+                            <div className="text-xs font-semibold text-[#f6ecd7] truncate">{s.name}</div>
                             <div className="text-[10px] font-mono-tabular" style={{ color: qMeta.color }}>
                               {qMeta.label} · {Math.round(s.blockMitigation * 100)}% Block
                             </div>
@@ -741,11 +734,7 @@ export function DialogueModal({
                             const res = onVendorSellEquip('shield', s.id);
                             setTradeFeedback(res.message);
                           }}
-                          className={`px-2.5 py-1 rounded text-[11px] font-semibold font-mono-tabular shrink-0 ${
-                            canAffordTown && onVendorSellEquip
-                              ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
-                              : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
-                          }`}
+                          className="rpg-btn-emerald px-2.5 py-1 text-[11px] font-semibold font-mono-tabular whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                         >
                           Sell ({formatCurrency(price)})
                         </button>
@@ -768,12 +757,12 @@ export function DialogueModal({
                     return (
                       <div
                         key={a.id}
-                        className="bg-[#121621] border border-[#272e40] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
+                        className="bg-[#17120e] border border-[#3a2d1e] px-2.5 py-2 flex items-center justify-between gap-2"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <PixelCanvasIcon grid={a.sprite} size={22} />
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold text-[#f5efe4] truncate">{a.name}</div>
+                            <div className="text-xs font-semibold text-[#f6ecd7] truncate">{a.name}</div>
                             <div className="text-[10px] font-mono-tabular" style={{ color: qMeta.color }}>
                               {qMeta.label} · +{a.defense} Def
                             </div>
@@ -787,11 +776,7 @@ export function DialogueModal({
                             const res = onVendorSellEquip('armor', a.id);
                             setTradeFeedback(res.message);
                           }}
-                          className={`px-2.5 py-1 rounded text-[11px] font-semibold font-mono-tabular shrink-0 ${
-                            canAffordTown && onVendorSellEquip
-                              ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
-                              : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
-                          }`}
+                          className="rpg-btn-emerald px-2.5 py-1 text-[11px] font-semibold font-mono-tabular whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                         >
                           Sell ({formatCurrency(price)})
                         </button>
@@ -805,9 +790,9 @@ export function DialogueModal({
 
         {/* Craft Blueprint Study */}
         {teacherBlueprints.length > 0 && onStudyBlueprint && (
-          <div className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3 space-y-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#f5efe4]">
-              <BookOpen className="w-4 h-4 text-amber-400" />
+          <div className="rpg-inset p-3 space-y-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#f6ecd7]">
+              <BookOpen className="w-4 h-4 text-[#f0cf7b]" />
               <span>Guild Blueprints &amp; Mentorship</span>
             </div>
             <div className="space-y-1.5">
@@ -819,13 +804,13 @@ export function DialogueModal({
                 return (
                   <div
                     key={bp.id}
-                    className="bg-[#121621] border border-[#272e40] rounded-lg px-3 py-2 flex items-center justify-between gap-2"
+                    className="bg-[#17120e] border border-[#3a2d1e] px-3 py-2 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#f5efe4]">{bp.name}</div>
-                      <div className="text-[11px] text-[#9fa4b5]">{bp.description}</div>
+                      <div className="text-xs font-semibold text-[#f6ecd7]">{bp.name}</div>
+                      <div className="text-[11px] text-[#bfa989]">{bp.description}</div>
                       {!learned && !repMet && (
-                        <div className="text-[10px] text-amber-300 font-mono-tabular mt-0.5">
+                        <div className="text-[10px] text-[#f0cf7b] font-mono-tabular mt-0.5">
                           Requires {bp.requiredRep} {FACTION_META[bp.requiredFaction].shortName} Rep (have {bpRep})
                         </div>
                       )}
@@ -837,12 +822,10 @@ export function DialogueModal({
                         const res = onStudyBlueprint(bp.id);
                         setTradeFeedback(res.message);
                       }}
-                      className={`px-3 py-1.5 rounded text-xs font-semibold shrink-0 font-mono-tabular ${
+                      className={`px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 font-mono-tabular ${
                         learned
-                          ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-700/50 cursor-default'
-                          : canLearn
-                            ? 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14] cursor-pointer'
-                            : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
+                          ? 'bg-[#16291c] text-[#96e3ab] border border-[#437851] cursor-default'
+                          : 'rpg-btn-gold cursor-pointer disabled:cursor-not-allowed'
                       }`}
                     >
                       {learned ? 'Learned' : `Study (${formatCurrency(bp.studyGold)})`}
@@ -856,9 +839,9 @@ export function DialogueModal({
 
         {/* Apprenticeship & Trade Recipe Instruction */}
         {teachableRecipes.length > 0 && onLearnRecipe && (
-          <div className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3 space-y-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#f5efe4]">
-              <BookOpen className="w-4 h-4 text-emerald-400" />
+          <div className="rpg-inset p-3 space-y-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#f6ecd7]">
+              <BookOpen className="w-4 h-4 text-[#86d496]" />
               <span>Apprenticeship &amp; Trade Recipes</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1">
@@ -870,15 +853,15 @@ export function DialogueModal({
                 return (
                   <div
                     key={recipe.id}
-                    className="bg-[#121621] border border-[#272e40] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
+                    className="bg-[#17120e] border border-[#3a2d1e] px-2.5 py-2 flex items-center justify-between gap-2"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       {ITEM_SPRITES[recipe.outputId] && (
                         <PixelCanvasIcon grid={ITEM_SPRITES[recipe.outputId]} size={22} />
                       )}
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-[#f5efe4] truncate">{title}</div>
-                        <div className="text-[10px] text-[#8d93a6] truncate">{hint}</div>
+                        <div className="text-xs font-semibold text-[#f6ecd7] truncate">{title}</div>
+                        <div className="text-[10px] text-[#9e8969] truncate">{hint}</div>
                       </div>
                     </div>
                     <button
@@ -888,11 +871,7 @@ export function DialogueModal({
                         const res = onLearnRecipe(recipe.id, finalCost);
                         setTradeFeedback(res.message);
                       }}
-                      className={`px-2.5 py-1 rounded text-[11px] font-semibold font-mono-tabular shrink-0 ${
-                        canAfford
-                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
-                          : 'bg-[#1a1e29] text-[#5c6378] cursor-not-allowed'
-                      }`}
+                      className="rpg-btn-emerald px-2.5 py-1 text-[11px] font-semibold font-mono-tabular whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       Learn ({formatCurrency(finalCost)})
                     </button>
@@ -908,18 +887,18 @@ export function DialogueModal({
           <button
             type="button"
             onClick={() => sendMessage('What task or quest do you have for me?')}
-            className="px-2.5 py-1.5 rounded bg-[#181d2a] hover:bg-[#22293b] border border-[#2e3547] text-xs text-[#d4cfc4] inline-flex items-center gap-1 cursor-pointer"
+            className="rpg-btn px-2.5 py-1.5 text-xs text-[#efe5d1] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Sparkles className="w-3 h-3 text-amber-400" />
+            <Sparkles className="w-3 h-3 text-[#f0cf7b]" />
             Ask for Quest
           </button>
           {(npc.isElder || npc.occupation === 'elder') && onOpenMessenger && (
             <button
               type="button"
               onClick={onOpenMessenger}
-              className="px-2.5 py-1.5 rounded bg-[#162030] hover:bg-[#1f2d42] border border-sky-600/50 text-xs text-sky-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="rpg-btn px-2.5 py-1.5 border-[#4a7ba8] text-xs text-[#a8d4ff] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Feather className="w-3.5 h-3.5 text-sky-300" />
+              <Feather className="w-3.5 h-3.5 text-[#9fc7f0]" />
               Courier Ravens &amp; Supply Caravans
             </button>
           )}
@@ -931,7 +910,7 @@ export function DialogueModal({
                 const res = onRestAtInn();
                 setTradeFeedback(res.message);
               }}
-              className="px-2.5 py-1.5 rounded bg-teal-900/50 hover:bg-teal-800/60 disabled:opacity-50 border border-teal-600/50 text-xs text-teal-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+              className="rpg-btn-emerald px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <BedDouble className="w-3.5 h-3.5" />
               {innInfo.lockedReason ? innInfo.lockedReason : `Rest at Inn Until Dawn (${formatCurrency(innInfo.cost)})`}
@@ -945,9 +924,9 @@ export function DialogueModal({
                 const res = onTreatAtDoctor();
                 setTradeFeedback(res.message);
               }}
-              className="px-2.5 py-1.5 rounded bg-rose-900/50 hover:bg-rose-800/60 disabled:opacity-50 border border-rose-500/50 text-xs text-rose-100 font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+              className="rpg-btn-crimson px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
-              <HeartPulse className="w-3.5 h-3.5 text-rose-300" />
+              <HeartPulse className="w-3.5 h-3.5 text-[#f2b3ac]" />
               {doctorInfo.lockedReason
                 ? doctorInfo.lockedReason
                 : !doctorInfo.needsCare
@@ -960,7 +939,7 @@ export function DialogueModal({
               type="button"
               disabled={discount.hostile}
               onClick={() => sendMessage('Show me what supplies you have for trade.')}
-              className="px-2.5 py-1.5 rounded bg-[#181d2a] hover:bg-[#22293b] disabled:opacity-50 border border-[#2e3547] text-xs text-[#d4cfc4] cursor-pointer disabled:cursor-not-allowed"
+              className="rpg-btn px-2.5 py-1.5 text-xs text-[#efe5d1] whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
             >
               {discount.hostile ? 'Trade Refused (Low Rep)' : 'Request Special Stock'}
             </button>
@@ -981,7 +960,7 @@ export function DialogueModal({
                   ]);
                 }
               }}
-              className="px-2.5 py-1.5 rounded bg-[#181d2a] hover:bg-[#22293b] disabled:opacity-50 border border-[#2e3547] text-xs text-amber-300 inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+              className="rpg-btn px-2.5 py-1.5 text-xs text-[#f0cf7b] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
             >
               <Shield className="w-3 h-3" />
               Gift {formatCurrency(1500)} (+10 Rep)
@@ -1007,10 +986,10 @@ export function DialogueModal({
                     },
                   ]);
                 }}
-                className={`px-2.5 py-1.5 rounded border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`px-2.5 py-1.5 border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                   npc.factionId === 'ashen_order'
-                    ? 'bg-purple-950/60 hover:bg-purple-900/70 border-purple-500/50 text-purple-200'
-                    : 'bg-amber-950/50 hover:bg-amber-900/60 border-amber-500/50 text-amber-200'
+                    ? 'bg-[#281938] hover:bg-[#35224a] border-[#7f54ab] text-[#e8d6ff]'
+                    : 'rpg-btn text-[#f0cf7b] border-[#8a683a]'
                 }`}
               >
                 <Shield className="w-3 h-3" />
@@ -1025,7 +1004,7 @@ export function DialogueModal({
                 onRecruit(npc.id);
                 onClose();
               }}
-              className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:bg-[#232836] disabled:text-[#666d80] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+              className="rpg-btn-emerald px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <UserPlus className="w-3.5 h-3.5" />
               {discount.hostile ? 'Standing Too Low to Recruit' : 'Recruit to Stronghold'}
@@ -1046,12 +1025,12 @@ export function DialogueModal({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder={`Speak to ${npc.name.split(' ')[0]}...`}
-            className="flex-1 bg-[#0b0d12] border border-[#303647] rounded-lg px-3 py-2 text-sm text-[#f5efe4] focus:outline-none focus:border-amber-500"
+            className="flex-1 bg-[#17120e] border border-[#4a3925] px-3 py-2 text-sm text-[#f6ecd7] placeholder-[#826f55] focus:outline-none focus:border-[#c49a58]"
           />
           <button
             type="submit"
             disabled={loading || !input.trim()}
-            className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-[#232836] text-[#0d0f14] font-semibold text-sm inline-flex items-center gap-1.5 cursor-pointer"
+            className="rpg-btn-gold px-4 py-2 text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
           >
             <Send className="w-4 h-4" />
             Speak

@@ -9,11 +9,13 @@ import {
   Particle,
   Projectile,
   RaceId,
+  RegionId,
   RemotePlayer,
   ResourceNode,
   StrongholdMarker,
   TileType,
   TradeCaravan,
+  TreeSizeVariant,
   WeaponKind,
   WeatherType,
   WorldAnimal,
@@ -44,6 +46,7 @@ export interface RenderState {
   npcInterpolationTime?: number;
   timeOfDay: number;
   weather: WeatherType;
+  regionId?: RegionId;
   getTile: (tx: number, ty: number) => TileType;
   tileHp?: Map<string, { hp: number; maxHp: number }>;
   crops: Map<string, CropPlot>;
@@ -74,6 +77,7 @@ export interface RenderState {
     swingTimer: number;
     swingDuration: number;
     hitFlash: number;
+    dodgeIframes?: number;
     sprite: string[];
     paperDollViews?: {
       left?: string[];
@@ -322,39 +326,48 @@ function getCachedNodeArt(
 function drawGroundBase(px: (x: number, y: number, color: string) => void, ctx: CanvasRenderingContext2D, kind: 'grass' | 'dirt' | 'stone' | 'wood_floor' | 'stone_floor' | 'ruin', variant: number) {
   const rng = makeSeededRng(kind.length * 9187 + variant * 131071 + 42);
   if (kind === 'grass') {
-    const tones = ['#1d2b20', '#213224', '#263a29', '#2b422d'];
-    ctx.fillStyle = '#213224';
+    const tones = ['#1b291e', '#213324', '#273c2a', '#2f4731'];
+    ctx.fillStyle = '#213324';
     ctx.fillRect(0, 0, 32, 32);
     for (let y = 0; y < 32; y++) {
       for (let x = 0; x < 32; x++) {
         const r = rng();
-        if (r < 0.22) px(x, y, tones[0]);
-        else if (r > 0.82) px(x, y, tones[2]);
-        else if (r > 0.96) px(x, y, tones[3]);
+        if (r < 0.24) px(x, y, tones[0]);
+        else if (r > 0.80) px(x, y, tones[2]);
+        else if (r > 0.95) px(x, y, tones[3]);
       }
     }
-    // Crisp 1px grass tufts & clover
-    const tufts = 5 + Math.floor(rng() * 5);
+    // Lush grass blades, clover rosettes & dew specks
+    const tufts = 6 + Math.floor(rng() * 5);
     for (let t = 0; t < tufts; t++) {
       const gx = 2 + Math.floor(rng() * 27);
       const gy = 3 + Math.floor(rng() * 26);
-      px(gx, gy, '#355437');
-      px(gx, gy - 1, '#476e47');
-      px(gx + 1, gy, '#2b422d');
-      if (rng() > 0.45) {
-        px(gx + 2, gy - 1, '#476e47');
-        px(gx + 2, gy, '#355437');
+      px(gx, gy, '#355738');
+      px(gx, gy - 1, '#4c784a');
+      px(gx + 1, gy, '#2b452e');
+      if (rng() > 0.42) {
+        px(gx + 2, gy - 1, '#4c784a');
+        px(gx + 2, gy, '#355738');
       }
-      if (rng() > 0.78) {
-        px(gx + 1, gy - 2, '#629457');
+      if (rng() > 0.72) {
+        px(gx + 1, gy - 2, '#6ba15d');
       }
     }
+    // Clover / wildflower accent
     if (variant % 3 === 0) {
-      const fx = 5 + Math.floor(rng() * 22);
-      const fy = 5 + Math.floor(rng() * 22);
-      px(fx, fy, rng() > 0.5 ? '#f7d66d' : '#e8e6e1');
-      px(fx + 1, fy, rng() > 0.5 ? '#f29d38' : '#b4e1f5');
-      px(fx, fy + 1, '#355437');
+      const fx = 5 + Math.floor(rng() * 21);
+      const fy = 5 + Math.floor(rng() * 21);
+      px(fx, fy, rng() > 0.5 ? '#f7d66d' : '#f2ede0');
+      px(fx + 1, fy, rng() > 0.5 ? '#e89638' : '#a7d9f2');
+      px(fx, fy + 1, '#395e3a');
+      px(fx - 1, fy + 1, '#2b472d');
+    } else if (variant % 4 === 1) {
+      // Three-leaf clover cluster
+      const cx = 6 + Math.floor(rng() * 19);
+      const cy = 6 + Math.floor(rng() * 19);
+      px(cx, cy, '#4f854d');
+      px(cx - 1, cy + 1, '#3f6e3e');
+      px(cx + 1, cy + 1, '#5fa15b');
     }
   } else if (kind === 'dirt') {
     ctx.fillStyle = '#523c29';
@@ -362,22 +375,31 @@ function drawGroundBase(px: (x: number, y: number, color: string) => void, ctx: 
     for (let y = 0; y < 32; y++) {
       for (let x = 0; x < 32; x++) {
         const r = rng();
-        if (r < 0.18) px(x, y, '#473322');
-        else if (r > 0.82) px(x, y, '#614832');
-        else if (r > 0.97) px(x, y, '#7a5c40');
+        if (r < 0.2) px(x, y, '#453120');
+        else if (r > 0.8) px(x, y, '#634932');
+        else if (r > 0.96) px(x, y, '#7d5e42');
       }
     }
-    // Cart ruts & pebbles
+    // Packed cart wheel ruts + compacted center crown
     for (let x = 0; x < 32; x++) {
-      if (rng() > 0.35) px(x, 10 + (x % 2), '#422f1f');
-      if (rng() > 0.35) px(x, 21 - (x % 2), '#422f1f');
+      if (rng() > 0.28) px(x, 9 + (x % 2), '#3e2b1c');
+      if (rng() > 0.5) px(x, 10 + (x % 2), '#483322');
+      if (rng() > 0.28) px(x, 21 - (x % 2), '#3e2b1c');
+      if (rng() > 0.5) px(x, 22 - (x % 2), '#483322');
+      if (rng() > 0.7) px(x, 15 + (x % 2), '#6e523a');
     }
-    for (let p = 0; p < 6; p++) {
-      const rx = 2 + Math.floor(rng() * 28);
-      const ry = 2 + Math.floor(rng() * 28);
-      px(rx, ry, '#7a5c40');
+    // Road pebbles & edge grass tufts
+    for (let p = 0; p < 7; p++) {
+      const rx = 2 + Math.floor(rng() * 27);
+      const ry = 2 + Math.floor(rng() * 27);
+      px(rx, ry, '#8a6b4d');
       px(rx + 1, ry, '#694e36');
-      px(rx, ry + 1, '#382719');
+      px(rx, ry + 1, '#362518');
+    }
+    if (variant % 2 === 0) {
+      px(4, 2, '#3a5436');
+      px(5, 1, '#4c6e46');
+      px(24, 29, '#3a5436');
     }
   } else if (kind === 'stone') {
     ctx.fillStyle = '#252730';
@@ -385,8 +407,8 @@ function drawGroundBase(px: (x: number, y: number, color: string) => void, ctx: 
     for (let y = 0; y < 32; y++) {
       for (let x = 0; x < 32; x++) {
         const r = rng();
-        if (r < 0.16) px(x, y, '#1d1f26');
-        else if (r > 0.85) px(x, y, '#323542');
+        if (r < 0.18) px(x, y, '#1c1e26');
+        else if (r > 0.84) px(x, y, '#343845');
       }
     }
     // Fractured slate pavers & flecks
@@ -397,7 +419,7 @@ function drawGroundBase(px: (x: number, y: number, color: string) => void, ctx: 
       const sh = 3 + Math.floor(rng() * 3);
       for (let yy = 0; yy < sh; yy++) {
         for (let xx = 0; xx < sw; xx++) {
-          px(sx + xx, sy + yy, yy === 0 || xx === 0 ? '#424657' : yy === sh - 1 ? '#1a1c24' : '#313440');
+          px(sx + xx, sy + yy, yy === 0 || xx === 0 ? '#464b5c' : yy === sh - 1 ? '#191b22' : '#313542');
         }
       }
     }
@@ -410,7 +432,6 @@ function drawGroundBase(px: (x: number, y: number, color: string) => void, ctx: 
       const baseC = plankColors[(row + variant) % plankColors.length];
       ctx.fillStyle = baseC;
       ctx.fillRect(0, y0, 32, 7);
-      // 1px woodgrain + highlight edge
       for (let x = 0; x < 32; x++) {
         px(x, y0, '#6e472b');
         px(x, y0 + 7, '#341e10');
@@ -419,7 +440,6 @@ function drawGroundBase(px: (x: number, y: number, color: string) => void, ctx: 
       }
       const jointX = ((row * 11 + variant * 7) % 24) + 4;
       for (let y = y0; y < y0 + 8; y++) px(jointX, y, '#341e10');
-      // Floor nails
       px((jointX + 2) % 32, y0 + 2, '#24140c');
       px((jointX + 2) % 32, y0 + 5, '#24140c');
       px((jointX + 30) % 32, y0 + 2, '#24140c');
@@ -452,24 +472,25 @@ function drawGroundBase(px: (x: number, y: number, color: string) => void, ctx: 
     ctx.fillRect(0, 0, 32, 32);
     for (let y = 0; y < 32; y++) {
       for (let x = 0; x < 32; x++) {
-        if (x === 0 || y === 0) px(x, y, '#2d2636');
+        if (x === 0 || y === 0) px(x, y, '#2f2738');
         else if (x === 31 || y === 31 || x === 15 || y === 15) px(x, y, '#141018');
-        else if (rng() > 0.88) px(x, y, '#292230');
+        else if (rng() > 0.86) px(x, y, '#2b2333');
       }
     }
     if (variant % 2 === 0) {
-      // 1px moss creeping in cracks
       px(14, 7, '#2f523a');
       px(15, 8, '#3f6e4b');
       px(16, 8, '#2f523a');
+      px(15, 9, '#284531');
     }
-    if (variant % 4 === 1) {
-      // Subtle arcane glyph carving
-      px(7, 7, '#5c3d75');
-      px(8, 7, '#754e94');
-      px(7, 8, '#754e94');
-      px(9, 8, '#5c3d75');
-      px(8, 9, '#754e94');
+    if (variant % 3 === 1) {
+      // Glowing eldritch rune sigil etched in flagstones
+      px(7, 7, '#644282');
+      px(8, 7, '#8e62b5');
+      px(7, 8, '#8e62b5');
+      px(9, 8, '#644282');
+      px(8, 9, '#8e62b5');
+      px(8, 8, '#b587de');
     }
   }
 }
@@ -491,24 +512,33 @@ function getStaticTileCanvas(tile: TileType, tx: number, ty: number): HTMLCanvas
         for (let y = 0; y < 32; y++) {
           for (let x = 0; x < 32; x++) {
             const r = rng();
-            if (r < 0.24) px(x, y, '#111a15');
-            else if (r > 0.84) px(x, y, '#1d2e23');
+            if (r < 0.25) px(x, y, '#101914');
+            else if (r > 0.83) px(x, y, '#1e3024');
           }
         }
-        // Fallen pine needles, bark bits, & moss
-        for (let i = 0; i < 8; i++) {
-          const nx = 2 + Math.floor(rng() * 27);
-          const ny = 2 + Math.floor(rng() * 27);
+        // Fallen pine needles, fern fronds, bark bits, & mossy woodland stones
+        for (let i = 0; i < 9; i++) {
+          const nx = 2 + Math.floor(rng() * 26);
+          const ny = 2 + Math.floor(rng() * 26);
           px(nx, ny, '#284231');
-          px(nx + 1, ny + (rng() > 0.5 ? 1 : 0), '#35573e');
-          if (rng() > 0.6) {
+          px(nx + 1, ny + (rng() > 0.5 ? 1 : 0), '#385c42');
+          if (rng() > 0.62) {
             px(nx + 3, ny + 1, '#5e4229');
             px(nx + 4, ny + 1, '#47301e');
           }
         }
+        if (v % 2 === 0) {
+          // Woodland fern frond
+          px(21, 9, '#396943');
+          px(22, 8, '#4e8755');
+          px(23, 7, '#4e8755');
+          px(21, 8, '#2b4f33');
+        }
         if (v % 3 === 1) {
-          px(10, 22, '#8c4b2d');
-          px(11, 22, '#a85e39');
+          // Tiny woodland toadstool
+          px(10, 23, '#e6dcc5');
+          px(10, 22, '#a8422d');
+          px(11, 22, '#cf543a');
         }
       });
 
@@ -527,25 +557,265 @@ function getStaticTileCanvas(tile: TileType, tx: number, ty: number): HTMLCanvas
             else if (r > 0.85) px(x, y, '#213631');
           }
         }
-        // Shallow bog puddle + duckweed specks
+        // Shallow bog puddle + lilypad + duckweed specks
         const px0 = 5 + Math.floor(rng() * 14);
         const py0 = 6 + Math.floor(rng() * 14);
         for (let y = 0; y < 6; y++) {
           for (let x = 0; x < 10; x++) {
             if ((x === 0 || x === 9) && (y === 0 || y === 5)) continue;
-            px(px0 + x, py0 + y, y === 1 && x > 1 && x < 7 ? '#2c4f57' : '#1b353b');
+            px(px0 + x, py0 + y, y === 1 && x > 1 && x < 7 ? '#2f565e' : '#1b353b');
           }
         }
-        px(px0 + 3, py0 + 2, '#457557');
+        px(px0 + 3, py0 + 2, '#4a7d5c');
+        px(px0 + 4, py0 + 2, '#5a946b');
+        if (v % 3 === 0) px(px0 + 4, py0 + 1, '#e8cbd7');
         px(px0 + 6, py0 + 3, '#528761');
-        // Sedge reeds
+        // Sedge reeds & cattail tip
         px(4, 24, '#395c44');
         px(4, 23, '#4c7856');
+        px(4, 22, '#694527');
         px(6, 25, '#395c44');
       });
 
     case 'ruin_floor':
       return getCachedTileVariant(`ruin_${v}`, (px, ctx) => drawGroundBase(px, ctx, 'ruin', v));
+
+    case 'wildflower_turf':
+      return getCachedTileVariant(`wildflower_${v}`, (px, ctx) => {
+        drawGroundBase(px, ctx, 'grass', v);
+        const rng = makeSeededRng(7311 + v * 523);
+        const petals = ['#f5d967', '#eb88a2', '#b4d8f2', '#f7f2dc'];
+        for (let i = 0; i < 6; i++) {
+          const fx = 3 + Math.floor(rng() * 25);
+          const fy = 3 + Math.floor(rng() * 25);
+          const col = petals[i % petals.length];
+          px(fx, fy, col);
+          px(fx + 1, fy, col);
+          px(fx, fy - 1, '#fff8de');
+          px(fx, fy + 1, '#436e42');
+        }
+      });
+
+    case 'snow_ground':
+      return getCachedTileVariant(`snow_ground_${v}`, (px, ctx) => {
+        const rng = makeSeededRng(8101 + v * 389);
+        ctx.fillStyle = '#d3e1eb';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let y = 0; y < 32; y++) {
+          for (let x = 0; x < 32; x++) {
+            const r = rng();
+            if (r < 0.16) px(x, y, '#b8cde0');
+            else if (r > 0.8) px(x, y, '#eef6fc');
+          }
+        }
+        // Wind-carved snowdrift ripples & tiny winter twigs
+        for (let d = 0; d < 4; d++) {
+          const sx = 2 + Math.floor(rng() * 20);
+          const sy = 4 + d * 7 + Math.floor(rng() * 3);
+          for (let i = 0; i < 7; i++) {
+            px(sx + i, sy, '#9cb6cc');
+            px(sx + i, Math.max(0, sy - 1), '#ffffff');
+          }
+        }
+        if (v % 3 === 0) {
+          px(14, 18, '#544234');
+          px(15, 17, '#6b5342');
+        }
+      });
+
+    case 'snow_path':
+      return getCachedTileVariant(`snow_path_${v}`, (px, ctx) => {
+        const rng = makeSeededRng(8429 + v * 401);
+        ctx.fillStyle = '#aebecb';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let y = 0; y < 32; y++) {
+          for (let x = 0; x < 32; x++) {
+            const r = rng();
+            if (r < 0.24) px(x, y, '#8f9eab');
+            else if (r > 0.78) px(x, y, '#dde9f2');
+          }
+        }
+        // Slushy cart wheel tracks showing cobbled earth beneath
+        for (let x = 0; x < 32; x++) {
+          if (rng() > 0.32) px(x, 10 + (x % 2), '#6f737d');
+          if (rng() > 0.32) px(x, 21 - (x % 2), '#6f737d');
+        }
+      });
+
+    case 'frost_marsh':
+      return getCachedTileVariant(`frost_marsh_${v}`, (px, ctx) => {
+        const rng = makeSeededRng(8713 + v * 313);
+        ctx.fillStyle = '#89a3b0';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let y = 0; y < 32; y++) {
+          for (let x = 0; x < 32; x++) {
+            const r = rng();
+            if (r < 0.25) px(x, y, '#607b8a');
+            else if (r > 0.85) px(x, y, '#cde0eb');
+          }
+        }
+        // Crusted skim ice puddle + rimed reeds
+        for (let y = 8; y < 15; y++) {
+          for (let x = 7; x < 19; x++) {
+            px(x, y, y === 9 ? '#bce3f7' : '#639ab8');
+          }
+        }
+        px(6, 23, '#9db4bd');
+        px(6, 22, '#dcecf5');
+      });
+
+    case 'ice_sheet':
+      return getCachedTileVariant(`ice_sheet_${v}`, (px, ctx) => {
+        const rng = makeSeededRng(9011 + v * 281);
+        ctx.fillStyle = '#5ca6cc';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let y = 0; y < 32; y++) {
+          for (let x = 0; x < 32; x++) {
+            const r = rng();
+            if (r < 0.22) px(x, y, '#478cb3');
+            else if (r > 0.84) px(x, y, '#9fd9f5');
+          }
+        }
+        // Glacial fracture lines & specular sheen
+        for (let i = 0; i < 12; i++) {
+          px(5 + i, 8 + Math.floor(i * 0.5), '#dcf3ff');
+          px(18 - i, 24 - Math.floor(i * 0.4), '#3b7a9e');
+        }
+      });
+
+    case 'alpine_slate':
+      return getCachedTileVariant(`alpine_slate_${v}`, (px, ctx) => {
+        const rng = makeSeededRng(9317 + v * 353);
+        ctx.fillStyle = '#475061';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let s = 0; s < 6; s++) {
+          const sx = 1 + Math.floor(rng() * 23);
+          const sy = 1 + Math.floor(rng() * 23);
+          for (let yy = 0; yy < 5; yy++) {
+            for (let xx = 0; xx < 6; xx++) {
+              px(sx + xx, sy + yy, yy === 0 ? '#79859e' : yy === 4 ? '#2c3340' : '#576275');
+            }
+          }
+        }
+        if (v % 2 === 0) {
+          for (let x = 4; x < 11; x++) px(x, 6, '#d9eaf5');
+        }
+      });
+
+    case 'moss_stone':
+      return getCachedTileVariant(`moss_stone_${v}`, (px, ctx) => {
+        drawGroundBase(px, ctx, 'stone', v);
+        const rng = makeSeededRng(9533 + v * 199);
+        for (let i = 0; i < 16; i++) {
+          const mx = 2 + Math.floor(rng() * 26);
+          const my = 2 + Math.floor(rng() * 26);
+          px(mx, my, '#3b6647');
+          px(mx + 1, my, '#4e855a');
+          px(mx, my + 1, '#2a4a33');
+        }
+      });
+
+    case 'peat_bog':
+      return getCachedTileVariant(`peat_bog_${v}`, (px, ctx) => {
+        const rng = makeSeededRng(9719 + v * 257);
+        ctx.fillStyle = '#2a3324';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let y = 0; y < 32; y++) {
+          for (let x = 0; x < 32; x++) {
+            const r = rng();
+            if (r < 0.25) px(x, y, '#1e261a');
+            else if (r > 0.84) px(x, y, '#3d4d34');
+          }
+        }
+        for (let i = 0; i < 5; i++) {
+          const rx = 4 + Math.floor(rng() * 22);
+          const ry = 4 + Math.floor(rng() * 22);
+          px(rx, ry, '#567847');
+          px(rx, ry - 1, '#6f965c');
+        }
+      });
+
+    case 'amber_turf':
+      return getCachedTileVariant(`amber_turf_${v}`, (px, ctx) => {
+        const rng = makeSeededRng(9883 + v * 337);
+        ctx.fillStyle = '#5c4d25';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let y = 0; y < 32; y++) {
+          for (let x = 0; x < 32; x++) {
+            const r = rng();
+            if (r < 0.2) px(x, y, '#4a3d1c');
+            else if (r > 0.78) px(x, y, '#735f2e');
+            else if (r > 0.94) px(x, y, '#8f7236');
+          }
+        }
+        for (let t = 0; t < 6; t++) {
+          const tx0 = 3 + Math.floor(rng() * 25);
+          const ty0 = 3 + Math.floor(rng() * 25);
+          px(tx0, ty0, '#a67f37');
+          px(tx0, ty0 - 1, '#cfa148');
+        }
+      });
+
+    case 'limestone_ground':
+      return getCachedTileVariant(`limestone_${v}`, (px, ctx) => {
+        const rng = makeSeededRng(10061 + v * 277);
+        ctx.fillStyle = '#756f5d';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let y = 0; y < 32; y++) {
+          for (let x = 0; x < 32; x++) {
+            const r = rng();
+            if (r < 0.18) px(x, y, '#5c5748');
+            else if (r > 0.8) px(x, y, '#948d78');
+          }
+        }
+        for (let i = 0; i < 4; i++) {
+          const sx = 3 + Math.floor(rng() * 21);
+          const sy = 3 + Math.floor(rng() * 21);
+          for (let yy = 0; yy < 4; yy++) {
+            for (let xx = 0; xx < 6; xx++) {
+              px(sx + xx, sy + yy, yy === 0 ? '#aba48c' : '#6b6554');
+            }
+          }
+        }
+      });
+
+    case 'ash_sand':
+      return getCachedTileVariant(`ash_sand_${v}`, (px, ctx) => {
+        const rng = makeSeededRng(10301 + v * 229);
+        ctx.fillStyle = '#36302f';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let y = 0; y < 32; y++) {
+          for (let x = 0; x < 32; x++) {
+            const r = rng();
+            if (r < 0.22) px(x, y, '#262120');
+            else if (r > 0.84) px(x, y, '#4a4341');
+          }
+        }
+        if (v % 4 === 0) {
+          px(12, 16, '#8f3923');
+          px(13, 16, '#d96236');
+        }
+      });
+
+    case 'basalt_ground':
+      return getCachedTileVariant(`basalt_${v}`, (px, ctx) => {
+        const rng = makeSeededRng(10559 + v * 197);
+        ctx.fillStyle = '#201d24';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let s = 0; s < 5; s++) {
+          const sx = 2 + Math.floor(rng() * 22);
+          const sy = 2 + Math.floor(rng() * 22);
+          for (let yy = 0; yy < 5; yy++) {
+            for (let xx = 0; xx < 5; xx++) {
+              px(sx + xx, sy + yy, yy === 0 || xx === 0 ? '#393440' : '#16141a');
+            }
+          }
+        }
+        if (v % 5 === 0) {
+          px(16, 15, '#c44627');
+          px(17, 15, '#ff884d');
+        }
+      });
 
     case 'trench':
       return getCachedTileVariant(`trench_${v4}`, (px, ctx) => {
@@ -594,24 +864,27 @@ function getStaticTileCanvas(tile: TileType, tx: number, ty: number): HTMLCanvas
           [23, 21, 8, 10],
         ];
         for (const [sx, sy, sw, sh] of stones) {
-          const jitter = Math.floor(rng() * 2);
-          const cMid = jitter ? '#4b5061' : '#444959';
-          const cHi = jitter ? '#6e758c' : '#636a80';
-          const cLo = '#323642';
+          const jitter = Math.floor(rng() * 3);
+          const cMid = jitter === 0 ? '#4d5366' : jitter === 1 ? '#454a5c' : '#53586b';
+          const cHi = jitter === 0 ? '#737b94' : '#666e85';
+          const cLo = '#2f3340';
           for (let y = 0; y < sh; y++) {
             for (let x = 0; x < sw; x++) {
               if ((x === 0 || x === sw - 1) && (y === 0 || y === sh - 1)) continue;
               let col = cMid;
               if (y === 0 || (x === 0 && y < sh - 1)) col = cHi;
               else if (y === sh - 1 || x === sw - 1) col = cLo;
-              else if (rng() > 0.88) col = cHi;
+              else if (rng() > 0.86) col = cHi;
+              else if (rng() < 0.08) col = cLo;
               px(sx + x, sy + y, col);
             }
           }
         }
-        if (v % 3 === 0) {
+        // Subtle mortar moss & granite grit between pavers
+        if (v % 2 === 0) {
           px(10, 9, '#395c44');
-          px(11, 19, '#395c44');
+          px(11, 19, '#487353');
+          px(21, 10, '#395c44');
         }
       });
 
@@ -1897,11 +2170,23 @@ export function resolveUnderlyingFloor(
     }
     if (
       nt === 'grass' ||
+      nt === 'wildflower_turf' ||
       nt === 'cobble_path' ||
       nt === 'dirt_path' ||
       nt === 'forest_floor' ||
       nt === 'stone_ground' ||
-      nt === 'marsh'
+      nt === 'marsh' ||
+      nt === 'snow_ground' ||
+      nt === 'snow_path' ||
+      nt === 'frost_marsh' ||
+      nt === 'ice_sheet' ||
+      nt === 'alpine_slate' ||
+      nt === 'moss_stone' ||
+      nt === 'peat_bog' ||
+      nt === 'amber_turf' ||
+      nt === 'limestone_ground' ||
+      nt === 'ash_sand' ||
+      nt === 'basalt_ground'
     ) {
       return { kind: 'ground', tile: nt };
     }
@@ -1981,7 +2266,25 @@ export function resolveUnderlyingFloor(
     }
   }
 
-  const groundTypes: TileType[] = ['grass', 'cobble_path', 'dirt_path', 'stone_ground', 'forest_floor', 'marsh'];
+  const groundTypes: TileType[] = [
+    'grass',
+    'wildflower_turf',
+    'cobble_path',
+    'dirt_path',
+    'stone_ground',
+    'forest_floor',
+    'marsh',
+    'snow_ground',
+    'snow_path',
+    'frost_marsh',
+    'alpine_slate',
+    'moss_stone',
+    'peat_bog',
+    'amber_turf',
+    'limestone_ground',
+    'ash_sand',
+    'basalt_ground',
+  ];
   let bestGround: TileType | null = null;
   let bestGroundScore = 0;
   for (const gt of groundTypes) {
@@ -2562,31 +2865,65 @@ function drawTile(
     ctx.fillStyle = `rgba(247, 214, 109, ${gateFlicker})`;
     ctx.fillRect(px + 14, py + 4, 4, 4);
   } else if (tile === 'profession_sign') {
-    const under = getTile(tx, ty + 1);
-    const bgKey: TileType =
-      under === 'cobble_path' ? 'cobble_path' : under === 'dirt_path' ? 'dirt_path' : 'grass';
-    const bg = getStaticTileCanvas(bgKey, tx, ty);
+    const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'grass');
+    const bg = getStaticTileCanvas(under, tx, ty);
     if (bg) ctx.drawImage(bg, px, py);
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    // Ground shadow & stone plinth
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
     ctx.fillRect(px + 9, py + 25, 14, 4);
-    ctx.fillStyle = '#473023';
-    ctx.fillRect(px + 14, py + 16, 4, 13);
-    ctx.fillStyle = '#59331e';
-    ctx.fillRect(px + 4, py + 4, 24, 14);
-    ctx.fillStyle = '#cfa16b';
-    ctx.fillRect(px + 5, py + 5, 22, 12);
+    ctx.fillStyle = '#474c5e';
+    ctx.fillRect(px + 12, py + 25, 8, 4);
+    // Timber post + wrought-iron crossbar bracket
+    ctx.fillStyle = '#3b2416';
+    ctx.fillRect(px + 14, py + 15, 4, 12);
+    ctx.fillStyle = '#694227';
+    ctx.fillRect(px + 15, py + 16, 2, 10);
+    ctx.fillStyle = '#2d313d';
+    ctx.fillRect(px + 4, py + 3, 24, 2);
+    ctx.fillRect(px + 5, py + 5, 2, 2);
+    ctx.fillRect(px + 25, py + 5, 2, 2);
+    // Framed parchment/oak guild board
+    ctx.fillStyle = '#4f2c17';
+    ctx.fillRect(px + 4, py + 5, 24, 14);
+    ctx.fillStyle = '#d9b47c';
+    ctx.fillRect(px + 5, py + 6, 22, 12);
     const hash = Math.abs(tx * 7 + ty * 13) % 4;
     ctx.fillStyle =
-      hash === 0 ? '#c92a2a' : hash === 1 ? '#2b6cb0' : hash === 2 ? '#d97706' : '#2f855a';
-    ctx.fillRect(px + 6, py + 6, 20, 3);
+      hash === 0 ? '#a82924' : hash === 1 ? '#295b96' : hash === 2 ? '#b86814' : '#29704c';
+    ctx.fillRect(px + 6, py + 7, 20, 3);
     ctx.fillStyle = '#24140c';
-    ctx.fillRect(px + 8, py + 11, 16, 1.5);
-    ctx.fillRect(px + 9, py + 14, 12, 1.5);
+    ctx.fillRect(px + 8, py + 12, 16, 1.5);
+    ctx.fillRect(px + 9, py + 15, 12, 1.5);
+    // Brass corner rivets
+    ctx.fillStyle = '#f0c659';
+    ctx.fillRect(px + 5, py + 6, 1, 1);
+    ctx.fillRect(px + 26, py + 6, 1, 1);
+  } else if (tile === 'region_gate') {
+    const under = resolveUnderlyingFloor(tx, ty, getTile, zoneKind, 'cobble_path');
+    const bg = getStaticTileCanvas(under, tx, ty);
+    if (bg) ctx.drawImage(bg, px, py);
+    // Runic stone waystone archway
+    ctx.fillStyle = '#181a24';
+    ctx.fillRect(px + 4, py + 2, 24, 28);
+    ctx.fillStyle = '#555c70';
+    ctx.fillRect(px + 5, py + 3, 22, 26);
+    ctx.fillStyle = '#7e88a3';
+    ctx.fillRect(px + 6, py + 3, 20, 4);
+    ctx.fillStyle = '#323645';
+    ctx.fillRect(px + 9, py + 9, 14, 20);
+    // Swirling arcane portal shimmer
+    const pulse = 0.58 + 0.32 * Math.sin(time * 4.2 + tx + ty);
+    ctx.fillStyle = `rgba(74, 200, 238, ${pulse.toFixed(2)})`;
+    ctx.fillRect(px + 10, py + 10, 12, 18);
+    ctx.fillStyle = '#d4f7ff';
+    const shimmerY = py + 12 + Math.round((Math.sin(time * 6) + 1) * 5);
+    ctx.fillRect(px + 12, shimmerY, 8, 2);
   }
 }
 
 const STRUCTURE_DAMAGE_EXEMPT = new Set<TileType>([
   'grass',
+  'wildflower_turf',
   'forest_floor',
   'stone_ground',
   'ruin_floor',
@@ -2594,6 +2931,18 @@ const STRUCTURE_DAMAGE_EXEMPT = new Set<TileType>([
   'water',
   'dirt_path',
   'cobble_path',
+  'snow_ground',
+  'snow_path',
+  'frost_marsh',
+  'ice_sheet',
+  'alpine_slate',
+  'moss_stone',
+  'peat_bog',
+  'amber_turf',
+  'limestone_ground',
+  'ash_sand',
+  'basalt_ground',
+  'region_gate',
   'tilled_soil',
   'irrigated_trench',
   'trench',
@@ -2868,15 +3217,59 @@ function drawCrop(ctx: CanvasRenderingContext2D, crop: CropPlot, px: number, py:
   }
 }
 
-function getCachedResourceNodeCanvas(type: ResourceNode['type']): HTMLCanvasElement {
-  return getCachedNodeArt(`node_${type}`, 32, 38, (px, ctx) => {
-    const rng = makeSeededRng(type.split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 7));
-    const paintTreeCanopy = (cx: number, cy: number, rx: number, ry: number, cDark: string, cMid: string, cHi: string, cOutline: string) => {
+function isTreeNodeType(type: ResourceNode['type']): boolean {
+  return (
+    type === 'oak_tree' ||
+    type === 'pine_tree' ||
+    type === 'ironwood_tree' ||
+    type === 'marsh_willow' ||
+    type === 'birch_tree' ||
+    type === 'frost_cedar' ||
+    type === 'cypress_tree' ||
+    type === 'maple_tree' ||
+    type === 'apple_tree' ||
+    type === 'charred_oak'
+  );
+}
+
+const TREE_SIZE_DIMENSIONS: Record<TreeSizeVariant, { w: number; h: number; trunkH: number; rx: number; ry: number }> = {
+  sapling: { w: 32, h: 34, trunkH: 9, rx: 6, ry: 5 },
+  standard: { w: 36, h: 44, trunkH: 13, rx: 9, ry: 7 },
+  tall: { w: 42, h: 56, trunkH: 18, rx: 11, ry: 9 },
+  ancient: { w: 48, h: 68, trunkH: 23, rx: 13, ry: 11 },
+};
+
+function getCachedResourceNodeCanvas(
+  type: ResourceNode['type'],
+  sizeVariant: TreeSizeVariant = 'standard',
+  snowy = false
+): HTMLCanvasElement {
+  const isTree = isTreeNodeType(type);
+  const dims = isTree ? TREE_SIZE_DIMENSIONS[sizeVariant] : { w: 32, h: 38, trunkH: 12, rx: 8, ry: 6 };
+  const key = isTree ? `node_${type}_${sizeVariant}_${snowy ? 'snow' : 'dry'}` : `node_${type}_${snowy ? 'snow' : 'dry'}`;
+
+  return getCachedNodeArt(key, dims.w, dims.h, (px, ctx) => {
+    const rng = makeSeededRng(
+      type.split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 7) +
+        (sizeVariant === 'sapling' ? 11 : sizeVariant === 'tall' ? 37 : sizeVariant === 'ancient' ? 73 : 19)
+    );
+    const paintTreeCanopy = (
+      cx: number,
+      cy: number,
+      rx: number,
+      ry: number,
+      cDark: string,
+      cMid: string,
+      cHi: string,
+      cOutline: string
+    ) => {
       for (let y = cy - ry - 1; y <= cy + ry + 1; y++) {
         for (let x = cx - rx - 1; x <= cx + rx + 1; x++) {
-          const d = Math.hypot((x - cx) / rx, (y - cy) / ry) + (rng() - 0.5) * 0.14;
+          const d = Math.hypot((x - cx) / Math.max(2, rx), (y - cy) / Math.max(2, ry)) + (rng() - 0.5) * 0.14;
           if (d <= 1.0) {
-            if (d > 0.87) px(x, y, cOutline);
+            if (snowy && y < cy - ry * 0.2 && d > 0.25 && rng() > 0.22) {
+              px(x, y, y < cy - ry * 0.55 ? '#f2f8fc' : '#cbe0ed');
+            } else if (d > 0.87) px(x, y, cOutline);
             else if (x < cx - 1 && y < cy && d < 0.72) px(x, y, cHi);
             else if (y > cy + ry * 0.35) px(x, y, cDark);
             else px(x, y, rng() > 0.75 ? cHi : cMid);
@@ -2885,49 +3278,126 @@ function getCachedResourceNodeCanvas(type: ResourceNode['type']): HTMLCanvasElem
       }
     };
 
-    if (type === 'oak_tree' || type === 'pine_tree' || type === 'ironwood_tree' || type === 'marsh_willow') {
+    if (isTree) {
+      const cx = Math.floor(dims.w / 2);
+      const groundY = dims.h - 4;
+      const shadowRx = Math.round(dims.rx * 1.15);
       // Soft ellipse ground shadow
-      for (let y = 30; y <= 36; y++) {
-        for (let x = 5; x <= 26; x++) {
-          if (Math.hypot((x - 15.5) / 10.5, (y - 33) / 3) <= 1) px(x, y, 'rgba(0,0,0,0.34)');
+      for (let y = groundY - 2; y <= groundY + 2; y++) {
+        for (let x = cx - shadowRx; x <= cx + shadowRx; x++) {
+          if (Math.hypot((x - cx) / shadowRx, (y - groundY) / 2.5) <= 1) px(x, y, 'rgba(0,0,0,0.34)');
         }
       }
-      // Flared trunk with 1px bark grain
-      const barkDark = type === 'ironwood_tree' ? '#1f191d' : '#331d12';
-      const barkMid = type === 'ironwood_tree' ? '#3d3136' : '#5e351e';
-      const barkHi = type === 'ironwood_tree' ? '#57464c' : '#854e2e';
-      for (let y = 18; y <= 33; y++) {
-        const w = y >= 30 ? 5 : 3;
-        for (let x = 16 - w; x < 16 + w; x++) {
-          px(x, y, x === 16 - w || x === 15 + w ? barkDark : x < 15 ? barkHi : barkMid);
+
+      // Regional bark palette
+      let barkDark = '#331d12';
+      let barkMid = '#5e351e';
+      let barkHi = '#854e2e';
+      if (type === 'ironwood_tree') {
+        barkDark = '#1f191d';
+        barkMid = '#3d3136';
+        barkHi = '#57464c';
+      } else if (type === 'birch_tree') {
+        barkDark = '#36322f';
+        barkMid = '#dcd6ca';
+        barkHi = '#f5f2eb';
+      } else if (type === 'charred_oak') {
+        barkDark = '#120e0f';
+        barkMid = '#241c1d';
+        barkHi = '#472a24';
+      } else if (type === 'frost_cedar') {
+        barkDark = '#292226';
+        barkMid = '#4f4347';
+        barkHi = '#736569';
+      }
+
+      const halfBaseW = sizeVariant === 'ancient' ? 4 : sizeVariant === 'tall' ? 3 : sizeVariant === 'sapling' ? 1 : 2;
+      const topTrunkY = groundY - dims.trunkH - Math.round(dims.ry * 0.5);
+      for (let y = topTrunkY; y <= groundY; y++) {
+        const flare = y >= groundY - 3 ? 1 : 0;
+        const w = halfBaseW + flare;
+        for (let x = cx - w; x <= cx + w; x++) {
+          let col = x === cx - w || x === cx + w ? barkDark : x < cx ? barkHi : barkMid;
+          if (type === 'birch_tree' && (y + x) % 5 === 0 && x > cx - w && x < cx + w) {
+            col = '#2b2724'; // black birch bark lenticels
+          } else if (type === 'charred_oak' && y % 6 === 0 && x === cx) {
+            col = '#c94c24'; // glowing ember crack
+          }
+          px(x, y, col);
         }
       }
+
+      const topY = Math.max(dims.ry + 2, topTrunkY);
+      const rx = dims.rx;
+      const ry = dims.ry;
+
       if (type === 'oak_tree') {
-        paintTreeCanopy(11, 14, 8, 7, '#193622', '#265231', '#3e7d47', '#111a14');
-        paintTreeCanopy(21, 14, 8, 7, '#193622', '#265231', '#3e7d47', '#111a14');
-        paintTreeCanopy(16, 9, 10, 8, '#1d3d27', '#2f663a', '#4fa156', '#111a14');
+        paintTreeCanopy(cx - Math.round(rx * 0.55), topY + 2, Math.round(rx * 0.78), Math.round(ry * 0.8), '#193622', '#265231', '#3e7d47', '#111a14');
+        paintTreeCanopy(cx + Math.round(rx * 0.55), topY + 2, Math.round(rx * 0.78), Math.round(ry * 0.8), '#193622', '#265231', '#3e7d47', '#111a14');
+        paintTreeCanopy(cx, topY - 3, rx, ry, '#1d3d27', '#2f663a', '#4fa156', '#111a14');
+      } else if (type === 'apple_tree') {
+        paintTreeCanopy(cx - Math.round(rx * 0.48), topY + 2, Math.round(rx * 0.76), Math.round(ry * 0.78), '#1d3b21', '#2f6132', '#4c8f4b', '#121c12');
+        paintTreeCanopy(cx + Math.round(rx * 0.48), topY + 2, Math.round(rx * 0.76), Math.round(ry * 0.78), '#1d3b21', '#2f6132', '#4c8f4b', '#121c12');
+        paintTreeCanopy(cx, topY - 3, rx, ry, '#234727', '#38753b', '#5da657', '#121c12');
+        if (!snowy) {
+          for (const [ax, ay] of [[cx - 5, topY - 3], [cx + 4, topY - 1], [cx - 2, topY + 3], [cx + 6, topY - 4]]) {
+            px(ax, ay, '#eb4b3b');
+            px(ax + 1, ay, '#b8251a');
+            px(ax, ay + 1, '#b8251a');
+          }
+        }
+      } else if (type === 'maple_tree') {
+        paintTreeCanopy(cx - Math.round(rx * 0.52), topY + 2, Math.round(rx * 0.78), Math.round(ry * 0.8), '#5e2316', '#9e3e20', '#d96e32', '#24100c');
+        paintTreeCanopy(cx + Math.round(rx * 0.52), topY + 2, Math.round(rx * 0.78), Math.round(ry * 0.8), '#5e2316', '#9e3e20', '#d96e32', '#24100c');
+        paintTreeCanopy(cx, topY - 3, rx, ry, '#6e2816', '#bf4b21', '#eb933b', '#24100c');
+      } else if (type === 'birch_tree') {
+        paintTreeCanopy(cx - Math.round(rx * 0.4), topY + 2, Math.round(rx * 0.72), Math.round(ry * 0.76), '#355422', '#527d32', '#82ad49', '#1b2614');
+        paintTreeCanopy(cx + Math.round(rx * 0.4), topY + 1, Math.round(rx * 0.72), Math.round(ry * 0.76), '#355422', '#527d32', '#82ad49', '#1b2614');
+        paintTreeCanopy(cx, topY - 4, Math.round(rx * 0.9), Math.round(ry * 0.9), '#3c5e27', '#618f3b', '#98c456', '#1b2614');
       } else if (type === 'ironwood_tree') {
-        paintTreeCanopy(11, 13, 8, 7, '#162928', '#224542', '#39736b', '#0d1414');
-        paintTreeCanopy(21, 13, 8, 7, '#162928', '#224542', '#39736b', '#0d1414');
-        paintTreeCanopy(16, 8, 10, 8, '#1a302e', '#2a5752', '#4c8f83', '#0d1414');
-      } else if (type === 'marsh_willow') {
-        paintTreeCanopy(16, 10, 11, 8, '#203d2e', '#325e46', '#56946b', '#111c16');
-        // Hanging willow vines
-        for (const vx of [7, 9, 12, 20, 22, 24]) {
-          for (let y = 14; y < 27 + (vx % 3); y++) {
-            px(vx, y, y % 2 === 0 ? '#4d875e' : '#31593f');
+        paintTreeCanopy(cx - Math.round(rx * 0.52), topY + 2, Math.round(rx * 0.78), Math.round(ry * 0.8), '#162928', '#224542', '#39736b', '#0d1414');
+        paintTreeCanopy(cx + Math.round(rx * 0.52), topY + 2, Math.round(rx * 0.78), Math.round(ry * 0.8), '#162928', '#224542', '#39736b', '#0d1414');
+        paintTreeCanopy(cx, topY - 3, rx, ry, '#1a302e', '#2a5752', '#4c8f83', '#0d1414');
+      } else if (type === 'charred_oak') {
+        paintTreeCanopy(cx - Math.round(rx * 0.45), topY + 3, Math.round(rx * 0.7), Math.round(ry * 0.7), '#211c1d', '#33292a', '#4f3a36', '#0e0b0c');
+        paintTreeCanopy(cx + Math.round(rx * 0.45), topY + 3, Math.round(rx * 0.7), Math.round(ry * 0.7), '#211c1d', '#33292a', '#4f3a36', '#0e0b0c');
+        paintTreeCanopy(cx, topY - 2, Math.round(rx * 0.85), Math.round(ry * 0.85), '#261e1f', '#3d302f', '#803a26', '#0e0b0c');
+      } else if (type === 'marsh_willow' || type === 'cypress_tree') {
+        const isCyp = type === 'cypress_tree';
+        paintTreeCanopy(cx, topY - 2, rx + 1, ry, isCyp ? '#1d362c' : '#203d2e', isCyp ? '#2d5242' : '#325e46', isCyp ? '#4a7a61' : '#56946b', '#111c16');
+        const vineStart = topY + 2;
+        const vineEnd = groundY - 4;
+        for (let vx = cx - rx + 2; vx <= cx + rx - 2; vx += 3) {
+          if (Math.abs(vx - cx) <= 2) continue;
+          for (let y = vineStart; y < vineEnd - (Math.abs(vx) % 4); y++) {
+            px(vx, y, snowy ? '#cbe0ed' : y % 2 === 0 ? '#4d875e' : '#31593f');
           }
         }
       } else {
-        // Tiered evergreen pine boughs
-        for (let tier = 0; tier < 3; tier++) {
-          const topY = 2 + tier * 6;
-          const halfW = 4 + tier * 3;
-          for (let dy = 0; dy < 9; dy++) {
-            const span = Math.max(1, Math.round((dy / 8) * halfW));
+        // Tiered conifer: pine_tree or frost_cedar
+        const isFrost = type === 'frost_cedar';
+        const tiers = sizeVariant === 'ancient' ? 4 : sizeVariant === 'sapling' ? 2 : 3;
+        const tierStep = Math.max(5, Math.round((dims.trunkH + 8) / tiers));
+        for (let tier = 0; tier < tiers; tier++) {
+          const tTopY = 3 + tier * tierStep;
+          const tierH = tierStep + 4;
+          const halfW = Math.round(rx * (0.45 + (tier / tiers) * 0.68));
+          for (let dy = 0; dy < tierH; dy++) {
+            const span = Math.max(1, Math.round((dy / Math.max(1, tierH - 1)) * halfW));
             for (let dx = -span; dx <= span; dx++) {
-              const edge = Math.abs(dx) === span || dy === 8;
-              px(16 + dx, topY + dy, edge ? '#0f1c16' : dx < 0 ? '#2f5e48' : '#1b3b2d');
+              const edge = Math.abs(dx) === span || dy === tierH - 1;
+              const frostTip = (snowy || isFrost) && dy <= 2 && rng() > 0.28;
+              px(
+                cx + dx,
+                tTopY + dy,
+                frostTip
+                  ? '#e6f3fa'
+                  : edge
+                    ? isFrost ? '#112229' : '#0f1c16'
+                    : dx < 0
+                      ? isFrost ? '#3a6f7d' : '#2f5e48'
+                      : isFrost ? '#234a54' : '#1b3b2d'
+              );
             }
           }
         }
@@ -2950,14 +3420,14 @@ function getCachedResourceNodeCanvas(type: ResourceNode['type']): HTMLCanvasElem
         for (let x = 4; x <= 27; x++) {
           const d = Math.hypot((x - 15.5) / 11.5, (y - 25) / 8.5) + (rng() - 0.5) * 0.12;
           if (d <= 1.0) {
-            if (d > 0.88) px(x, y, '#141013');
+            if (snowy && y <= 19 && d > 0.3) px(x, y, '#dcebf5');
+            else if (d > 0.88) px(x, y, '#141013');
             else if (y < 23 && x < 19) px(x, y, hiC);
             else if (y > 29) px(x, y, loC);
             else px(x, y, baseC);
           }
         }
       }
-      // 1px ore crystals & seams
       const drawCluster = (cx: number, cy: number, c1: string, c2: string) => {
         px(cx, cy, c2);
         px(cx + 1, cy, c1);
@@ -2988,12 +3458,13 @@ function getCachedResourceNodeCanvas(type: ResourceNode['type']): HTMLCanvasElem
       return;
     }
 
-    if (type === 'berry_bush') {
-      paintTreeCanopy(16, 23, 10, 8, '#1c3b23', '#2e5c37', '#4a8a52', '#111813');
+    if (type === 'berry_bush' || type === 'juniper_bush') {
+      const isJun = type === 'juniper_bush';
+      paintTreeCanopy(16, 23, 10, 8, isJun ? '#1b362b' : '#1c3b23', isJun ? '#2b5245' : '#2e5c37', isJun ? '#487a6a' : '#4a8a52', '#111813');
       for (const [bx, by] of [[10, 21], [15, 19], [20, 22], [13, 25], [18, 26]]) {
-        px(bx, by, '#f56e5d');
-        px(bx + 1, by, '#d93829');
-        px(bx, by + 1, '#a62117');
+        px(bx, by, isJun ? '#9bc2f2' : '#f56e5d');
+        px(bx + 1, by, isJun ? '#4e75ab' : '#d93829');
+        px(bx, by + 1, isJun ? '#2d476e' : '#a62117');
       }
     } else if (type === 'sunleaf_herb') {
       paintTreeCanopy(16, 25, 7, 5, '#254527', '#3f7340', '#79b856', '#142115');
@@ -3001,6 +3472,41 @@ function getCachedResourceNodeCanvas(type: ResourceNode['type']): HTMLCanvasElem
         px(bx, by, '#fff3a1');
         px(bx + 1, by, '#f7d66d');
         px(bx, by + 1, '#f29d38');
+      }
+    } else if (type === 'frostbloom_herb') {
+      paintTreeCanopy(16, 25, 7, 5, '#2c4d4d', '#447878', '#8cc2c2', '#142121');
+      for (const [bx, by] of [[12, 18], [16, 16], [20, 19]]) {
+        px(bx, by, '#ffffff');
+        px(bx + 1, by, '#8cd8f5');
+        px(bx, by + 1, '#f0cc69');
+      }
+    } else if (type === 'bog_lotus') {
+      paintTreeCanopy(16, 26, 9, 4, '#245238', '#387a52', '#52a36e', '#13261b');
+      for (const [bx, by] of [[11, 21], [16, 19], [20, 22]]) {
+        px(bx, by, '#ffe8f5');
+        px(bx + 1, by, '#f28fc7');
+        px(bx, by + 1, '#c94c93');
+      }
+    } else if (type === 'saffron_crocus') {
+      paintTreeCanopy(16, 26, 7, 5, '#2f5228', '#467a3b', '#6da856', '#162413');
+      for (const [bx, by] of [[12, 19], [16, 17], [20, 20]]) {
+        px(bx, by, '#b885eb');
+        px(bx + 1, by, '#7e48b5');
+        px(bx, by - 1, '#f24f29');
+      }
+    } else if (type === 'ember_fern') {
+      paintTreeCanopy(16, 25, 8, 5, '#421a12', '#702a1a', '#b84824', '#1f0b08');
+      for (const [bx, by] of [[12, 18], [16, 16], [19, 19]]) {
+        px(bx, by, '#ffdb6e');
+        px(bx + 1, by, '#f07829');
+        px(bx, by + 1, '#bd341a');
+      }
+    } else if (type === 'blood_thistle') {
+      paintTreeCanopy(16, 25, 7, 5, '#243822', '#395736', '#56804f', '#121a11');
+      for (const [bx, by] of [[12, 18], [16, 16], [20, 19]]) {
+        px(bx, by, '#f0657d');
+        px(bx + 1, by, '#b82540');
+        px(bx, by + 1, '#6e1123');
       }
     } else if (type === 'shadow_herb') {
       paintTreeCanopy(16, 25, 7, 5, '#1d2b24', '#2e4539', '#496e5a', '#111714');
@@ -3036,7 +3542,6 @@ function getCachedResourceNodeCanvas(type: ResourceNode['type']): HTMLCanvasElem
           px(x, y, x === 9 || x === 22 || y === 33 ? '#141013' : x < 14 ? '#3c344a' : '#2a2436');
         }
       }
-      // Carved purple rune slot
       for (let y = 13; y <= 23; y++) {
         px(15, y, '#b678db');
         px(16, y, y % 3 === 0 ? '#f0d6ff' : '#8e4eb8');
@@ -3045,29 +3550,44 @@ function getCachedResourceNodeCanvas(type: ResourceNode['type']): HTMLCanvasElem
   });
 }
 
-function drawResourceNode(ctx: CanvasRenderingContext2D, node: ResourceNode, time: number) {
-  const px = node.tx * TILE_SIZE;
-  const py = node.ty * TILE_SIZE;
+function drawResourceNode(
+  ctx: CanvasRenderingContext2D,
+  node: ResourceNode,
+  time: number,
+  snowy = false,
+  fadeCanopy = false
+) {
+  const isTree = isTreeNodeType(node.type);
+  const sizeVariant: TreeSizeVariant = node.sizeVariant ?? 'standard';
+  const dims = isTree ? TREE_SIZE_DIMENSIONS[sizeVariant] : { w: 32, h: 38, trunkH: 12, rx: 8, ry: 6 };
+  const px = node.tx * TILE_SIZE + Math.round((TILE_SIZE - dims.w) / 2);
+  const py = node.ty * TILE_SIZE + (TILE_SIZE - dims.h);
   const shake = node.hitFlash > 0 ? Math.sin(time * 55) * 2 : 0;
+
   ctx.save();
+  if (fadeCanopy) {
+    ctx.globalAlpha = 0.56;
+  }
   ctx.translate(px + shake, py);
 
-  const spriteCanvas = getCachedResourceNodeCanvas(node.type);
-  ctx.drawImage(spriteCanvas, 0, -6);
+  const spriteCanvas = getCachedResourceNodeCanvas(node.type, sizeVariant, snowy);
+  ctx.drawImage(spriteCanvas, 0, isTree ? 0 : -2);
 
   if (node.quality === 'pristine' || node.quality === 'rich') {
     const twinkle = Math.sin(time * 5 + node.tx * 2 + node.ty) > 0.25;
     if (twinkle) {
       ctx.fillStyle = node.quality === 'pristine' ? '#7df9ff' : '#f7d66d';
-      ctx.fillRect(23, 6, 2, 2);
-      ctx.fillRect(22, 7, 4, 1);
-      ctx.fillRect(23, 5, 1, 4);
+      const sx = Math.round(dims.w * 0.7);
+      const sy = Math.round(dims.h * 0.22);
+      ctx.fillRect(sx, sy, 2, 2);
+      ctx.fillRect(sx - 1, sy + 1, 4, 1);
+      ctx.fillRect(sx, sy - 1, 1, 4);
     }
   }
 
   if (node.hitFlash > 0) {
     ctx.fillStyle = 'rgba(255,255,255,0.4)';
-    ctx.fillRect(4, 2, 24, 26);
+    ctx.fillRect(4, 2, dims.w - 8, dims.h - 6);
   }
   ctx.restore();
 }
@@ -3104,7 +3624,7 @@ export function renderGameWorld(
   ctx.save();
   ctx.translate(-camX, -camY);
 
-  // 1. Render Terrain & Structures (Unbounded Infinite World or Bounded Floor)
+  // 1. Render Terrain & Structures
   for (let ty = startTy; ty <= endTy; ty++) {
     for (let tx = startTx; tx <= endTx; tx++) {
       if (
@@ -3163,18 +3683,33 @@ export function renderGameWorld(
     }
   }
 
-  // 2. Render Resource Nodes in View
+  // 2. Render Ground-level Resource Nodes (rocks, veins, herbs, mushrooms) & collect towering trees for Y-sorting
+  const visibleTrees: ResourceNode[] = [];
+  const isNodeSnowy = (n: ResourceNode) => {
+    if (state.weather === 'frost_gale') return true;
+    const tile = state.getTile(n.tx, n.ty);
+    return tile === 'snow_ground' || tile === 'snow_path' || tile === 'frost_marsh' || tile === 'ice_sheet';
+  };
   if (state.nodeMap) {
-    for (let ty = startTy - 1; ty <= endTy + 1; ty++) {
+    for (let ty = startTy - 1; ty <= endTy + 2; ty++) {
       for (let tx = startTx - 1; tx <= endTx + 1; tx++) {
         const node = state.nodeMap.get(`${tx},${ty}`);
-        if (node) drawResourceNode(ctx, node, state.time);
+        if (!node) continue;
+        if (isTreeNodeType(node.type)) {
+          visibleTrees.push(node);
+        } else {
+          drawResourceNode(ctx, node, state.time, isNodeSnowy(node), false);
+        }
       }
     }
   } else {
     for (const node of state.nodes ?? []) {
-      if (node.tx >= startTx - 1 && node.tx <= endTx + 1 && node.ty >= startTy - 1 && node.ty <= endTy + 1) {
-        drawResourceNode(ctx, node, state.time);
+      if (node.tx >= startTx - 1 && node.tx <= endTx + 1 && node.ty >= startTy - 1 && node.ty <= endTy + 2) {
+        if (isTreeNodeType(node.type)) {
+          visibleTrees.push(node);
+        } else {
+          drawResourceNode(ctx, node, state.time, isNodeSnowy(node), false);
+        }
       }
     }
   }
@@ -3294,9 +3829,25 @@ export function renderGameWorld(
     ctx.setLineDash([]);
   }
 
-  // 3. Y-Sorted Actors (NPCs, Mounts, Colonists, Enemies, Remote Players, Local Player)
+  // 3. Y-Sorted Actors (Trees, NPCs, Mounts, Colonists, Enemies, Remote Players, Local Player)
   type DrawActor = { y: number; draw: () => void };
   const actors: DrawActor[] = [];
+
+  for (const tree of visibleTrees) {
+    const dims = TREE_SIZE_DIMENSIONS[tree.sizeVariant ?? 'standard'];
+    const baseCenterX = tree.tx * TILE_SIZE + 16;
+    const baseY = tree.ty * TILE_SIZE + 26;
+    const playerBehind =
+      Math.abs(state.player.x - baseCenterX) <= Math.max(16, dims.rx + 8) &&
+      state.player.y < baseY &&
+      state.player.y >= baseY - dims.h + 4;
+    actors.push({
+      y: baseY,
+      draw: () => {
+        drawResourceNode(ctx, tree, state.time, isNodeSnowy(tree), playerBehind);
+      },
+    });
+  }
 
   for (const npc of state.npcs) {
     if (npc.recruited || npc.dead || (npc.mineWorkTimer && npc.mineWorkTimer > 0)) continue;
@@ -3872,6 +4423,7 @@ export function renderGameWorld(
 
       ctx.save();
       if (p.stealthing) ctx.globalAlpha = 0.55;
+      else if (p.dodgeIframes && p.dodgeIframes > 0) ctx.globalAlpha = 0.72;
       ctx.translate(Math.round(p.x), Math.round(p.y));
       ctx.scale(1, p.stealthing ? 0.88 : 1);
       if (isMounted) {
@@ -3922,6 +4474,12 @@ export function renderGameWorld(
       if (p.hitFlash > 0) {
         ctx.fillStyle = 'rgba(224, 85, 69, 0.55)';
         ctx.fillRect(p.x - 12, p.y - 26, 24, 38);
+      } else if (p.dodgeIframes && p.dodgeIframes > 0) {
+        ctx.strokeStyle = 'rgba(247, 214, 109, 0.8)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - 4, 17, 0, Math.PI * 2);
+        ctx.stroke();
       }
 
       // Weapon swing visual (thrust for spear/knuckles/dagger, wide arc for sword/axe/mace, plus dual-wield offhand)
@@ -4144,8 +4702,8 @@ export function renderGameWorld(
           cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, (t === 'iron_lantern' ? 185 : 165) + Math.sin(state.time * 8 + tx) * 6);
         } else if (t === 'town_gate') {
           cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 120 + Math.sin(state.time * 7 + tx) * 4);
-        } else if (t === 'raven_coop') {
-          cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 130 + Math.sin(state.time * 7 + tx) * 4);
+        } else if (t === 'raven_coop' || t === 'region_gate') {
+          cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, t === 'region_gate' ? 165 : 130 + Math.sin(state.time * 7 + tx) * 4);
         }
       }
     }
@@ -4192,11 +4750,15 @@ export function renderGameWorld(
           }
         }
       }
-    } else if (state.weather === 'frost_gale') {
-      ctx.fillStyle = 'rgba(215, 236, 250, 0.55)';
-      for (let i = 0; i < 75; i++) {
-        const sx = ((i * 113 + state.time * 120) % width);
-        const sy = ((i * 71 + state.time * 95) % height);
+    } else if (state.weather === 'frost_gale' || state.regionId === 'frostfang_reach') {
+      const heavy = state.weather === 'frost_gale';
+      ctx.fillStyle = heavy ? 'rgba(215, 236, 250, 0.58)' : 'rgba(215, 236, 250, 0.36)';
+      const count = heavy ? 85 : 36;
+      const speedX = heavy ? 120 : 28;
+      const speedY = heavy ? 95 : 42;
+      for (let i = 0; i < count; i++) {
+        const sx = (i * 113 + state.time * speedX) % width;
+        const sy = (i * 71 + state.time * speedY) % height;
         ctx.fillRect(Math.round(sx), Math.round(sy), 2, 2);
       }
     } else if (state.weather === 'fog') {

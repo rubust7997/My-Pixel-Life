@@ -1893,6 +1893,118 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
     producedBy: ['mining_forge'],
     consumedBy: [],
   },
+  wild_apple: {
+    id: 'wild_apple',
+    baseValue: 6,
+    targetStock: 10,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge', 'marsh_apothecary'],
+  },
+  juniper_berry: {
+    id: 'juniper_berry',
+    baseValue: 7,
+    targetStock: 9,
+    category: 'food',
+    producedBy: ['mining_forge'],
+    consumedBy: ['marsh_apothecary', 'hearth_trade'],
+  },
+  frostbloom_herb: {
+    id: 'frostbloom_herb',
+    baseValue: 16,
+    targetStock: 6,
+    category: 'raw',
+    producedBy: ['mining_forge'],
+    consumedBy: ['marsh_apothecary', 'hearth_trade'],
+  },
+  lotus_petal: {
+    id: 'lotus_petal',
+    baseValue: 15,
+    targetStock: 6,
+    category: 'raw',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['hearth_trade', 'mining_forge'],
+  },
+  saffron_threads: {
+    id: 'saffron_threads',
+    baseValue: 26,
+    targetStock: 4,
+    category: 'raw',
+    producedBy: ['agrarian_mill'],
+    consumedBy: ['hearth_trade', 'mining_forge', 'marsh_apothecary'],
+  },
+  ember_frond: {
+    id: 'ember_frond',
+    baseValue: 18,
+    targetStock: 5,
+    category: 'raw',
+    producedBy: ['mining_forge'],
+    consumedBy: ['marsh_apothecary'],
+  },
+  blood_thistle: {
+    id: 'blood_thistle',
+    baseValue: 14,
+    targetStock: 6,
+    category: 'raw',
+    producedBy: ['marsh_apothecary', 'mining_forge'],
+    consumedBy: ['hearth_trade'],
+  },
+  birch_bark: {
+    id: 'birch_bark',
+    baseValue: 5,
+    targetStock: 12,
+    category: 'raw',
+    producedBy: ['hearth_trade', 'agrarian_mill'],
+    consumedBy: ['mining_forge'],
+  },
+  baked_apple: {
+    id: 'baked_apple',
+    baseValue: 15,
+    targetStock: 6,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge'],
+  },
+  frostbloom_tonic: {
+    id: 'frostbloom_tonic',
+    baseValue: 32,
+    targetStock: 4,
+    category: 'medical',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['mining_forge', 'hearth_trade'],
+  },
+  saffron_loaf: {
+    id: 'saffron_loaf',
+    baseValue: 36,
+    targetStock: 4,
+    category: 'food',
+    producedBy: ['agrarian_mill', 'hearth_trade'],
+    consumedBy: ['mining_forge', 'marsh_apothecary'],
+  },
+  lotus_elixir: {
+    id: 'lotus_elixir',
+    baseValue: 34,
+    targetStock: 4,
+    category: 'arcane',
+    producedBy: ['marsh_apothecary'],
+    consumedBy: ['hearth_trade'],
+  },
+  juniper_cordial: {
+    id: 'juniper_cordial',
+    baseValue: 28,
+    targetStock: 4,
+    category: 'food',
+    producedBy: ['hearth_trade', 'mining_forge'],
+    consumedBy: ['agrarian_mill', 'marsh_apothecary'],
+  },
+  snowball: {
+    id: 'snowball',
+    baseValue: 2,
+    targetStock: 12,
+    category: 'raw',
+    producedBy: [],
+    consumedBy: ['marsh_apothecary'],
+  },
 };
 
 export function getTownSpecialization(town: TownInfo): TownSpecialization {
@@ -2529,6 +2641,71 @@ export function appraiseEquipmentValue(
   const temperMult = 1 + (gear.temperLevel ?? 0) * 0.25;
   const uniqMult = gear.isUnique ? 1.8 : 1;
   return Math.max(800, Math.round(matBase * kindMult * qMult * temperMult * uniqMult));
+}
+
+export interface SalvageYieldItem {
+  id: string;
+  count: number;
+}
+
+export function computeGearSalvageYield(target: {
+  kind: 'weapon' | 'shield' | 'armor';
+  weapon?: WeaponDef;
+  shield?: ShieldDef;
+  armor?: ArmorDef;
+}): SalvageYieldItem[] {
+  const gear = target.kind === 'weapon' ? target.weapon : target.kind === 'shield' ? target.shield : target.armor;
+  if (!gear || gear.isUnique) return [];
+
+  const yields = new Map<string, number>();
+  const addYield = (id: string, count: number) => {
+    if (!id || count <= 0) return;
+    yields.set(id, (yields.get(id) ?? 0) + count);
+  };
+
+  if (gear.components && gear.components.length > 0) {
+    const totals = new Map<string, number>();
+    for (const comp of gear.components) {
+      if (!comp.materialId || comp.count <= 0) continue;
+      totals.set(comp.materialId, (totals.get(comp.materialId) ?? 0) + comp.count);
+    }
+    const entries = [...totals.entries()].sort((a, b) => b[1] - a[1]);
+    entries.forEach(([matId, total], idx) => {
+      const recovered = idx === 0 ? Math.max(1, Math.floor(total * 0.5)) : Math.floor(total * 0.5);
+      if (recovered > 0) addYield(matId, recovered);
+    });
+  } else {
+    const temperBonus = (gear.temperLevel ?? 0) >= 2 ? 1 : 0;
+    const isFine = gear.quality === 'fine' || gear.quality === 'masterwork';
+    if (gear.material === 'wood') {
+      addYield('wood', 1 + (target.kind === 'shield' ? 1 : 0) + (isFine ? 1 : 0));
+      if (target.kind === 'armor') addYield('cured_leather', 1);
+      if (target.weapon?.kind === 'staff') addYield('runestone', 1);
+    } else if (gear.material === 'runesteel') {
+      addYield('runesteel_ingot', 1 + (isFine ? 1 : 0));
+      addYield('runestone', 1);
+      if (target.kind === 'weapon') addYield('wood', 1);
+    } else if (gear.material === 'blightbone') {
+      addYield('bone_shard', 2 + (isFine ? 1 : 0));
+      addYield('runestone', 1);
+    } else {
+      // iron or armorClass cloth/light/medium/heavy/plate fallback
+      const cls = target.armor?.armorClass;
+      if (target.kind === 'armor' && cls === 'cloth') {
+        addYield('woven_cloth', 1 + (isFine ? 1 : 0));
+        addYield('leather_straps', 1);
+      } else if (target.kind === 'armor' && cls === 'light') {
+        addYield('cured_leather', 1 + (isFine ? 1 : 0));
+        addYield('leather_straps', 1);
+      } else {
+        addYield('iron_ingot', 1 + (target.kind === 'armor' && target.armor?.slot === 'chest' ? 1 : 0) + temperBonus);
+        if (target.kind === 'weapon') addYield('wood', 1);
+        if (target.kind === 'armor') addYield('leather_straps', 1);
+      }
+    }
+  }
+
+  return [...yields.entries()].map(([id, count]) => ({ id, count }));
 }
 
 export function getMountAccessGate(

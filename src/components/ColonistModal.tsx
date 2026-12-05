@@ -30,19 +30,19 @@ export function ColonistModal({ colonists, onChangeRole, onClose }: ColonistModa
         </div>
 
         {colonists.length === 0 ? (
-          <div className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-6 text-center space-y-2">
-            <p className="text-sm text-[#e5e1d8] font-medium">No colonists recruited yet.</p>
-            <p className="text-xs text-[#9fa4b5]">
+          <div className="rpg-inset p-6 text-center space-y-2">
+            <p className="text-sm text-[#f5ead4] font-medium">No colonists recruited yet.</p>
+            <p className="text-xs text-[#bfa989]">
               Explore around your Hearth to speak with Kael the Shieldbearer, Lyra Briarbow, or Brother Vesper and invite them into your stronghold.
             </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {colonists.map((col) => (
-              <div key={col.id} className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-4 space-y-3">
+              <div key={col.id} className="bg-[#17120e] border border-[#4a3925] p-4 space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded bg-[#141822] border border-[#2c3345] flex items-center justify-center">
+                    <div className="w-11 h-11 rpg-slot flex items-center justify-center">
                       <PaperDollPortrait
                         id={col.id}
                         name={col.name}
@@ -53,8 +53,8 @@ export function ColonistModal({ colonists, onChangeRole, onClose }: ColonistModa
                       />
                     </div>
                     <div>
-                      <div className="text-sm font-semibold text-[#f5efe4]">{col.name}</div>
-                      <div className="text-xs text-[#9fa4b5] capitalize">
+                      <div className="text-sm font-semibold text-[#f5ead4]">{col.name}</div>
+                      <div className="text-xs text-[#bfa989] capitalize">
                         {col.race ? `${col.race} · ` : ''}Task: {col.state} · HP {Math.round(col.hp)}/{col.maxHp}
                       </div>
                     </div>
@@ -63,27 +63,27 @@ export function ColonistModal({ colonists, onChangeRole, onClose }: ColonistModa
 
                 {/* Individual AI Needs */}
                 <div className="grid grid-cols-3 gap-2 text-[11px] font-mono-tabular">
-                  <div className="bg-[#121621] rounded px-2 py-1.5">
-                    <div className="text-[#8d93a6]">Hunger</div>
-                    <div className="text-[#e5e1d8] font-semibold">{Math.round(col.hunger)}%</div>
+                  <div className="rpg-inset px-2 py-1.5">
+                    <div className="text-[#9e8969]">Hunger</div>
+                    <div className="text-[#f5ead4] font-semibold">{Math.round(col.hunger)}%</div>
                   </div>
-                  <div className="bg-[#121621] rounded px-2 py-1.5">
-                    <div className="text-[#8d93a6]">Warmth</div>
-                    <div className="text-[#e5e1d8] font-semibold">{Math.round(col.warmth)}%</div>
+                  <div className="rpg-inset px-2 py-1.5">
+                    <div className="text-[#9e8969]">Warmth</div>
+                    <div className="text-[#f5ead4] font-semibold">{Math.round(col.warmth)}%</div>
                   </div>
-                  <div className="bg-[#121621] rounded px-2 py-1.5">
-                    <div className="text-[#8d93a6]">Morale</div>
-                    <div className="text-[#e5e1d8] font-semibold">{Math.round(col.morale)}%</div>
+                  <div className="rpg-inset px-2 py-1.5">
+                    <div className="text-[#9e8969]">Morale</div>
+                    <div className="text-[#f5ead4] font-semibold">{Math.round(col.morale)}%</div>
                   </div>
                 </div>
 
                 {/* Role Selector */}
                 <div>
-                  <label className="block text-[11px] text-[#9fa4b5] mb-1">Combat &amp; Duty Role</label>
+                  <label className="block text-[11px] text-[#bfa989] mb-1">Combat &amp; Duty Role</label>
                   <select
                     value={col.role}
                     onChange={(e) => onChangeRole(col.id, e.target.value as ColonistRole)}
-                    className="w-full bg-[#141822] border border-[#2e3547] rounded px-2.5 py-1.5 text-xs text-[#f5efe4]"
+                    className="w-full rpg-inset px-2.5 py-1.5 text-xs text-[#f5ead4]"
                   >
                     <option value="vanguard">Vanguard (Melee Frontline Tank)</option>
                     <option value="ranger">Ranger (Bow Perimeter Sniper)</option>

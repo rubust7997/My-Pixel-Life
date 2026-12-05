@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { doesNpcJobRequireOutdoors } from './simulation';
-import { InfiniteWorldStore, INITIAL_WORLD_PREGENERATE_RADIUS_CHUNKS } from './worldGen';
+import { getRegionDef, REGION_ORDER } from './regions';
+import { InfiniteWorldStore, INITIAL_WORLD_PREGENERATE_RADIUS_CHUNKS, isTileSolid } from './worldGen';
 
 function findTownFisheryBuilding(store: InfiniteWorldStore, town: { tx: number; ty: number }) {
   return [...store.buildingKinds.entries()]
@@ -119,18 +120,26 @@ test('waterfront towns have a fishery building and a fisherman on walkable shore
   assert.notEqual(spawnTile, 'irrigated_trench');
 });
 
-test('procedural waterfront fishers are included in newly discovered NPCs', () => {
-  const store = new InfiniteWorldStore(12345);
-  const discoveredNpcs = store.generateChunk(12, 12);
-  const fisherman = discoveredNpcs.find((npc) => npc.occupation === 'fisherman');
+test('curated waterfront towns in outer regions have a fishery and fisherman on walkable shoreline tiles', () => {
+  const frostfang = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, 'frostfang_reach');
+  const skaldsHaven = frostfang.towns.find((t) => t.name === "Skald's Haven");
+  assert.ok(skaldsHaven, "expected Skald's Haven in Frostfang Reach");
+  const frostFisher = frostfang.npcs.find(
+    (npc) => npc.townName === skaldsHaven.name && npc.occupation === 'fisherman'
+  );
+  assert.ok(frostFisher, "expected Skald's Haven waterfront town to have a fisherman");
+  assert.ok(findTownFisheryBuilding(frostfang, skaldsHaven));
+  assert.notEqual(frostFisher.homeDoorTx, undefined);
+  assert.notEqual(frostfang.getTile(frostFisher.fishingSpotTx!, frostFisher.fishingSpotTy!), 'water');
 
-  assert.ok(fisherman, 'expected a generated waterfront town to return its fisherman');
-  assert.ok(store.npcs.includes(fisherman));
-  const town = store.towns.find((candidate) => candidate.name === fisherman.townName);
-  assert.ok(town);
-  assert.ok(findTownFisheryBuilding(store, town));
-  assert.notEqual(fisherman.homeDoorTx, undefined);
-  assert.notEqual(store.getTile(fisherman.workTx!, fisherman.workTy!), 'water');
+  const thornmire = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, 'thornmire_fen');
+  const abbey = thornmire.towns.find((t) => t.name === 'Mirewatch Abbey');
+  assert.ok(abbey, 'expected Mirewatch Abbey in Thornmire Fen');
+  const fenFisher = thornmire.npcs.find(
+    (npc) => npc.townName === abbey.name && npc.occupation === 'fisherman'
+  );
+  assert.ok(fenFisher, 'expected Mirewatch Abbey waterfront settlement to have a fisherman');
+  assert.ok(findTownFisheryBuilding(thornmire, abbey));
 });
 
 test('towns without nearby exterior water do not get a fishery or fisherman', () => {
@@ -278,4 +287,167 @@ test('Oakhaven Guildhall generates tavern, brewery, apiary, and separated mediev
     assert.notEqual(spawnTile, 'stone_wall');
   }
 });
+
+test('all five bounded regions generate their settlements, waystone gates, and hard borders', () => {
+  for (const regionId of REGION_ORDER) {
+    const def = getRegionDef(regionId);
+    const store = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, regionId);
+
+    for (const settlement of def.settlements) {
+      assert.ok(
+        store.towns.some((t) => t.name === settlement.name),
+        `expected settlement ${settlement.name} in region ${regionId}`
+      );
+    }
+    for (const gate of def.gates) {
+      assert.equal(
+        store.getTile(gate.tx, gate.ty),
+        'region_gate',
+        `expected region_gate tile at ${gate.id} (${gate.tx},${gate.ty}) in ${regionId}`
+      );
+    }
+    assert.equal(store.getTile(def.bounds.minTx - 4, def.defaultSpawn.ty), 'stone_wall');
+    assert.equal(store.getTile(def.bounds.maxTx + 4, def.defaultSpawn.ty), 'stone_wall');
+  }
+});
+
+test('trees spawn across sapling, standard, tall, and ancient size variants with scaled durability', () => {
+  const store = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, 'suncrest_highlands');
+  const treeTypes = new Set([
+    'oak_tree',
+    'pine_tree',
+    'ironwood_tree',
+    'marsh_willow',
+    'birch_tree',
+    'frost_cedar',
+    'cypress_tree',
+    'maple_tree',
+    'apple_tree',
+    'charred_oak',
+  ]);
+  const trees = store.nodes.filter((n) => treeTypes.has(n.type));
+  assert.ok(trees.length > 50, 'expected abundant trees across Suncrest Highlands');
+
+  const variants = new Set(trees.map((t) => t.sizeVariant).filter(Boolean));
+  for (const v of ['sapling', 'standard', 'tall', 'ancient'] as const) {
+    assert.ok(variants.has(v), `expected at least one ${v} tree variant`);
+  }
+
+  const saplingAvgHp =
+    trees.filter((t) => t.sizeVariant === 'sapling').reduce((s, t) => s + t.maxHp, 0) /
+    trees.filter((t) => t.sizeVariant === 'sapling').length;
+  const ancientAvgHp =
+    trees.filter((t) => t.sizeVariant === 'ancient').reduce((s, t) => s + t.maxHp, 0) /
+    trees.filter((t) => t.sizeVariant === 'ancient').length;
+  assert.ok(ancientAvgHp > saplingAvgHp * 2, 'ancient trees should have substantially higher HP than saplings');
+});
+
+test('snow accumulation covers natural tiles while respecting heat sources and reverts cleanly on melt', () => {
+  const store = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, 'heartlands');
+  const tx = 58;
+  const ty = 58;
+  store.setTile(tx, ty, 'wildflower_turf');
+  store.setTile(tx + 1, ty, 'dirt_path');
+  store.setTile(tx + 2, ty, 'marsh');
+  assert.equal(store.getTile(tx, ty), 'wildflower_turf');
+
+  assert.equal(store.applySnowAt(tx, ty, false), true);
+  assert.equal(store.applySnowAt(tx + 1, ty, false), true);
+  assert.equal(store.applySnowAt(tx + 2, ty, false), true);
+  assert.equal(store.getTile(tx, ty), 'snow_ground');
+  assert.equal(store.getTile(tx + 1, ty), 'snow_path');
+  assert.equal(store.getTile(tx + 2, ty), 'frost_marsh');
+  assert.equal(store.getPreSnowTile(tx, ty), 'wildflower_turf');
+
+  // Place a campfire nearby — ticking melt removes snow within heat radius immediately
+  store.setTile(tx - 1, ty, 'campfire', 60, 60);
+  store.tickSnowAndMelt({
+    shouldAccumulate: false,
+    shouldMelt: false,
+    centerTx: tx,
+    centerTy: ty,
+  });
+  assert.equal(store.getTile(tx, ty), 'wildflower_turf');
+  assert.equal(store.getTile(tx + 1, ty), 'dirt_path');
+  assert.equal(store.getTile(tx + 2, ty), 'marsh');
+  // Snow cannot accumulate inside the campfire warmth radius
+  assert.equal(store.applySnowAt(tx, ty, false), false);
+});
+
+test('deed signs and profession signs are strictly solid and never block roads or shop doorsteps', () => {
+  assert.equal(isTileSolid('deed_sign'), true);
+  assert.equal(isTileSolid('profession_sign'), true);
+  assert.equal(isTileSolid('cobble_path'), false);
+  assert.equal(isTileSolid('dirt_path'), false);
+  assert.equal(isTileSolid('wood_bridge'), false);
+
+  const roadTiles = new Set(['cobble_path', 'dirt_path', 'snow_path', 'wood_bridge', 'town_gate', 'region_gate']);
+
+  for (const regionId of REGION_ORDER) {
+    const store = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, regionId);
+    for (const key of store.signLabels.keys()) {
+      const [tx, ty] = key.split(',').map(Number);
+      assert.equal(
+        store.getTile(tx, ty),
+        'profession_sign',
+        `expected signLabel at (${tx},${ty}) in ${regionId} to remain a solid profession_sign`
+      );
+      assert.equal(
+        roadTiles.has(store.getTile(tx, ty)),
+        false,
+        `sign at (${tx},${ty}) in ${regionId} must not replace a road tile`
+      );
+    }
+
+    // Verify no resource nodes sit on roads across loaded chunks
+    const nodeBlockedRoad = store.nodes.find((n) => {
+      const nt = store.getTile(n.tx, n.ty);
+      return nt === 'cobble_path' || nt === 'dirt_path' || nt === 'snow_path' || nt === 'wood_bridge';
+    });
+    assert.equal(
+      nodeBlockedRoad,
+      undefined,
+      `expected zero resource nodes obstructing roads in ${regionId}`
+    );
+  }
+
+  // Oakhaven southern shops must connect unobstructed to central plaza
+  const heartlands = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, 'heartlands');
+  const oak = heartlands.towns.find((t) => t.name === 'Oakhaven Guildhall')!;
+  const seen = new Set<string>();
+  const q: Array<[number, number]> = [[oak.tx, oak.ty]];
+  for (let head = 0; head < q.length; head++) {
+    const [tx, ty] = q[head];
+    const k = `${tx},${ty}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const nx = tx + dx;
+      const ny = ty + dy;
+      const nk = `${nx},${ny}`;
+      if (!seen.has(nk) && roadTiles.has(heartlands.getTile(nx, ny))) {
+        q.push([nx, ny]);
+      }
+    }
+  }
+  assert.ok(seen.has(`${oak.tx + 4},${oak.ty + 13}`), 'Storehouse lane must reach main plaza unobstructed');
+  assert.ok(seen.has(`${oak.tx - 5},${oak.ty + 13}`), 'Apothecary lane must reach main plaza unobstructed');
+  assert.ok(seen.has(`${oak.tx - 11},${oak.ty + 13}`), 'Butchery lane must reach main plaza unobstructed');
+});
+
+test('regional settlements match their province climate and architecture', () => {
+  const frostfang = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, 'frostfang_reach');
+  const skalds = frostfang.towns.find((t) => t.name === "Skald's Haven")!;
+  assert.equal(frostfang.getTile(skalds.tx - 20, skalds.ty - 18), 'stone_wall', 'Frostfang holds use stone curtain walls');
+  const frostCrops = new Set([...frostfang.crops.values()].map((c) => c.type));
+  assert.ok(frostCrops.has('winter_wheat') || frostCrops.has('frost_root'), 'Frostfang farms sow hardy cold crops');
+
+  const suncrest = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, 'suncrest_highlands');
+  const highlandTown = suncrest.towns[0];
+  assert.equal(suncrest.getTile(highlandTown.tx - 20, highlandTown.ty - 18), 'brick_wall', 'Suncrest settlements use warm masonry walls');
+  const sunCrops = new Set([...suncrest.crops.values()].map((c) => c.type));
+  assert.ok(sunCrops.has('golden_wheat') || sunCrops.has('sunfruit'), 'Suncrest farms sow highland golden wheat/sunfruit');
+});
+
+
 

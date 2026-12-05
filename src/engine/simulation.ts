@@ -25,6 +25,8 @@ import {
   Projectile,
   Quest,
   RaceId,
+  RegionId,
+  RegionWorldState,
   RemoteMissive,
   RemotePlayer,
   ResourceNode,
@@ -98,6 +100,7 @@ import {
 import {
   appraiseEquipmentValue,
   BLUEPRINT_DEFS,
+  computeGearSalvageYield,
   ensureAllSettlementEconomies,
   ensureCaravanEscorts,
   ensureSettlementCaravans,
@@ -123,8 +126,15 @@ import {
   INTERIOR_LAYOUT_VERSION,
   InteriorBuildingKind,
 } from './interiorLayouts';
+import {
+  computeOffMapBearings,
+  getMinimapTileColor,
+  MinimapMarker,
+  MinimapSnapshot,
+} from './minimap';
 import { generateDialogue } from './offlineDM';
 import { NAMED_SPRITES } from './pixelArt';
+import { getRegionDef, REGION_DEFS } from './regions';
 import { renderGameWorld, RenderState } from './renderer';
 import {
   canNpcVisitTavern,
@@ -307,6 +317,12 @@ export interface HudSnapshot {
   sheltered: boolean;
   coldResist: number;
   isDead: boolean;
+  activeRegionId: RegionId;
+  regionName: string;
+  regionSubtitle: string;
+  regionClimate: string;
+  discoveredRegions: RegionId[];
+  snowyTileCount: number;
 }
 
 export interface SimulationCallbacks {
@@ -316,6 +332,7 @@ export interface SimulationCallbacks {
   onOpenChest?: (chestKey: string) => void;
   onOpenDeedSign?: (building: VillageBuilding, townName: string, factionId: FactionId) => void;
   onOpenStrongholdBanner?: (marker: StrongholdMarker) => void;
+  onOpenAtlas?: () => void;
   onScriptedEvent?: (ev: ScriptedEventState) => void;
   onStartFishing: () => void;
   onChronicle: (speaker: string, text: string, tone: 'omen' | 'god' | 'npc' | 'coop' | 'system') => void;
@@ -359,10 +376,11 @@ export class GameSimulation {
   public strongholds: StrongholdMarker[] = [];
   public signLabels = new Map<string, { title: string; profession: string }>();
 
+  public activeRegionId: RegionId = 'heartlands';
   public currentZone: ZoneLocation = {
     kind: 'overworld',
     id: 'overworld',
-    name: 'Ashen Frontier',
+    name: 'Ashen Heartlands',
     floor: 0,
     returnTx: HEARTH_TX,
     returnTy: HEARTH_TY + 2,
@@ -445,6 +463,7 @@ export class GameSimulation {
     swingTimer: 0,
     swingDuration: 0.2,
     dashCooldown: 0,
+    dodgeIframes: 0,
     hitFlash: 0,
     walkPhase: 0,
     isMoving: false,
@@ -491,6 +510,7 @@ export class GameSimulation {
   private packFullWarnTimer = 0;
   private encumberedWarnTimer = 0;
   private nodeRespawnTimer = 0;
+  private snowMeltTimer = 0;
   private freshnessDecayTimer = 0;
   private playerNoiseTimer = 0;
   private playerNoiseRadius = 48;
@@ -588,21 +608,115 @@ export class GameSimulation {
     this.player.wetness = 0;
     this.isDead = false;
 
-    const sanitizedOverrides = (this.worldSave.tileOverrides ?? []).filter(
-      (ov) => (ov.tile as string) !== 'fishery'
-    );
-    if (sanitizedOverrides.length !== (this.worldSave.tileOverrides ?? []).length) {
-      this.worldSave.tileOverrides = sanitizedOverrides;
+    this.activeRegionId = this.worldSave.activeRegionId ?? 'heartlands';
+    if (!this.worldSave.regions) this.worldSave.regions = {};
+    if (!Array.isArray(this.worldSave.discoveredRegions) || this.worldSave.discoveredRegions.length === 0) {
+      this.worldSave.discoveredRegions = [this.activeRegionId];
+    } else if (!this.worldSave.discoveredRegions.includes(this.activeRegionId)) {
+      this.worldSave.discoveredRegions.push(this.activeRegionId);
     }
+
+    this.applyRegionSnapshotToSimulation(this.activeRegionId, undefined, true);
+    this.emitHud();
+  }
+
+  private getRegionStorageState(regionId: RegionId): RegionWorldState | null {
+    return this.worldSave.regions?.[regionId] ?? null;
+  }
+
+  private snapshotCurrentRegionState(): RegionWorldState {
+    const chestObj: Record<string, ChestContainer> = {};
+    for (const [k, c] of this.chestContainers.entries()) {
+      chestObj[k] = {
+        key: c.key,
+        seeded: c.seeded,
+        goldCopper: c.goldCopper,
+        items: c.items.map((it) => ({ ...it })),
+        ...(c.weapons && c.weapons.length > 0
+          ? { weapons: c.weapons.map((w) => ({ ...w, sprite: [...w.sprite] })) }
+          : {}),
+        ...(c.shields && c.shields.length > 0
+          ? { shields: c.shields.map((s) => ({ ...s, sprite: [...s.sprite] })) }
+          : {}),
+      };
+    }
+    const signObj: Record<string, { title: string; profession: string }> = {};
+    for (const [k, v] of this.signLabels.entries()) {
+      signObj[k] = { ...v };
+    }
+    const depletedRecord: Record<string, number> = {};
+    for (const [id, readyDay] of this.worldStore.depletedNodes.entries()) {
+      depletedRecord[id] = readyDay;
+    }
+    return {
+      regionId: this.activeRegionId,
+      tileOverrides: Array.from(this.tileOverrides.values()),
+      breachedStructures: this.breachedStructures.map((b) => ({ ...b })),
+      harvestedNodeIds: Array.from(this.worldStore.harvestedNodeIds),
+      depletedNodes: depletedRecord,
+      crops: Array.from(this.crops.values()),
+      mounts: this.mounts.map((m) => ({ ...m })),
+      animals: this.animals.filter((a) => !a.dead).map((a) => ({ ...a })),
+      buildings: this.buildings.map((b) => ({ ...b })),
+      strongholds: this.strongholds.map((s) => ({ ...s })),
+      strongholdSupplies: this.worldSave.strongholdSupplies ? { ...this.worldSave.strongholdSupplies } : {},
+      caravans: (this.worldSave.caravans ?? []).map((c) => ({ ...c, cargo: { ...c.cargo } })),
+      openedChests: Array.from(this.openedOverworldChests),
+      chestContainers: chestObj,
+      villageFarmsSeeded: Boolean(this.worldSave.villageFarmsSeeded),
+      economyState: this.worldSave.economyState ? { ...this.worldSave.economyState } : {},
+      signLabels: signObj,
+      apiaryReadyDay: this.worldSave.apiaryReadyDay ? { ...this.worldSave.apiaryReadyDay } : {},
+      snareTrapReadyDay: this.worldSave.snareTrapReadyDay ? { ...this.worldSave.snareTrapReadyDay } : {},
+      snowPreTiles: this.worldStore.exportSnowPreTiles(),
+      playerSpawn: {
+        tx: Math.floor(this.player.x / TILE_SIZE),
+        ty: Math.floor(this.player.y / TILE_SIZE),
+      },
+    };
+  }
+
+  private applyRegionSnapshotToSimulation(
+    regionId: RegionId,
+    arrivalGateId?: string,
+    isInitialLoad = false
+  ) {
+    const regionDef = getRegionDef(regionId);
+    const savedRegion = this.getRegionStorageState(regionId);
+    const useTopLevelFallback = isInitialLoad && !savedRegion;
+
+    const rawOverrides = savedRegion
+      ? savedRegion.tileOverrides
+      : useTopLevelFallback
+        ? (this.worldSave.tileOverrides ?? [])
+        : [];
+    const sanitizedOverrides = rawOverrides.filter((ov) => (ov.tile as string) !== 'fishery');
+    const harvestedNodeIds = savedRegion
+      ? savedRegion.harvestedNodeIds ?? []
+      : useTopLevelFallback
+        ? this.worldSave.harvestedNodeIds ?? []
+        : [];
+    const depletedNodes = savedRegion
+      ? savedRegion.depletedNodes ?? {}
+      : useTopLevelFallback
+        ? this.worldSave.depletedNodes ?? {}
+        : {};
+    const snowPreTiles = savedRegion
+      ? savedRegion.snowPreTiles ?? []
+      : useTopLevelFallback
+        ? this.worldSave.snowPreTiles ?? []
+        : [];
 
     const recruitedIds = new Set(this.worldSave.colonists.map((c) => c.id));
     this.worldStore = new InfiniteWorldStore(
       this.worldSave.seed,
       sanitizedOverrides,
-      this.worldSave.harvestedNodeIds ?? [],
+      harvestedNodeIds,
       recruitedIds,
-      this.worldSave.depletedNodes ?? {},
-      this.worldSave.day + this.worldSave.timeOfDay
+      depletedNodes,
+      this.worldSave.day + this.worldSave.timeOfDay,
+      regionId,
+      snowPreTiles
     );
 
     this.tileOverrides.clear();
@@ -610,32 +724,30 @@ export class GameSimulation {
       this.tileOverrides.set(`${ov.tx},${ov.ty}`, ov);
     }
 
+    const savedCrops = savedRegion ? savedRegion.crops : useTopLevelFallback ? this.worldSave.crops : [];
     this.crops.clear();
     this.syncedVillageCropKeys.clear();
-    for (const c of this.worldSave.crops) {
+    for (const c of savedCrops) {
       const k = `${c.tx},${c.ty}`;
       this.crops.set(k, { ...c });
       this.syncedVillageCropKeys.add(k);
     }
-
-    // Seed pre-planted village farms on fresh worlds, or track loaded starter farm keys
-    const shouldSeedInitialFarms = !this.worldSave.villageFarmsSeeded;
+    const farmsSeeded = savedRegion
+      ? Boolean(savedRegion.villageFarmsSeeded)
+      : useTopLevelFallback
+        ? Boolean(this.worldSave.villageFarmsSeeded)
+        : false;
     for (const [k, vc] of this.worldStore.villageCrops.entries()) {
       this.syncedVillageCropKeys.add(k);
-      if (shouldSeedInitialFarms && !this.crops.has(k)) {
+      if (!farmsSeeded && !this.crops.has(k)) {
         this.crops.set(k, { ...vc });
       }
     }
     this.worldSave.villageFarmsSeeded = true;
 
-    this.colonists = this.worldSave.colonists.map((c) => {
-      const copy = { ...c };
-      this.ensureNotStuck(copy, 9, (tx, ty) => this.worldStore.getTile(tx, ty));
-      return copy;
-    });
-    this.mounts = Array.isArray(this.worldSave.mounts) ? this.worldSave.mounts.map((m) => ({ ...m })) : [];
-    // Ensure Oakhaven stables paddock has display stock mounts inside the fenced stableyard
-    if (!this.mounts.some((m) => m.ownerId === null)) {
+    const rawMounts = savedRegion ? savedRegion.mounts ?? [] : useTopLevelFallback ? this.worldSave.mounts ?? [] : [];
+    this.mounts = Array.isArray(rawMounts) ? rawMounts.map((m) => ({ ...m })) : [];
+    if (regionId === 'heartlands' && !this.mounts.some((m) => m.ownerId === null)) {
       this.mounts.push(
         {
           id: 'stable_oak_1',
@@ -666,24 +778,52 @@ export class GameSimulation {
     for (const m of this.mounts) {
       this.ensureNotStuck(m, 9, (tx, ty) => this.worldStore.getTile(tx, ty));
     }
-    this.buildings = Array.isArray(this.worldSave.buildings)
-      ? this.worldSave.buildings.map((b) => ({ ...b }))
-      : [];
-    this.strongholds = Array.isArray(this.worldSave.strongholds)
-      ? this.worldSave.strongholds.map((s) => ({ ...s }))
-      : [];
-    this.animals = Array.isArray(this.worldSave.animals)
-      ? this.worldSave.animals.filter((a) => !a.dead).map((a) => ({ ...a }))
-      : [];
+
+    const rawBuildings = savedRegion ? savedRegion.buildings ?? [] : useTopLevelFallback ? this.worldSave.buildings ?? [] : [];
+    this.buildings = Array.isArray(rawBuildings) ? rawBuildings.map((b) => ({ ...b })) : [];
+
+    const rawStrongholds = savedRegion
+      ? savedRegion.strongholds ?? []
+      : useTopLevelFallback
+        ? this.worldSave.strongholds ?? []
+        : [];
+    this.strongholds = Array.isArray(rawStrongholds) ? rawStrongholds.map((s) => ({ ...s })) : [];
+
+    const rawAnimals = savedRegion ? savedRegion.animals ?? [] : useTopLevelFallback ? this.worldSave.animals ?? [] : [];
+    this.animals = Array.isArray(rawAnimals) ? rawAnimals.filter((a) => !a.dead).map((a) => ({ ...a })) : [];
+
     this.signLabels.clear();
     for (const [k, v] of this.worldStore.signLabels.entries()) {
       this.signLabels.set(k, { ...v });
     }
-    if (this.worldSave.signLabels) {
-      for (const [k, v] of Object.entries(this.worldSave.signLabels)) {
+    const savedSigns = savedRegion ? savedRegion.signLabels : useTopLevelFallback ? this.worldSave.signLabels : undefined;
+    if (savedSigns) {
+      for (const [k, v] of Object.entries(savedSigns)) {
         this.signLabels.set(k, { ...v });
       }
     }
+
+    this.worldSave.economyState = savedRegion
+      ? { ...(savedRegion.economyState ?? {}) }
+      : useTopLevelFallback
+        ? { ...(this.worldSave.economyState ?? {}) }
+        : {};
+    this.worldSave.caravans = savedRegion
+      ? (savedRegion.caravans ?? []).map((c) => ({ ...c, cargo: { ...c.cargo } }))
+      : useTopLevelFallback
+        ? (this.worldSave.caravans ?? []).map((c) => ({ ...c, cargo: { ...c.cargo } }))
+        : [];
+    this.worldSave.apiaryReadyDay = savedRegion
+      ? { ...(savedRegion.apiaryReadyDay ?? {}) }
+      : useTopLevelFallback
+        ? { ...(this.worldSave.apiaryReadyDay ?? {}) }
+        : {};
+    this.worldSave.snareTrapReadyDay = savedRegion
+      ? { ...(savedRegion.snareTrapReadyDay ?? {}) }
+      : useTopLevelFallback
+        ? { ...(this.worldSave.snareTrapReadyDay ?? {}) }
+        : {};
+
     ensureAllSettlementEconomies(this.worldSave, this.towns);
     const syncedCaravans = ensureSettlementCaravans(this.worldSave, this.towns, TILE_SIZE);
     this.caravanPaths.clear();
@@ -723,40 +863,49 @@ export class GameSimulation {
     this.ensureSettlementDoctors();
     this.ensureSettlementGuards();
 
-    this.interiorMaps.clear();
-    if (this.worldSave.interiorMaps) {
-      for (const [k, v] of Object.entries(this.worldSave.interiorMaps)) {
-        const isCustomHouse = k.startsWith('house_');
-        if (!isCustomHouse && !v.playerModified && (v.layoutVersion ?? 1) < INTERIOR_LAYOUT_VERSION) {
-          // Allow stock unedited village buildings to regenerate with the multi-room floor plan
-          continue;
+    if (isInitialLoad) {
+      this.interiorMaps.clear();
+      if (this.worldSave.interiorMaps) {
+        for (const [k, v] of Object.entries(this.worldSave.interiorMaps)) {
+          const isCustomHouse = k.startsWith('house_');
+          if (!isCustomHouse && !v.playerModified && (v.layoutVersion ?? 1) < INTERIOR_LAYOUT_VERSION) {
+            continue;
+          }
+          const cleanedTiles = v.tiles.map((t) =>
+            t === 'dungeon_chest' ? 'chest' : (t as string) === 'fishery' ? 'drying_rack' : t
+          );
+          this.interiorMaps.set(k, { ...v, tiles: cleanedTiles, openedChests: [...(v.openedChests ?? [])] });
         }
-        const cleanedTiles = v.tiles.map((t) =>
-          t === 'dungeon_chest' ? 'chest' : (t as string) === 'fishery' ? 'drying_rack' : t
-        );
-        this.interiorMaps.set(k, { ...v, tiles: cleanedTiles, openedChests: [...(v.openedChests ?? [])] });
+      }
+
+      this.dungeonMaps.clear();
+      if (this.worldSave.dungeonMaps) {
+        for (const [k, v] of Object.entries(this.worldSave.dungeonMaps)) {
+          this.dungeonMaps.set(k, { ...v, tiles: [...v.tiles], openedChests: [...(v.openedChests ?? [])] });
+        }
       }
     }
 
-    this.dungeonMaps.clear();
-    if (this.worldSave.dungeonMaps) {
-      for (const [k, v] of Object.entries(this.worldSave.dungeonMaps)) {
-        this.dungeonMaps.set(k, { ...v, tiles: [...v.tiles], openedChests: [...(v.openedChests ?? [])] });
-      }
-    }
-
-    this.openedOverworldChests = new Set(this.worldSave.openedChests ?? []);
+    const rawOpenedChests = savedRegion
+      ? savedRegion.openedChests ?? []
+      : useTopLevelFallback
+        ? this.worldSave.openedChests ?? []
+        : [];
+    this.openedOverworldChests = new Set(rawOpenedChests);
     this.chestContainers.clear();
-    if (this.worldSave.chestContainers) {
-      for (const [k, v] of Object.entries(this.worldSave.chestContainers)) {
+    const rawContainers = savedRegion
+      ? savedRegion.chestContainers
+      : useTopLevelFallback
+        ? this.worldSave.chestContainers
+        : undefined;
+    if (rawContainers) {
+      for (const [k, v] of Object.entries(rawContainers)) {
         this.chestContainers.set(k, {
           key: v.key ?? k,
           seeded: Boolean(v.seeded),
           goldCopper: Math.max(0, Math.round(v.goldCopper ?? 0)),
           items: Array.isArray(v.items)
-            ? v.items
-                .filter((it) => it && it.id && it.count > 0)
-                .map((it) => ({ ...it }))
+            ? v.items.filter((it) => it && it.id && it.count > 0).map((it) => ({ ...it }))
             : [],
           ...(Array.isArray(v.weapons) && v.weapons.length > 0
             ? { weapons: v.weapons.map((w) => ({ ...w, sprite: [...w.sprite] })) }
@@ -767,17 +916,36 @@ export class GameSimulation {
         });
       }
     }
-    this.breachedStructures = Array.isArray(this.worldSave.breachedStructures)
-      ? this.worldSave.breachedStructures.map((b) => ({ ...b }))
-      : [];
+    const rawBreached = savedRegion
+      ? savedRegion.breachedStructures
+      : useTopLevelFallback
+        ? this.worldSave.breachedStructures
+        : [];
+    this.breachedStructures = Array.isArray(rawBreached) ? rawBreached.map((b) => ({ ...b })) : [];
+
+    // Resolve arrival spawn coordinates safely inside bounds
+    let spawnTx = regionDef.defaultSpawn.tx;
+    let spawnTy = regionDef.defaultSpawn.ty;
+    if (arrivalGateId) {
+      const gate = regionDef.gates.find((g) => g.id === arrivalGateId);
+      if (gate) {
+        const inwardDx = gate.cardinal === 'W' ? 2 : gate.cardinal === 'E' ? -2 : 0;
+        const inwardDy = gate.cardinal === 'N' ? 2 : gate.cardinal === 'S' ? -2 : 0;
+        spawnTx = gate.tx + inwardDx;
+        spawnTy = gate.ty + inwardDy;
+      }
+    } else if (isInitialLoad && regionId === 'heartlands') {
+      spawnTx = HEARTH_TX;
+      spawnTy = HEARTH_TY + 2;
+    }
 
     this.currentZone = {
       kind: 'overworld',
       id: 'overworld',
-      name: 'Ashen Frontier',
+      name: regionDef.name,
       floor: 0,
-      returnTx: HEARTH_TX,
-      returnTy: HEARTH_TY + 2,
+      returnTx: spawnTx,
+      returnTy: spawnTy,
     };
     this.currentInteriorBuildingKind = null;
     this.inTavernMusicZone = false;
@@ -788,12 +956,61 @@ export class GameSimulation {
     this.projectiles = [];
     this.particles = [];
     this.floatingTexts = [];
-    this.player.x = HEARTH_TX * TILE_SIZE + 16;
-    this.player.y = (HEARTH_TY + 2) * TILE_SIZE + 16;
+    this.player.x = spawnTx * TILE_SIZE + 16;
+    this.player.y = spawnTy * TILE_SIZE + 16;
+    this.ensureNotStuck(this.player, 10, (tx, ty) => this.worldStore.getTile(tx, ty));
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
-    this.lastChunkKey = `${Math.floor(HEARTH_TX / CHUNK_SIZE)},${Math.floor(HEARTH_TY / CHUNK_SIZE)}`;
+    this.lastChunkKey = `${Math.floor(spawnTx / CHUNK_SIZE)},${Math.floor(spawnTy / CHUNK_SIZE)}`;
+
+    this.colonists = (isInitialLoad ? this.worldSave.colonists : this.colonists).map((c, idx) => {
+      const copy = { ...c };
+      if (!isInitialLoad) {
+        const angle = (idx / Math.max(1, this.colonists.length)) * Math.PI * 2;
+        copy.x = this.player.x + Math.cos(angle) * 42;
+        copy.y = this.player.y + Math.sin(angle) * 42;
+      }
+      this.ensureNotStuck(copy, 9, (tx, ty) => this.worldStore.getTile(tx, ty));
+      return copy;
+    });
+  }
+
+  public travelToRegion(targetRegionId: RegionId, arrivalGateId?: string): boolean {
+    if (this.isDead) return false;
+    if (targetRegionId === this.activeRegionId && !arrivalGateId) {
+      return false;
+    }
+    if (this.currentZone.kind !== 'overworld') {
+      this.exitToOverworld();
+    }
+    if (!this.worldSave.regions) this.worldSave.regions = {};
+    this.worldSave.regions[this.activeRegionId] = this.snapshotCurrentRegionState();
+
+    this.activeRegionId = targetRegionId;
+    this.worldSave.activeRegionId = targetRegionId;
+    const discovered = this.worldSave.discoveredRegions ?? ['heartlands'];
+    const isNewDiscovery = !discovered.includes(targetRegionId);
+    if (isNewDiscovery) {
+      discovered.push(targetRegionId);
+    }
+    this.worldSave.discoveredRegions = discovered;
+
+    this.applyRegionSnapshotToSimulation(targetRegionId, arrivalGateId, false);
+    const regionDef = getRegionDef(targetRegionId);
+    sfx.build();
+    this.spawnFloatingText(this.player.x, this.player.y - 26, `${regionDef.name}`, '#f7d66d', 1.35);
+    if (isNewDiscovery) {
+      this.callbacks.onChronicle(
+        'Region Discovered',
+        `Crossed into ${regionDef.name} — ${regionDef.subtitle}.`,
+        'god'
+      );
+    } else {
+      this.callbacks.onChronicle('Region Travel', `Arrived in ${regionDef.name}.`, 'system');
+    }
+    this.callbacks.onSaveProgress?.();
     this.emitHud();
+    return true;
   }
 
   public clearInputs() {
@@ -1010,6 +1227,62 @@ export class GameSimulation {
     return true;
   }
 
+  public quickUseProvision(): boolean {
+    if (this.paused || this.isDead) return false;
+    const eff = this.getEffectiveStats();
+    const candidates = this.character.inventory.filter(
+      (i) =>
+        i.count > 0 &&
+        i.category === 'consumable' &&
+        i.id !== 'spoiled_food' &&
+        !(i.unlocksRecipeIds && i.unlocksRecipeIds.length > 0) &&
+        !(ITEM_CATALOG[i.id]?.unlocksRecipeIds && ITEM_CATALOG[i.id].unlocksRecipeIds!.length > 0)
+    );
+    if (candidates.length === 0) {
+      this.spawnFloatingText(this.player.x, this.player.y - 20, 'No remedies or provisions in pack', '#bfa989', 0.9);
+      return false;
+    }
+
+    let chosen = null as (typeof candidates)[number] | null;
+    if (this.player.hp < eff.maxHp * 0.78) {
+      const healers = candidates.filter((i) => (i.healHp ?? 0) > 0).sort((a, b) => (b.healHp ?? 0) - (a.healHp ?? 0));
+      chosen = healers[0] ?? null;
+    }
+    if (!chosen && this.player.mana < this.character.stats.maxMana * 0.45) {
+      const manaVials = candidates
+        .filter((i) => (i.restoreMana ?? 0) > 0)
+        .sort((a, b) => (b.restoreMana ?? 0) - (a.restoreMana ?? 0));
+      chosen = manaVials[0] ?? null;
+    }
+    if (!chosen && this.player.hunger < 78) {
+      const foods = candidates
+        .filter((i) => (i.restoreFood ?? 0) > 0)
+        .sort((a, b) => (b.restoreFood ?? 0) - (a.restoreFood ?? 0));
+      chosen = foods[0] ?? null;
+    }
+    if (!chosen && this.player.warmth < 45) {
+      const warmers = candidates
+        .filter((i) => (i.restoreWarmth ?? 0) > 0)
+        .sort((a, b) => (b.restoreWarmth ?? 0) - (a.restoreWarmth ?? 0));
+      chosen = warmers[0] ?? null;
+    }
+    if (!chosen && this.player.hp < eff.maxHp - 3) {
+      const healers = candidates.filter((i) => (i.healHp ?? 0) > 0).sort((a, b) => (b.healHp ?? 0) - (a.healHp ?? 0));
+      chosen = healers[0] ?? null;
+    }
+    if (!chosen && this.player.hunger < 92) {
+      const foods = candidates
+        .filter((i) => (i.restoreFood ?? 0) > 0)
+        .sort((a, b) => (b.restoreFood ?? 0) - (a.restoreFood ?? 0));
+      chosen = foods[0] ?? null;
+    }
+    if (!chosen) {
+      this.spawnFloatingText(this.player.x, this.player.y - 20, 'Vitals healthy — no remedy used', '#bfa989', 0.9);
+      return false;
+    }
+    return this.useConsumableItem(chosen.id);
+  }
+
   private decayInventoryFreshness(elapsedDays: number) {
     if (elapsedDays <= 0) return;
     const env = this.getEnvironmentSurvivalInfo();
@@ -1157,6 +1430,217 @@ export class GameSimulation {
     this.spawnFloatingText(this.player.x, this.player.y - 20, `Salvaged ${a.name}`, '#b8b3a8', 0.9);
     this.emitHud();
     return true;
+  }
+
+  public salvageGear(
+    kind: 'weapon' | 'shield' | 'armor',
+    id: string
+  ): { ok: boolean; message: string } {
+    if (kind === 'weapon') {
+      if (isWeaponEquipped(this.character, id)) {
+        return { ok: false, message: 'Unequip the weapon before salvaging it.' };
+      }
+      const w = this.character.weapons.find((x) => x.id === id);
+      if (!w) return { ok: false, message: 'Weapon not found in pack.' };
+      if (w.isUnique) return { ok: false, message: 'Unique relics cannot be salvaged.' };
+      const yields = computeGearSalvageYield({ kind: 'weapon', weapon: w });
+      this.character.weapons = this.character.weapons.filter((x) => x.id !== id);
+      if (this.character.backpackGrid) delete this.character.backpackGrid[`weapon:${id}`];
+      this.character.hotbar = this.character.hotbar.map((s) =>
+        s && s.kind === 'weapon' && s.refId === id ? null : s
+      );
+      for (const y of yields) this.addItem(y.id, y.count);
+      this.addXp(15);
+      sfx.chopOrMine(true);
+      this.emitHud();
+      const summary = yields.map((y) => `${ITEM_CATALOG[y.id]?.name ?? y.id} x${y.count}`).join(', ');
+      return { ok: true, message: `Salvaged ${w.name} -> ${summary}.` };
+    }
+
+    if (kind === 'shield') {
+      if (id === this.character.equippedShieldId) {
+        return { ok: false, message: 'Unequip the shield before salvaging it.' };
+      }
+      const s = this.character.shields.find((x) => x.id === id);
+      if (!s) return { ok: false, message: 'Shield not found in pack.' };
+      if (s.isUnique) return { ok: false, message: 'Unique relics cannot be salvaged.' };
+      const yields = computeGearSalvageYield({ kind: 'shield', shield: s });
+      this.character.shields = this.character.shields.filter((x) => x.id !== id);
+      if (this.character.backpackGrid) delete this.character.backpackGrid[`shield:${id}`];
+      this.character.hotbar = this.character.hotbar.map((slot) =>
+        slot && slot.kind === 'shield' && slot.refId === id ? null : slot
+      );
+      for (const y of yields) this.addItem(y.id, y.count);
+      this.addXp(15);
+      sfx.chopOrMine(true);
+      this.emitHud();
+      const summary = yields.map((y) => `${ITEM_CATALOG[y.id]?.name ?? y.id} x${y.count}`).join(', ');
+      return { ok: true, message: `Salvaged ${s.name} -> ${summary}.` };
+    }
+
+    if (isArmorEquipped(this.character, id)) {
+      return { ok: false, message: 'Unequip the armor piece before salvaging it.' };
+    }
+    const a = this.character.armors.find((x) => x.id === id);
+    if (!a) return { ok: false, message: 'Armor piece not found in pack.' };
+    if (a.isUnique) return { ok: false, message: 'Unique relics cannot be salvaged.' };
+    const yields = computeGearSalvageYield({ kind: 'armor', armor: a });
+    this.character.armors = this.character.armors.filter((x) => x.id !== id);
+    if (this.character.backpackGrid) delete this.character.backpackGrid[`armor:${id}`];
+    for (const y of yields) this.addItem(y.id, y.count);
+    if (a.armorClass === 'cloth') {
+      this.grantProfessionXp('tailoring', 10);
+    }
+    this.addXp(15);
+    sfx.chopOrMine(true);
+    this.emitHud();
+    const summary = yields.map((y) => `${ITEM_CATALOG[y.id]?.name ?? y.id} x${y.count}`).join(', ');
+    return { ok: true, message: `Salvaged ${a.name} -> ${summary}.` };
+  }
+
+  public getMinimapSnapshot(tileRadius = 24): MinimapSnapshot {
+    const ptx = Math.floor(this.player.x / TILE_SIZE);
+    const pty = Math.floor(this.player.y / TILE_SIZE);
+    const gridSize = tileRadius * 2 + 1;
+    const colors: string[] = new Array(gridSize * gridSize);
+    const markers: MinimapMarker[] = [];
+
+    for (let dy = -tileRadius; dy <= tileRadius; dy++) {
+      for (let dx = -tileRadius; dx <= tileRadius; dx++) {
+        const tx = ptx + dx;
+        const ty = pty + dy;
+        const tile = this.getTile(tx, ty);
+        const biome = this.getBiome(tx, ty);
+        colors[(dy + tileRadius) * gridSize + (dx + tileRadius)] = getMinimapTileColor(
+          tile,
+          biome,
+          this.currentZone.kind
+        );
+        if (tile === 'dungeon_entrance') {
+          markers.push({ tx, ty, kind: 'crypt', label: 'Crypt' });
+        } else if (tile === 'region_gate') {
+          const gate = this.worldStore.gates.find((g) => g.tx === tx && g.ty === ty);
+          markers.push({ tx, ty, kind: 'gate', label: gate?.label?.split(' (')[0] ?? 'Region Gate' });
+        } else if (tile === 'stairs_up' || tile === 'stairs_down') {
+          markers.push({ tx, ty, kind: 'stair' });
+        } else if (tile === 'chest' || tile === 'dungeon_chest') {
+          markers.push({ tx, ty, kind: 'chest' });
+        } else if (tile === 'hearth') {
+          markers.push({ tx, ty, kind: 'hearth', label: 'Hearth' });
+        }
+      }
+    }
+
+    const inRange = (mx: number, my: number) =>
+      Math.abs(mx - ptx) <= tileRadius && Math.abs(my - pty) <= tileRadius;
+
+    if (this.currentZone.kind === 'overworld') {
+      for (const town of this.towns) {
+        if (inRange(town.tx, town.ty)) {
+          markers.push({ tx: town.tx, ty: town.ty, kind: 'town', label: town.name });
+        }
+      }
+      for (const gate of this.worldStore.gates) {
+        if (inRange(gate.tx, gate.ty)) {
+          markers.push({ tx: gate.tx, ty: gate.ty, kind: 'gate', label: gate.label.split(' (')[0] });
+        }
+      }
+      for (const sh of this.strongholds) {
+        if (inRange(sh.tx, sh.ty)) {
+          markers.push({ tx: sh.tx, ty: sh.ty, kind: 'stronghold', label: sh.name });
+        }
+      }
+      for (const col of this.colonists) {
+        const ctx = Math.floor(col.x / TILE_SIZE);
+        const cty = Math.floor(col.y / TILE_SIZE);
+        if (inRange(ctx, cty)) {
+          markers.push({ tx: ctx, ty: cty, kind: 'colonist', label: col.name });
+        }
+      }
+      for (const car of this.worldSave.caravans ?? []) {
+        const ctx = Math.floor(car.x / TILE_SIZE);
+        const cty = Math.floor(car.y / TILE_SIZE);
+        if (inRange(ctx, cty)) {
+          markers.push({ tx: ctx, ty: cty, kind: 'caravan', label: car.homeTownName });
+        }
+      }
+    }
+
+    for (const npc of this.npcs) {
+      if (this.currentZone.kind === 'overworld') {
+        if (npc.insideZoneId) continue;
+      } else if (this.currentZone.kind === 'interior') {
+        if (npc.insideZoneId !== this.currentZone.id || (npc.insideFloor ?? 1) !== this.currentZone.floor) {
+          continue;
+        }
+      } else {
+        continue;
+      }
+      const ntx = Math.floor(npc.x / TILE_SIZE);
+      const nty = Math.floor(npc.y / TILE_SIZE);
+      if (inRange(ntx, nty)) {
+        markers.push({ tx: ntx, ty: nty, kind: 'npc', label: npc.name });
+      }
+    }
+
+    for (const en of this.enemies) {
+      const etx = Math.floor(en.x / TILE_SIZE);
+      const ety = Math.floor(en.y / TILE_SIZE);
+      if (inRange(etx, ety)) {
+        markers.push({ tx: etx, ty: ety, kind: 'enemy' });
+      }
+    }
+
+    const bearings =
+      this.currentZone.kind === 'overworld'
+        ? computeOffMapBearings(
+            ptx,
+            pty,
+            tileRadius,
+            [
+              ...(this.activeRegionId === 'heartlands'
+                ? [{ label: 'Hearth', kind: 'hearth' as const, tx: HEARTH_TX, ty: HEARTH_TY }]
+                : []),
+              ...this.towns.map((t) => ({
+                label: t.name.split(' ')[0],
+                kind: 'town' as const,
+                tx: t.tx,
+                ty: t.ty,
+              })),
+              ...this.strongholds.map((s) => ({
+                label: s.name.split(' ')[0],
+                kind: 'stronghold' as const,
+                tx: s.tx,
+                ty: s.ty,
+              })),
+            ],
+            3
+          )
+        : [];
+
+    const nearTown =
+      this.currentZone.kind === 'overworld'
+        ? this.towns.find((t) => Math.hypot(t.tx - ptx, t.ty - pty) <= 12)
+        : undefined;
+    const zoneName =
+      this.currentZone.kind === 'overworld'
+        ? nearTown
+          ? nearTown.name
+          : getBiomeLabel(this.getBiome(ptx, pty))
+        : this.currentZone.name;
+
+    return {
+      zoneKind: this.currentZone.kind,
+      zoneName,
+      centerTx: ptx,
+      centerTy: pty,
+      radius: tileRadius,
+      gridSize,
+      colors,
+      markers,
+      bearings,
+      playerFacingAngle: this.player.aimAngle,
+    };
   }
 
   public getStealthVisionMult(): number {
@@ -1533,6 +2017,7 @@ export class GameSimulation {
     if (this.player.stamina < 16) return;
     this.player.stamina -= 16;
     this.player.dashCooldown = 0.75;
+    this.player.dodgeIframes = 0.26;
     let dx = 0;
     let dy = 0;
     if (this.keys.has('w') || this.keys.has('arrowup')) dy -= 1;
@@ -1547,8 +2032,9 @@ export class GameSimulation {
       dx /= len;
       dy /= len;
     }
+    this.spawnParticles(this.player.x, this.player.y, '#e8d49c', 7, 75);
     this.tryMoveEntity(this.player, dx * 68, dy * 68, 10);
-    this.spawnParticles(this.player.x, this.player.y, '#b4b7c4', 8, 90);
+    this.spawnParticles(this.player.x, this.player.y, '#b4b7c4', 9, 105);
     sfx.swing(true);
   }
 
@@ -1673,6 +2159,18 @@ export class GameSimulation {
         const t = this.getTile(tx, ty);
         const cx = tx * TILE_SIZE + 16;
         const cy = ty * TILE_SIZE + 16;
+        if (t === 'region_gate' && this.currentZone.kind === 'overworld') {
+          const gate = this.worldStore.gates.find((g) => g.tx === tx && g.ty === ty);
+          consider({
+            tile: t,
+            tx,
+            ty,
+            label: gate ? `Travel: ${gate.label}` : 'Region Waystone Gate',
+            x: cx,
+            y: cy,
+          });
+          continue;
+        }
         if (t === 'dungeon_entrance' && this.currentZone.kind === 'overworld') {
           const quarry = this.worldStore.getQuarryAtEntrance(tx, ty);
           consider({
@@ -1951,6 +2449,15 @@ export class GameSimulation {
         this.useStairs('down', inter.tx, inter.ty);
         return;
       }
+      if (inter.tile === 'region_gate') {
+        const gate = this.worldStore.gates.find((g) => g.tx === inter.tx && g.ty === inter.ty);
+        if (gate) {
+          this.travelToRegion(gate.targetRegionId, gate.targetGateId);
+        } else {
+          this.callbacks.onOpenAtlas?.();
+        }
+        return;
+      }
       if (inter.tile === 'dungeon_entrance') {
         this.enterDungeonEntrance(inter.tx, inter.ty);
         return;
@@ -2137,7 +2644,14 @@ export class GameSimulation {
           }
         }
         const t = this.getTile(tx, ty);
-        if (t === 'grass' || t === 'forest_floor' || t === 'marsh') {
+        if (
+          t === 'grass' ||
+          t === 'forest_floor' ||
+          t === 'marsh' ||
+          t === 'wildflower_turf' ||
+          t === 'amber_turf' ||
+          t === 'peat_bog'
+        ) {
           this.setTileAndSync(tx, ty, 'tilled_soil');
           sfx.chopOrMine(false);
           this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#693c21', 6, 40);
@@ -2145,7 +2659,7 @@ export class GameSimulation {
         return;
       }
 
-      // Iron Spade -> harvest clay banks or dig trench / irrigation line
+      // Iron Spade -> clear snow, harvest clay banks, or dig trench / irrigation line
       if (item.id === 'shovel' && distToCursor <= 115) {
         const activeNodes = this.getActiveNodes();
         for (let i = activeNodes.length - 1; i >= 0; i--) {
@@ -2162,12 +2676,24 @@ export class GameSimulation {
           }
         }
         if (this.currentZone.kind === 'overworld') {
+          if (this.worldStore.isSnowCoveredTile(tx, ty)) {
+            this.player.attackCooldown = 0.24;
+            this.player.swingTimer = 0.13;
+            this.player.swingDuration = 0.13;
+            this.worldStore.meltSnowAt(tx, ty);
+            this.addItem('snowball', 1);
+            sfx.chopOrMine(false);
+            this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#d9eef8', 7, 50);
+            this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE - 10, '+1 Snowball', '#c9ecff', 0.9);
+            this.emitHud();
+            return;
+          }
           this.digTrenchAt(tx, ty);
         }
         return;
       }
 
-      // Woodcutter's Axe -> fell oak, pine, ironwood & willow trees fast!
+      // Woodcutter's Axe -> fell oak, pine, birch, frost cedar, cypress, maple, apple & charred trees fast!
       if (item.id === 'axe' && distToCursor <= 76) {
         this.player.attackCooldown = 0.34;
         this.player.swingTimer = 0.16;
@@ -2182,7 +2708,13 @@ export class GameSimulation {
               node.type === 'oak_tree' ||
               node.type === 'pine_tree' ||
               node.type === 'ironwood_tree' ||
-              node.type === 'marsh_willow';
+              node.type === 'marsh_willow' ||
+              node.type === 'birch_tree' ||
+              node.type === 'frost_cedar' ||
+              node.type === 'cypress_tree' ||
+              node.type === 'maple_tree' ||
+              node.type === 'apple_tree' ||
+              node.type === 'charred_oak';
             const gBonus = (this.character.stats.gathering ?? 2) * 1.5;
             this.hitResourceNode(i, Math.round((isTree ? 28 : 11) + gBonus), 'axe');
             break;
@@ -2243,7 +2775,13 @@ export class GameSimulation {
             node.type !== 'sunleaf_herb' &&
             node.type !== 'shadow_herb' &&
             node.type !== 'mire_mushroom' &&
-            node.type !== 'glowcap_shroom'
+            node.type !== 'glowcap_shroom' &&
+            node.type !== 'juniper_bush' &&
+            node.type !== 'frostbloom_herb' &&
+            node.type !== 'bog_lotus' &&
+            node.type !== 'saffron_crocus' &&
+            node.type !== 'ember_fern' &&
+            node.type !== 'blood_thistle'
           ) {
             continue;
           }
@@ -2389,7 +2927,15 @@ export class GameSimulation {
       cur === 'marsh' ||
       cur === 'dirt_path' ||
       cur === 'tilled_soil' ||
-      cur === 'ruin_floor';
+      cur === 'ruin_floor' ||
+      cur === 'wildflower_turf' ||
+      cur === 'amber_turf' ||
+      cur === 'limestone_ground' ||
+      cur === 'alpine_slate' ||
+      cur === 'moss_stone' ||
+      cur === 'peat_bog' ||
+      cur === 'ash_sand' ||
+      cur === 'basalt_ground';
     if (!diggable) return;
     if (this.nodes.some((n) => n.tx === tx && n.ty === ty)) return;
 
@@ -2477,7 +3023,15 @@ export class GameSimulation {
       return true;
     }
     if (tileToPlace === 'wood_bridge') {
-      return t === 'water' || t === 'marsh' || t === 'trench' || t === 'irrigated_trench';
+      return (
+        t === 'water' ||
+        t === 'marsh' ||
+        t === 'peat_bog' ||
+        t === 'frost_marsh' ||
+        t === 'ice_sheet' ||
+        t === 'trench' ||
+        t === 'irrigated_trench'
+      );
     }
     if (tileToPlace === 'dirt_path' || tileToPlace === 'cobble_path') {
       if (
@@ -2488,7 +3042,8 @@ export class GameSimulation {
         t === 'wood_palisade' ||
         t === 'stone_wall' ||
         t === 'brick_wall' ||
-        t === 'watchtower'
+        t === 'watchtower' ||
+        t === 'region_gate'
       ) {
         return false;
       }
@@ -2506,6 +3061,7 @@ export class GameSimulation {
       t === 'brick_wall' ||
       t === 'watchtower' ||
       t === 'town_gate' ||
+      t === 'region_gate' ||
       t === 'dungeon_entrance'
     ) {
       return false;
@@ -2802,7 +3358,13 @@ export class GameSimulation {
       node.type === 'sunleaf_herb' ||
       node.type === 'shadow_herb' ||
       node.type === 'mire_mushroom' ||
-      node.type === 'glowcap_shroom';
+      node.type === 'glowcap_shroom' ||
+      node.type === 'juniper_bush' ||
+      node.type === 'frostbloom_herb' ||
+      node.type === 'bog_lotus' ||
+      node.type === 'saffron_crocus' ||
+      node.type === 'ember_fern' ||
+      node.type === 'blood_thistle';
 
     const gatherSkill = this.character.stats.gathering ?? 2;
     let finalDmg = dmg + (usedTool === 'weapon' ? Math.round(gatherSkill * 0.9) : 0);
@@ -2835,9 +3397,20 @@ export class GameSimulation {
         const nowDay = this.worldSave.day + this.worldSave.timeOfDay;
         const regenDays = isSoftFlora
           ? 1.35
-          : isClay || node.type === 'marsh_willow' || node.type === 'oak_tree' || node.type === 'pine_tree'
+          : isClay ||
+              node.type === 'marsh_willow' ||
+              node.type === 'oak_tree' ||
+              node.type === 'pine_tree' ||
+              node.type === 'birch_tree' ||
+              node.type === 'apple_tree' ||
+              node.type === 'maple_tree' ||
+              node.type === 'cypress_tree'
             ? 2.1
-            : node.type === 'stone_outcrop' || node.type === 'copper_vein' || node.type === 'ironwood_tree'
+            : node.type === 'stone_outcrop' ||
+                node.type === 'copper_vein' ||
+                node.type === 'ironwood_tree' ||
+                node.type === 'frost_cedar' ||
+                node.type === 'charred_oak'
               ? 2.8
               : node.type === 'iron_vein'
                 ? 3.5
@@ -2854,14 +3427,22 @@ export class GameSimulation {
       const ny = node.ty * TILE_SIZE + 16;
       const quality = node.quality ?? 'standard';
       const qualMult = quality === 'pristine' ? 1.85 : quality === 'rich' ? 1.45 : quality === 'poor' ? 0.75 : 1.0;
+      const sizeMult =
+        node.sizeVariant === 'ancient'
+          ? 1.75
+          : node.sizeVariant === 'tall'
+            ? 1.35
+            : node.sizeVariant === 'sapling'
+              ? 0.7
+              : 1.0;
       const skillBonus = Math.random() < gatherSkill * 0.065 ? 1 : 0;
       const rareChance = 0.08 + gatherSkill * 0.025 + (quality === 'pristine' ? 0.18 : quality === 'rich' ? 0.08 : 0);
-      const scaleAmt = (base: number) => Math.max(1, Math.round(base * qualMult) + skillBonus);
+      const scaleAmt = (base: number) => Math.max(1, Math.round(base * qualMult * sizeMult) + skillBonus);
 
       const weatherYield =
-        this.worldSave.weather === 'fog' && (node.type === 'shadow_herb' || node.type === 'glowcap_shroom')
+        this.worldSave.weather === 'fog' && (node.type === 'shadow_herb' || node.type === 'glowcap_shroom' || node.type === 'bog_lotus')
           ? 2
-          : this.worldSave.weather === 'frost_gale' && node.type === 'runestone_vein'
+          : this.worldSave.weather === 'frost_gale' && (node.type === 'runestone_vein' || node.type === 'frostbloom_herb')
             ? 2
             : 1;
 
@@ -2887,6 +3468,39 @@ export class GameSimulation {
         this.spawnDrop(nx, ny, 'wood', 1);
         if (Math.random() < 0.55 + gatherSkill * 0.04) this.spawnDrop(nx, ny, 'willow_bark', 1);
         this.spawnFloatingText(nx, ny - 10, `+${reedsAmt} Marsh Reeds`, '#99c94f');
+      } else if (node.type === 'birch_tree') {
+        const woodAmt = scaleAmt(3);
+        this.spawnDrop(nx, ny, 'wood', woodAmt);
+        this.spawnDrop(nx, ny, 'birch_bark', Math.max(1, Math.round(sizeMult)));
+        if (Math.random() < rareChance * 0.7) this.spawnDrop(nx, ny, 'feathers', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${woodAmt} Birch & Bark`, '#e8dfd1');
+      } else if (node.type === 'frost_cedar') {
+        const pineAmt = scaleAmt(3);
+        this.spawnDrop(nx, ny, 'softwood_pine', pineAmt);
+        this.spawnDrop(nx, ny, 'pine_resin', node.sizeVariant === 'ancient' ? 2 : 1);
+        this.spawnFloatingText(nx, ny - 10, `+${pineAmt} Frost Cedar`, '#9ad2eb');
+      } else if (node.type === 'cypress_tree') {
+        const woodAmt = scaleAmt(3);
+        this.spawnDrop(nx, ny, 'wood', woodAmt);
+        this.spawnDrop(nx, ny, 'reeds', 2);
+        if (Math.random() < 0.4 + gatherSkill * 0.04) this.spawnDrop(nx, ny, 'willow_bark', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${woodAmt} Cypress Timber`, '#87c496');
+      } else if (node.type === 'maple_tree') {
+        const woodAmt = scaleAmt(4);
+        this.spawnDrop(nx, ny, 'wood', woodAmt);
+        if (Math.random() < 0.38 + gatherSkill * 0.04) this.spawnDrop(nx, ny, 'pine_resin', 1);
+        this.spawnFloatingText(nx, ny - 10, `+${woodAmt} Red Maple`, '#eb8c54');
+      } else if (node.type === 'apple_tree') {
+        const woodAmt = scaleAmt(3);
+        const appleAmt = node.sizeVariant === 'sapling' ? 1 : node.sizeVariant === 'ancient' ? 4 : 2;
+        this.spawnDrop(nx, ny, 'wood', woodAmt);
+        this.spawnDrop(nx, ny, 'wild_apple', appleAmt);
+        this.spawnFloatingText(nx, ny - 10, `+${appleAmt} Apples & Timber`, '#f07167');
+      } else if (node.type === 'charred_oak') {
+        const woodAmt = scaleAmt(2);
+        this.spawnDrop(nx, ny, 'ironwood_log', woodAmt);
+        this.spawnDrop(nx, ny, 'charcoal', Math.max(2, Math.round(2 * sizeMult)));
+        this.spawnFloatingText(nx, ny - 10, `+${woodAmt} Charred Ironwood`, '#e88b48');
       } else if (node.type === 'clay_bank') {
         const clayAmt = scaleAmt(3);
         this.spawnDrop(nx, ny, 'river_clay', clayAmt);
@@ -2958,6 +3572,30 @@ export class GameSimulation {
         this.spawnDrop(nx, ny, 'glowcap_mushroom', amt);
         if (Math.random() < 0.35) this.spawnDrop(nx, ny, 'shadow_herb', 1);
         this.spawnFloatingText(nx, ny - 10, `+${amt} Glowcap`, '#38d9a9');
+      } else if (node.type === 'juniper_bush') {
+        const amt = scaleAmt(3);
+        this.spawnDrop(nx, ny, 'juniper_berry', amt);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Juniper Berries`, '#78b8de');
+      } else if (node.type === 'frostbloom_herb') {
+        const amt = scaleAmt(2) * weatherYield;
+        this.spawnDrop(nx, ny, 'frostbloom_herb', amt);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Frostbloom`, '#8fe6ff');
+      } else if (node.type === 'bog_lotus') {
+        const amt = scaleAmt(2) * weatherYield;
+        this.spawnDrop(nx, ny, 'lotus_petal', amt);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Bog Lotus`, '#e69cd6');
+      } else if (node.type === 'saffron_crocus') {
+        const amt = scaleAmt(2);
+        this.spawnDrop(nx, ny, 'saffron_threads', amt);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Saffron Crocus`, '#f2b84b');
+      } else if (node.type === 'ember_fern') {
+        const amt = scaleAmt(2);
+        this.spawnDrop(nx, ny, 'ember_frond', amt);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Ember Frond`, '#f07143');
+      } else if (node.type === 'blood_thistle') {
+        const amt = scaleAmt(2);
+        this.spawnDrop(nx, ny, 'blood_thistle', amt);
+        this.spawnFloatingText(nx, ny - 10, `+${amt} Blood Thistle`, '#d9534f');
       } else if (node.type === 'crypt_obelisk') {
         this.spawnDrop(nx, ny, 'soul_shard', 2);
         this.spawnDrop(nx, ny, 'runestone', scaleAmt(2));
@@ -3370,6 +4008,9 @@ export class GameSimulation {
       this.worldSave.timeOfDay = newTimeOfDay;
     }
     const nextSeason = getSeasonForDay(this.worldSave.day);
+    if ((nextSeason === 'spring' || nextSeason === 'summer') && this.worldSave.weather === 'frost_gale') {
+      this.worldSave.weather = 'clear';
+    }
     this.advanceQuestProgress('survive_night', 'night', 1);
     this.callbacks.onChronicle('Dawn Breaks', `Day ${this.worldSave.day} (${getSeasonLabel(this.worldSave.day)}) dawns over the frontier.`, 'omen');
     if (nextSeason !== prevSeason) {
@@ -3448,9 +4089,13 @@ export class GameSimulation {
     if (phase !== this.lastPhase) {
       if (phase === 'Dusk') {
         sfx.duskBell();
-        this.callbacks.onChronicle('Dusk Bell', 'Shadows lengthen. Light your braziers and shut the gates.', 'omen');
+        this.callbacks.onChronicle('Dusk Bell', 'Lanterns kindle along the eaves as golden dusk settles over the realm.', 'system');
       } else if (phase === 'Night') {
-        this.callbacks.onChronicle('Nightfall', 'The fog stirs with encroaching corpses and necromancers!', 'omen');
+        if (this.worldSave.weather === 'blood_moon') {
+          this.callbacks.onChronicle('Nightfall', 'Crimson mist gathers beneath the Blood Moon!', 'omen');
+        } else {
+          this.callbacks.onChronicle('Nightfall', 'Starlight blankets the frontier in a quiet medieval night.', 'system');
+        }
       }
       this.lastPhase = phase;
     }
@@ -3464,16 +4109,21 @@ export class GameSimulation {
       sfx.setMusicMood(desiredMusicMood);
     }
 
-    // Weather transitions
+    // Weather transitions (spring and summer never roll frost_gale)
+    const currentSeason = getSeasonForDay(this.worldSave.day);
+    if ((currentSeason === 'spring' || currentSeason === 'summer') && this.worldSave.weather === 'frost_gale') {
+      this.worldSave.weather = 'clear';
+    }
     this.worldSave.weatherTimer -= dt;
     if (this.worldSave.weatherTimer <= 0) {
       this.worldSave.weatherTimer = 65 + Math.random() * 55;
       const roll = Math.random();
+      const canSnowSeason = currentSeason === 'autumn' || currentSeason === 'winter';
       let nextW: WeatherType = 'clear';
       if (phase === 'Night' && roll < 0.22) nextW = 'blood_moon';
       else if (roll < 0.44) nextW = 'rain';
       else if (roll < 0.72) nextW = 'fog';
-      else if (roll < 0.88) nextW = 'frost_gale';
+      else if (canSnowSeason && roll < 0.88) nextW = 'frost_gale';
       this.worldSave.weather = nextW;
       if (nextW === 'blood_moon') {
         this.bloodMoonRaidTimer = 1.5;
@@ -3487,12 +4137,44 @@ export class GameSimulation {
       }
     }
 
-    // Periodically regenerate depleted resource nodes & decay perishable rations
+    // Periodically regenerate depleted resource nodes, accumulate/melt dynamic snow tiles & decay perishable rations
     if (this.currentZone.kind === 'overworld') {
       this.nodeRespawnTimer += dt;
       if (this.nodeRespawnTimer >= 4.0) {
         this.nodeRespawnTimer = 0;
         this.worldStore.tryRespawnDepletedNodes(this.worldSave.day + this.worldSave.timeOfDay);
+      }
+
+      this.snowMeltTimer += dt;
+      if (this.snowMeltTimer >= 0.9) {
+        this.snowMeltTimer = 0;
+        const season = getSeasonForDay(this.worldSave.day);
+        const regionDef = getRegionDef(this.activeRegionId);
+        const weather = this.worldSave.weather;
+        const allowSnowSeason = season === 'autumn' || season === 'winter';
+        const shouldAccumulate =
+          allowSnowSeason &&
+          (weather === 'frost_gale' ||
+            (season === 'winter' && weather !== 'rain') ||
+            (regionDef.climate === 'frigid' && weather !== 'rain'));
+        const shouldMelt =
+          !shouldAccumulate &&
+          (season === 'spring' ||
+            season === 'summer' ||
+            weather === 'rain' ||
+            regionDef.climate !== 'frigid' ||
+            this.getPhase() === 'Day');
+        const allowWaterFreeze =
+          allowSnowSeason && (weather === 'frost_gale' || (regionDef.climate === 'frigid' && season === 'winter'));
+        this.worldStore.tickSnowAndMelt({
+          shouldAccumulate,
+          shouldMelt,
+          allowWaterFreeze,
+          accumulateCount: weather === 'frost_gale' ? 48 : regionDef.climate === 'frigid' ? 28 : 18,
+          meltCount: weather === 'rain' ? 64 : season === 'spring' || season === 'summer' ? 56 : 34,
+          centerTx: Math.floor(this.player.x / TILE_SIZE),
+          centerTy: Math.floor(this.player.y / TILE_SIZE),
+        });
       }
     }
     this.freshnessDecayTimer += dt;
@@ -3513,6 +4195,7 @@ export class GameSimulation {
     p.attackCooldown = Math.max(0, p.attackCooldown - dt);
     p.swingTimer = Math.max(0, p.swingTimer - dt);
     p.dashCooldown = Math.max(0, p.dashCooldown - dt);
+    p.dodgeIframes = Math.max(0, p.dodgeIframes - dt);
     p.hitFlash = Math.max(0, p.hitFlash - dt);
     p.parryWindow = Math.max(0, p.parryWindow - dt);
     this.doorCooldown = Math.max(0, this.doorCooldown - dt);
@@ -3619,6 +4302,7 @@ export class GameSimulation {
     if (currentTile === 'cobble_path') speed *= 1.2;
     else if (
       currentTile === 'dirt_path' ||
+      currentTile === 'snow_path' ||
       currentTile === 'wood_floor' ||
       currentTile === 'stone_floor' ||
       currentTile === 'woven_rug' ||
@@ -3626,8 +4310,9 @@ export class GameSimulation {
       currentTile === 'pelt_mat'
     ) {
       speed *= 1.12;
-    }
-    else if (currentTile === 'wood_bridge') speed *= 1.08;
+    } else if (currentTile === 'wood_bridge') speed *= 1.08;
+    else if (currentTile === 'ice_sheet') speed *= 1.14;
+    else if (currentTile === 'peat_bog' || currentTile === 'frost_marsh') speed *= 0.84;
     else if (currentTile === 'trench' || currentTile === 'irrigated_trench') speed *= 0.68;
 
     if (dx !== 0 || dy !== 0) {
@@ -3693,7 +4378,7 @@ export class GameSimulation {
 
     const env = this.getEnvironmentSurvivalInfo();
     const wadingWater = currentTile === 'water';
-    const wadingMarsh = currentTile === 'marsh';
+    const wadingMarsh = currentTile === 'marsh' || currentTile === 'peat_bog' || currentTile === 'frost_marsh';
     const exposedRain = !env.sheltered && this.currentZone.kind === 'overworld' && this.worldSave.weather === 'rain';
 
     if (wadingWater) {
@@ -3780,8 +4465,10 @@ export class GameSimulation {
       baseTemp = 6;
     } else {
       const biome = this.getBiome(tx, ty);
+      const regionDef = getRegionDef(this.activeRegionId);
+      const regionTempBias = Math.round(regionDef.baseTempOffset * 0.55);
       baseTemp =
-        biome === 'shattered_crags'
+        (biome === 'shattered_crags'
           ? 2
           : biome === 'blighted_ruins'
             ? 5
@@ -3789,7 +4476,7 @@ export class GameSimulation {
               ? 10
               : biome === 'mire_marsh'
                 ? 11
-                : 14;
+                : 14) + regionTempBias;
     }
 
     const phase = this.getPhase();
@@ -3868,13 +4555,24 @@ export class GameSimulation {
     tileLookup?: (tx: number, ty: number) => TileType,
     blockGates = false
   ) {
-    const nx = ent.x + mx;
-    if (!this.collidesAt(nx, ent.y, radius, tileLookup, blockGates)) {
-      ent.x = nx;
-    }
-    const ny = ent.y + my;
-    if (!this.collidesAt(ent.x, ny, radius, tileLookup, blockGates)) {
-      ent.y = ny;
+    // Sub-step large impulses (dashes/knockback) so entities cannot tunnel across 32px signs, fences, or walls
+    const dist = Math.hypot(mx, my);
+    const steps = Math.max(1, Math.ceil(dist / 8));
+    const sx = mx / steps;
+    const sy = my / steps;
+    for (let i = 0; i < steps; i++) {
+      let moved = false;
+      const nx = ent.x + sx;
+      if (!this.collidesAt(nx, ent.y, radius, tileLookup, blockGates)) {
+        ent.x = nx;
+        moved = true;
+      }
+      const ny = ent.y + sy;
+      if (!this.collidesAt(ent.x, ny, radius, tileLookup, blockGates)) {
+        ent.y = ny;
+        moved = true;
+      }
+      if (!moved) break;
     }
   }
 
@@ -6390,7 +7088,16 @@ export class GameSimulation {
             for (let i = 0; i < this.nodes.length; i++) {
               const nd = this.nodes[i];
               const matches = isWood
-                ? nd.type === 'oak_tree' || nd.type === 'pine_tree' || nd.type === 'ironwood_tree' || nd.type === 'marsh_willow'
+                ? nd.type === 'oak_tree' ||
+                  nd.type === 'pine_tree' ||
+                  nd.type === 'ironwood_tree' ||
+                  nd.type === 'marsh_willow' ||
+                  nd.type === 'birch_tree' ||
+                  nd.type === 'frost_cedar' ||
+                  nd.type === 'cypress_tree' ||
+                  nd.type === 'maple_tree' ||
+                  nd.type === 'apple_tree' ||
+                  nd.type === 'charred_oak'
                 : nd.type === 'stone_outcrop' || nd.type === 'copper_vein' || nd.type === 'iron_vein' || nd.type === 'silver_vein' || nd.type === 'clay_bank';
               if (!matches) continue;
               const nx = nd.tx * TILE_SIZE + 16;
@@ -6885,15 +7592,20 @@ export class GameSimulation {
     const phase = this.getPhase();
     const isBloodMoon = this.worldSave.weather === 'blood_moon';
     const isNight = phase === 'Night' || phase === 'Dusk' || isBloodMoon;
-    const maxEnemies = isNight
-      ? Math.min(32, 6 + this.worldSave.day * 3 + (isBloodMoon ? 10 : 0))
-      : 4;
+    // Relaxing daytime & normal night exploration; Blood Moon unleashes full danger
+    const maxEnemies = isBloodMoon
+      ? Math.min(32, 10 + this.worldSave.day * 3)
+      : isNight && phase === 'Night'
+        ? 2
+        : 0;
 
     if (this.currentZone.kind === 'overworld') {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0 && this.enemies.length < maxEnemies) {
-        this.spawnTimer = isNight ? Math.max(2.2, 5.8 - this.worldSave.day * 0.3) : 12;
-        this.spawnWaveEnemy(isNight);
+        this.spawnTimer = isBloodMoon
+          ? Math.max(2.0, 5.2 - this.worldSave.day * 0.28)
+          : 26;
+        this.spawnWaveEnemy(isNight, isBloodMoon);
       }
       if (isBloodMoon) {
         this.bloodMoonRaidTimer -= dt;
@@ -7054,8 +7766,8 @@ export class GameSimulation {
           }
         }
 
-        if (!foundTarget && this.currentZone.kind === 'overworld') {
-          const npcDetect = isBloodMoon || en.raidTargetTx !== undefined ? 260 : 150;
+        if (!foundTarget && this.currentZone.kind === 'overworld' && (isBloodMoon || en.raidTargetTx !== undefined)) {
+          const npcDetect = 260;
           let bestNpcDist = npcDetect;
           for (const npc of this.npcs) {
             if (npc.recruited || npc.dead || npc.insideZoneId || (npc.downedTimer ?? 0) > 0) continue;
@@ -7075,8 +7787,8 @@ export class GameSimulation {
           }
         }
 
-        if (!foundTarget && this.currentZone.kind === 'overworld') {
-          const escortDetect = isBloodMoon || isNight ? 215 : 155;
+        if (!foundTarget && this.currentZone.kind === 'overworld' && (isBloodMoon || en.raidTargetTx !== undefined)) {
+          const escortDetect = 215;
           let bestEscortDist = escortDetect;
           for (const c of this.worldSave.caravans ?? []) {
             for (const esc of c.escorts ?? []) {
@@ -7097,15 +7809,21 @@ export class GameSimulation {
           }
         }
 
+        if (!isBloodMoon && en.raidTargetTx !== undefined) {
+          en.raidTargetTx = undefined;
+          en.raidTargetTy = undefined;
+          en.raidTownName = undefined;
+        }
+
         if (!foundTarget) {
-          if (en.raidTargetTx !== undefined && en.raidTargetTy !== undefined) {
+          if (en.raidTargetTx !== undefined && en.raidTargetTy !== undefined && isBloodMoon) {
             const rtx = en.raidTargetTx * TILE_SIZE + 16;
             const rty = en.raidTargetTy * TILE_SIZE + 16;
             targetX = rtx;
             targetY = rty;
             targetKind = 'patrol';
             en.aiState = 'hunt';
-          } else if (!covenAllied && distHearth < hearthDetectRange && isNight) {
+          } else if (!covenAllied && distHearth < hearthDetectRange && isBloodMoon) {
             targetX = hearthX;
             targetY = hearthY;
             targetKind = 'hearth';
@@ -7466,7 +8184,7 @@ export class GameSimulation {
     }
   }
 
-  private spawnWaveEnemy(isNight: boolean) {
+  private spawnWaveEnemy(isNight: boolean, isBloodMoon = false) {
     let x = 0;
     let y = 0;
     let tx = 0;
@@ -7474,17 +8192,22 @@ export class GameSimulation {
     let foundSpot = false;
     for (let attempt = 0; attempt < 16; attempt++) {
       const angle = Math.random() * Math.PI * 2;
-      const dist = 360 + Math.random() * 140;
+      const dist = isBloodMoon ? 360 + Math.random() * 140 : 460 + Math.random() * 140;
       const cx = this.player.x + Math.cos(angle) * dist;
       const cy = this.player.y + Math.sin(angle) * dist;
       const ctx = Math.floor(cx / TILE_SIZE);
       const cty = Math.floor(cy / TILE_SIZE);
       const t = this.getTile(ctx, cty);
+      const biomeCheck = this.getBiome(ctx, cty);
       const insideWalledTown = this.towns.some(
-        (tw) => ctx >= tw.tx - 16 && ctx <= tw.tx + 13 && cty >= tw.ty - 11 && cty <= tw.ty + 22
+        (tw) => ctx >= tw.tx - 18 && ctx <= tw.tx + 18 && cty >= tw.ty - 14 && cty <= tw.ty + 24
       );
+      const nearHearth = Math.hypot(ctx - HEARTH_TX, cty - HEARTH_TY) < 22;
+      const onRoad = t === 'cobble_path' || t === 'dirt_path' || t === 'snow_path' || t === 'wood_bridge';
+      const wildDangerBiome = biomeCheck === 'blighted_ruins' || biomeCheck === 'shattered_crags' || biomeCheck === 'mire_marsh';
       if (
         !insideWalledTown &&
+        (isBloodMoon || (!nearHearth && !onRoad && wildDangerBiome)) &&
         !isTileSolid(t) &&
         t !== 'town_gate' &&
         t !== 'pen_gate' &&
@@ -7545,7 +8268,6 @@ export class GameSimulation {
       kind = 'fog_stalker';
     }
 
-    const isBloodMoon = this.worldSave.weather === 'blood_moon';
     const isElite =
       (isBloodMoon || enemyLevel >= 4 || biomeTier >= 2) &&
       Math.random() < (isBloodMoon ? 0.25 : 0.12 + biomeTier * 0.03);
@@ -7594,6 +8316,12 @@ export class GameSimulation {
 
   private applyDamageToPlayer(rawDmg: number, attacker?: Enemy) {
     const p = this.player;
+    if (p.dodgeIframes > 0) {
+      this.spawnParticles(p.x, p.y, '#f7d66d', 8, 95);
+      this.spawnFloatingText(p.x, p.y - 22, 'DODGED!', '#78e0c8', 1.15);
+      sfx.swing(true);
+      return;
+    }
     const eff = this.getEffectiveStats();
     const shield = !eff.twoHanded
       ? this.character.shields.find((s) => s.id === this.character.equippedShieldId)
@@ -7865,6 +8593,14 @@ export class GameSimulation {
   }
 
   public exportWorldState(): WorldSave {
+    this.worldSave.activeRegionId = this.activeRegionId;
+    if (!this.worldSave.discoveredRegions || this.worldSave.discoveredRegions.length === 0) {
+      this.worldSave.discoveredRegions = [this.activeRegionId];
+    } else if (!this.worldSave.discoveredRegions.includes(this.activeRegionId)) {
+      this.worldSave.discoveredRegions.push(this.activeRegionId);
+    }
+    if (!this.worldSave.regions) this.worldSave.regions = {};
+    this.worldSave.snowPreTiles = this.worldStore.exportSnowPreTiles();
     this.worldSave.tileOverrides = Array.from(this.tileOverrides.values());
     this.worldSave.harvestedNodeIds = Array.from(this.worldStore.harvestedNodeIds);
     const depletedRecord: Record<string, number> = {};
@@ -7917,6 +8653,7 @@ export class GameSimulation {
     }
     this.worldSave.chestContainers = chestObj;
     this.worldSave.breachedStructures = this.breachedStructures.map((b) => ({ ...b }));
+    this.worldSave.regions[this.activeRegionId] = this.snapshotCurrentRegionState();
     this.worldSave.updatedAt = Date.now();
     return this.worldSave;
   }
@@ -8194,13 +8931,14 @@ export class GameSimulation {
     const returnTy = this.currentZone.returnTy;
     const wasInterior = this.currentZone.kind === 'interior';
     this.currentInteriorBuildingKind = null;
+    const regionDef = getRegionDef(this.activeRegionId);
     this.currentZone = {
       kind: 'overworld',
       id: 'overworld',
-      name: 'Ashen Frontier',
+      name: regionDef.name,
       floor: 0,
-      returnTx: HEARTH_TX,
-      returnTy: HEARTH_TY + 2,
+      returnTx: regionDef.defaultSpawn.tx,
+      returnTy: regionDef.defaultSpawn.ty,
     };
     if (wasInterior) {
       const outside = this.getDoorOutsideTile(returnTx, returnTy);
@@ -8300,7 +9038,13 @@ export class GameSimulation {
             node.type !== 'shadow_herb' &&
             node.type !== 'sunleaf_herb' &&
             node.type !== 'mire_mushroom' &&
-            node.type !== 'glowcap_shroom'
+            node.type !== 'glowcap_shroom' &&
+            node.type !== 'juniper_bush' &&
+            node.type !== 'frostbloom_herb' &&
+            node.type !== 'bog_lotus' &&
+            node.type !== 'saffron_crocus' &&
+            node.type !== 'ember_fern' &&
+            node.type !== 'blood_thistle'
         )
         .map((node) => `${node.tx},${node.ty}`)
     );
@@ -9873,6 +10617,7 @@ export class GameSimulation {
         : undefined;
     const enc = this.getEncumbranceState();
     const env = this.getEnvironmentSurvivalInfo();
+    const regionDef = getRegionDef(this.activeRegionId);
 
     this.callbacks.onHudUpdate({
       hp: Math.ceil(this.player.hp),
@@ -9926,6 +10671,12 @@ export class GameSimulation {
       sheltered: env.sheltered,
       coldResist: env.coldResist,
       isDead: this.isDead,
+      activeRegionId: this.activeRegionId,
+      regionName: regionDef.name,
+      regionSubtitle: regionDef.subtitle,
+      regionClimate: regionDef.climate,
+      discoveredRegions: [...(this.worldSave.discoveredRegions ?? [this.activeRegionId])],
+      snowyTileCount: this.worldStore.getSnowyTileCount(),
     });
   }
 
@@ -10011,6 +10762,7 @@ export class GameSimulation {
       npcInterpolationTime: this.npcRenderInterpolationTime,
       timeOfDay: this.worldSave.timeOfDay,
       weather: this.worldSave.weather,
+      regionId: this.activeRegionId,
       getTile: (tx, ty) => this.getTile(tx, ty),
       tileHp: isOverworld ? this.tileHp : undefined,
       crops: isOverworld ? this.crops : new Map(),
@@ -10044,6 +10796,7 @@ export class GameSimulation {
         swingTimer: this.player.swingTimer,
         swingDuration: this.player.swingDuration,
         hitFlash: this.player.hitFlash,
+        dodgeIframes: this.player.dodgeIframes,
         sprite: this.character.sprite,
         paperDollViews: this.character.paperDollViews,
         race: this.character.race,
@@ -11339,7 +12092,10 @@ export class GameSimulation {
                   (n.type === 'berry_bush' ||
                     n.type === 'mire_mushroom' ||
                     n.type === 'sunleaf_herb' ||
-                    n.type === 'glowcap_shroom') &&
+                    n.type === 'glowcap_shroom' ||
+                    n.type === 'juniper_bush' ||
+                    n.type === 'saffron_crocus' ||
+                    n.type === 'bog_lotus') &&
                   Math.hypot(n.tx * TILE_SIZE + 16 - an.x, n.ty * TILE_SIZE + 16 - an.y) < 160
               );
               if (forageNode) {
@@ -12274,7 +13030,13 @@ export class GameSimulation {
       node.type !== 'shadow_herb' &&
       node.type !== 'sunleaf_herb' &&
       node.type !== 'mire_mushroom' &&
-      node.type !== 'glowcap_shroom'
+      node.type !== 'glowcap_shroom' &&
+      node.type !== 'juniper_bush' &&
+      node.type !== 'frostbloom_herb' &&
+      node.type !== 'bog_lotus' &&
+      node.type !== 'saffron_crocus' &&
+      node.type !== 'ember_fern' &&
+      node.type !== 'blood_thistle'
     );
   }
 
@@ -12324,7 +13086,7 @@ export class GameSimulation {
     if (!this.isTileImpassableForCaravan(tx, ty)) {
       if (!preferRoad) return { tx, ty };
       const t = this.worldStore.getTile(tx, ty);
-      if (t === 'cobble_path' || t === 'wood_bridge' || t === 'dirt_path') return { tx, ty };
+      if (t === 'cobble_path' || t === 'wood_bridge' || t === 'dirt_path' || t === 'snow_path') return { tx, ty };
     }
     type Candidate = { tx: number; ty: number; d: number };
     let bestRoad: Candidate | null = null;
@@ -12338,7 +13100,12 @@ export class GameSimulation {
           if (this.isTileImpassableForCaravan(cx, cy)) continue;
           const d = Math.hypot(dx, dy);
           const t = this.worldStore.getTile(cx, cy);
-          const isRoad = t === 'cobble_path' || t === 'wood_bridge' || t === 'dirt_path' || t === 'town_gate';
+          const isRoad =
+            t === 'cobble_path' ||
+            t === 'wood_bridge' ||
+            t === 'dirt_path' ||
+            t === 'snow_path' ||
+            t === 'town_gate';
           if (preferRoad && isRoad) {
             if (!bestRoad || d < bestRoad.d) bestRoad = { tx: cx, ty: cy, d };
           }
@@ -12372,26 +13139,39 @@ export class GameSimulation {
   }
 
   private getCaravanTileCost(t: TileType): number {
+    if (isTileSolid(t)) return 9999;
     switch (t) {
       case 'cobble_path':
       case 'wood_bridge':
       case 'town_gate':
+      case 'region_gate':
       case 'gate_open':
         return 1.0;
       case 'dirt_path':
+      case 'snow_path':
       case 'stone_floor':
       case 'wood_floor':
         return 1.25;
+      case 'limestone_ground':
+      case 'wildflower_turf':
+      case 'amber_turf':
       case 'grass':
       case 'ruin_floor':
       case 'pen_gate':
-        return 4.2;
+        return 4.0;
+      case 'ash_sand':
+      case 'basalt_ground':
+      case 'alpine_slate':
+      case 'moss_stone':
+      case 'snow_ground':
       case 'forest_floor':
       case 'stone_ground':
       case 'tilled_soil':
-        return 6.0;
+        return 5.6;
       case 'marsh':
-        return 9.5;
+      case 'peat_bog':
+      case 'frost_marsh':
+        return 9.2;
       default:
         return 5.0;
     }

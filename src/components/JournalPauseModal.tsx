@@ -25,6 +25,7 @@ interface JournalPauseModalProps {
   onClaimQuest: (questId: string) => void;
   onGenerateOfflineQuest: () => void;
   onSaveGame: () => void;
+  onReplayIntro?: () => void;
   onReturnTitle: () => void;
   onClose: () => void;
 }
@@ -47,6 +48,7 @@ export function JournalPauseModal({
   onClaimQuest,
   onGenerateOfflineQuest,
   onSaveGame,
+  onReplayIntro,
   onReturnTitle,
   onClose,
 }: JournalPauseModalProps) {
@@ -431,17 +433,31 @@ export function JournalPauseModal({
         {/* Forged-Iron Sanctuary Pause Bar (Shown in Pause Mode) */}
         {mode === 'pause' && (
           <div className="mt-2.5 pt-2.5 border-t-2 border-[#6e522e] flex flex-wrap items-center justify-between gap-2 px-1">
-            <button
-              type="button"
-              onClick={() => {
-                onSaveGame();
-                onClose();
-              }}
-              className="rpg-btn px-4 py-2 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
-            >
-              <PixelHudIcon name="save" size={15} />
-              Save Hero &amp; World
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onSaveGame();
+                  onClose();
+                }}
+                className="rpg-btn px-4 py-2 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              >
+                <PixelHudIcon name="save" size={15} />
+                Save Hero &amp; World
+              </button>
+              {onReplayIntro && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onReplayIntro();
+                  }}
+                  className="rpg-btn px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  Origin Story
+                </button>
+              )}
+            </div>
 
             <div className="flex items-center gap-2">
               <button

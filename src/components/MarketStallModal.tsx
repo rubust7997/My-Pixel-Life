@@ -28,6 +28,7 @@ import { formatCurrency } from '../engine/currency';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { CoinAmount } from './CoinAmount';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
+import { PixelCornerRivets } from './MedievalChrome';
 
 const SPEC_LABELS: Record<TownSpecialization, string> = {
   hearth_trade: 'Frontier Trade Post',
@@ -243,8 +244,9 @@ export function MarketStallModal({
   const buyFitsPack = activeBuyEntry ? canFitItemInPack(character, activeBuyEntry.id) : true;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-      <div className="rpg-panel max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-4">
+      <div className="rpg-panel relative max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+        <PixelCornerRivets size={8} />
         {/* Header */}
         <div className="rpg-header-band flex items-center justify-between px-5 py-3.5 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -252,13 +254,13 @@ export function MarketStallModal({
               <Store className="w-5 h-5 text-[#e6c16c]" />
             </div>
             <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#f5efe4] truncate">
+              <h2 className="font-display text-lg font-bold text-[#f6ecd7] truncate">
                 {isRemoteStall ? `Outpost Stall · Linked to ${town.name}` : `${town.name} Market Stall`}
               </h2>
-              <p className="text-xs text-[#9fa4b5] flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono-tabular">
+              <p className="text-xs text-[#bfa989] flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono-tabular">
                 <span>{SPEC_LABELS[settlement.specialization]}</span>
                 <span aria-hidden="true">·</span>
-                <span className={unfriendly ? 'text-red-400' : 'text-emerald-300'}>
+                <span className={unfriendly ? 'text-[#ea867e]' : 'text-[#86d496]'}>
                   {factionMeta.shortName}: {standing}
                 </span>
                 <span aria-hidden="true">·</span>
@@ -275,14 +277,15 @@ export function MarketStallModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer shrink-0"
+            className="rpg-btn p-1.5 text-[#d6cab3] cursor-pointer shrink-0"
+            aria-label="Close market stall"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Mode & Category Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 border-b border-[#222736] bg-[#0e1118] shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 border-b border-[#4a3925] rpg-tex-stone shrink-0">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -291,10 +294,8 @@ export function MarketStallModal({
                 setQty(1);
                 setFeedback(null);
               }}
-              className={`px-3 py-1.5 rounded text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
-                mode === 'sell'
-                  ? 'bg-amber-500 text-[#0d0f14]'
-                  : 'bg-[#171b27] text-[#9fa4b5] hover:text-[#e5e1d8]'
+              className={`px-3 py-1.5 text-xs whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+                mode === 'sell' ? 'rpg-btn-gold' : 'rpg-btn text-[#d6cab3]'
               }`}
             >
               <Scale className="w-3.5 h-3.5" />
@@ -307,10 +308,8 @@ export function MarketStallModal({
                 setQty(1);
                 setFeedback(null);
               }}
-              className={`px-3 py-1.5 rounded text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
-                mode === 'buy'
-                  ? 'bg-amber-500 text-[#0d0f14]'
-                  : 'bg-[#171b27] text-[#9fa4b5] hover:text-[#e5e1d8]'
+              className={`px-3 py-1.5 text-xs whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+                mode === 'buy' ? 'rpg-btn-gold' : 'rpg-btn text-[#d6cab3]'
               }`}
             >
               <ShoppingBag className="w-3.5 h-3.5" />
@@ -324,10 +323,10 @@ export function MarketStallModal({
                 key={f.id}
                 type="button"
                 onClick={() => setFilter(f.id)}
-                className={`px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer border ${
                   filter === f.id
-                    ? 'bg-[#252d42] text-amber-300 border border-amber-500/40'
-                    : 'text-[#8d93a6] hover:text-[#e5e1d8] border border-transparent'
+                    ? 'bg-[#2a1f12] text-[#f0cf7b] border-[#a87e42]'
+                    : 'text-[#bfa989] hover:text-[#f6ecd7] border-transparent'
                 }`}
               >
                 {f.label}
@@ -338,10 +337,10 @@ export function MarketStallModal({
 
         {feedback && (
           <div
-            className={`mx-5 mt-3 px-3 py-2 rounded text-xs border shrink-0 ${
+            className={`mx-5 mt-3 px-3 py-2 text-xs border shrink-0 ${
               feedback.ok
-                ? 'bg-emerald-950/40 border-emerald-800/50 text-emerald-200'
-                : 'bg-red-950/40 border-red-800/50 text-red-200'
+                ? 'bg-[#16291c] border-[#437851] text-[#96e3ab]'
+                : 'bg-[#2a1211] border-[#82332c] text-[#f2b3ac]'
             }`}
           >
             {feedback.text}
@@ -349,15 +348,15 @@ export function MarketStallModal({
         )}
 
         {/* Two-Pane Select & Trade Workbench */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 p-5 overflow-y-auto flex-1 min-h-0">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 p-5 overflow-y-auto flex-1 min-h-0 bg-[#120e0b]">
           {/* Left Selection List */}
-          <div className="md:col-span-7 bg-[#0b0d12] border border-[#252b3b] rounded-lg p-2.5 space-y-1.5 max-h-[52vh] overflow-y-auto">
+          <div className="md:col-span-7 rpg-inset p-2.5 space-y-1.5 max-h-[52vh] overflow-y-auto">
             {mode === 'sell' ? (
               sellableItems.length === 0 &&
               spareWeapons.length === 0 &&
               spareShields.length === 0 &&
               spareArmors.length === 0 ? (
-                <div className="p-6 text-center text-xs text-[#8d93a6]">
+                <div className="p-6 text-center text-xs text-[#9e8969]">
                   No goods matching this category in your pack to place on the counter.
                 </div>
               ) : (
@@ -380,26 +379,26 @@ export function MarketStallModal({
                         key={it.id}
                         type="button"
                         onClick={() => selectSellTarget({ kind: 'item', itemId: it.id })}
-                        className={`w-full text-left rounded-lg px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                        className={`w-full text-left px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                           isSelected
-                            ? 'bg-[#192030] border-amber-500/60'
-                            : 'bg-[#121621] border-[#252c3d] hover:border-[#3b4561]'
+                            ? 'bg-[#241b12] border-[#e6c16c]'
+                            : 'bg-[#17120e] border-[#3a2d1e] hover:border-[#8a683a]'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           {ITEM_SPRITES[it.id] && <PixelCanvasIcon grid={ITEM_SPRITES[it.id]} size={24} />}
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold text-[#f5efe4] truncate">
-                              {it.name} <span className="text-amber-300 font-mono-tabular">x{it.count}</span>
+                            <div className="text-xs font-semibold text-[#f6ecd7] truncate">
+                              {it.name} <span className="text-[#f0cf7b] font-mono-tabular">x{it.count}</span>
                             </div>
-                            <div className="text-[11px] text-[#8d93a6] font-mono-tabular truncate">
+                            <div className="text-[11px] text-[#9e8969] font-mono-tabular truncate">
                               <span
                                 className={
                                   quote.demandTag === 'Shortage'
-                                    ? 'text-emerald-300'
+                                    ? 'text-[#86d496]'
                                     : quote.demandTag === 'Surplus'
-                                      ? 'text-amber-300'
-                                      : 'text-[#b8b3a8]'
+                                      ? 'text-[#f0cf7b]'
+                                      : 'text-[#d6c8b0]'
                                 }
                               >
                                 {quote.demandTag}
@@ -409,8 +408,8 @@ export function MarketStallModal({
                             </div>
                           </div>
                         </div>
-                        <div className="text-xs font-semibold font-mono-tabular text-amber-300 shrink-0">
-                          {formatCurrency(quote.sellPrice)} <span className="text-[#7c8296] font-normal">ea</span>
+                        <div className="text-xs font-semibold font-mono-tabular text-[#f0cf7b] shrink-0">
+                          {formatCurrency(quote.sellPrice)} <span className="text-[#9e8969] font-normal">ea</span>
                         </div>
                       </button>
                     );
@@ -425,22 +424,22 @@ export function MarketStallModal({
                         key={w.id}
                         type="button"
                         onClick={() => selectSellTarget({ kind: 'weapon', equipId: w.id })}
-                        className={`w-full text-left rounded-lg px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer ${
+                        className={`w-full text-left px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer ${
                           isSelected
-                            ? 'bg-[#192030] border-amber-500/60'
-                            : 'bg-[#121621] border-[#252c3d] hover:border-[#3b4561]'
+                            ? 'bg-[#241b12] border-[#e6c16c]'
+                            : 'bg-[#17120e] border-[#3a2d1e] hover:border-[#8a683a]'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <PixelCanvasIcon grid={w.sprite} size={24} />
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold text-[#f5efe4] truncate">{w.name}</div>
+                            <div className="text-xs font-semibold text-[#f6ecd7] truncate">{w.name}</div>
                             <div className="text-[11px] font-mono-tabular" style={{ color: qMeta.color }}>
                               {qMeta.label} · {w.damage} DMG
                             </div>
                           </div>
                         </div>
-                        <div className="text-xs font-semibold font-mono-tabular text-amber-300 shrink-0">
+                        <div className="text-xs font-semibold font-mono-tabular text-[#f0cf7b] shrink-0">
                           {formatCurrency(price)}
                         </div>
                       </button>
@@ -456,22 +455,22 @@ export function MarketStallModal({
                         key={s.id}
                         type="button"
                         onClick={() => selectSellTarget({ kind: 'shield', equipId: s.id })}
-                        className={`w-full text-left rounded-lg px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer ${
+                        className={`w-full text-left px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer ${
                           isSelected
-                            ? 'bg-[#192030] border-amber-500/60'
-                            : 'bg-[#121621] border-[#252c3d] hover:border-[#3b4561]'
+                            ? 'bg-[#241b12] border-[#e6c16c]'
+                            : 'bg-[#17120e] border-[#3a2d1e] hover:border-[#8a683a]'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <PixelCanvasIcon grid={s.sprite} size={24} />
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold text-[#f5efe4] truncate">{s.name}</div>
+                            <div className="text-xs font-semibold text-[#f6ecd7] truncate">{s.name}</div>
                             <div className="text-[11px] font-mono-tabular" style={{ color: qMeta.color }}>
                               {qMeta.label} · {Math.round(s.blockMitigation * 100)}% Block
                             </div>
                           </div>
                         </div>
-                        <div className="text-xs font-semibold font-mono-tabular text-amber-300 shrink-0">
+                        <div className="text-xs font-semibold font-mono-tabular text-[#f0cf7b] shrink-0">
                           {formatCurrency(price)}
                         </div>
                       </button>
@@ -487,22 +486,22 @@ export function MarketStallModal({
                         key={a.id}
                         type="button"
                         onClick={() => selectSellTarget({ kind: 'armor', equipId: a.id })}
-                        className={`w-full text-left rounded-lg px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer ${
+                        className={`w-full text-left px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer ${
                           isSelected
-                            ? 'bg-[#192030] border-amber-500/60'
-                            : 'bg-[#121621] border-[#252c3d] hover:border-[#3b4561]'
+                            ? 'bg-[#241b12] border-[#e6c16c]'
+                            : 'bg-[#17120e] border-[#3a2d1e] hover:border-[#8a683a]'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <PixelCanvasIcon grid={a.sprite} size={24} />
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold text-[#f5efe4] truncate">{a.name}</div>
+                            <div className="text-xs font-semibold text-[#f6ecd7] truncate">{a.name}</div>
                             <div className="text-[11px] font-mono-tabular" style={{ color: qMeta.color }}>
                               {qMeta.label} · +{a.defense} Def
                             </div>
                           </div>
                         </div>
-                        <div className="text-xs font-semibold font-mono-tabular text-amber-300 shrink-0">
+                        <div className="text-xs font-semibold font-mono-tabular text-[#f0cf7b] shrink-0">
                           {formatCurrency(price)}
                         </div>
                       </button>
@@ -511,7 +510,7 @@ export function MarketStallModal({
                 </>
               )
             ) : buyableEntries.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[#8d93a6]">
+              <div className="p-6 text-center text-xs text-[#9e8969]">
                 No wares stocked in this category right now.
               </div>
             ) : (
@@ -522,19 +521,19 @@ export function MarketStallModal({
                     key={entry.id}
                     type="button"
                     onClick={() => selectBuyTarget(entry.id)}
-                    className={`w-full text-left rounded-lg px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                    className={`w-full text-left px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                       isSelected
-                        ? 'bg-[#192030] border-amber-500/60'
-                        : 'bg-[#121621] border-[#252c3d] hover:border-[#3b4561]'
+                        ? 'bg-[#241b12] border-[#e6c16c]'
+                        : 'bg-[#17120e] border-[#3a2d1e] hover:border-[#8a683a]'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       {ITEM_SPRITES[entry.id] && <PixelCanvasIcon grid={ITEM_SPRITES[entry.id]} size={24} />}
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-[#f5efe4] truncate">{entry.name}</div>
-                        <div className="text-[11px] text-[#8d93a6] font-mono-tabular truncate">
+                        <div className="text-xs font-semibold text-[#f6ecd7] truncate">{entry.name}</div>
+                        <div className="text-[11px] text-[#9e8969] font-mono-tabular truncate">
                           {entry.quote.lockedReason ? (
-                            <span className="text-amber-300 inline-flex items-center gap-1">
+                            <span className="text-[#f0cf7b] inline-flex items-center gap-1">
                               <Lock className="w-3 h-3" />
                               {entry.quote.lockedReason}
                             </span>
@@ -544,10 +543,10 @@ export function MarketStallModal({
                               <span
                                 className={
                                   entry.quote.demandTag === 'Shortage'
-                                    ? 'text-red-400'
+                                    ? 'text-[#ea867e]'
                                     : entry.quote.demandTag === 'Surplus'
-                                      ? 'text-emerald-300'
-                                      : 'text-[#b8b3a8]'
+                                      ? 'text-[#86d496]'
+                                      : 'text-[#d6c8b0]'
                                 }
                               >
                                 {entry.quote.demandTag}
@@ -557,7 +556,7 @@ export function MarketStallModal({
                         </div>
                       </div>
                     </div>
-                    <div className="text-xs font-semibold font-mono-tabular text-amber-300 shrink-0">
+                    <div className="text-xs font-semibold font-mono-tabular text-[#f0cf7b] shrink-0">
                       {entry.quote.stock <= 0 ? 'Out' : formatCurrency(entry.quote.buyPrice)}
                     </div>
                   </button>
@@ -567,42 +566,42 @@ export function MarketStallModal({
           </div>
 
           {/* Right Counter Inspector */}
-          <div className="md:col-span-5 bg-[#0b0d12] border border-[#252b3b] rounded-lg p-4 flex flex-col justify-between gap-4">
+          <div className="md:col-span-5 rpg-inset p-4 flex flex-col justify-between gap-4">
             {mode === 'sell' ? (
               activeSellItem && activeSellQuote ? (
                 <>
                   <div className="space-y-3">
                     <div className="flex items-start gap-3">
                       {ITEM_SPRITES[activeSellItem.id] && (
-                        <div className="w-12 h-12 rounded-lg bg-[#141824] border border-[#2c3347] flex items-center justify-center shrink-0">
+                        <div className="rpg-slot w-12 h-12 flex items-center justify-center shrink-0">
                           <PixelCanvasIcon grid={ITEM_SPRITES[activeSellItem.id]} size={34} />
                         </div>
                       )}
                       <div className="min-w-0">
-                        <h3 className="text-sm font-bold text-[#f5efe4]">{activeSellItem.name}</h3>
-                        <div className="text-[11px] font-mono-tabular text-[#9fa4b5] mt-0.5">
-                          In Pack: <span className="text-amber-300">{activeSellItem.count}</span> · Stall Cap Room:{' '}
-                          <span className="text-[#e5e1d8]">{activeSellCapacity}</span>
+                        <h3 className="text-sm font-bold text-[#f6ecd7]">{activeSellItem.name}</h3>
+                        <div className="text-[11px] font-mono-tabular text-[#bfa989] mt-0.5">
+                          In Pack: <span className="text-[#f0cf7b]">{activeSellItem.count}</span> · Stall Cap Room:{' '}
+                          <span className="text-[#efe5d1]">{activeSellCapacity}</span>
                         </div>
                       </div>
                     </div>
 
-                    <p className="text-xs text-[#b8b3a8] leading-relaxed">{activeSellItem.description}</p>
+                    <p className="text-xs text-[#d6c8b0] leading-relaxed">{activeSellItem.description}</p>
 
-                    <div className="bg-[#121621] border border-[#252c3d] rounded-lg p-3 space-y-1.5 text-xs font-mono-tabular">
+                    <div className="bg-[#17120e] border border-[#3a2d1e] p-3 space-y-1.5 text-xs font-mono-tabular">
                       <div className="flex justify-between">
-                        <span className="text-[#8d93a6]">Unit Offer</span>
+                        <span className="text-[#bfa989]">Unit Offer</span>
                         <CoinAmount copper={activeSellQuote.sellPrice} />
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-[#8d93a6]">Demand</span>
+                        <span className="text-[#bfa989]">Demand</span>
                         <span
                           className={
                             activeSellQuote.demandTag === 'Shortage'
-                              ? 'text-emerald-300'
+                              ? 'text-[#86d496]'
                               : activeSellQuote.demandTag === 'Surplus'
-                                ? 'text-amber-300'
-                                : 'text-[#e5e1d8]'
+                                ? 'text-[#f0cf7b]'
+                                : 'text-[#efe5d1]'
                           }
                         >
                           {activeSellQuote.demandTag}
@@ -611,8 +610,8 @@ export function MarketStallModal({
                       </div>
                       {activeSellItem.perishDays && (
                         <div className="flex justify-between">
-                          <span className="text-[#8d93a6]">Freshness</span>
-                          <span className={activeSellFreshness < 65 ? 'text-amber-300' : 'text-emerald-300'}>
+                          <span className="text-[#bfa989]">Freshness</span>
+                          <span className={activeSellFreshness < 65 ? 'text-[#f0cf7b]' : 'text-[#86d496]'}>
                             {Math.round(activeSellFreshness)}%
                           </span>
                         </div>
@@ -621,9 +620,9 @@ export function MarketStallModal({
 
                     {/* Quantity Selector */}
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs text-[#9fa4b5]">
+                      <div className="flex items-center justify-between text-xs text-[#bfa989]">
                         <span>Select Quantity</span>
-                        <span className="font-mono-tabular text-[#f5efe4] font-semibold">
+                        <span className="font-mono-tabular text-[#f6ecd7] font-semibold">
                           {clampedSellQty} / {activeSellItem.count}
                         </span>
                       </div>
@@ -631,7 +630,8 @@ export function MarketStallModal({
                         <button
                           type="button"
                           onClick={() => setQty((q) => Math.max(1, q - 1))}
-                          className="p-1.5 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-[#e5e1d8] cursor-pointer"
+                          className="rpg-btn p-1.5 text-[#efe5d1] cursor-pointer"
+                          aria-label="Decrease quantity"
                         >
                           <Minus className="w-3.5 h-3.5" />
                         </button>
@@ -640,7 +640,7 @@ export function MarketStallModal({
                             key={n}
                             type="button"
                             onClick={() => setQty(Math.min(activeSellItem.count, n))}
-                            className="px-2.5 py-1 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-xs font-mono-tabular text-[#d4cfc4] cursor-pointer whitespace-nowrap shrink-0"
+                            className="rpg-btn px-2.5 py-1 text-xs font-mono-tabular text-[#efe5d1] cursor-pointer whitespace-nowrap shrink-0"
                           >
                             x{n}
                           </button>
@@ -648,7 +648,7 @@ export function MarketStallModal({
                         <button
                           type="button"
                           onClick={() => setQty(Math.max(1, maxSellBatch?.count ?? activeSellItem.count))}
-                          className="px-2.5 py-1 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-xs font-mono-tabular text-amber-300 cursor-pointer whitespace-nowrap shrink-0"
+                          className="rpg-btn px-2.5 py-1 text-xs font-mono-tabular text-[#f0cf7b] cursor-pointer whitespace-nowrap shrink-0"
                         >
                           Max ({maxSellBatch?.count ?? activeSellItem.count})
                         </button>
@@ -657,7 +657,8 @@ export function MarketStallModal({
                           onClick={() =>
                             setQty((q) => Math.min(Math.max(1, maxSellBatch?.count ?? activeSellItem.count), q + 1))
                           }
-                          className="p-1.5 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-[#e5e1d8] cursor-pointer"
+                          className="rpg-btn p-1.5 text-[#efe5d1] cursor-pointer"
+                          aria-label="Increase quantity"
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>
@@ -665,10 +666,10 @@ export function MarketStallModal({
                     </div>
                   </div>
 
-                  <div className="space-y-2 border-t border-[#222736] pt-3">
+                  <div className="space-y-2 border-t border-[#4a3925] pt-3">
                     <div className="flex items-center justify-between text-xs font-mono-tabular">
-                      <span className="text-[#9fa4b5]">Total Payout</span>
-                      <span className="text-sm font-bold text-amber-300">
+                      <span className="text-[#bfa989]">Total Payout</span>
+                      <span className="text-sm font-bold text-[#f0cf7b]">
                         <CoinAmount copper={selectedSellBatch?.totalPayout ?? 0} />
                       </span>
                     </div>
@@ -680,7 +681,7 @@ export function MarketStallModal({
                         setFeedback({ ok: res.ok, text: res.message });
                         setQty(1);
                       }}
-                      className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-[#1a1e29] disabled:text-[#5c6378] text-white font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                      className="rpg-btn-emerald w-full py-2.5 px-4 font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       {unfriendly
                         ? 'Refused (Unfriendly)'
@@ -708,18 +709,18 @@ export function MarketStallModal({
                     <>
                       <div className="space-y-3">
                         <div className="flex items-start gap-3">
-                          <div className="w-12 h-12 rounded-lg bg-[#141824] border border-[#2c3347] flex items-center justify-center shrink-0">
+                          <div className="rpg-slot w-12 h-12 flex items-center justify-center shrink-0">
                             <PixelCanvasIcon grid={eq.sprite} size={34} />
                           </div>
                           <div>
-                            <h3 className="text-sm font-bold text-[#f5efe4]">{eq.name}</h3>
+                            <h3 className="text-sm font-bold text-[#f6ecd7]">{eq.name}</h3>
                             <div className="text-[11px] font-mono-tabular mt-0.5" style={{ color: qMeta.color }}>
                               {qMeta.label} · Appraised Gear
                             </div>
                           </div>
                         </div>
-                        <div className="bg-[#121621] border border-[#252c3d] rounded-lg p-3 flex justify-between text-xs font-mono-tabular">
-                          <span className="text-[#8d93a6]">Merchant Offer</span>
+                        <div className="bg-[#17120e] border border-[#3a2d1e] p-3 flex justify-between text-xs font-mono-tabular">
+                          <span className="text-[#bfa989]">Merchant Offer</span>
                           <CoinAmount copper={price} />
                         </div>
                       </div>
@@ -730,7 +731,7 @@ export function MarketStallModal({
                           const res = onSellEquip(resolvedSell.kind as 'weapon' | 'shield' | 'armor', eq.id);
                           setFeedback({ ok: res.ok, text: res.message });
                         }}
-                        className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-[#1a1e29] disabled:text-[#5c6378] text-white font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                        className="rpg-btn-emerald w-full py-2.5 px-4 font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         {unfriendly ? 'Refused' : canAfford ? `Sell (${formatCurrency(price)})` : 'Stall Purse Too Low'}
                       </button>
@@ -738,7 +739,7 @@ export function MarketStallModal({
                   );
                 })()
               ) : (
-                <div className="text-xs text-[#8d93a6] my-auto text-center">
+                <div className="text-xs text-[#9e8969] my-auto text-center">
                   Select an item from your pack on the left to appraise and sell.
                 </div>
               )
@@ -747,44 +748,44 @@ export function MarketStallModal({
                 <div className="space-y-3">
                   <div className="flex items-start gap-3">
                     {ITEM_SPRITES[activeBuyEntry.id] && (
-                      <div className="w-12 h-12 rounded-lg bg-[#141824] border border-[#2c3347] flex items-center justify-center shrink-0">
+                      <div className="rpg-slot w-12 h-12 flex items-center justify-center shrink-0">
                         <PixelCanvasIcon grid={ITEM_SPRITES[activeBuyEntry.id]} size={34} />
                       </div>
                     )}
                     <div className="min-w-0">
-                      <h3 className="text-sm font-bold text-[#f5efe4]">{activeBuyEntry.name}</h3>
-                      <div className="text-[11px] font-mono-tabular text-[#9fa4b5] mt-0.5">
-                        Available: <span className="text-amber-300">{activeBuyEntry.quote.stock}</span> · In Pack:{' '}
-                        <span className="text-[#e5e1d8]">
+                      <h3 className="text-sm font-bold text-[#f6ecd7]">{activeBuyEntry.name}</h3>
+                      <div className="text-[11px] font-mono-tabular text-[#bfa989] mt-0.5">
+                        Available: <span className="text-[#f0cf7b]">{activeBuyEntry.quote.stock}</span> · In Pack:{' '}
+                        <span className="text-[#efe5d1]">
                           {character.inventory.find((i) => i.id === activeBuyEntry.id)?.count ?? 0}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <p className="text-xs text-[#b8b3a8] leading-relaxed">{activeBuyEntry.desc}</p>
+                  <p className="text-xs text-[#d6c8b0] leading-relaxed">{activeBuyEntry.desc}</p>
 
-                  <div className="bg-[#121621] border border-[#252c3d] rounded-lg p-3 space-y-1.5 text-xs font-mono-tabular">
+                  <div className="bg-[#17120e] border border-[#3a2d1e] p-3 space-y-1.5 text-xs font-mono-tabular">
                     <div className="flex justify-between">
-                      <span className="text-[#8d93a6]">Unit Price</span>
+                      <span className="text-[#bfa989]">Unit Price</span>
                       <CoinAmount copper={activeBuyEntry.quote.buyPrice} />
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-[#8d93a6]">Local Supply</span>
+                      <span className="text-[#bfa989]">Local Supply</span>
                       <span>
                         {activeBuyEntry.quote.demandTag}
                         {activeBuyEntry.quote.transportPct > 0 ? ` · +${activeBuyEntry.quote.transportPct}% route` : ''}
                       </span>
                     </div>
                     {activeBuyEntry.quote.lockedReason && (
-                      <div className="text-amber-300 pt-1">{activeBuyEntry.quote.lockedReason}</div>
+                      <div className="text-[#f0cf7b] pt-1">{activeBuyEntry.quote.lockedReason}</div>
                     )}
                   </div>
 
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs text-[#9fa4b5]">
+                    <div className="flex items-center justify-between text-xs text-[#bfa989]">
                       <span>Select Quantity</span>
-                      <span className="font-mono-tabular text-[#f5efe4] font-semibold">
+                      <span className="font-mono-tabular text-[#f6ecd7] font-semibold">
                         {clampedBuyQty} / {activeBuyEntry.quote.stock}
                       </span>
                     </div>
@@ -792,7 +793,8 @@ export function MarketStallModal({
                       <button
                         type="button"
                         onClick={() => setQty((q) => Math.max(1, q - 1))}
-                        className="p-1.5 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-[#e5e1d8] cursor-pointer"
+                        className="rpg-btn p-1.5 text-[#efe5d1] cursor-pointer"
+                        aria-label="Decrease quantity"
                       >
                         <Minus className="w-3.5 h-3.5" />
                       </button>
@@ -801,7 +803,7 @@ export function MarketStallModal({
                           key={n}
                           type="button"
                           onClick={() => setQty(Math.min(Math.max(1, activeBuyEntry.quote.stock), n))}
-                          className="px-2.5 py-1 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-xs font-mono-tabular text-[#d4cfc4] cursor-pointer whitespace-nowrap shrink-0"
+                          className="rpg-btn px-2.5 py-1 text-xs font-mono-tabular text-[#efe5d1] cursor-pointer whitespace-nowrap shrink-0"
                         >
                           x{n}
                         </button>
@@ -809,14 +811,15 @@ export function MarketStallModal({
                       <button
                         type="button"
                         onClick={() => setQty(Math.max(1, maxBuyAffordable))}
-                        className="px-2.5 py-1 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-xs font-mono-tabular text-amber-300 cursor-pointer whitespace-nowrap shrink-0"
+                        className="rpg-btn px-2.5 py-1 text-xs font-mono-tabular text-[#f0cf7b] cursor-pointer whitespace-nowrap shrink-0"
                       >
                         Max ({maxBuyAffordable})
                       </button>
                       <button
                         type="button"
                         onClick={() => setQty((q) => Math.min(Math.max(1, activeBuyEntry.quote.stock), q + 1))}
-                        className="p-1.5 rounded bg-[#171c28] hover:bg-[#22293b] border border-[#2c3448] text-[#e5e1d8] cursor-pointer"
+                        className="rpg-btn p-1.5 text-[#efe5d1] cursor-pointer"
+                        aria-label="Increase quantity"
                       >
                         <Plus className="w-3.5 h-3.5" />
                       </button>
@@ -824,10 +827,10 @@ export function MarketStallModal({
                   </div>
                 </div>
 
-                <div className="space-y-2 border-t border-[#222736] pt-3">
+                <div className="space-y-2 border-t border-[#4a3925] pt-3">
                   <div className="flex items-center justify-between text-xs font-mono-tabular">
-                    <span className="text-[#9fa4b5]">Total Cost</span>
-                    <span className="text-sm font-bold text-amber-300">
+                    <span className="text-[#bfa989]">Total Cost</span>
+                    <span className="text-sm font-bold text-[#f0cf7b]">
                       <CoinAmount copper={totalBuyCost} />
                     </span>
                   </div>
@@ -845,7 +848,7 @@ export function MarketStallModal({
                       setFeedback({ ok: res.ok, text: res.message });
                       setQty(1);
                     }}
-                    className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-[#1a1e29] disabled:text-[#5c6378] text-[#0d0f14] font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                    className="rpg-btn-gold w-full py-2.5 px-4 text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
                   >
                     {unfriendly
                       ? 'Refused (Unfriendly)'
@@ -862,7 +865,7 @@ export function MarketStallModal({
                 </div>
               </>
             ) : (
-              <div className="text-xs text-[#8d93a6] my-auto text-center">
+              <div className="text-xs text-[#9e8969] my-auto text-center">
                 Select an item from the stall stock on the left to inspect and buy.
               </div>
             )}

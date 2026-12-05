@@ -9,6 +9,7 @@ import {
   Home,
   Droplets,
   Thermometer,
+  Compass,
 } from 'lucide-react';
 import { CharacterSave, ChronicleEntry, HotbarSlot } from '../types/game';
 import { HudSnapshot } from '../engine/simulation';
@@ -25,6 +26,8 @@ import {
   PixelWaxSeal,
 } from './MedievalChrome';
 import { HOTBAR_DRAG_MIME, WowBagBar } from './WowBagSystem';
+import { MinimapPanel } from './MinimapPanel';
+import { MinimapSnapshot } from '../engine/minimap';
 
 interface GameHUDProps {
   hud: HudSnapshot;
@@ -35,15 +38,19 @@ interface GameHUDProps {
   coopConnected: boolean;
   coopRoomCode: string | null;
   coopConnectionError: string | null;
+  minimapOpen: boolean;
+  onToggleMinimap: () => void;
+  getMinimapSnapshot: () => MinimapSnapshot | null;
   onToggleMute: () => void;
   onToggleMusic: () => void;
   onToggleMount: () => void;
+  onQuickProvision: () => void;
   onSelectHotbar: (idx: number) => void;
   onDropHotbar?: (idx: number, slot: HotbarSlot) => void;
   openBagIndices: number[];
   onToggleAllBags: () => void;
   onToggleBag: (bagIndex: number) => void;
-  onOpenModal: (modal: 'craft' | 'garrison' | 'quests' | 'pause' | 'character' | 'guild' | 'bestiary') => void;
+  onOpenModal: (modal: 'craft' | 'garrison' | 'quests' | 'pause' | 'character' | 'guild' | 'bestiary' | 'atlas') => void;
   onSendChat: (text: string) => void;
   onRespawn: () => void;
 }
@@ -57,9 +64,13 @@ export function GameHUD({
   coopConnected,
   coopRoomCode,
   coopConnectionError,
+  minimapOpen,
+  onToggleMinimap,
+  getMinimapSnapshot,
   onToggleMute,
   onToggleMusic,
   onToggleMount,
+  onQuickProvision,
   onSelectHotbar,
   onDropHotbar,
   openBagIndices,
@@ -294,115 +305,136 @@ export function GameHUD({
           </div>
         </div>
 
-        {/* Top-Right: Astrolabe Medallion, Season/Time/Zone & Forged Controls */}
-        <div className="pointer-events-auto rpg-hud-plate px-3 py-2 flex items-center gap-3">
-          <PixelCornerRivets size={10} tone="gold" />
-          <div className="text-right space-y-0.5">
-            <div className="flex items-center justify-end gap-1.5 text-xs font-semibold text-[#f5ead4]">
-              <span className="font-display text-[#f0cf7b]">{hud.seasonLabel}</span>
-              <span className="text-[#634f38]" aria-hidden="true">·</span>
-              <span>Day {hud.day}</span>
-              <span className="text-[#634f38]" aria-hidden="true">·</span>
-              <span
-                className={
-                  hud.weather === 'blood_moon' || hud.phaseLabel === 'Night'
-                    ? 'text-[#e86b61]'
-                    : hud.phaseLabel === 'Dusk'
-                      ? 'text-[#f0a856]'
-                      : 'text-[#a3db96]'
-                }
-              >
-                {hud.phaseLabel}
-              </span>
-              <span className="text-[#634f38]" aria-hidden="true">·</span>
-              <span className="text-[#cbb692] font-normal">{weatherText}</span>
-            </div>
-            <div className="text-[11px] text-[#bfa989] font-mono-tabular flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5">
-              <span
-                className={
-                  hud.zoneKind === 'dungeon'
-                    ? 'text-[#cf9df2]'
-                    : hud.zoneKind === 'interior'
-                      ? 'text-[#f5d896]'
-                      : 'text-[#e5d8bf]'
-                }
-              >
-                {hud.zoneLabel ?? hud.biomeLabel}
-              </span>
-              <span className="text-[#8a7558]">({hud.coords.tx}, {hud.coords.ty})</span>
-              {hud.activeStrongholdName && (
-                <>
-                  <span className="text-[#634f38]" aria-hidden="true">·</span>
-                  <span className="text-[#f0cf7b] inline-flex items-center gap-1 font-semibold">
-                    <Flag className="w-3 h-3" />
-                    {hud.activeStrongholdName}
-                  </span>
-                </>
-              )}
-              {hud.townHint && (
-                <>
-                  <span className="text-[#634f38]" aria-hidden="true">·</span>
-                  <span className="text-[#ebd29d]">{hud.townHint}</span>
-                </>
-              )}
-              <span className="text-[#634f38]" aria-hidden="true">·</span>
-              <span>Allies {hud.colonistCount}</span>
-              <span className="text-[#634f38]" aria-hidden="true">·</span>
-              <span className={hud.enemyCount > 0 ? 'text-[#f07167] font-semibold' : ''}>
-                Threats {hud.enemyCount}
-              </span>
-            </div>
-            {coopRoomCode && (
-              <div className="w-full text-right">
-                <div
-                  className={`text-[11px] font-mono-tabular inline-flex items-center gap-1 justify-end w-full ${
-                    coopConnectionError ? 'text-[#f59c95]' : 'text-[#7cd4c6]'
-                  }`}
+        {/* Top-Right: Astrolabe Medallion Plate + Collapsible Cartographer Minimap */}
+        <div className="flex flex-col items-end gap-2">
+          <div className="pointer-events-auto rpg-hud-plate px-3 py-2 flex items-center gap-3">
+            <PixelCornerRivets size={10} tone="gold" />
+            <div className="text-right space-y-0.5">
+              <div className="flex items-center justify-end gap-1.5 text-xs font-semibold text-[#f5ead4]">
+                <button
+                  type="button"
+                  onClick={() => onOpenModal('atlas')}
+                  title={`${hud.regionName} — Open Realm Atlas (N)`}
+                  className="font-display text-[#9bd4f5] hover:text-[#d5f0ff] inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <Wifi className="w-3 h-3" />
-                  <span>Room {coopRoomCode} {coopConnected ? 'Synced' : 'Reconnecting'}</span>
-                </div>
-                {coopConnectionError && (
-                  <p role="alert" className="mt-1 max-w-[32rem] text-[11px] leading-snug text-[#f5b5ae]">
-                    {coopConnectionError}
-                  </p>
-                )}
+                  <Compass className="w-3 h-3" />
+                  <span>{hud.regionName}</span>
+                </button>
+                <span className="text-[#634f38]" aria-hidden="true">·</span>
+                <span className="font-display text-[#f0cf7b]">{hud.seasonLabel}</span>
+                <span className="text-[#634f38]" aria-hidden="true">·</span>
+                <span>Day {hud.day}</span>
+                <span className="text-[#634f38]" aria-hidden="true">·</span>
+                <span
+                  className={
+                    hud.weather === 'blood_moon' || hud.phaseLabel === 'Night'
+                      ? 'text-[#e86b61]'
+                      : hud.phaseLabel === 'Dusk'
+                        ? 'text-[#f0a856]'
+                        : 'text-[#a3db96]'
+                  }
+                >
+                  {hud.phaseLabel}
+                </span>
+                <span className="text-[#634f38]" aria-hidden="true">·</span>
+                <span className="text-[#cbb692] font-normal">{weatherText}</span>
               </div>
-            )}
+              <div className="text-[11px] text-[#bfa989] font-mono-tabular flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5">
+                <span
+                  className={
+                    hud.zoneKind === 'dungeon'
+                      ? 'text-[#cf9df2]'
+                      : hud.zoneKind === 'interior'
+                        ? 'text-[#f5d896]'
+                        : 'text-[#e5d8bf]'
+                  }
+                >
+                  {hud.zoneLabel ?? hud.biomeLabel}
+                </span>
+                <span className="text-[#8a7558]">({hud.coords.tx}, {hud.coords.ty})</span>
+                {hud.activeStrongholdName && (
+                  <>
+                    <span className="text-[#634f38]" aria-hidden="true">·</span>
+                    <span className="text-[#f0cf7b] inline-flex items-center gap-1 font-semibold">
+                      <Flag className="w-3 h-3" />
+                      {hud.activeStrongholdName}
+                    </span>
+                  </>
+                )}
+                {hud.townHint && (
+                  <>
+                    <span className="text-[#634f38]" aria-hidden="true">·</span>
+                    <span className="text-[#ebd29d]">{hud.townHint}</span>
+                  </>
+                )}
+                <span className="text-[#634f38]" aria-hidden="true">·</span>
+                <span>Allies {hud.colonistCount}</span>
+                <span className="text-[#634f38]" aria-hidden="true">·</span>
+                <span className={hud.enemyCount > 0 ? 'text-[#f07167] font-semibold' : ''}>
+                  Threats {hud.enemyCount}
+                </span>
+              </div>
+              {coopRoomCode && (
+                <div className="w-full text-right">
+                  <div
+                    className={`text-[11px] font-mono-tabular inline-flex items-center gap-1 justify-end w-full ${
+                      coopConnectionError ? 'text-[#f59c95]' : 'text-[#7cd4c6]'
+                    }`}
+                  >
+                    <Wifi className="w-3 h-3" />
+                    <span>Room {coopRoomCode} {coopConnected ? 'Synced' : 'Reconnecting'}</span>
+                  </div>
+                  {coopConnectionError && (
+                    <p role="alert" className="mt-1 max-w-[32rem] text-[11px] leading-snug text-[#f5b5ae]">
+                      {coopConnectionError}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <PixelAstrolabe phaseLabel={hud.phaseLabel} weather={hud.weather} size={38} />
+
+            <div className="flex items-center gap-1.5 pl-1 border-l border-[#4d3b26]">
+              <button
+                type="button"
+                onClick={onToggleMusic}
+                title={musicEnabled ? 'Mute Music' : 'Enable Music'}
+                aria-label={musicEnabled ? 'Mute Music' : 'Enable Music'}
+                className={`rpg-btn w-9 h-9 flex items-center justify-center cursor-pointer ${
+                  musicEnabled ? 'opacity-100' : 'opacity-45'
+                }`}
+              >
+                <PixelHudIcon name="music" size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={onToggleMute}
+                title={muted ? 'Unmute Audio' : 'Mute Audio'}
+                aria-label={muted ? 'Unmute Audio' : 'Mute Audio'}
+                className="rpg-btn w-9 h-9 flex items-center justify-center cursor-pointer"
+              >
+                <PixelHudIcon name={muted ? 'sound_off' : 'sound_on'} size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenModal('pause')}
+                title="Sanctuary Menu (Esc)"
+                aria-label="Sanctuary Menu"
+                className="rpg-btn w-9 h-9 flex items-center justify-center cursor-pointer"
+              >
+                <PixelHudIcon name="menu" size={18} />
+              </button>
+            </div>
           </div>
 
-          <PixelAstrolabe phaseLabel={hud.phaseLabel} weather={hud.weather} size={38} />
-
-          <div className="flex items-center gap-1.5 pl-1 border-l border-[#4d3b26]">
-            <button
-              type="button"
-              onClick={onToggleMusic}
-              title={musicEnabled ? 'Mute Music' : 'Enable Music'}
-              aria-label={musicEnabled ? 'Mute Music' : 'Enable Music'}
-              className={`rpg-btn w-9 h-9 flex items-center justify-center cursor-pointer ${
-                musicEnabled ? 'opacity-100' : 'opacity-45'
-              }`}
-            >
-              <PixelHudIcon name="music" size={18} />
-            </button>
-            <button
-              type="button"
-              onClick={onToggleMute}
-              title={muted ? 'Unmute Audio' : 'Mute Audio'}
-              aria-label={muted ? 'Unmute Audio' : 'Mute Audio'}
-              className="rpg-btn w-9 h-9 flex items-center justify-center cursor-pointer"
-            >
-              <PixelHudIcon name={muted ? 'sound_off' : 'sound_on'} size={18} />
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenModal('pause')}
-              title="Sanctuary Menu (Esc)"
-              aria-label="Sanctuary Menu"
-              className="rpg-btn w-9 h-9 flex items-center justify-center cursor-pointer"
-            >
-              <PixelHudIcon name="menu" size={18} />
-            </button>
+          <div className="hidden sm:block">
+            <MinimapPanel
+              open={minimapOpen}
+              onToggle={onToggleMinimap}
+              getSnapshot={getMinimapSnapshot}
+              tickKey={`${hud.coords.tx},${hud.coords.ty},${hud.zoneKind},${hud.enemyCount},${hud.colonistCount}`}
+            />
           </div>
         </div>
       </div>
@@ -662,6 +694,23 @@ export function GameHUD({
                 >
                   <PixelHudIcon name="bestiary" size={14} />
                   <span>Bestiary (U)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenModal('atlas')}
+                  title="Open Realm Atlas & Fast Travel (N)"
+                  className="rpg-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-[#9bd4f5] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Compass className="w-3.5 h-3.5" />
+                  <span>Atlas (N)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onQuickProvision}
+                  title="Drink healing remedy, mana vial, or eat food quickly (Q)"
+                  className="rpg-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-[#9fe0b0] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <span>Remedy (Q)</span>
                 </button>
               </div>
             </div>

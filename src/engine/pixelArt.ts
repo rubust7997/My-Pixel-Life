@@ -7651,6 +7651,314 @@ export const SPRITE_ITEM_RECIPE_BOOK: PixelGrid16 = parseSprite16(
   { o: '#141013', R: '#7a2b2b', Y: '#e8c456', W: '#ede3cc', P: '#bfa882' }
 );
 
+export const SPRITE_ITEM_WILD_APPLE: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '........OO......',
+    '.......OGGO.....',
+    '......OG..O.....',
+    '....OOOYYOOO....',
+    '...ORRRHHHRRO...',
+    '..ORRHHHHHRRRO..',
+    '..ORRRRRRRRRRO..',
+    '..ORRRRRRRRRDO..',
+    '..ORRRRRRRRRDO..',
+    '...ORRRRRRRDO...',
+    '...ORRRRRDDDO...',
+    '....OOOOOOOO....',
+    '................',
+    '................',
+    '................',
+  ],
+  { O: '#1d100c', G: '#4d8a3c', Y: '#79522d', H: '#f2785c', R: '#c9332b', D: '#821c18' }
+);
+
+export const SPRITE_ITEM_JUNIPER: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '......OOOO......',
+    '....OOGGGGOO....',
+    '...OGGGBBGGGO...',
+    '..OGBBHHBBBGGO..',
+    '..OOBBHHBBGGGO..',
+    '...OBBBBBOGOO...',
+    '..OOBBDDOOBBO...',
+    '.OBBHHBBOBHHBO..',
+    '.OBBBBBBBBBDBO..',
+    '..OBBDDOOBDDO...',
+    '...OOOO..OOOO...',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { O: '#101816', G: '#3b6844', H: '#a5c4f0', B: '#4e6f9e', D: '#2a3c5c' }
+);
+
+export const SPRITE_ITEM_FROSTBLOOM: PixelGrid16 = parseSprite16(
+  [
+    '.......OO.......',
+    '......OHHO......',
+    '....OOHCCHOO....',
+    '...OHCCWWCCHO...',
+    '..OHCWYYYYWCHO..',
+    '..OOCWYYYYWCOO..',
+    '...OOHCCCHHOO...',
+    '.....OOHHOO.....',
+    '......OGGO......',
+    '....OOGGGGOO....',
+    '...OGG.GG.GGO...',
+    '......OGGO......',
+    '......OGGO......',
+    '.......OO.......',
+    '................',
+    '................',
+  ],
+  { O: '#101924', H: '#e8f7ff', C: '#8cd4f5', W: '#ffffff', Y: '#f0cc69', G: '#4a8576' }
+);
+
+export const SPRITE_ITEM_LOTUS_PETAL: PixelGrid16 = parseSprite16(
+  [
+    '.......OO.......',
+    '......OPPO......',
+    '....OOPHHPOO....',
+    '...OPPHHHHPPO...',
+    '..OPPHWPPWHPPO..',
+    '..OPPPPYYPPPPO..',
+    '...OPPPYYPPPO...',
+    '...OOGPPPPGOO...',
+    '..OGGGGGGDDDGO..',
+    '..OOGGGGGDDDOO..',
+    '....OOOOOOOO....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { O: '#1c121b', P: '#d46ea8', H: '#f7b2db', W: '#ffe8f5', Y: '#ebd067', G: '#3e805a', D: '#265239' }
+);
+
+export const SPRITE_ITEM_SAFFRON: PixelGrid16 = parseSprite16(
+  [
+    '.......OO.......',
+    '....OORRRROO....',
+    '...ORROYYORRO...',
+    '..ORRYOOOOYRRO..',
+    '..OVVOOOOOOVVO..',
+    '..OVVVWWWWVVVO..',
+    '...OVVVVVVVVO...',
+    '....OOVVVVOO....',
+    '.....OOGGOO.....',
+    '....OGGGGGGO....',
+    '......OGGO......',
+    '......OGGO......',
+    '.......OO.......',
+    '................',
+    '................',
+    '................',
+  ],
+  { O: '#1a1019', R: '#d93f2b', Y: '#f0b23a', V: '#8f5ec2', W: '#cbb0eb', G: '#4a7f42' }
+);
+
+export const SPRITE_ITEM_EMBER_FROND: PixelGrid16 = parseSprite16(
+  [
+    '........OOO.....',
+    '......OOHHHO....',
+    '.....OHHFFFO....',
+    '...OOHFFRRRO....',
+    '..OHFFRROOOO....',
+    '..OFFRRODDDO....',
+    '...OORRODDDO....',
+    '....ORODDDO.....',
+    '...ORRODDDO.....',
+    '..OORRODDDO.....',
+    '....OOODDO......',
+    '.....ODDO.......',
+    '......OO........',
+    '................',
+    '................',
+    '................',
+  ],
+  { O: '#1c0d09', H: '#ffda6b', F: '#f0822b', R: '#bf361d', D: '#572219' }
+);
+
+export const SPRITE_ITEM_BLOOD_THISTLE: PixelGrid16 = parseSprite16(
+  [
+    '......O..O......',
+    '....OORRRROO....',
+    '...ORRRRRRRRO...',
+    '..ORRRHHHHRRRO..',
+    '..ORRRRRRRRRRO..',
+    '...OODDDDDDOO...',
+    '....OOGGGGOO....',
+    '..OOOGGGGGGOOO..',
+    '..OGGDGGGGDGGO..',
+    '...OO.OGGO.OO...',
+    '......OGGO......',
+    '......OGGO......',
+    '.......OO.......',
+    '................',
+    '................',
+    '................',
+  ],
+  { O: '#140b0e', R: '#a82238', H: '#e85b72', D: '#5c1421', G: '#3f5e39' }
+);
+
+export const SPRITE_ITEM_BIRCH_BARK: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '....OOOOOOOO....',
+    '...OWWWWWWWWO...',
+    '..OWWBBWWWWBWO..',
+    '..OWWWWWBWWWWO..',
+    '..OWBBWWWWWBWO..',
+    '..OWWWWWWWWWWO..',
+    '..OOWWWBBWWWOO..',
+    '...OWWWWWWWWO...',
+    '...OWBWWWWBWO...',
+    '...OTTTTTTTTO...',
+    '....OOOOOOOO....',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { O: '#1c1814', W: '#ebe6dc', B: '#3b3530', T: '#a38768' }
+);
+
+export const SPRITE_ITEM_BAKED_APPLE: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '........OO......',
+    '.......OCCO.....',
+    '.....OOOYYOOO...',
+    '....OBBHHHBBBO..',
+    '...OBHHHHHHHHBO.',
+    '...OBHHYYYYHHBO.',
+    '...OBRRRRRRRRBO.',
+    '...ODRRRRRRRRDO.',
+    '....ODDDDDDDDO..',
+    '..OODDDDDDDDDDO.',
+    '.OPPPPPPPPPPPPPO',
+    '..OOOOOOOOOOOO..',
+    '................',
+    '................',
+    '................',
+  ],
+  { O: '#1c110b', C: '#634124', Y: '#f0b84d', H: '#f7d68d', B: '#c97836', R: '#a63826', D: '#782e1d', P: '#9e8f7b' }
+);
+
+export const SPRITE_ITEM_FROSTBLOOM_TONIC: PixelGrid16 = parseSprite16(
+  [
+    '......OOOO......',
+    '......OYYO......',
+    '.....OOOOOO.....',
+    '......OGGO......',
+    '.....OGCCGO.....',
+    '....OGCCCCGO....',
+    '...OGCHWWCHGO...',
+    '...OGCCCCCCGO...',
+    '...OGBBBBBBGO...',
+    '...OGBBBBBBGO...',
+    '....OGGGGGGO....',
+    '.....OOOOOO.....',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { O: '#101821', Y: '#a67c44', G: '#9ec4d4', C: '#5ebee6', W: '#eefaff', H: '#a8e3fa', B: '#2e7aa6' }
+);
+
+export const SPRITE_ITEM_SAFFRON_LOAF: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '................',
+    '....OOOOOOOO....',
+    '...OYHHHHHHYO...',
+    '..OYHHYYYYHHYO..',
+    '..OYBYYYYYYBYO..',
+    '.OYBYYYRRYYYBYO.',
+    '.OBBYYYYYYYYBBO.',
+    '.ODBBBBBBBBBBDO.',
+    '..ODDDDDDDDDDO..',
+    '...OOOOOOOOOO...',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { O: '#1f1307', H: '#fae078', Y: '#eba934', B: '#b8761d', D: '#7a4a0c', R: '#d9482b' }
+);
+
+export const SPRITE_ITEM_LOTUS_ELIXIR: PixelGrid16 = parseSprite16(
+  [
+    '......OOOO......',
+    '......OYYO......',
+    '.....OOOOOO.....',
+    '......OGGO......',
+    '.....OGPPGO.....',
+    '....OGPPPPGO....',
+    '...OGPHWWPHGO...',
+    '...OGPPPPPPGO...',
+    '...OGDDDDDDGO...',
+    '...OGDDDDDDGO...',
+    '....OGGGGGGO....',
+    '.....OOOOOO.....',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { O: '#1b111c', Y: '#a67c44', G: '#b8c4c9', P: '#d96ca8', H: '#f7add8', W: '#fff0f9', D: '#8c2e66' }
+);
+
+export const SPRITE_ITEM_JUNIPER_CORDIAL: PixelGrid16 = parseSprite16(
+  [
+    '......OOOO......',
+    '......OCCO......',
+    '......OBBO......',
+    '......OBBO......',
+    '.....OOBBOO.....',
+    '....OBHHHHBO....',
+    '...OBBBBBBBBO...',
+    '...OBBWWWWBBO...',
+    '...OBBBBBBBBO...',
+    '...OBDDDDDDB0...',
+    '...OBDDDDDDBO...',
+    '....OBBBBBBO....',
+    '.....OOOOOO.....',
+    '................',
+    '................',
+    '................',
+  ].map((row) => row.replace('0', 'O')),
+  { O: '#10141c', C: '#9e703c', B: '#4f74ab', H: '#8db2e3', W: '#dfe8f5', D: '#2d4670' }
+);
+
+export const SPRITE_ITEM_SNOWBALL: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '................',
+    '.....OOOOOO.....',
+    '...OOWWWWWWO....',
+    '..OWWWHHHHHWO...',
+    '..OWWHHHHHHHWO..',
+    '..OWWWWWWWWCWO..',
+    '..OWWWWWWWCCWO..',
+    '..OOWWWCCCCWOO..',
+    '...OOWCCCCWOO...',
+    '....OOCCCCOO....',
+    '.....OOOOOO.....',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { O: '#182433', W: '#e8f3fa', H: '#ffffff', C: '#9fc5de' }
+);
+
 const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   gold_coin: SPRITE_ITEM_GOLD,
   soul_shard: SPRITE_ITEM_SOUL_SHARD,
@@ -7971,6 +8279,20 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   manual_brewing: SPRITE_ITEM_RECIPE_BOOK,
   herbal_compendium: SPRITE_ITEM_RECIPE_BOOK,
   smithing_codex: SPRITE_ITEM_RECIPE_BOOK,
+  wild_apple: SPRITE_ITEM_WILD_APPLE,
+  juniper_berry: SPRITE_ITEM_JUNIPER,
+  frostbloom_herb: SPRITE_ITEM_FROSTBLOOM,
+  lotus_petal: SPRITE_ITEM_LOTUS_PETAL,
+  saffron_threads: SPRITE_ITEM_SAFFRON,
+  ember_frond: SPRITE_ITEM_EMBER_FROND,
+  blood_thistle: SPRITE_ITEM_BLOOD_THISTLE,
+  birch_bark: SPRITE_ITEM_BIRCH_BARK,
+  baked_apple: SPRITE_ITEM_BAKED_APPLE,
+  frostbloom_tonic: SPRITE_ITEM_FROSTBLOOM_TONIC,
+  saffron_loaf: SPRITE_ITEM_SAFFRON_LOAF,
+  lotus_elixir: SPRITE_ITEM_LOTUS_ELIXIR,
+  juniper_cordial: SPRITE_ITEM_JUNIPER_CORDIAL,
+  snowball: SPRITE_ITEM_SNOWBALL,
 };
 
 export const ITEM_SPRITES: Record<string, PixelGrid16> = Object.fromEntries(

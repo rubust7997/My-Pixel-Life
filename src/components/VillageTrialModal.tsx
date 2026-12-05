@@ -55,25 +55,25 @@ export function VillageTrialModal({
                   : `Elder's Decree · ${event.townName}`}
               </h2>
             </div>
-            <p className="text-xs text-[#9fa4b5]">
+            <p className="text-xs text-[#bfa989]">
               Presided by Elder {event.elderName} · {factionName}
             </p>
           </div>
         </div>
 
-        <div className="bg-[#0b0d12] border border-[#262c3b] rounded-lg p-4 space-y-2.5 text-sm text-[#e5e1d8] leading-relaxed">
+        <div className="rpg-inset p-4 space-y-2.5 text-sm text-[#efe5d1] leading-relaxed">
           <p>{event.summary}</p>
           {event.type === 'village_trial' && (
-            <div className="pt-2 border-t border-[#1e2330] flex flex-wrap gap-3 text-xs font-mono-tabular text-[#9fa4b5]">
+            <div className="pt-2 border-t border-[#4a3925] flex flex-wrap gap-3 text-xs font-mono-tabular text-[#bfa989]">
               <span>Victim: {event.victimName}</span>
               <span aria-hidden="true">·</span>
               <span>Witnesses Present: {event.witnessCount ?? 1}</span>
               <span aria-hidden="true">·</span>
-              <span className="text-amber-300">Purse: <CoinAmount copper={playerGold} /></span>
+              <span className="text-[#f0cf7b]">Purse: <CoinAmount copper={playerGold} /></span>
             </div>
           )}
           {event.type === 'elder_decree' && event.rewardGold && (
-            <div className="pt-2 border-t border-[#1e2330] text-xs font-mono-tabular text-amber-300">
+            <div className="pt-2 border-t border-[#4a3925] text-xs font-mono-tabular text-[#f0cf7b]">
               Royal Stipend Granted: +<CoinAmount copper={event.rewardGold} />
             </div>
           )}
@@ -85,29 +85,25 @@ export function VillageTrialModal({
               type="button"
               disabled={!canPayFine}
               onClick={() => onResolveTrial('pay_fine', event)}
-              className={`w-full py-2.5 px-4 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-2 ${
-                canPayFine
-                  ? 'bg-amber-500 hover:bg-amber-400 text-[#0d0f14] cursor-pointer'
-                  : 'bg-[#1a1f2c] text-[#5c6378] cursor-not-allowed'
-              }`}
+              className="rpg-btn-gold w-full py-2.5 px-4 text-xs inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
             >
-              <Coins className="w-4 h-4" />
+              <Coins className="w-4 h-4 shrink-0" />
               Pay Blood-Wergild Fine ({formatCurrency(fine)}) — Clear Bounty
             </button>
             <button
               type="button"
               onClick={() => onResolveTrial('trial_combat', event)}
-              className="w-full py-2.5 px-4 rounded-lg bg-red-900/55 hover:bg-red-800/65 border border-red-700/60 text-red-100 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="rpg-btn-crimson w-full py-2.5 px-4 text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
             >
-              <Swords className="w-4 h-4" />
+              <Swords className="w-4 h-4 shrink-0" />
               Demand Trial by Combat (Face {event.elderName.split(' ')[0]}&apos;s Warden)
             </button>
             <button
               type="button"
               onClick={() => onResolveTrial('accept_exile', event)}
-              className="w-full py-2.5 px-4 rounded-lg bg-[#191e2b] hover:bg-[#23293b] border border-[#30384e] text-[#d4cfc4] text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="rpg-btn w-full py-2.5 px-4 text-[#efe5d1] text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
             >
-              <Footprints className="w-4 h-4" />
+              <Footprints className="w-4 h-4 shrink-0" />
               Accept Exile to the Hearth (-45 Rep)
             </button>
           </div>
@@ -115,7 +111,7 @@ export function VillageTrialModal({
           <button
             type="button"
             onClick={onDismissDecree}
-            className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0d0f14] text-xs font-semibold cursor-pointer"
+            className="rpg-btn-gold w-full py-2.5 px-4 text-xs whitespace-nowrap cursor-pointer"
           >
             Accept Honored Decree
           </button>

@@ -214,6 +214,14 @@ export function loadWorlds(): WorldSave[] {
             guildContracts,
             apiaryReadyDay: w.apiaryReadyDay && typeof w.apiaryReadyDay === 'object' ? w.apiaryReadyDay : {},
             snareTrapReadyDay: w.snareTrapReadyDay && typeof w.snareTrapReadyDay === 'object' ? w.snareTrapReadyDay : {},
+            activeRegionId: w.activeRegionId ?? 'heartlands',
+            discoveredRegions:
+              Array.isArray(w.discoveredRegions) && w.discoveredRegions.length > 0
+                ? w.discoveredRegions
+                : ['heartlands'],
+            regions: w.regions && typeof w.regions === 'object' ? w.regions : {},
+            snowPreTiles: Array.isArray(w.snowPreTiles) ? w.snowPreTiles : [],
+            introSeen: w.introSeen ?? true,
           };
         });
       }
@@ -259,6 +267,11 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
     timeOfDay: 0.16,
     weather: 'clear',
     weatherTimer: 95,
+    activeRegionId: 'heartlands',
+    discoveredRegions: ['heartlands'],
+    regions: {},
+    snowPreTiles: [],
+    introSeen: false,
     tileOverrides: [],
     harvestedNodeIds: [],
     depletedNodes: {},

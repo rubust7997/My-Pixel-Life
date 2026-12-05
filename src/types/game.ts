@@ -1,3 +1,10 @@
+export type RegionId =
+  | 'heartlands'
+  | 'frostfang_reach'
+  | 'thornmire_fen'
+  | 'suncrest_highlands'
+  | 'ashen_marches';
+
 export type BiomeType =
   | 'ashen_meadow'
   | 'gloomwood'
@@ -82,7 +89,20 @@ export type TileType =
   | 'oak_stool'
   | 'cupboard'
   | 'iron_lantern'
-  | 'hunting_trap';
+  | 'hunting_trap'
+  | 'wildflower_turf'
+  | 'snow_ground'
+  | 'snow_path'
+  | 'frost_marsh'
+  | 'ice_sheet'
+  | 'alpine_slate'
+  | 'moss_stone'
+  | 'peat_bog'
+  | 'amber_turf'
+  | 'limestone_ground'
+  | 'ash_sand'
+  | 'basalt_ground'
+  | 'region_gate';
 
 export type WorkstationKind =
   | 'campfire'
@@ -118,6 +138,12 @@ export type ResourceNodeType =
   | 'pine_tree'
   | 'ironwood_tree'
   | 'marsh_willow'
+  | 'birch_tree'
+  | 'frost_cedar'
+  | 'cypress_tree'
+  | 'maple_tree'
+  | 'apple_tree'
+  | 'charred_oak'
   | 'stone_outcrop'
   | 'clay_bank'
   | 'copper_vein'
@@ -125,13 +151,20 @@ export type ResourceNodeType =
   | 'silver_vein'
   | 'runestone_vein'
   | 'berry_bush'
+  | 'juniper_bush'
   | 'shadow_herb'
   | 'sunleaf_herb'
+  | 'frostbloom_herb'
+  | 'bog_lotus'
+  | 'saffron_crocus'
+  | 'ember_fern'
+  | 'blood_thistle'
   | 'mire_mushroom'
   | 'glowcap_shroom'
   | 'crypt_obelisk';
 
 export type ResourceQuality = 'poor' | 'standard' | 'rich' | 'pristine';
+export type TreeSizeVariant = 'sapling' | 'standard' | 'tall' | 'ancient';
 
 export interface ResourceNode {
   id: string;
@@ -143,6 +176,7 @@ export interface ResourceNode {
   biome: BiomeType;
   hitFlash: number;
   quality?: ResourceQuality;
+  sizeVariant?: TreeSizeVariant;
 }
 
 export type CropType =
@@ -1014,6 +1048,37 @@ export interface RemoteMissive {
   reply?: string;
 }
 
+export interface SnowTileBackup {
+  tx: number;
+  ty: number;
+  tile: TileType;
+  snowTile: TileType;
+}
+
+export interface RegionWorldState {
+  regionId: RegionId;
+  tileOverrides: TileOverride[];
+  breachedStructures?: Array<{ tx: number; ty: number; tile: TileType; maxHp: number; townName: string }>;
+  harvestedNodeIds?: string[];
+  depletedNodes?: Record<string, number>;
+  crops: CropPlot[];
+  mounts?: WorldMount[];
+  animals?: WorldAnimal[];
+  buildings?: VillageBuilding[];
+  strongholds?: StrongholdMarker[];
+  strongholdSupplies?: Record<string, Record<string, number>>;
+  caravans?: TradeCaravan[];
+  openedChests?: string[];
+  chestContainers?: Record<string, ChestContainer>;
+  villageFarmsSeeded?: boolean;
+  economyState?: Record<string, SettlementEconomy>;
+  signLabels?: Record<string, { title: string; profession: string }>;
+  apiaryReadyDay?: Record<string, number>;
+  snareTrapReadyDay?: Record<string, number>;
+  snowPreTiles?: SnowTileBackup[];
+  playerSpawn?: { tx: number; ty: number };
+}
+
 export interface WorldSave {
   id: string;
   name: string;
@@ -1022,6 +1087,10 @@ export interface WorldSave {
   timeOfDay: number;
   weather: WeatherType;
   weatherTimer: number;
+  activeRegionId?: RegionId;
+  discoveredRegions?: RegionId[];
+  regions?: Partial<Record<RegionId, RegionWorldState>>;
+  snowPreTiles?: SnowTileBackup[];
   tileOverrides: TileOverride[];
   breachedStructures?: Array<{ tx: number; ty: number; tile: TileType; maxHp: number; townName: string }>;
   harvestedNodeIds?: string[];
@@ -1048,6 +1117,7 @@ export interface WorldSave {
   apiaryReadyDay?: Record<string, number>;
   snareTrapReadyDay?: Record<string, number>;
   currencyVersion?: number;
+  introSeen?: boolean;
   killsTotal: number;
   updatedAt: number;
 }
