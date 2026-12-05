@@ -60,6 +60,8 @@ export type TileType =
   | 'stronghold_banner'
   | 'candelabra'
   | 'woven_rug'
+  | 'rush_mat'
+  | 'pelt_mat'
   | 'oak_bench'
   | 'bookshelf'
   | 'salting_barrel'
@@ -224,6 +226,16 @@ export interface CraftHistory {
   craftedDay?: number;
 }
 
+export type ArmorClassTier = 'cloth' | 'light' | 'medium' | 'heavy' | 'plate';
+
+export interface ForgedComponentEntry {
+  slotId: string;
+  slotLabel: string;
+  materialId: string;
+  materialName: string;
+  count: number;
+}
+
 export interface WeaponDef {
   id: string;
   name: string;
@@ -244,6 +256,11 @@ export interface WeaponDef {
   isUnique?: boolean;
   uniqueEffect?: string;
   craftHistory?: CraftHistory;
+  templateId?: string;
+  templateName?: string;
+  components?: ForgedComponentEntry[];
+  durability?: number;
+  maxDurability?: number;
 }
 
 export interface ShieldDef {
@@ -261,6 +278,11 @@ export interface ShieldDef {
   weight?: number;
   isUnique?: boolean;
   craftHistory?: CraftHistory;
+  templateId?: string;
+  templateName?: string;
+  components?: ForgedComponentEntry[];
+  durability?: number;
+  maxDurability?: number;
 }
 
 export type ArmorSlot = 'helm' | 'chest' | 'legs' | 'boots' | 'belt' | 'ring';
@@ -270,6 +292,7 @@ export interface ArmorDef {
   name: string;
   slot: ArmorSlot;
   material: WeaponMaterial;
+  armorClass?: ArmorClassTier;
   defense: number;
   hpBonus: number;
   arcanaBonus: number;
@@ -288,6 +311,11 @@ export interface ArmorDef {
   isUnique?: boolean;
   uniqueEffect?: string;
   craftHistory?: CraftHistory;
+  templateId?: string;
+  templateName?: string;
+  components?: ForgedComponentEntry[];
+  durability?: number;
+  maxDurability?: number;
 }
 
 export type SpellElement = 'fire' | 'frost' | 'shadow' | 'holy';
@@ -437,6 +465,8 @@ export interface CharacterSave {
   hotbar: HotbarSlot[];
   bestiary?: Partial<Record<EnemyKind, BestiaryEntry>>;
   wildlifeBestiary?: Partial<Record<AnimalKind, BestiaryEntry>>;
+  championBestiary?: Partial<Record<string, BestiaryEntry>>;
+  fishBestiary?: Partial<Record<string, BestiaryEntry>>;
   knownBlueprints?: string[];
   studiedTreatises?: string[];
   gold: number;
@@ -484,7 +514,10 @@ export type EnemyKind =
   | 'necromancer'
   | 'wraith'
   | 'dire_bat'
-  | 'plague_rider';
+  | 'plague_rider'
+  | 'bandit_raider'
+  | 'ash_spider'
+  | 'bone_golem';
 
 export type EnemyAIState = 'patrol' | 'stalk' | 'hunt' | 'flee' | 'bash';
 
@@ -706,7 +739,7 @@ export interface WorldNPC {
   downedTimer?: number;
   dead?: boolean;
   homeBuildingId?: string;
-  schedulePhase?: 'wander' | 'eat' | 'rest' | 'work';
+  schedulePhase?: 'wander' | 'eat' | 'rest' | 'work' | 'tavern';
   scheduleTimer?: number;
   walkPhase?: number;
   vx?: number;
@@ -812,6 +845,8 @@ export interface FloorMapData {
   nodes?: ResourceNode[];
   openedChests?: string[];
   cleared?: boolean;
+  layoutVersion?: number;
+  playerModified?: boolean;
 }
 
 export interface ChestItemEntry {
@@ -825,6 +860,8 @@ export interface ChestContainer {
   seeded: boolean;
   items: ChestItemEntry[];
   goldCopper: number;
+  weapons?: WeaponDef[];
+  shields?: ShieldDef[];
 }
 
 export interface VillageBuilding {

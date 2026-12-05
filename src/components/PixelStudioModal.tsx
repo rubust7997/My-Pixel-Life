@@ -652,13 +652,13 @@ export function PixelStudioModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
       onMouseUp={() => setIsDrawing(false)}
     >
-      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-4xl w-full max-h-[92vh] overflow-y-auto p-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-[#252b3a] pb-3">
+      <div className="rpg-panel max-w-4xl w-full max-h-[92vh] overflow-y-auto p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-[#4a3b2a] pb-3">
           <div>
-            <h2 className="font-display text-xl font-bold text-[#f5efe4]">
+            <h2 className="font-display text-xl font-bold text-[#f6ecd7]">
               {studioMode === 'mirror'
                 ? 'Standing Mirror · Paper-Doll Appearance'
                 : studioMode === 'groomer'

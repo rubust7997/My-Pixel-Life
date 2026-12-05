@@ -8,17 +8,15 @@ import {
   Shield,
   Sword,
   Sparkles,
-  Music,
-  VolumeX,
   Hammer,
   Trash2,
-  BookOpen,
 } from 'lucide-react';
 import { CharacterSave, RaceId, WorldSave } from '../types/game';
 import { RACES } from '../engine/catalog';
 import { buildWebSocketUrl } from '../engine/multiplayer';
 import { LayeredHeroIcon, RacePaperDollPreview } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
+import { PixelCornerRivets, PixelFiligreeRule, PixelHudIcon } from './MedievalChrome';
 import titleBackdropImg from '../assets/images/pixel_life_title_backdrop_1795957833842.jpg';
 
 interface TitleScreenProps {
@@ -129,13 +127,13 @@ export function TitleScreen({
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-[#141720] via-[#1b161e] to-[#0b0d12]" />
         )}
-        <div className="absolute inset-0 bg-gradient-to-r from-[#090b10]/96 via-[#090b10]/74 to-[#090b10]/20" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#090b10]/92 via-transparent to-[#090b10]/55" />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#08070a]/96 via-[#0a080c]/74 to-[#08070a]/22" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#08070a]/94 via-transparent to-[#08070a]/60" />
       </div>
 
       {/* Top Navigation & Music Bar */}
-      <header className="relative z-10 px-8 md:px-14 lg:px-20 pt-5 flex items-center justify-between">
-        <div className="flex items-center gap-2 bg-[#12151e]/88 border border-[#2c3140] rounded-lg p-1">
+      <header className="relative z-10 px-8 md:px-14 lg:px-20 pt-5 flex items-center justify-between gap-3">
+        <div className="rpg-hud-plate flex items-center gap-1 p-1">
           {[
             { id: 'play', label: 'Campaign & Co-op' },
             { id: 'heroes', label: 'Heroes & Races' },
@@ -145,8 +143,10 @@ export function TitleScreen({
               key={t.id}
               type="button"
               onClick={() => setMenuTab(t.id as typeof menuTab)}
-              className={`px-3.5 py-1.5 rounded text-xs font-semibold transition-colors cursor-pointer ${
-                menuTab === t.id ? 'bg-[#232838] text-amber-300' : 'text-[#9fa4b5] hover:text-[#e5e1d8]'
+              className={`px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                menuTab === t.id
+                  ? 'rpg-btn-gold text-[#f7eccd]'
+                  : 'text-[#b6a994] hover:text-[#f2e8d4] border border-transparent'
               }`}
             >
               {t.label}
@@ -157,9 +157,9 @@ export function TitleScreen({
         <button
           type="button"
           onClick={onToggleMusic}
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#12151e]/88 hover:bg-[#1c2130] border border-[#2c3140] text-xs font-medium text-[#e5e1d8] cursor-pointer"
+          className="rpg-btn inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-[#ede2cc] cursor-pointer whitespace-nowrap shrink-0"
         >
-          {musicEnabled ? <Music className="w-3.5 h-3.5 text-amber-400" /> : <VolumeX className="w-3.5 h-3.5 text-[#7c8296]" />}
+          <PixelHudIcon name={musicEnabled ? 'music' : 'sound_off'} size={16} />
           <span>{musicEnabled ? 'Music: On' : 'Music: Muted'}</span>
         </button>
       </header>
@@ -167,20 +167,27 @@ export function TitleScreen({
       {/* Main Left-Aligned Launch Panel */}
       <div className="relative z-10 flex-1 flex items-center px-8 md:px-14 lg:px-20">
         <div className="w-full max-w-[490px] space-y-5">
-          {/* Bespoke SVG Title Lockup */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-3">
-              <svg width="38" height="38" viewBox="0 0 38 38" className="shrink-0" aria-hidden="true">
-                <rect x="2" y="2" width="34" height="34" rx="4" fill="#171922" stroke="#cfa16b" strokeWidth="1.5" />
-                <path d="M19 7 L24 16 L21 16 L21 29 L17 29 L17 16 L14 16 Z" fill="#f29d38" />
-                <rect x="13" y="27" width="12" height="3" fill="#cfa16b" />
-                <circle cx="19" cy="14" r="2.2" fill="#f7d66d" />
-              </svg>
-              <h1 className="font-display text-4xl md:text-5xl font-bold tracking-wide text-[#f5efe4] leading-none">
+          {/* Bespoke Pixel-Crisp Medieval Title Lockup */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-3.5">
+              <div className="rpg-slot w-11 h-11 flex items-center justify-center shrink-0">
+                <svg width="32" height="32" viewBox="0 0 16 16" shapeRendering="crispEdges" className="pixelated" aria-hidden="true">
+                  <rect x="7" y="1" width="2" height="2" fill="#f7d66d" />
+                  <rect x="6" y="3" width="4" height="2" fill="#f29d38" />
+                  <rect x="5" y="5" width="6" height="2" fill="#e86a24" />
+                  <rect x="7" y="4" width="2" height="2" fill="#fff2b2" />
+                  <rect x="7" y="7" width="2" height="5" fill="#d8caa8" />
+                  <rect x="4" y="11" width="8" height="2" fill="#b78e46" />
+                  <rect x="5" y="11" width="6" height="1" fill="#e6c478" />
+                  <rect x="7" y="13" width="2" height="2" fill="#7c5b27" />
+                </svg>
+              </div>
+              <h1 className="font-display text-4xl md:text-5xl font-bold tracking-wide text-[#f6ecd7] leading-none drop-shadow-[0_3px_6px_rgba(0,0,0,0.92)]">
                 My Pixel Life
               </h1>
             </div>
-            <p className="text-sm text-[#b8b3a8] leading-relaxed max-w-md">
+            <PixelFiligreeRule />
+            <p className="text-sm text-[#c8bba4] leading-relaxed max-w-md">
               Summoned into a dying realm of mist, towns, and encroaching undead. Forge pixel arms,
               choose your race &amp; mounts, rise through the Adventurers&apos; Guild, and survive the night.
             </p>
@@ -189,22 +196,23 @@ export function TitleScreen({
           {menuTab === 'play' && (
             <>
               {/* Active Hero Summary Card */}
-              <div className="bg-[#12151e]/92 border border-[#2c3140] rounded-lg p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-[#9fa4b5]">Active Hero (Portable Save)</span>
+              <div className="rpg-panel relative p-4 space-y-3">
+                <PixelCornerRivets size={7} />
+                <div className="flex items-center justify-between gap-2 border-b border-[#3a2f22] pb-2">
+                  <span className="text-xs font-medium text-[#b6a78e]">Active Hero · Portable Save</span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={onOpenPixelStudioOnTitle}
-                      className="text-xs text-amber-400 hover:text-amber-300 font-medium whitespace-nowrap cursor-pointer"
+                      className="text-xs text-[#e6c16c] hover:text-[#f7de9c] font-medium whitespace-nowrap cursor-pointer"
                     >
                       Hero Sprite
                     </button>
-                    <span className="text-[#3a4052]" aria-hidden="true">·</span>
+                    <span className="text-[#5e4c36]" aria-hidden="true">·</span>
                     <button
                       type="button"
                       onClick={() => setMenuTab('heroes')}
-                      className="text-xs text-[#e5e1d8] hover:text-amber-300 font-medium whitespace-nowrap cursor-pointer"
+                      className="text-xs text-[#ede2cc] hover:text-[#e6c16c] font-medium whitespace-nowrap cursor-pointer"
                     >
                       Switch / New
                     </button>
@@ -213,21 +221,21 @@ export function TitleScreen({
 
                 {activeChar && (
                   <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded bg-[#0b0d12] border border-[#2c3140] flex items-center justify-center shrink-0">
-                      <LayeredHeroIcon character={activeChar} size={44} />
+                    <div className="rpg-slot w-12 h-12 flex items-center justify-center shrink-0">
+                      <LayeredHeroIcon character={activeChar} size={42} />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-bold text-[#f5efe4] truncate">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display text-sm font-bold text-[#f6ecd7] truncate">
                           {activeChar.name} · {activeRace.name}
                         </span>
-                        <span className="text-xs font-mono-tabular text-amber-300">Lv.{activeChar.stats.level}</span>
+                        <span className="text-xs font-mono-tabular text-[#e6c16c] shrink-0">Lv.{activeChar.stats.level}</span>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-[#9fa4b5] font-mono-tabular">
-                        <span className="inline-flex items-center gap-1"><Sword className="w-3 h-3 text-amber-400" /> {activeChar.stats.might} Might</span>
-                        <span className="inline-flex items-center gap-1"><Shield className="w-3 h-3 text-slate-300" /> {activeChar.stats.defense} Def</span>
-                        <span className="inline-flex items-center gap-1"><Sparkles className="w-3 h-3 text-purple-400" /> {activeChar.stats.arcana} Arc</span>
-                        <span className="inline-flex items-center gap-1"><Hammer className="w-3 h-3 text-emerald-300" /> {activeChar.stats.forging} Forge</span>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[#b6a78e] font-mono-tabular">
+                        <span className="inline-flex items-center gap-1"><Sword className="w-3 h-3 text-[#e09c44]" /> {activeChar.stats.might} Might</span>
+                        <span className="inline-flex items-center gap-1"><Shield className="w-3 h-3 text-[#c8ccd6]" /> {activeChar.stats.defense} Def</span>
+                        <span className="inline-flex items-center gap-1"><Sparkles className="w-3 h-3 text-[#b58ee8]" /> {activeChar.stats.arcana} Arc</span>
+                        <span className="inline-flex items-center gap-1"><Hammer className="w-3 h-3 text-[#7bc998]" /> {activeChar.stats.forging} Forge</span>
                       </div>
                     </div>
                   </div>
@@ -235,13 +243,14 @@ export function TitleScreen({
               </div>
 
               {/* Solo Realm vs Co-op Bastion */}
-              <div className="bg-[#12151e]/92 border border-[#2c3140] rounded-lg p-4 space-y-3">
-                <div className="flex items-center gap-1 p-1 bg-[#0b0d12] rounded-md border border-[#252a38]">
+              <div className="rpg-panel relative p-4 space-y-3">
+                <PixelCornerRivets size={7} />
+                <div className="rpg-inset flex items-center gap-1 p-1">
                   <button
                     type="button"
                     onClick={() => setCoopMode(false)}
-                    className={`flex-1 inline-flex items-center justify-center gap-2 py-1.5 px-3 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
-                      !coopMode ? 'bg-[#232838] text-amber-300' : 'text-[#9fa4b5] hover:text-[#e5e1d8]'
+                    className={`flex-1 inline-flex items-center justify-center gap-2 py-1.5 px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      !coopMode ? 'rpg-btn-gold text-[#f7eccd]' : 'text-[#b0a28b] hover:text-[#f2e8d4]'
                     }`}
                   >
                     <Globe className="w-3.5 h-3.5" />
@@ -250,8 +259,8 @@ export function TitleScreen({
                   <button
                     type="button"
                     onClick={() => setCoopMode(true)}
-                    className={`flex-1 inline-flex items-center justify-center gap-2 py-1.5 px-3 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
-                      coopMode ? 'bg-[#232838] text-amber-300' : 'text-[#9fa4b5] hover:text-[#e5e1d8]'
+                    className={`flex-1 inline-flex items-center justify-center gap-2 py-1.5 px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      coopMode ? 'rpg-btn-gold text-[#f7eccd]' : 'text-[#b0a28b] hover:text-[#f2e8d4]'
                     }`}
                   >
                     <Users className="w-3.5 h-3.5" />
@@ -427,7 +436,7 @@ export function TitleScreen({
               <button
                 type="button"
                 onClick={handleStart}
-                className="w-full py-3.5 px-6 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0d0f14] font-display font-bold text-base tracking-wide transition-colors shadow-lg shadow-amber-950/40 cursor-pointer"
+                className="rpg-btn-gold w-full py-3.5 px-6 font-display font-bold text-base tracking-wider text-[#fbf2dc] cursor-pointer shadow-[0_6px_18px_rgba(0,0,0,0.75)]"
               >
                 {coopMode ? 'Enter Co-op Realm' : selectedWorldId === 'new' ? 'Enter Dying World' : 'Continue Survival'}
               </button>
@@ -435,13 +444,14 @@ export function TitleScreen({
           )}
 
           {menuTab === 'heroes' && (
-            <div className="bg-[#12151e]/94 border border-[#2c3140] rounded-lg p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-[#f5efe4]">Hero Roster &amp; Race Creation</span>
+            <div className="rpg-panel relative p-4 space-y-3">
+              <PixelCornerRivets size={7} />
+              <div className="flex items-center justify-between border-b border-[#3a2f22] pb-2">
+                <span className="font-display text-sm font-bold text-[#f6ecd7]">Hero Roster &amp; Race Creation</span>
                 <button
                   type="button"
                   onClick={() => setShowNewChar((v) => !v)}
-                  className="inline-flex items-center gap-1 text-xs text-amber-300 hover:text-amber-200 font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs text-[#e6c16c] hover:text-[#f7de9c] font-semibold cursor-pointer whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   {showNewChar ? 'Back to Roster' : 'Create New Hero'}
@@ -588,9 +598,10 @@ export function TitleScreen({
           )}
 
           {menuTab === 'codex' && (
-            <div className="bg-[#12151e]/94 border border-[#2c3140] rounded-lg p-4 space-y-2.5 text-xs text-[#d4cfc4]">
-              <div className="flex items-center gap-2 text-sm font-semibold text-[#f5efe4]">
-                <BookOpen className="w-4 h-4 text-amber-400" />
+            <div className="rpg-panel relative p-4 space-y-2.5 text-xs text-[#d6cab3]">
+              <PixelCornerRivets size={7} />
+              <div className="flex items-center gap-2 font-display text-sm font-bold text-[#f6ecd7] border-b border-[#3a2f22] pb-2">
+                <PixelHudIcon name="journal" size={16} />
                 <span>Survival &amp; Combat Controls</span>
               </div>
               <div className="grid grid-cols-2 gap-2 font-mono-tabular text-[11px]">
@@ -600,13 +611,13 @@ export function TitleScreen({
                 <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">C / Shift — Stealth Ambush</div>
                 <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">E — Talk / Enter Door, Crypt, Stairs</div>
                 <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">V — Mount / Dismount Steed</div>
-                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">I — Equipment, Skills &amp; Class</div>
-                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">B — Adventurers&apos; Guild &amp; Factions</div>
+                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">I — Character, Stats &amp; Equipment</div>
+                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">B — Open Bags · J — Factions</div>
                 <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">U — Bestiary · K — Craft · G — Garrison</div>
                 <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">R — Cast Equipped Spell</div>
               </div>
               <p className="text-[11px] text-[#9fa4b5] leading-relaxed">
-                Pixel appearance is bound to real stations: use a <span className="text-amber-300">Standing Mirror</span> for your hero, an <span className="text-amber-300">Anvil</span> for equipped gear, a <span className="text-amber-300">Bastion Forge</span> for new arms, a <span className="text-amber-300">Beast Groomer</span> for mounts, and an <span className="text-amber-300">Arcane Lectern</span> for spells. Build <span className="text-amber-300">Doors &amp; Stairs</span> for multi-floor homes, place <span className="text-amber-300">Deed Signs</span> to sell/rent/donate village homes, and descend into <span className="text-purple-300">Crypt Portals</span>!
+                Pixel appearance is bound to real stations: use a <span className="text-amber-300">Standing Mirror</span> for your hero, an <span className="text-amber-300">Anvil</span> for equipped gear, a <span className="text-amber-300">Bastion Forge</span> for template &amp; custom arms, a <span className="text-amber-300">Beast Groomer</span> for mounts, and an <span className="text-amber-300">Arcane Lectern</span> for spells. Dispatch ravens from physical <span className="text-amber-300">Raven Coops</span> in settlements, build <span className="text-amber-300">Doors &amp; Stairs</span> for multi-floor homes, and descend into <span className="text-purple-300">Crypt Portals</span>!
               </p>
             </div>
           )}
@@ -615,7 +626,7 @@ export function TitleScreen({
 
       {/* Footer */}
       <footer className="relative z-10 px-8 md:px-14 lg:px-20 py-4 flex items-center justify-between text-xs text-[#9fa4b5]">
-        <span>WASD Move · Left-Click Attack/Tool · Right-Click/F Block · E Interact/Enter · I Equip/Skills · B Guild · V Mount</span>
+        <span>WASD Move · Left-Click Attack/Tool · Right-Click/F Block · E Interact · I Character · B Bags · J Factions · V Mount</span>
         <span className="hidden sm:inline font-mono-tabular">Web · Linux · Windows</span>
       </footer>
     </div>

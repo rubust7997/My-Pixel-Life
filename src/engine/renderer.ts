@@ -1341,6 +1341,82 @@ function getStaticTileCanvas(tile: TileType, tx: number, ty: number): HTMLCanvas
         ctx.fillRect(14, 14, 4, 4);
       });
 
+    case 'rush_mat':
+      return getCachedTileVariant('rush_mat_ovl', (px, ctx) => {
+        // Dark hemp shadow & stitched border
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.fillRect(3, 5, 27, 24);
+        ctx.fillStyle = '#3d2a16';
+        ctx.fillRect(2, 4, 28, 24);
+        ctx.fillStyle = '#6e502a';
+        ctx.fillRect(3, 5, 26, 22);
+        // Braided golden-reed herringbone weave
+        for (let y = 6; y < 26; y++) {
+          for (let x = 4; x < 28; x++) {
+            const diag = (x + (y % 4 < 2 ? y : -y)) & 3;
+            const col =
+              diag === 0 ? '#e3c882' : diag === 1 ? '#c7a45b' : diag === 2 ? '#a88440' : '#8c6b2f';
+            px(x, y, col);
+          }
+        }
+        // Cross-stitch flax binding cords
+        for (let x = 6; x < 27; x += 6) {
+          for (let y = 5; y < 27; y += 2) {
+            px(x, y, '#543b1e');
+          }
+        }
+        // Subtle end fringe tufts
+        for (let y = 6; y < 26; y += 3) {
+          px(1, y, '#c9ab65');
+          px(30, y, '#c9ab65');
+        }
+      });
+
+    case 'pelt_mat':
+      return getCachedTileVariant('pelt_mat_ovl', (px, ctx) => {
+        // Soft drop shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.26)';
+        ctx.fillRect(6, 7, 21, 20);
+        // Splayed paws (tanned leather trim + dark fur)
+        const paws: Array<[number, number]> = [
+          [4, 4],
+          [23, 4],
+          [4, 23],
+          [23, 23],
+        ];
+        for (const [bx, by] of paws) {
+          ctx.fillStyle = '#241a12';
+          ctx.fillRect(bx, by, 5, 5);
+          ctx.fillStyle = '#735030';
+          ctx.fillRect(bx + 1, by + 1, 3, 3);
+        }
+        // Main wolf-pelt body
+        ctx.fillStyle = '#1f1c20';
+        ctx.fillRect(6, 6, 20, 20);
+        ctx.fillStyle = '#6e4e32';
+        ctx.fillRect(7, 7, 18, 18);
+        ctx.fillStyle = '#4f5259';
+        ctx.fillRect(8, 7, 16, 18);
+        ctx.fillStyle = '#7d818a';
+        ctx.fillRect(10, 9, 12, 14);
+        // Spine highlight & textured fur tufts
+        ctx.fillStyle = '#b4b8c2';
+        ctx.fillRect(13, 10, 6, 12);
+        ctx.fillStyle = '#383a40';
+        ctx.fillRect(15, 9, 2, 14);
+        for (let y = 8; y < 24; y += 3) {
+          px(9, y, '#383a40');
+          px(22, y + 1, '#383a40');
+          px(12, y, '#9fa4b0');
+          px(19, y, '#9fa4b0');
+        }
+        // Tail tuft at south edge
+        ctx.fillStyle = '#2f3138';
+        ctx.fillRect(14, 25, 4, 4);
+        ctx.fillStyle = '#9da1ab';
+        ctx.fillRect(15, 26, 2, 2);
+      });
+
     case 'oak_bench':
       return getCachedTileVariant('oak_bench_ovl', (px, ctx) => {
         ctx.fillStyle = 'rgba(0,0,0,0.28)';
@@ -1761,6 +1837,8 @@ const FURNITURE_FLOOR_DEFAULT: Partial<Record<TileType, TileType>> = {
   stronghold_banner: 'grass',
   candelabra: 'wood_floor',
   woven_rug: 'wood_floor',
+  rush_mat: 'wood_floor',
+  pelt_mat: 'wood_floor',
   oak_bench: 'wood_floor',
   bookshelf: 'wood_floor',
   salting_barrel: 'wood_floor',
@@ -2571,6 +2649,8 @@ function drawStructureDamageOverlay(
     tile === 'carpenter_bench' ||
     tile === 'tanning_vat' ||
     tile === 'woven_rug' ||
+    tile === 'rush_mat' ||
+    tile === 'pelt_mat' ||
     tile === 'grain_sacks' ||
     tile === 'butcher_block' ||
     tile === 'raven_coop' ||

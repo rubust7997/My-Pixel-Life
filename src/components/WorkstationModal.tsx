@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { X, Flame, Hammer, Palette, CircleDot, Lock, Wrench, FlaskConical, Utensils, Minus, Plus } from 'lucide-react';
+import { X, Flame, Hammer, Palette, CircleDot, Lock, Wrench, FlaskConical, Utensils, Minus, Plus, Package } from 'lucide-react';
 import { CharacterSave, WorkstationKind } from '../types/game';
 import {
   CRAFTING_RECIPES,
@@ -16,6 +16,7 @@ import { BLUEPRINT_DEFS } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
 import { StudioEditTarget } from './PixelStudioModal';
+import { PixelCornerRivets, PixelHudIcon } from './MedievalChrome';
 
 interface WorkstationModalProps {
   kind: WorkstationKind;
@@ -23,7 +24,9 @@ interface WorkstationModalProps {
   onCraftRecipe: (recipeId: string, count?: number) => boolean;
   onHardenEquipped: (kind: 'weapon' | 'shield' | 'armor', id: string) => { ok: boolean; message: string };
   onOpenForgeStudio: () => void;
+  onOpenModularForge?: (initialCategory?: 'weapon' | 'armor' | 'shield', initialTemplateId?: string) => void;
   onOpenAnvilCustomize: (target: StudioEditTarget) => void;
+  onOpenStorage?: () => void;
   onClose: () => void;
 }
 
@@ -153,13 +156,13 @@ function getCarpenterGroup(rec: CraftingRecipe): 'all' | 'masonry' | 'timber' | 
 function getCookingGroup(rec: CraftingRecipe): 'all' | 'roast' | 'stew' | 'remedy' {
   const id = rec.outputId;
   if (id === 'warmth_balm') return 'remedy';
-  if (id === 'mutton_stew' || id === 'mushroom_stew' || id === 'garlic_broth') return 'stew';
+  if (id === 'mutton_stew' || id === 'mushroom_stew' || id === 'garlic_broth' || id === 'grain_pottage') return 'stew';
   return 'roast';
 }
 
 function getBakeryGroup(rec: CraftingRecipe): 'all' | 'loaves' | 'pastries' {
   const id = rec.outputId;
-  if (id === 'bread' || id === 'garlic_flatbread') return 'loaves';
+  if (id === 'bread' || id === 'garlic_flatbread' || id === 'barley_loaf' || id === 'hardtack') return 'loaves';
   return 'pastries';
 }
 
@@ -169,7 +172,9 @@ export function WorkstationModal({
   onCraftRecipe,
   onHardenEquipped,
   onOpenForgeStudio,
+  onOpenModularForge,
   onOpenAnvilCustomize,
+  onOpenStorage,
   onClose,
 }: WorkstationModalProps) {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -359,62 +364,104 @@ export function WorkstationModal({
             ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+      <div className="rpg-panel max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+        <PixelCornerRivets size={14} tone="gold" />
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#252b3a] px-5 py-3.5 shrink-0">
+        <div className="rpg-header-band flex items-center justify-between px-5 py-3.5 shrink-0 gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-lg bg-[#0b0d12] border border-[#2c3347] flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rpg-slot flex items-center justify-center shrink-0">
               {(stationKey === 'campfire' ||
                 stationKey === 'hearth' ||
                 stationKey === 'bakery_oven' ||
                 stationKey === 'smelter' ||
-                stationKey === 'smoke_rack') && <Flame className="w-5 h-5 text-amber-400" />}
-              {(stationKey === 'forge' || stationKey === 'mason_bench') && <Hammer className="w-5 h-5 text-amber-400" />}
-              {(stationKey === 'carpenter_bench' || stationKey === 'loom_bench') && <Wrench className="w-5 h-5 text-amber-400" />}
-              {stationKey === 'anvil' && <Palette className="w-5 h-5 text-amber-400" />}
+                stationKey === 'smoke_rack') && <Flame className="w-5 h-5 text-[#f0cf7b]" />}
+              {(stationKey === 'forge' || stationKey === 'mason_bench') && <Hammer className="w-5 h-5 text-[#f0cf7b]" />}
+              {(stationKey === 'carpenter_bench' || stationKey === 'loom_bench') && <Wrench className="w-5 h-5 text-[#f0cf7b]" />}
+              {stationKey === 'anvil' && <Palette className="w-5 h-5 text-[#f0cf7b]" />}
               {(stationKey === 'mill' || stationKey === 'drying_rack' || stationKey === 'apiary') && (
-                <CircleDot className="w-5 h-5 text-amber-400" />
+                <CircleDot className="w-5 h-5 text-[#f0cf7b]" />
               )}
-              {stationKey === 'butcher_block' && <Utensils className="w-5 h-5 text-amber-400" />}
+              {stationKey === 'butcher_block' && <Utensils className="w-5 h-5 text-[#f0cf7b]" />}
               {(stationKey === 'apothecary_bench' ||
                 stationKey === 'tanning_vat' ||
                 stationKey === 'salting_barrel' ||
-                stationKey === 'brewing_vat') && <FlaskConical className="w-5 h-5 text-amber-400" />}
+                stationKey === 'brewing_vat') && <FlaskConical className="w-5 h-5 text-[#f0cf7b]" />}
             </div>
             <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#f5efe4] truncate">{meta.title}</h2>
-              <p className="text-xs text-[#9fa4b5] truncate">{meta.desc}</p>
+              <h2 className="font-display text-lg font-bold text-[#f5e7c6] truncate">{meta.title}</h2>
+              <p className="text-xs text-[#bfa989] truncate">{meta.desc}</p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Forge Studio Shortcut */}
-        {stationKey === 'forge' && (
-          <div className="px-5 py-2.5 bg-[#0d1017] border-b border-[#222736] flex flex-wrap items-center justify-between gap-3 shrink-0">
-            <div className="text-xs text-[#b8b3a8]">
-              Forge custom weapons, shields, and armor scaled by Forging Lv.{character.stats.forging}.
-            </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {stationKey === 'salting_barrel' && onOpenStorage && (
+              <button
+                type="button"
+                onClick={onOpenStorage}
+                className="rpg-btn px-3 py-1.5 text-xs font-semibold text-[#f2cf78] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <PixelHudIcon name="chest" size={14} />
+                Barrel Storage
+              </button>
+            )}
             <button
               type="button"
-              onClick={onOpenForgeStudio}
-              className="px-3.5 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-[#0d0f14] font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={onClose}
+              className="rpg-btn w-9 h-9 flex items-center justify-center text-[#f0d394] cursor-pointer shrink-0"
+              aria-label={`Close ${meta.title}`}
             >
-              Open Forge Studio (Custom Gear)
+              <X className="w-4 h-4" />
             </button>
+          </div>
+        </div>
+
+        {/* Modular Template Forge & Pixel Studio Shortcuts */}
+        {(stationKey === 'forge' ||
+          stationKey === 'anvil' ||
+          stationKey === 'tanning_vat' ||
+          stationKey === 'loom_bench') && (
+          <div className="px-5 py-2.5 rpg-tex-stone border-b border-[#4a3925] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+            <div className="text-xs text-[#d6c8b0]">
+              {stationKey === 'tanning_vat'
+                ? 'Assemble custom leather brigandines, boots, and belts using material slots.'
+                : stationKey === 'loom_bench'
+                  ? 'Tailor quilted gambesons and cloth-lined armor with custom stuffing & ties.'
+                  : `Assemble template weapons, shields & armor with per-part materials (Forging Lv.${character.stats.forging}).`}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {onOpenModularForge && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (stationKey === 'tanning_vat') onOpenModularForge('armor', 'tpl_brigandine');
+                    else if (stationKey === 'loom_bench') onOpenModularForge('armor', 'tpl_gambeson');
+                    else onOpenModularForge('armor', 'tpl_breastplate');
+                  }}
+                  className="rpg-btn-gold px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {stationKey === 'tanning_vat'
+                    ? 'Leather Template Bench'
+                    : stationKey === 'loom_bench'
+                      ? 'Tailor Armor Templates'
+                      : 'Template & Slot Forge'}
+                </button>
+              )}
+              {stationKey === 'forge' && (
+                <button
+                  type="button"
+                  onClick={onOpenForgeStudio}
+                  className="rpg-btn px-3 py-1.5 text-xs text-[#e6d5b8] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Pixel Art Studio
+                </button>
+              )}
+            </div>
           </div>
         )}
 
         {/* Filter Bar (for recipe stations) */}
         {stationKey !== 'anvil' && allStationRecipes.length > 0 && (
-          <div className="px-5 py-2 bg-[#0e1118] border-b border-[#222736] flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="px-5 py-2 rpg-tex-stone border-b border-[#4a3925] flex flex-wrap items-center gap-1.5 shrink-0">
             {filterTabs.map((t) => (
               <button
                 key={t.id}
@@ -423,10 +470,10 @@ export function WorkstationModal({
                   setSubFilter(t.id);
                   setBatchQty(1);
                 }}
-                className={`px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   subFilter === t.id
-                    ? 'bg-[#252d40] text-amber-300 border border-[#3a4562]'
-                    : 'bg-[#141824] text-[#8d93a6] border border-transparent hover:text-[#e5e1d8]'
+                    ? 'bg-[#362617] text-[#f5d88f] border border-[#b89152]'
+                    : 'bg-[#17120e] text-[#a89275] border border-[#3a2d1e] hover:text-[#f2e6cf] hover:border-[#6e5433]'
                 }`}
               >
                 {t.label}
@@ -592,6 +639,9 @@ export function WorkstationModal({
                   const selected = activeRecipe?.id === rec.id;
                   const primaryIng = rec.ingredients[0];
                   const primaryName = ITEM_CATALOG[primaryIng.id]?.name ?? primaryIng.id;
+                  const missingIngs = rec.ingredients.filter((ing) => countOf(ing.id) < ing.count);
+                  const firstMissing = missingIngs[0];
+                  const readyIngCount = rec.ingredients.length - missingIngs.length;
 
                   return (
                     <button
@@ -622,17 +672,33 @@ export function WorkstationModal({
                             <span className="text-amber-300 font-mono-tabular">x{rec.outputCount}</span>
                           </div>
                           <div className="text-[11px] font-mono-tabular text-[#8d93a6] truncate">
-                            Uses {primaryName} ({countOf(primaryIng.id)}/{primaryIng.count})
-                            {rec.ingredients.length > 1 ? ` +${rec.ingredients.length - 1} more` : ''}
+                            {firstMissing ? (
+                              <>
+                                Missing {ITEM_CATALOG[firstMissing.id]?.name ?? firstMissing.id} (
+                                {countOf(firstMissing.id)}/{firstMissing.count})
+                                {missingIngs.length > 1 ? ` +${missingIngs.length - 1} more` : ''}
+                              </>
+                            ) : (
+                              <>
+                                Uses {primaryName} ({countOf(primaryIng.id)}/{primaryIng.count})
+                                {rec.ingredients.length > 1 ? ` +${rec.ingredients.length - 1} more` : ''}
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>
                       <span
                         className={`text-[11px] font-mono-tabular shrink-0 ${
-                          !hasBp || !discovered ? 'text-amber-300' : ready ? 'text-emerald-300' : 'text-[#6c7388]'
+                          !hasBp || !discovered ? 'text-amber-300' : ready ? 'text-emerald-300' : 'text-[#8d93a6]'
                         }`}
                       >
-                        {!hasBp ? 'Blueprint' : !discovered ? 'Locked' : ready ? 'Ready' : 'Need Mats'}
+                        {!hasBp
+                          ? 'Blueprint'
+                          : !discovered
+                            ? 'Locked'
+                            : ready
+                              ? 'Ready'
+                              : `${readyIngCount}/${rec.ingredients.length}`}
                       </span>
                     </button>
                   );
@@ -802,14 +868,21 @@ export function WorkstationModal({
                               });
                             }
                           }}
-                          className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-[#1a1e29] disabled:text-[#5c6378] text-[#0d0f14] font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                          className="rpg-btn-gold w-full py-2.5 px-4 text-xs font-display tracking-wide whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           {!activeHasBlueprint
                             ? 'Blueprint Locked'
                             : !activeIsDiscovered
                               ? 'Recipe Undiscovered'
                               : maxBatchCount <= 0
-                                ? 'Missing Materials'
+                                ? (() => {
+                                    const miss = activeRecipe.ingredients.find(
+                                      (ing) => countOf(ing.id) < ing.count * effectiveQty
+                                    );
+                                    if (!miss) return 'Missing Ingredients';
+                                    const shortBy = Math.max(1, miss.count * effectiveQty - countOf(miss.id));
+                                    return `Need ${shortBy} more ${ITEM_CATALOG[miss.id]?.name ?? miss.id}`;
+                                  })()
                                 : effectiveQty > 1
                                   ? `${meta.verb} ${effectiveQty}x (${totalOut} ${displayName})`
                                   : `${meta.verb} ${displayName}`}

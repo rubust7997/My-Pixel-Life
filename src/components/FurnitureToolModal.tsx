@@ -10,6 +10,7 @@ import {
 import { getQualityLabel } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
+import { PixelCornerRivets, PixelHudIcon } from './MedievalChrome';
 
 export type FurnitureToolKind = 'bookshelf' | 'weapon_rack' | 'grain_sacks';
 
@@ -72,12 +73,17 @@ const ARCHIVE_TREATISES: TreatiseDef[] = [
 
 const GRAIN_SACK_RECIPE_IDS = [
   'r_wheat',
+  'r_barley_seed',
+  'r_hops_seed',
   'r_compost_seeds',
   'r_flax_seed',
   'r_cabbage_seed',
   'r_garlic_seed',
+  'r_chamomile_seed',
   'r_poppy_seed',
+  'r_nightshade',
   'r_sunroot',
+  'r_mandrake_seed',
 ];
 
 interface FurnitureToolModalProps {
@@ -89,6 +95,7 @@ interface FurnitureToolModalProps {
   onEquipShield: (id: string | null) => void;
   onWhetWeapon: (weaponId: string, catalyst: 'stone' | 'animal_fat') => { ok: boolean; message: string };
   onWinnowRecipe: (recipeId: string, count: number) => boolean;
+  onOpenStorage?: () => void;
   onClose: () => void;
 }
 
@@ -101,6 +108,7 @@ export function FurnitureToolModal({
   onEquipShield,
   onWhetWeapon,
   onWinnowRecipe,
+  onOpenStorage,
   onClose,
 }: FurnitureToolModalProps) {
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -161,28 +169,46 @@ export function FurnitureToolModal({
         : 'Select harvested grain, crops, or spoiled scraps to winnow into planting seeds.';
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-4xl w-full max-h-[86vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+      <div className="rpg-panel max-w-4xl w-full max-h-[86vh] flex flex-col overflow-hidden">
+        <PixelCornerRivets size={14} tone="gold" />
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#252b3a] px-5 py-3.5 shrink-0">
+        <div className="rpg-header-band flex items-center justify-between px-5 py-3.5 shrink-0 gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-lg bg-[#0b0d12] border border-[#2c3347] flex items-center justify-center shrink-0">
-              {kind === 'bookshelf' && <BookOpen className="w-5 h-5 text-amber-400" />}
-              {kind === 'weapon_rack' && <Swords className="w-5 h-5 text-amber-400" />}
-              {kind === 'grain_sacks' && <Package className="w-5 h-5 text-amber-400" />}
+            <div className="w-10 h-10 rpg-slot flex items-center justify-center shrink-0">
+              {kind === 'bookshelf' && <BookOpen className="w-5 h-5 text-[#f0cf7b]" />}
+              {kind === 'weapon_rack' && <Swords className="w-5 h-5 text-[#f0cf7b]" />}
+              {kind === 'grain_sacks' && <Package className="w-5 h-5 text-[#f0cf7b]" />}
             </div>
             <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#f5efe4] truncate">{headerTitle}</h2>
-              <p className="text-xs text-[#9fa4b5] truncate">{headerDesc}</p>
+              <h2 className="font-display text-lg font-bold text-[#f5e7c6] truncate">{headerTitle}</h2>
+              <p className="text-xs text-[#bfa989] truncate">{headerDesc}</p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenStorage && (
+              <button
+                type="button"
+                onClick={onOpenStorage}
+                className="rpg-btn px-3 py-1.5 text-xs font-semibold text-[#f2cf78] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <PixelHudIcon name="chest" size={14} />
+                {kind === 'bookshelf'
+                  ? 'Shelf Inventory'
+                  : kind === 'weapon_rack'
+                    ? 'Rack Storage'
+                    : 'Sack Storage'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rpg-btn w-9 h-9 flex items-center justify-center text-[#f0d394] cursor-pointer shrink-0"
+              aria-label={`Close ${headerTitle}`}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {feedback && (
@@ -582,7 +608,7 @@ export function FurnitureToolModal({
                       </div>
                     </div>
                     <span className={`text-[11px] font-mono-tabular shrink-0 ${ready ? 'text-emerald-300' : 'text-[#6c7388]'}`}>
-                      {ready ? 'Ready' : 'Empty'}
+                      {ready ? 'Ready' : `${countOf(ing.id)}/${ing.count}`}
                     </span>
                   </button>
                 );

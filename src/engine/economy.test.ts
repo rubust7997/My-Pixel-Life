@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  BESTIARY_DEFS,
+  CHAMPION_BESTIARY_DEFS,
   computeFoodCraftQuality,
   CRAFTING_RECIPES,
   createDefaultCharacter,
+  FAUNA_BESTIARY_DEFS,
+  FISH_BESTIARY_DEFS,
   FISH_SPECIES,
   getDiscoveredStarterRecipes,
   getSeasonForDay,
@@ -11,9 +15,18 @@ import {
   getSeasonLabel,
   isRecipeDiscovered,
   ITEM_CATALOG,
+  MOUNTS,
   WILDLIFE_BESTIARY_DEFS,
 } from './catalog';
 import { createSettlementEconomy, MARKET_ITEM_META, quoteItemInSettlement, quoteSaleBatch, tickSettlementEconomiesForDawn } from './economy';
+import {
+  computeEquippedArmorProfile,
+  createForgedArmor,
+  createForgedShield,
+  createForgedWeapon,
+  MODULAR_TEMPLATES,
+  previewModularCraft,
+} from './modularForge';
 import { TileType, TownInfo, WorldNPC, WorldSave } from '../types/game';
 import { getProfessionTradeCatalog, getTeachableRecipesForNpc } from './offlineDM';
 import { buildNpcPaperDollSpec } from './paperDoll';
@@ -26,6 +39,21 @@ import {
 } from './arrowSprites';
 import { isValidSpriteGrid, ITEM_SPRITES } from './pixelArt';
 import { resolveUnderlyingFloor } from './renderer';
+import { generateBuildingFloorLayout } from './interiorLayouts';
+import {
+  canNpcVisitTavern,
+  collectTavernTaproomSpots,
+  getTavernVisitChance,
+  isTavernCurfew,
+  isTavernDrinkItem,
+  isTavernSocialWindow,
+  pickTavernGreeting,
+  pickTavernRevelryLine,
+  pickTavernSpotForNpc,
+  TAVERN_DRINK_IDS,
+  TAVERN_SNACK_IDS,
+} from './tavernSocial';
+import { isTileSolid } from './worldGen';
 
 const town: TownInfo = { name: 'Millfield', tx: 1, ty: 0, kind: 'outpost' };
 const character = createDefaultCharacter('Test', 'Hearthbound', 'human');
@@ -518,4 +546,276 @@ test('8-directional arrow sprite model provides 8 distinct directional sprites f
   assert.equal(resolveProjectileArrowVariant({ id: 'pr_1', kind: 'spell', color: '#f29d38', element: 'fire' }), null);
 });
 
+test('craftable medieval floor mats have catalog defs, distinct sprites, market metadata, recipes, and walkable tiles', () => {
+  for (const id of ['rush_mat', 'pelt_mat'] as const) {
+    const def = ITEM_CATALOG[id];
+    assert.ok(def, `expected ITEM_CATALOG.${id}`);
+    assert.equal(def.category, 'structure');
+    assert.equal(def.tileToPlace, id);
+    assert.equal(isTileSolid(id), false, `expected ${id} to be walkable`);
+    assert.equal(isValidSpriteGrid(ITEM_SPRITES[id]), true, `expected valid 16x16 sprite for ${id}`);
+    assert.notEqual(
+      ITEM_SPRITES[id].join('|'),
+      ITEM_SPRITES.woven_rug.join('|'),
+      `expected ${id} sprite to differ from woven_rug`
+    );
+    assert.ok(MARKET_ITEM_META[id], `expected MARKET_ITEM_META.${id}`);
+    assert.ok(MARKET_ITEM_META[id].baseValue > 0);
+  }
+  assert.notEqual(ITEM_SPRITES.rush_mat.join('|'), ITEM_SPRITES.pelt_mat.join('|'));
+
+  const byHand = CRAFTING_RECIPES.find((r) => r.id === 'r_rush_mat');
+  const atLoom = CRAFTING_RECIPES.find((r) => r.id === 'r_rush_mat_loom');
+  const atVat = CRAFTING_RECIPES.find((r) => r.id === 'r_pelt_mat');
+  assert.ok(byHand && byHand.outputId === 'rush_mat' && !byHand.station);
+  assert.ok(atLoom && atLoom.outputId === 'rush_mat' && atLoom.station === 'loom_bench' && atLoom.outputCount >= 2);
+  assert.ok(atVat && atVat.outputId === 'pelt_mat' && atVat.station === 'tanning_vat');
+});
+
+test('expanded bestiary defines new threat mobs with base stats and habitats', () => {
+  const expectedCategories = {
+    bandit_raider: 'Outlaw',
+    ash_spider: 'Beast',
+    bone_golem: 'Construct',
+  } as const;
+  for (const kind of ['bandit_raider', 'ash_spider', 'bone_golem'] as const) {
+    const def = BESTIARY_DEFS[kind];
+    assert.ok(def, `expected BESTIARY_DEFS.${kind}`);
+    assert.equal(def.category, expectedCategories[kind]);
+    assert.ok((def.baseHp ?? 0) > 0, `expected baseHp for ${kind}`);
+    assert.ok((def.baseDamage ?? 0) > 0, `expected baseDamage for ${kind}`);
+    assert.ok((def.baseSpeed ?? 0) > 0, `expected baseSpeed for ${kind}`);
+    assert.ok(def.habitat && def.habitat.length > 0, `expected habitat for ${kind}`);
+  }
+  assert.equal(BESTIARY_DEFS.bone_golem.threat, 'Boss');
+  assert.ok(
+    Object.keys(BESTIARY_DEFS).length + Object.keys(WILDLIFE_BESTIARY_DEFS).length >= 27,
+    'expected at least 27 combined threat + wildlife bestiary entries'
+  );
+});
+
+test('bestiary covers all named bosses, elites, summons, mounts, working fauna, and fish species', () => {
+  for (const champId of [
+    'crypt_warden_malakor',
+    'ossuary_overseer',
+    'trial_warden',
+    'dread_elite',
+    'risen_thrall',
+  ] as const) {
+    const def = CHAMPION_BESTIARY_DEFS[champId];
+    assert.ok(def, `missing CHAMPION_BESTIARY_DEFS.${champId}`);
+    assert.ok(BESTIARY_DEFS[def.baseKind], `invalid baseKind ${def.baseKind}`);
+    assert.ok(def.baseHp > 0 && def.baseDamage > 0 && def.baseSpeed > 0);
+    assert.ok(def.habitat.length > 0 && def.lore.length > 0);
+  }
+
+  for (const mountId of Object.keys(MOUNTS) as Array<keyof typeof MOUNTS>) {
+    if (mountId === 'none') continue;
+    const def = FAUNA_BESTIARY_DEFS[mountId];
+    assert.ok(def, `missing mount bestiary entry for ${mountId}`);
+    assert.equal(def.role, 'Mount');
+    assert.equal(def.speedBonus, MOUNTS[mountId].speedBonus);
+  }
+
+  for (const faunaId of ['messenger_raven', 'carrier_pigeon', 'honeybee_swarm'] as const) {
+    const def = FAUNA_BESTIARY_DEFS[faunaId];
+    assert.ok(def, `missing working fauna entry for ${faunaId}`);
+    assert.ok(def.habitat.length > 0 && def.utility.length > 0);
+  }
+
+  for (const fishId of FISH_SPECIES) {
+    const def = FISH_BESTIARY_DEFS[fishId];
+    assert.ok(def, `missing fish bestiary entry for ${fishId}`);
+    assert.ok(ITEM_CATALOG[fishId], `fish ${fishId} should exist in ITEM_CATALOG`);
+    assert.ok(def.culinaryUses.every((useId) => Boolean(ITEM_CATALOG[useId])));
+  }
+
+  assert.ok(BESTIARY_DEFS.bandit_raider.variants?.includes('Mine Cutthroat'));
+  assert.ok(BESTIARY_DEFS.fog_stalker.variants?.includes('Tunnel Crawler'));
+  assert.ok(BESTIARY_DEFS.dire_bat.variants?.includes('Cavern Bat'));
+  assert.ok(WILDLIFE_BESTIARY_DEFS.cow.variants?.includes('Town Bull'));
+  assert.ok(WILDLIFE_BESTIARY_DEFS.crow.variants?.includes('Crag Raven'));
+});
+
+test('bare-handed crafting excludes heavy workstation builds and includes starter medieval fieldcraft', () => {
+  const handOutputs = new Set(CRAFTING_RECIPES.filter((r) => !r.station).map((r) => r.outputId));
+  for (const expectedHand of ['campfire', 'smelter', 'carpenter_bench', 'rush_mat', 'leather_straps']) {
+    assert.ok(handOutputs.has(expectedHand), `expected ${expectedHand} to be craftable by hand`);
+  }
+  for (const requiresStation of [
+    'bakery_oven',
+    'mill',
+    'forge',
+    'tanning_vat',
+    'butcher_block',
+    'salting_barrel',
+    'apothecary_bench',
+    'deed_sign',
+    'wood_palisade',
+    'cobble_path',
+    'stronghold_banner',
+  ]) {
+    assert.equal(
+      handOutputs.has(requiresStation),
+      false,
+      `expected ${requiresStation} to require a physical workstation`
+    );
+  }
+});
+
+test('new medieval forge materials (bronze_ingot, steel_ingot, leather_straps) have catalog, sprites, market, and recipes', () => {
+  for (const id of ['bronze_ingot', 'steel_ingot', 'leather_straps'] as const) {
+    assert.ok(ITEM_CATALOG[id], `expected ITEM_CATALOG.${id}`);
+    assert.equal(isValidSpriteGrid(ITEM_SPRITES[id]), true, `expected valid sprite for ${id}`);
+    assert.ok(MARKET_ITEM_META[id] && MARKET_ITEM_META[id].baseValue > 0, `expected market entry for ${id}`);
+    assert.ok(
+      CRAFTING_RECIPES.some((r) => r.outputId === id),
+      `expected crafting recipe producing ${id}`
+    );
+  }
+  assert.notEqual(ITEM_SPRITES.bronze_ingot.join('|'), ITEM_SPRITES.steel_ingot.join('|'));
+  assert.notEqual(ITEM_SPRITES.steel_ingot.join('|'), ITEM_SPRITES.iron_ingot.join('|'));
+});
+
+test('modular template forge computes stats, dynamic armor class, skill scaling, and multi-zone sprites', () => {
+  const breastplate = MODULAR_TEMPLATES.find((t) => t.id === 'tpl_breastplate');
+  const gambeson = MODULAR_TEMPLATES.find((t) => t.id === 'tpl_gambeson');
+  const shortsword = MODULAR_TEMPLATES.find((t) => t.id === 'tpl_shortsword');
+  const kiteShield = MODULAR_TEMPLATES.find((t) => t.id === 'tpl_kite_shield');
+  assert.ok(breastplate && gambeson && shortsword && kiteShield);
+
+  const ironBronzeLow = previewModularCraft(
+    breastplate,
+    { core: 'iron_ingot', shoulders: 'bronze_ingot', straps: 'leather_straps', lining: 'woven_cloth' },
+    1,
+    1
+  );
+  const ironBronzeHigh = previewModularCraft(
+    breastplate,
+    { core: 'iron_ingot', shoulders: 'bronze_ingot', straps: 'leather_straps', lining: 'woven_cloth' },
+    12,
+    6
+  );
+  const ironRunesteel = previewModularCraft(
+    breastplate,
+    { core: 'iron_ingot', shoulders: 'runesteel_ingot', straps: 'leather_straps', lining: 'woven_cloth' },
+    5,
+    2
+  );
+  const clothGambeson = previewModularCraft(
+    gambeson,
+    { outer: 'woven_cloth', stuffing: 'wool', ties: 'flax_fiber' },
+    3,
+    1
+  );
+
+  assert.equal(isValidSpriteGrid(ironBronzeLow.sprite), true);
+  assert.notEqual(
+    ironBronzeLow.sprite.join('|'),
+    ironRunesteel.sprite.join('|'),
+    'expected swapping shoulder pad material to update synthesized 16x16 sprite'
+  );
+  assert.ok(
+    (ironBronzeHigh.defense ?? 0) > (ironBronzeLow.defense ?? 0),
+    'expected higher Forging skill to increase armor defense'
+  );
+  assert.equal(ironBronzeHigh.quality, 'masterwork');
+  assert.ok(
+    ironBronzeLow.armorClass === 'heavy' || ironBronzeLow.armorClass === 'plate',
+    `expected heavy/plate class for iron+bronze breastplate, got ${ironBronzeLow.armorClass}`
+  );
+  assert.equal(clothGambeson.armorClass, 'cloth');
+  assert.ok(ironBronzeLow.weight > clothGambeson.weight);
+
+  const crafter = { name: 'Aelric', level: 8, town: 'Hearthstead', day: 4 };
+  const forgedArmor = createForgedArmor(ironBronzeLow, '', crafter);
+  assert.equal(forgedArmor.components?.length, 4);
+  assert.equal(forgedArmor.templateId, 'tpl_breastplate');
+  assert.ok((forgedArmor.maxDurability ?? 0) >= 30);
+
+  const profile = computeEquippedArmorProfile([forgedArmor]);
+  assert.equal(profile.overallClass, forgedArmor.armorClass);
+  assert.equal(profile.totalArmorDef, forgedArmor.defense);
+
+  const swordPrev = previewModularCraft(
+    shortsword,
+    { blade: 'steel_ingot', guard: 'bronze_ingot', grip: 'leather_straps' },
+    6,
+    3
+  );
+  const forgedSword = createForgedWeapon(swordPrev, 'Vanguard Blade', crafter);
+  assert.equal(forgedSword.name, 'Vanguard Blade');
+  assert.equal(forgedSword.components?.length, 3);
+  assert.ok(forgedSword.damage > 18);
+
+  const shieldPrev = previewModularCraft(
+    kiteShield,
+    { face: 'ironwood_log', rim: 'steel_ingot', straps: 'leather_straps' },
+    6,
+    3
+  );
+  const forgedShield = createForgedShield(shieldPrev, '', crafter);
+  assert.equal(forgedShield.components?.length, 3);
+  assert.ok(forgedShield.blockMitigation > 0.5);
+});
+
+test('NPC tavern socializing runs during late afternoon, dusk, and early night with curfew and taproom seating', () => {
+  // Morning / midday work hours untouched; dusk & early night open; deep night triggers curfew
+  assert.equal(isTavernSocialWindow(0.22, 'Day'), false);
+  assert.equal(isTavernSocialWindow(0.02, 'Dawn'), false);
+  assert.equal(isTavernSocialWindow(0.5, 'Day'), true);
+  assert.equal(isTavernSocialWindow(0.58, 'Dusk'), true);
+  assert.equal(isTavernSocialWindow(0.7, 'Night'), true);
+  assert.equal(isTavernSocialWindow(0.84, 'Night'), false);
+  assert.equal(isTavernCurfew(0.7, 'Night'), false);
+  assert.equal(isTavernCurfew(0.8, 'Night'), true);
+
+  // Blood moon cancels tavern outings; rain boosts cozy tavern odds
+  assert.equal(getTavernVisitChance(0.58, 'Dusk', 'blood_moon', 'villager'), 0);
+  const clearDusk = getTavernVisitChance(0.58, 'Dusk', 'clear', 'villager');
+  const rainDusk = getTavernVisitChance(0.58, 'Dusk', 'rain', 'villager');
+  assert.ok(clearDusk > 0.4 && rainDusk > clearDusk);
+
+  const villager = {
+    id: 'npc_test_villager',
+    name: 'Maren',
+    roleTitle: 'Villager',
+    persona: '',
+    spriteKey: 'farmer',
+    x: 0,
+    y: 0,
+    faction: 'refugee',
+    factionId: 'hearthwardens',
+    occupation: 'villager',
+    townName: 'Millfield',
+    canRecruit: false,
+    canTrade: false,
+  } as WorldNPC;
+  assert.equal(canNpcVisitTavern(villager, false, false, false), true);
+  assert.equal(canNpcVisitTavern(villager, true, false, false), false); // active guard stays on post
+  assert.equal(canNpcVisitTavern(villager, false, true, false), false); // siege shelters at home
+  assert.equal(canNpcVisitTavern({ ...villager, occupation: 'tavernkeeper' }, false, false, false), false);
+  assert.equal(canNpcVisitTavern({ ...villager, carryItem: 'iron_ore' }, false, false, false), false);
+  assert.equal(canNpcVisitTavern({ ...villager, carryItem: 'tavern_ale' }, false, false, false), true);
+  assert.equal(isTavernDrinkItem('honey_mead'), true);
+  assert.equal(isTavernDrinkItem('raw_fish'), false);
+
+  for (const id of [...TAVERN_DRINK_IDS, ...TAVERN_SNACK_IDS]) {
+    assert.ok(ITEM_CATALOG[id], `expected tavern menu item ${id} in ITEM_CATALOG`);
+  }
+
+  // Partitioned tavern layout places guests in walkable common taproom spots outside back rooms
+  const layout = generateBuildingFloorLayout(1, 'tavern');
+  const spots = collectTavernTaproomSpots(layout);
+  assert.ok(spots.length >= 10, `expected plenty of taproom seats, got ${spots.length}`);
+  for (const s of spots) {
+    const t = layout.tiles[s.ty * layout.width + s.tx];
+    assert.equal(isTileSolid(t), false, `taproom spot (${s.tx},${s.ty}) should be walkable`);
+    assert.equal(s.ty <= 5 && (s.tx <= 5 || s.tx >= layout.width - 6), false, 'should stay out of kitchen/brewroom');
+  }
+  const picked = pickTavernSpotForNpc(spots, villager.id, 3);
+  assert.ok(picked);
+  assert.ok(pickTavernRevelryLine('Flagon of Tavern Ale').includes('Tavern Ale'));
+  assert.ok(pickTavernGreeting('Maren').includes('Maren'));
+});
 

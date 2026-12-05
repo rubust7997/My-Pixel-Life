@@ -49,6 +49,7 @@ import {
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { generateDialogue, getProfessionTradeCatalog, getTeachableRecipesForNpc } from '../engine/offlineDM';
 import { formatCurrency } from '../engine/currency';
+import { pickTavernGreeting } from '../engine/tavernSocial';
 import { PaperDollPortrait, PixelCanvasIcon } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
 
@@ -156,6 +157,7 @@ export function DialogueModal({
       (npc.occupation === 'elder' && bp.id === 'bp_siege_masonry')
   );
 
+  const isAtTavern = npc.schedulePhase === 'tavern' && !discount.hostile && npc.faction !== 'patron';
   const [turns, setTurns] = useState<ChatTurn[]>([
     {
       speaker: npc.name,
@@ -163,10 +165,12 @@ export function DialogueModal({
         ? `Keep your distance, outsider. Your standing with ${factionMeta.name} is poor—earn our trust or offer tribute before asking favors.`
         : npc.faction === 'patron'
           ? 'The ember flickers, child of another world. What burdens your spirit before the dark closes in?'
-          : professionCatalog.length > 0
-            ? `Well met under ${factionMeta.shortName} banners. My ${npc.occupation ?? 'trade'} wares are open to you, or we can speak of the frontier.`
-            : 'Keep your lantern low. What brings you out past the palisades?',
-      mood: discount.hostile ? 'Guarded' : 'Watchful',
+          : isAtTavern
+            ? pickTavernGreeting(npc.name)
+            : professionCatalog.length > 0
+              ? `Well met under ${factionMeta.shortName} banners. My ${npc.occupation ?? 'trade'} wares are open to you, or we can speak of the frontier.`
+              : 'Keep your lantern low. What brings you out past the palisades?',
+      mood: discount.hostile ? 'Guarded' : isAtTavern ? 'Merry' : 'Watchful',
     },
   ]);
   const [input, setInput] = useState('');
@@ -219,12 +223,12 @@ export function DialogueModal({
   const pendingTradeFits = pendingTrade ? canFitItemInPack(character, pendingTrade.giveItemId) : true;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-3xl w-full max-h-[92vh] overflow-y-auto p-5 space-y-4">
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+      <div className="rpg-panel max-w-3xl w-full max-h-[92vh] overflow-y-auto p-5 space-y-4">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#252b3a] pb-3">
+        <div className="flex items-center justify-between border-b border-[#4a3b2a] pb-3">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-lg bg-[#090b10] border border-[#32384a] flex items-center justify-center">
+            <div className="rpg-slot w-12 h-12 flex items-center justify-center">
               <PaperDollPortrait
                 id={npc.id}
                 name={npc.name}
@@ -246,6 +250,12 @@ export function DialogueModal({
                   </>
                 )}
                 <span>{npc.roleTitle}</span>
+                {isAtTavern && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-amber-300 font-medium">At the Tavern</span>
+                  </>
+                )}
                 <span aria-hidden="true">·</span>
                 <span className={discount.hostile ? 'text-red-400 font-medium' : 'text-emerald-300 font-medium'}>
                   {factionMeta.name}: {standing} ({factionRep})

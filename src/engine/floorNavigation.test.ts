@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { findNearestWalkableAdjacentTile } from './floorNavigation';
+import {
+  generateBuildingFloorLayout,
+  getBuildingInteriorSpec,
+  INTERIOR_LAYOUT_VERSION,
+  type InteriorBuildingKind,
+} from './interiorLayouts';
+import { isTileSolid } from './worldGen';
+import { getStorageContainerMeta, isStorageContainerTile } from './simulation';
 import type { TileType } from '../types/game';
 
 test('finds a walkable arrival beside the stairs instead of spawning in furniture', () => {
@@ -32,3 +40,194 @@ test('returns no arrival when every interior tile is blocked', () => {
     null
   );
 });
+
+const VILLAGE_BUILDING_KINDS: InteriorBuildingKind[] = [
+  'hall',
+  'smithy',
+  'millhouse',
+  'cottage',
+  'sawmill',
+  'tannery',
+  'storehouse',
+  'apothecary',
+  'butchery',
+  'fishery',
+  'tavern',
+  'brewery',
+];
+
+const INTERACTIVE_FIXTURES = new Set<TileType>([
+  'chest',
+  'dungeon_chest',
+  'cupboard',
+  'bookshelf',
+  'weapon_rack',
+  'grain_sacks',
+  'salting_barrel',
+  'bed',
+  'stairs_up',
+  'stairs_down',
+  'forge',
+  'anvil',
+  'smelter',
+  'hearth',
+  'campfire',
+  'bakery_oven',
+  'mill',
+  'carpenter_bench',
+  'mason_bench',
+  'tanning_vat',
+  'loom_bench',
+  'butcher_block',
+  'smoke_rack',
+  'drying_rack',
+  'brewing_vat',
+  'apiary',
+  'apothecary_bench',
+  'mirror',
+  'alchemy_altar',
+  'guild_board',
+  'oak_bench',
+  'oak_stool',
+]);
+
+function bfsWalkable(width: number, height: number, tiles: TileType[], startX: number, startY: number): Set<number> {
+  const visited = new Set<number>();
+  const startIdx = startY * width + startX;
+  const isPassable = (x: number, y: number) => {
+    if (x <= 0 || y <= 0 || x >= width - 1 || y >= height - 1) return false;
+    const t = tiles[y * width + x];
+    return !isTileSolid(t) && t !== 'door';
+  };
+  if (!isPassable(startX, startY)) return visited;
+  const queue: Array<[number, number]> = [[startX, startY]];
+  visited.add(startIdx);
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  while (queue.length > 0) {
+    const [cx, cy] = queue.shift()!;
+    for (const [dx, dy] of dirs) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      const idx = ny * width + nx;
+      if (!visited.has(idx) && isPassable(nx, ny)) {
+        visited.add(idx);
+        queue.push([nx, ny]);
+      }
+    }
+  }
+  return visited;
+}
+
+test('all 12 village building kinds generate multi-room partitioned, fully reachable interiors', () => {
+  for (const kind of VILLAGE_BUILDING_KINDS) {
+    const spec = getBuildingInteriorSpec(kind);
+    const floorsToCheck = spec.hasSecondFloor ? [1, 2] : [1];
+    let stairsUpCoord: { x: number; y: number } | null = null;
+
+    for (const floor of floorsToCheck) {
+      const fm = generateBuildingFloorLayout(floor, kind);
+      assert.equal(fm.layoutVersion, INTERIOR_LAYOUT_VERSION, `${kind} F${floor} layoutVersion`);
+
+      let interiorWallCount = 0;
+      let totalWalkable = 0;
+      let startX = Math.floor(fm.width / 2);
+      let startY = fm.height - 2;
+      let stairsDownCoord: { x: number; y: number } | null = null;
+
+      for (let y = 1; y < fm.height - 1; y++) {
+        for (let x = 1; x < fm.width - 1; x++) {
+          const t = fm.tiles[y * fm.width + x];
+          assert.notEqual(t, 'door', `${kind} F${floor} must not place interior door at (${x},${y})`);
+          if (t === 'wood_wall' || t === 'stone_wall' || t === 'brick_wall') {
+            interiorWallCount++;
+          }
+          if (!isTileSolid(t)) {
+            totalWalkable++;
+          }
+          if (floor === 1 && t === 'stairs_up') stairsUpCoord = { x, y };
+          if (floor === 2 && t === 'stairs_down') stairsDownCoord = { x, y };
+        }
+      }
+
+      assert.ok(interiorWallCount >= 2, `${kind} F${floor} should have interior partition walls (got ${interiorWallCount})`);
+
+      if (floor === 1) {
+        const doorTile = fm.tiles[(fm.height - 1) * fm.width + Math.floor(fm.width / 2)];
+        assert.equal(doorTile, 'door', `${kind} F1 should have south exterior door`);
+      } else {
+        assert.ok(stairsUpCoord, `${kind} F1 should have stairs_up`);
+        assert.ok(stairsDownCoord, `${kind} F2 should have stairs_down`);
+        assert.deepEqual(stairsDownCoord, stairsUpCoord, `${kind} F1/F2 stairs should align`);
+        const arrival = findNearestWalkableAdjacentTile(fm, stairsDownCoord.x, stairsDownCoord.y, (t) =>
+          isTileSolid(t) || t === 'stairs_down' || t === 'stairs_up'
+        );
+        assert.ok(arrival, `${kind} F2 stairs_down must have a walkable arrival tile`);
+        startX = arrival.tx;
+        startY = arrival.ty;
+      }
+
+      const reachable = bfsWalkable(fm.width, fm.height, fm.tiles, startX, startY);
+      assert.equal(
+        reachable.size,
+        totalWalkable,
+        `${kind} F${floor} has disconnected walkable tile(s): reachable ${reachable.size} / ${totalWalkable}`
+      );
+
+      for (let y = 1; y < fm.height - 1; y++) {
+        for (let x = 1; x < fm.width - 1; x++) {
+          const t = fm.tiles[y * fm.width + x];
+          if (!INTERACTIVE_FIXTURES.has(t)) continue;
+          const adjReachable =
+            reachable.has(y * fm.width + x) ||
+            reachable.has(y * fm.width + (x + 1)) ||
+            reachable.has(y * fm.width + (x - 1)) ||
+            reachable.has((y + 1) * fm.width + x) ||
+            reachable.has((y - 1) * fm.width + x);
+          assert.ok(
+            adjReachable,
+            `${kind} F${floor} interactive fixture "${t}" at (${x},${y}) has no orthogonally reachable tile`
+          );
+        }
+      }
+    }
+  }
+});
+
+test('player custom house keeps open-plan layout with current layoutVersion', () => {
+  const fm = generateBuildingFloorLayout(1, 'house');
+  assert.equal(fm.layoutVersion, INTERIOR_LAYOUT_VERSION);
+  const reachable = bfsWalkable(fm.width, fm.height, fm.tiles, Math.floor(fm.width / 2), fm.height - 2);
+  assert.ok(reachable.size > 40, 'player house should remain spacious and walkable');
+});
+
+test('all storage-named furniture tiles expose storage container metadata', () => {
+  const storageTiles: TileType[] = [
+    'chest',
+    'dungeon_chest',
+    'cupboard',
+    'bookshelf',
+    'weapon_rack',
+    'grain_sacks',
+    'salting_barrel',
+  ];
+  for (const tile of storageTiles) {
+    assert.equal(isStorageContainerTile(tile), true, `${tile} should be recognized as a storage tile`);
+    const meta = getStorageContainerMeta(tile);
+    assert.ok(meta.noun.length > 0 && meta.storageHeading.length > 0 && meta.emptyText.length > 0);
+  }
+  assert.equal(getStorageContainerMeta('weapon_rack').supportsGearStorage, true);
+  assert.equal(getStorageContainerMeta('weapon_rack').supportsCoins, false);
+  assert.equal(getStorageContainerMeta('chest').supportsGearStorage, true);
+  assert.equal(getStorageContainerMeta('cupboard').supportsCoins, true);
+  assert.equal(getStorageContainerMeta('grain_sacks').supportsCoins, false);
+  assert.equal(getStorageContainerMeta('salting_barrel').supportsCoins, false);
+  assert.equal(isStorageContainerTile('wood_wall'), false);
+  assert.equal(isStorageContainerTile('oak_bench'), false);
+  assert.equal(isStorageContainerTile('forge'), false);
+});
+

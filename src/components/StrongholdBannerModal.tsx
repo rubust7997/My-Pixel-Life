@@ -34,19 +34,19 @@ export function StrongholdBannerModal({
   const supplyEntries = Object.entries(supplies).filter(([, n]) => n > 0);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-[#252b3a] pb-3">
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+      <div className="rpg-panel max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-[#4a3b2a] pb-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-lg bg-[#090b10] border border-[#32384a] flex items-center justify-center">
+            <div className="rpg-slot w-10 h-10 flex items-center justify-center">
               <PixelCanvasIcon grid={ITEM_SPRITES.stronghold_banner} size={28} />
             </div>
             <div>
-              <h2 className="font-display text-lg font-bold text-[#f5efe4] flex items-center gap-1.5">
-                <Flag className="w-4 h-4 text-amber-400" />
+              <h2 className="font-display text-lg font-bold text-[#f6ecd7] flex items-center gap-1.5">
+                <Flag className="w-4 h-4 text-[#e6c16c]" />
                 Stronghold Banner
               </h2>
-              <p className="text-xs text-[#9fa4b5] font-mono-tabular">
+              <p className="text-xs text-[#b0a28b] font-mono-tabular">
                 Banner Coords: ({marker.tx}, {marker.ty}) · 18m Claim Radius
               </p>
             </div>
@@ -54,9 +54,9 @@ export function StrongholdBannerModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer"
+            className="rpg-btn p-1.5 text-[#d6cab3] cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 

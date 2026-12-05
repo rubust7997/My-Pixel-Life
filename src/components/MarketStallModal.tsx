@@ -243,13 +243,13 @@ export function MarketStallModal({
   const buyFitsPack = activeBuyEntry ? canFitItemInPack(character, activeBuyEntry.id) : true;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+      <div className="rpg-panel max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#252b3a] px-5 py-3.5 shrink-0">
+        <div className="rpg-header-band flex items-center justify-between px-5 py-3.5 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-lg bg-[#0b0d12] border border-[#2c3347] flex items-center justify-center shrink-0">
-              <Store className="w-5 h-5 text-amber-400" />
+            <div className="rpg-slot w-10 h-10 flex items-center justify-center shrink-0">
+              <Store className="w-5 h-5 text-[#e6c16c]" />
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-lg font-bold text-[#f5efe4] truncate">

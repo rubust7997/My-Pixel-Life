@@ -282,6 +282,20 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     weight: 1.0,
     description: 'Refined silver bar prized by the Ashen Order and high-tier smiths.',
   },
+  bronze_ingot: {
+    id: 'bronze_ingot',
+    name: 'Bronze Ingot',
+    category: 'resource',
+    weight: 1.0,
+    description: 'Warm hardened copper alloy cast in a smelter. Ideal for shoulder pads, guards, and medium armor.',
+  },
+  steel_ingot: {
+    id: 'steel_ingot',
+    name: 'Tempered Steel Ingot',
+    category: 'resource',
+    weight: 1.1,
+    description: 'High-carbon forged steel smelted from iron and charcoal/coal for superior blades and plate.',
+  },
   raw_gem: {
     id: 'raw_gem',
     name: 'Uncut Frontier Gem',
@@ -393,6 +407,13 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     category: 'resource',
     weight: 0.7,
     description: 'Supple treated hide essential for packs, armor straps, and saddles.',
+  },
+  leather_straps: {
+    id: 'leather_straps',
+    name: 'Leather Straps',
+    category: 'resource',
+    weight: 0.25,
+    description: 'Cut and punched leather fastening straps with brass buckles for armor plates, shields, and weapon grips.',
   },
   feathers: {
     id: 'feathers',
@@ -1681,6 +1702,22 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     description: 'Walkable crimson-and-gold woven carpet that elevates any hall or cottage interior.',
     tileToPlace: 'woven_rug',
   },
+  rush_mat: {
+    id: 'rush_mat',
+    name: 'Woven Rush Mat',
+    category: 'structure',
+    weight: 0.5,
+    description: 'Walkable braided marsh-reed floor mat bound in flax cord. Keeps cold stone and wooden thresholds warm.',
+    tileToPlace: 'rush_mat',
+  },
+  pelt_mat: {
+    id: 'pelt_mat',
+    name: 'Fur Hearth Mat',
+    category: 'structure',
+    weight: 1.0,
+    description: 'Walkable tanned wolf-pelt floor mat trimmed in stitched leather for hearths and bedchambers.',
+    tileToPlace: 'pelt_mat',
+  },
   oak_bench: {
     id: 'oak_bench',
     name: 'Carved Oak Bench',
@@ -1694,7 +1731,7 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     name: 'Archive Bookshelf',
     category: 'structure',
     weight: 2.0,
-    description: 'Oak shelving stacked with ledgers & herbals. Press E to study village wisdom.',
+    description: 'Oak shelving stacked with ledgers & herbals. Press E to study treatises or store books and items.',
     tileToPlace: 'bookshelf',
   },
   salting_barrel: {
@@ -1702,7 +1739,7 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     name: 'Brine Preservation Barrel',
     category: 'structure',
     weight: 1.8,
-    description: 'Oak curing cask. Press E to salt raw meat/fish into long-keeping rations or pickle cabbage.',
+    description: 'Oak curing cask. Press E to brine meat, fish, and cabbage or open the barrel inventory.',
     tileToPlace: 'salting_barrel',
   },
   smoke_rack: {
@@ -1742,7 +1779,7 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     name: 'Armory Weapon Rack',
     category: 'structure',
     weight: 1.8,
-    description: 'Iron-pegged rack displaying blades and polearms for smithies, guardhouses, and halls.',
+    description: 'Iron-pegged rack for honing arms, swapping hands, and storing unequipped weapons, shields, and supplies.',
     tileToPlace: 'weapon_rack',
   },
   carpenter_bench: {
@@ -1766,7 +1803,7 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     name: 'Stacked Grain Sacks',
     category: 'structure',
     weight: 1.5,
-    description: 'Bundled burlap sacks of milled flour & dry stores for granaries, mills, and storehouses.',
+    description: 'Bundled burlap sacks for winnowing harvests into planting seeds and storing dry goods.',
     tileToPlace: 'grain_sacks',
   },
   butcher_block: {
@@ -1822,7 +1859,7 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     name: 'Oak Kitchen Cupboard',
     category: 'structure',
     weight: 2.2,
-    description: 'Paneled pantry cupboard that raises household comfort and stores dry loaves and crockery.',
+    description: 'Paneled pantry cupboard that raises household comfort. Press E to store and retrieve dry goods and household items.',
     tileToPlace: 'cupboard',
   },
   iron_lantern: {
@@ -2288,37 +2325,43 @@ export interface CraftingRecipe {
 }
 
 export const CRAFTING_RECIPES: CraftingRecipe[] = [
-  // Hand-Assembled Field Stations & Campfires (buildable in the field)
+  // Hand-Assembled Field Camps & Starter Benches (realistic bare-handed builds)
   { id: 'r_campfire', outputId: 'campfire', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'stone', count: 3 }] },
-  { id: 'r_bakery_oven', outputId: 'bakery_oven', outputCount: 1, category: 'stations', ingredients: [{ id: 'stone', count: 6 }, { id: 'river_clay', count: 4 }, { id: 'wood', count: 2 }] },
   { id: 'r_smelter', outputId: 'smelter', outputCount: 1, category: 'stations', ingredients: [{ id: 'stone', count: 8 }, { id: 'wood', count: 3 }] },
-  { id: 'r_forge', outputId: 'forge', outputCount: 1, category: 'stations', ingredients: [{ id: 'stone', count: 6 }, { id: 'iron_ore', count: 4 }] },
-  { id: 'r_anvil', outputId: 'anvil', outputCount: 1, category: 'stations', station: 'forge', ingredients: [{ id: 'iron_ingot', count: 3 }, { id: 'stone', count: 4 }] },
-  { id: 'r_mill', outputId: 'mill', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 8 }, { id: 'stone', count: 6 }] },
-  { id: 'r_carpenter_bench', outputId: 'carpenter_bench', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 5 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_mason_bench', outputId: 'mason_bench', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 5 }, { id: 'stone', count: 3 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_loom_bench', outputId: 'loom_bench', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'flax_fiber', count: 2 }] },
-  { id: 'r_tanning_vat', outputId: 'tanning_vat', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 5 }, { id: 'pine_resin', count: 1 }] },
-  { id: 'r_brewing_vat', outputId: 'brewing_vat', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'copper_ingot', count: 2 }, { id: 'iron_hardware', count: 1 }] },
-  { id: 'r_apiary', outputId: 'apiary', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'reeds', count: 4 }] },
-  { id: 'r_butcher_block', outputId: 'butcher_block', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_carpenter_bench', outputId: 'carpenter_bench', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 6 }, { id: 'stone', count: 2 }] },
   { id: 'r_smoke_rack', outputId: 'smoke_rack', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'stone', count: 1 }] },
   { id: 'r_drying_rack', outputId: 'drying_rack', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 3 }, { id: 'flax_fiber', count: 1 }] },
-  { id: 'r_salting_barrel', outputId: 'salting_barrel', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_apothecary_bench', outputId: 'apothecary_bench', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 4 }, { id: 'stone', count: 2 }, { id: 'crimson_poppy', count: 1 }] },
+
+  // Refined Workstations (must be built at Carpenter Bench, Stonemason Bench, Forge, or Apothecary)
+  { id: 'r_mason_bench', outputId: 'mason_bench', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 5 }, { id: 'stone', count: 3 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_bakery_oven', outputId: 'bakery_oven', outputCount: 1, category: 'stations', station: 'mason_bench', ingredients: [{ id: 'stone', count: 6 }, { id: 'river_clay', count: 4 }, { id: 'wood', count: 2 }] },
+  { id: 'r_forge', outputId: 'forge', outputCount: 1, category: 'stations', station: 'mason_bench', ingredients: [{ id: 'stone', count: 6 }, { id: 'iron_ore', count: 4 }] },
+  { id: 'r_anvil', outputId: 'anvil', outputCount: 1, category: 'stations', station: 'forge', ingredients: [{ id: 'iron_ingot', count: 3 }, { id: 'stone', count: 4 }] },
+  { id: 'r_mill', outputId: 'mill', outputCount: 1, category: 'stations', station: 'mason_bench', ingredients: [{ id: 'wood', count: 8 }, { id: 'stone', count: 6 }] },
+  { id: 'r_loom_bench', outputId: 'loom_bench', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'flax_fiber', count: 2 }] },
+  { id: 'r_tanning_vat', outputId: 'tanning_vat', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 5 }, { id: 'pine_resin', count: 1 }] },
+  { id: 'r_brewing_vat', outputId: 'brewing_vat', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'copper_ingot', count: 2 }, { id: 'iron_hardware', count: 1 }] },
+  { id: 'r_apiary', outputId: 'apiary', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'reeds', count: 4 }] },
+  { id: 'r_butcher_block', outputId: 'butcher_block', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_salting_barrel', outputId: 'salting_barrel', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_apothecary_bench', outputId: 'apothecary_bench', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'stone', count: 2 }, { id: 'crimson_poppy', count: 1 }] },
   { id: 'r_mirror', outputId: 'mirror', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 3 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_groomer', outputId: 'beast_groomer', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_altar', outputId: 'alchemy_altar', outputCount: 1, category: 'stations', station: 'apothecary_bench', requiredBlueprint: 'bp_arcane_alchemy', ingredients: [{ id: 'stone', count: 5 }, { id: 'runestone', count: 2 }] },
-  { id: 'r_deed_sign', outputId: 'deed_sign', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 3 }, { id: 'iron_ingot', count: 1 }] },
-  { id: 'r_profession_sign', outputId: 'profession_sign', outputCount: 1, category: 'stations', ingredients: [{ id: 'wood', count: 2 }, { id: 'copper_ingot', count: 1 }] },
+  { id: 'r_deed_sign', outputId: 'deed_sign', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 3 }, { id: 'iron_ingot', count: 1 }] },
+  { id: 'r_profession_sign', outputId: 'profession_sign', outputCount: 1, category: 'stations', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 2 }, { id: 'copper_ingot', count: 1 }] },
 
   // Smelter & Kiln Recipes
   { id: 'r_charcoal', outputId: 'charcoal', outputCount: 3, category: 'survival', station: 'smelter', ingredients: [{ id: 'wood', count: 3 }] },
   { id: 'r_charcoal_pine', outputId: 'charcoal', outputCount: 3, category: 'survival', station: 'smelter', ingredients: [{ id: 'softwood_pine', count: 3 }] },
   { id: 'r_smelt_copper', outputId: 'copper_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'copper_ore', count: 2 }, { id: 'wood', count: 1 }] },
+  { id: 'r_smelt_bronze', outputId: 'bronze_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'copper_ingot', count: 2 }, { id: 'charcoal', count: 1 }] },
+  { id: 'r_smelt_bronze_ore', outputId: 'bronze_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'copper_ore', count: 2 }, { id: 'stone', count: 1 }, { id: 'coal_ore', count: 1 }] },
   { id: 'r_smelt_iron', outputId: 'iron_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ore', count: 2 }, { id: 'wood', count: 2 }] },
   { id: 'r_smelt_iron_charcoal', outputId: 'iron_ingot', outputCount: 3, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ore', count: 2 }, { id: 'charcoal', count: 1 }] },
   { id: 'r_smelt_iron_coal', outputId: 'iron_ingot', outputCount: 3, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ore', count: 2 }, { id: 'coal_ore', count: 1 }] },
+  { id: 'r_smelt_steel_coal', outputId: 'steel_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ingot', count: 2 }, { id: 'coal_ore', count: 1 }] },
+  { id: 'r_smelt_steel_charcoal', outputId: 'steel_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'iron_ingot', count: 2 }, { id: 'charcoal', count: 2 }] },
   { id: 'r_smelt_silver', outputId: 'silver_ingot', outputCount: 2, category: 'survival', station: 'smelter', ingredients: [{ id: 'silver_ore', count: 2 }, { id: 'coal_ore', count: 1 }] },
   { id: 'r_fire_brick', outputId: 'fired_brick', outputCount: 4, category: 'defense', station: 'smelter', ingredients: [{ id: 'river_clay', count: 3 }, { id: 'coal_ore', count: 1 }] },
   { id: 'r_fire_brick_charcoal', outputId: 'fired_brick', outputCount: 4, category: 'defense', station: 'smelter', ingredients: [{ id: 'river_clay', count: 3 }, { id: 'charcoal', count: 1 }] },
@@ -2347,6 +2390,7 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   // Bark Tanning Vat (Hides, Pelts & Leatherwork)
   { id: 'r_cure_leather', outputId: 'cured_leather', outputCount: 2, category: 'survival', station: 'tanning_vat', ingredients: [{ id: 'raw_hide', count: 2 }, { id: 'pine_resin', count: 1 }] },
   { id: 'r_cure_pelt', outputId: 'cured_leather', outputCount: 2, category: 'survival', station: 'tanning_vat', ingredients: [{ id: 'wolf_pelt', count: 1 }, { id: 'pine_resin', count: 1 }] },
+  { id: 'r_pelt_mat', outputId: 'pelt_mat', outputCount: 1, category: 'defense', station: 'tanning_vat', ingredients: [{ id: 'wolf_pelt', count: 1 }, { id: 'cured_leather', count: 1 }] },
   {
     id: 'r_fur_mantle',
     outputId: 'fur_mantle',
@@ -2388,6 +2432,8 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_weave_cloth', outputId: 'woven_cloth', outputCount: 1, category: 'survival', station: 'loom_bench', ingredients: [{ id: 'wool', count: 2 }] },
   { id: 'r_spin_flax', outputId: 'woven_cloth', outputCount: 1, category: 'survival', station: 'loom_bench', ingredients: [{ id: 'flax_fiber', count: 3 }] },
   { id: 'r_linen_bandage', outputId: 'linen_bandage', outputCount: 2, category: 'alchemy', station: 'loom_bench', ingredients: [{ id: 'woven_cloth', count: 1 }] },
+  { id: 'r_rush_mat', outputId: 'rush_mat', outputCount: 1, category: 'defense', ingredients: [{ id: 'reeds', count: 3 }, { id: 'flax_fiber', count: 1 }] },
+  { id: 'r_rush_mat_loom', outputId: 'rush_mat', outputCount: 2, category: 'defense', station: 'loom_bench', ingredients: [{ id: 'reeds', count: 2 }, { id: 'flax_fiber', count: 1 }] },
   { id: 'r_woven_rug', outputId: 'woven_rug', outputCount: 1, category: 'defense', station: 'loom_bench', ingredients: [{ id: 'woven_cloth', count: 2 }] },
   { id: 'r_bedroll', outputId: 'bedroll', outputCount: 1, category: 'defense', station: 'loom_bench', ingredients: [{ id: 'wood', count: 2 }, { id: 'woven_cloth', count: 2 }] },
   {
@@ -2427,9 +2473,11 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     },
   },
 
-  // Hand-Craftable Medieval Field Woodwork, Torches, Arrows & Survival
+  // Hand-Craftable Medieval Field Woodwork, Leather Straps, Torches, Arrows & Survival
   { id: 'r_split_pine', outputId: 'wood', outputCount: 2, category: 'survival', ingredients: [{ id: 'softwood_pine', count: 1 }] },
   { id: 'r_split_ironwood', outputId: 'wood', outputCount: 3, category: 'survival', ingredients: [{ id: 'ironwood_log', count: 1 }] },
+  { id: 'r_leather_straps_hand', outputId: 'leather_straps', outputCount: 2, category: 'survival', ingredients: [{ id: 'cured_leather', count: 1 }] },
+  { id: 'r_leather_straps_vat', outputId: 'leather_straps', outputCount: 4, category: 'survival', station: 'tanning_vat', ingredients: [{ id: 'cured_leather', count: 1 }] },
   { id: 'r_torch', outputId: 'torch_post', outputCount: 2, category: 'defense', ingredients: [{ id: 'wood', count: 2 }, { id: 'stone', count: 1 }] },
   { id: 'r_resin_torch', outputId: 'torch_post', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 2 }, { id: 'pine_resin', count: 1 }] },
   { id: 'r_tallow_torch', outputId: 'torch_post', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 2 }, { id: 'animal_fat', count: 1 }] },
@@ -2437,10 +2485,11 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_fang_arrows', outputId: 'arrow_bundle', outputCount: 14, category: 'survival', ingredients: [{ id: 'wood', count: 2 }, { id: 'fang_trophy', count: 1 }, { id: 'feathers', count: 1 }] },
   { id: 'r_rod', outputId: 'fishing_rod', outputCount: 1, category: 'tools', ingredients: [{ id: 'wood', count: 3 }] },
   { id: 'r_dirt_path', outputId: 'dirt_path', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 1 }, { id: 'stone', count: 1 }] },
-  { id: 'r_cobble_path', outputId: 'cobble_path', outputCount: 4, category: 'defense', ingredients: [{ id: 'stone', count: 3 }] },
-  { id: 'r_wood_palisade', outputId: 'wood_palisade', outputCount: 2, category: 'defense', ingredients: [{ id: 'wood', count: 3 }] },
   { id: 'r_wood_fence', outputId: 'wood_fence', outputCount: 4, category: 'defense', ingredients: [{ id: 'wood', count: 3 }] },
-  { id: 'r_stronghold_banner', outputId: 'stronghold_banner', outputCount: 1, category: 'defense', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }, { id: 'woven_cloth', count: 1 }] },
+  // Dressed masonry & heavy fortified timber moved to proper workbenches
+  { id: 'r_cobble_path', outputId: 'cobble_path', outputCount: 4, category: 'defense', station: 'mason_bench', ingredients: [{ id: 'stone', count: 3 }] },
+  { id: 'r_wood_palisade', outputId: 'wood_palisade', outputCount: 2, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 3 }] },
+  { id: 'r_stronghold_banner', outputId: 'stronghold_banner', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }, { id: 'woven_cloth', count: 1 }] },
 
   // Forge Tools, Hardware, Traps, Lighting & Metal Ammo (requires smelted ingots, never raw ore)
   { id: 'r_iron_hardware', outputId: 'iron_hardware', outputCount: 4, category: 'survival', station: 'forge', ingredients: [{ id: 'iron_ingot', count: 1 }, { id: 'charcoal', count: 1 }] },
@@ -2610,7 +2659,7 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_cabbage_seed', outputId: 'cabbage_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'winter_cabbage', count: 1 }] },
   { id: 'r_garlic_seed', outputId: 'garlic_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'garlic_bulb', count: 1 }] },
   { id: 'r_poppy_seed', outputId: 'poppy_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'crimson_poppy', count: 1 }] },
-  { id: 'r_mandrake_seed', outputId: 'mandrake_seed', outputCount: 2, category: 'farming', ingredients: [{ id: 'mandrake_root', count: 1 }, { id: 'arcane_powder', count: 1 }] },
+  { id: 'r_mandrake_seed', outputId: 'mandrake_seed', outputCount: 2, category: 'farming', station: 'apothecary_bench', ingredients: [{ id: 'mandrake_root', count: 1 }, { id: 'arcane_powder', count: 1 }] },
 
   // Butcher Block Carcass Dressing
   {
@@ -2773,6 +2822,8 @@ export const STRUCTURE_HP: Partial<Record<TileType, number>> = {
   hearth: 9999,
   candelabra: 65,
   woven_rug: 55,
+  rush_mat: 40,
+  pelt_mat: 60,
   oak_bench: 70,
   bookshelf: 95,
   salting_barrel: 95,
@@ -3397,6 +3448,12 @@ export function getFactionDiscount(rep: number): { mult: number; label: string; 
 export interface BestiaryDef {
   name: string;
   threat: 'Low' | 'Moderate' | 'High' | 'Boss';
+  category?: 'Undead' | 'Outlaw' | 'Beast' | 'Construct' | 'Coven';
+  habitat?: string;
+  baseHp?: number;
+  baseDamage?: number;
+  baseSpeed?: number;
+  variants?: string[];
   lore: string;
   behavior: string;
   weakness: string;
@@ -3407,6 +3464,12 @@ export const BESTIARY_DEFS: Record<EnemyKind, BestiaryDef> = {
   corpse: {
     name: 'Shambling Corpse',
     threat: 'Low',
+    category: 'Undead',
+    habitat: 'All Biomes · Night Sieges',
+    baseHp: 46,
+    baseDamage: 12,
+    baseSpeed: 60,
+    variants: ['Shambling Corpse', 'Risen Corpse', 'Risen Thrall', 'Dread Shambling Corpse'],
     lore: 'Risen villagers and fallen scouts animated by drifting necromantic miasma.',
     behavior: 'Relentlessly marches toward the Hearth or nearest defender, bashing wooden palisades.',
     weakness: 'Slow windup; easily staggered by maces, parries, or slowed in flooded trenches.',
@@ -3415,46 +3478,110 @@ export const BESTIARY_DEFS: Record<EnemyKind, BestiaryDef> = {
   bone_archer: {
     name: 'Bone Archer',
     threat: 'Moderate',
+    category: 'Undead',
+    habitat: 'Crypts · Night Sieges',
+    baseHp: 36,
+    baseDamage: 14,
+    baseSpeed: 66,
+    variants: ['Bone Archer', 'Dread Bone Archer'],
     lore: 'Ancient frontier marksmen whose hollow eye-sockets still track torchlight.',
     behavior: 'Keeps mid-range distance and looses jagged bone arrows over low barricades.',
     weakness: 'Fragile frame; shield blocks negate bolts and crossbows pierce cleanly.',
     drops: ['gold_coin', 'bone_shard', 'arrow_bundle'],
   },
+  bandit_raider: {
+    name: 'Highway Bandit',
+    threat: 'Moderate',
+    category: 'Outlaw',
+    habitat: 'Frontier Roads, Shattered Crags & Deep Mines',
+    baseHp: 62,
+    baseDamage: 17,
+    baseSpeed: 86,
+    variants: ['Highway Bandit', 'Mine Cutthroat', 'Dread Highway Bandit'],
+    lore: 'Deserters and road cutthroats draped in scarlet hoods and patched leather brigandine, preying on unguarded caravans.',
+    behavior: 'Aggressive melee skirmishers armed with notched cleavers and studded bucklers. Not aligned with the Ashen Order.',
+    weakness: 'Predictable heavy swings open to parries; ranged fire forces them to close distance over open ground.',
+    drops: ['gold_coin', 'cured_leather', 'iron_ingot', 'bread'],
+  },
+  ash_spider: {
+    name: 'Crypt Weaver',
+    threat: 'Moderate',
+    category: 'Beast',
+    habitat: 'Gloomwood, Mire Marsh, Mines & Crypts',
+    baseHp: 48,
+    baseDamage: 15,
+    baseSpeed: 108,
+    variants: ['Crypt Weaver', 'Dread Crypt Weaver'],
+    lore: 'Chitin-armored subterranean arachnids marked with crimson hourglass chevrons, spinning tough silvered silk in damp hollows.',
+    behavior: 'Scuttles rapidly in flanking arcs and strikes with venomous mandibles. Hunts day and night.',
+    weakness: 'Light carapace cracks under spears, fire spells, or quick dagger ripostes.',
+    drops: ['gold_coin', 'flax_fiber', 'fang_trophy', 'shadow_herb'],
+  },
   fog_stalker: {
     name: 'Fog Stalker',
     threat: 'High',
+    category: 'Undead',
+    habitat: 'Mire Marsh, Deep Mines & Miasma Fog',
+    baseHp: 52,
+    baseDamage: 16,
+    baseSpeed: 96,
+    variants: ['Fog Stalker', 'Tunnel Crawler', 'Dread Fog Stalker'],
     lore: 'Gaunt mist-bound predators that prowl thick fog banks and ambush careless travelers.',
     behavior: 'Dashes rapidly with short attack windups; thrives during Miasma Fog.',
-    weakness: 'Reveal with Brazier Torches; punish fast lunges with knuckles or parries.',
+    weakness: 'Reveal with Brazier Torches; punish fast lunges with daggers or parries.',
     drops: ['gold_coin', 'shadow_herb', 'bone_shard'],
   },
   blight_hound: {
     name: 'Blight Hound',
     threat: 'Moderate',
+    category: 'Beast',
+    habitat: 'Ashen Meadow & Blighted Ruins',
+    baseHp: 40,
+    baseDamage: 13,
+    baseSpeed: 112,
+    variants: ['Blight Hound', 'Dread Blight Hound'],
     lore: 'Feral pack beasts twisted by blighted ruins into tireless night-runners.',
     behavior: 'Fast flanking rushers that pressure archers and breach open gates.',
     weakness: 'Low poise; spears hold them at bay and irrigated trenches bog them down.',
-    drops: ['gold_coin', 'bone_shard', 'berries'],
+    drops: ['gold_coin', 'bone_shard', 'raw_meat', 'fang_trophy'],
   },
   crypt_knight: {
     name: 'Crypt Knight',
     threat: 'High',
+    category: 'Undead',
+    habitat: 'Blighted Ruins, Shattered Crags & Crypts',
+    baseHp: 82,
+    baseDamage: 20,
+    baseSpeed: 54,
+    variants: ['Crypt Knight', "Elder's Trial Warden", 'Dread Crypt Knight'],
     lore: 'Oath-broken garrison champions entombed in corroded plate and bound by violet runes.',
     behavior: 'Heavily armored vanguard capable of smashing stone walls if left unchecked.',
-    weakness: 'Battleaxes cleave armor and crossbows punch through plate; stagger with heavy maces.',
-    drops: ['gold_coin', 'iron_ore', 'bone_shard'],
+    weakness: 'Battleaxes cleave armor (+25% dmg) and crossbows punch through plate; stagger with heavy maces.',
+    drops: ['gold_coin', 'iron_ore', 'coal_ore', 'bone_shard'],
   },
   necromancer: {
     name: 'Necromancer',
     threat: 'Boss',
+    category: 'Coven',
+    habitat: 'Blighted Ruins, Deep Crypts & Night Sieges',
+    baseHp: 98,
+    baseDamage: 19,
+    baseSpeed: 52,
+    variants: ['Necromancer', 'Crypt Warden Malakor', 'Dread Necromancer'],
     lore: 'Coven cultists channeling the dying world’s rot to raise endless waves of corpses.',
-    behavior: 'Fires dark soul bolts from afar and summons Shambling Corpses mid-battle.',
+    behavior: 'Fires dark soul bolts from afar and summons Risen Corpses & Risen Thralls mid-battle.',
     weakness: 'Close the gap quickly with mounts or spears; drops Soul Shards & Runestones.',
-    drops: ['gold_coin', 'soul_shard', 'runestone'],
+    drops: ['gold_coin', 'soul_shard', 'runestone', 'bone_shard'],
   },
   wraith: {
     name: 'Barrow Wraith',
     threat: 'High',
+    category: 'Undead',
+    habitat: 'Mire Marsh, Blighted Ruins & Crypts',
+    baseHp: 64,
+    baseDamage: 17,
+    baseSpeed: 78,
+    variants: ['Barrow Wraith', 'Dread Barrow Wraith'],
     lore: 'Spectral guardians of ancient barrows, drifting through walls to drain the living.',
     behavior: 'Phases through fortifications at night, draining warmth and health on touch.',
     weakness: 'Holy spells and runesteel weapons disrupt their ethereal form; torchlight repels.',
@@ -3463,18 +3590,172 @@ export const BESTIARY_DEFS: Record<EnemyKind, BestiaryDef> = {
   dire_bat: {
     name: 'Dire Bat',
     threat: 'Moderate',
-    lore: 'Twine-winged abominations nesting in ruined towers, emerging at dusk to hunt.',
+    category: 'Beast',
+    habitat: 'Shattered Crags, Mines & Night Skies',
+    baseHp: 38,
+    baseDamage: 12,
+    baseSpeed: 124,
+    variants: ['Dire Bat', 'Cavern Bat', 'Dread Dire Bat'],
+    lore: 'Twine-winged abominations nesting in ruined towers and mine shafts, emerging at dusk to hunt.',
     behavior: 'Swoops from above in erratic patterns, striking then retreating to regroup.',
-    weakness: 'Crossbows and spells punish their approach; netted trenches ground them.',
-    drops: ['gold_coin', 'bone_shard', 'berries'],
+    weakness: 'Crossbows and spells punish their approach; keep shields angled overhead.',
+    drops: ['gold_coin', 'bone_shard'],
   },
   plague_rider: {
     name: 'Plague Rider',
     threat: 'Boss',
+    category: 'Coven',
+    habitat: 'Blood Moon Sieges · Ashen Keep Warbands',
+    baseHp: 140,
+    baseDamage: 24,
+    baseSpeed: 104,
+    variants: ['Plague Rider', 'Dread Plague Rider'],
     lore: 'Fallen knights mounted on undead steeds, spreading contagion across the frontier.',
-    behavior: 'Charges at high speed, trampling walls and colonists; leaves a toxic trail.',
+    behavior: 'Charges at high speed, trampling walls and colonists with a sweeping plague glaive.',
     weakness: 'Stone walls slow their charge; fire spells ignite their plague shroud.',
     drops: ['gold_coin', 'soul_shard', 'iron_ore', 'runestone'],
+  },
+  bone_golem: {
+    name: 'Ossuary Colossus',
+    threat: 'Boss',
+    category: 'Construct',
+    habitat: 'Deep Mine Vaults & Blighted Ruins',
+    baseHp: 175,
+    baseDamage: 28,
+    baseSpeed: 46,
+    variants: ['Ossuary Colossus', 'Ossuary Overseer', 'Dread Ossuary Colossus'],
+    lore: 'A towering reliquary of fused skulls, granite slabs, and iron bands ignited by a smoldering ember furnace within its ribcage.',
+    behavior: 'Slow, unstoppable juggernaut wielding a colossal stone-bound bone maul that shatters shields and palisades.',
+    weakness: 'Battleaxes cleave its heavy plating (+25% dmg); kite its sluggish swings with arrows or frost bolts.',
+    drops: ['gold_coin', 'bone_shard', 'stone', 'iron_ore', 'runestone', 'soul_shard'],
+  },
+};
+
+export type ChampionBestiaryId =
+  | 'crypt_warden_malakor'
+  | 'ossuary_overseer'
+  | 'trial_warden'
+  | 'dread_elite'
+  | 'risen_thrall';
+
+export interface ChampionBestiaryDef {
+  id: ChampionBestiaryId;
+  name: string;
+  title: string;
+  baseKind: EnemyKind;
+  rank: 'Dungeon Boss' | 'Trial Boss' | 'Elite Variant' | 'Summoned';
+  aura: 'boss' | 'elite' | 'summon';
+  habitat: string;
+  baseHp: number;
+  baseDamage: number;
+  baseSpeed: number;
+  statNote?: string;
+  variants?: string[];
+  lore: string;
+  behavior: string;
+  weakness: string;
+  drops: string[];
+}
+
+export const CHAMPION_BESTIARY_DEFS: Record<ChampionBestiaryId, ChampionBestiaryDef> = {
+  crypt_warden_malakor: {
+    id: 'crypt_warden_malakor',
+    name: 'Crypt Warden Malakor',
+    title: 'Keeper of the Deep Catacombs',
+    baseKind: 'necromancer',
+    rank: 'Dungeon Boss',
+    aura: 'boss',
+    habitat: 'Crypt Dungeon · Depth 3 Sanctum',
+    baseHp: 145,
+    baseDamage: 22,
+    baseSpeed: 62,
+    statNote: 'Scales with level & dungeon depth (+20%/lv)',
+    lore: 'Once the arch-curate tasked with sealing the barrow vaults, Malakor broke his own wards to command the dead resting beneath the frontier.',
+    behavior: 'Refuses to retreat. Hurls long-range soul bolts while raising Risen Corpses, and calls two emergency Risen Thralls once driven below 35% HP.',
+    weakness: 'Break line of sight behind crypt pillars, clear his thrall screen quickly, and interrupt casting with fast melee pressure.',
+    drops: ['gold_coin', 'soul_shard', 'runestone', 'bone_shard'],
+  },
+  ossuary_overseer: {
+    id: 'ossuary_overseer',
+    name: 'Ossuary Overseer',
+    title: 'Reliquary Juggernaut of the Deep Shafts',
+    baseKind: 'bone_golem',
+    rank: 'Dungeon Boss',
+    aura: 'boss',
+    habitat: 'Abandoned Mine · Depth 3 Vault',
+    baseHp: 185,
+    baseDamage: 28,
+    baseSpeed: 62,
+    statNote: 'Highest base HP & melee impact in the realm',
+    lore: 'Forged from collapsed mine timbers, iron ore carts, and the bones of trapped miners fused together by subterranean ember-runes.',
+    behavior: 'Stalks faster than surface Ossuary Colossi and never flees. Punishes tight tunnels with crushing maul sweeps.',
+    weakness: 'Battleaxes cleave its heavy plating (+25% dmg). Lure it into wide caverns before trading blows with spears, bows, or crossbows.',
+    drops: ['gold_coin', 'bone_shard', 'stone', 'iron_ore', 'runestone', 'soul_shard'],
+  },
+  trial_warden: {
+    id: 'trial_warden',
+    name: "Elder's Trial Warden",
+    title: 'Champion of the Plaza Ordeal',
+    baseKind: 'crypt_knight',
+    rank: 'Trial Boss',
+    aura: 'boss',
+    habitat: 'Settlement Plazas · Trial by Combat',
+    baseHp: 135,
+    baseDamage: 22,
+    baseSpeed: 82,
+    statNote: 'Spawns 2 levels above the accused (+22%/lv)',
+    lore: 'When a traveler demands Trial by Combat before a village Elder after bloodshed within the walls, the Elder summons their sworn plaza champion in full blackened plate.',
+    behavior: 'Far swifter than ordinary Crypt Knights and unyielding in melee; wields extended reach (42 px) to punish backpedaling.',
+    weakness: 'Time shield parries against heavy lunges or cleave through plate with battleaxes and crossbows. Alternatively pay the blood-wergild fine.',
+    drops: ['gold_coin', 'iron_ore', 'coal_ore', 'bone_shard'],
+  },
+  dread_elite: {
+    id: 'dread_elite',
+    name: 'Dread Elite',
+    title: 'Blood-Touched Warband Captain',
+    baseKind: 'crypt_knight',
+    rank: 'Elite Variant',
+    aura: 'elite',
+    habitat: 'Night Raid Vanguards · Blood Moons · High-Tier Biomes',
+    baseHp: 112,
+    baseDamage: 24,
+    baseSpeed: 62,
+    statNote: '+32–38% HP · +15–18% DMG · +6–8 Speed · +55% Coins & +45% XP',
+    variants: [
+      'Dread Shambling Corpse',
+      'Dread Bone Archer',
+      'Dread Highway Bandit',
+      'Dread Crypt Weaver',
+      'Dread Fog Stalker',
+      'Dread Blight Hound',
+      'Dread Barrow Wraith',
+      'Dread Crypt Knight',
+      'Dread Necromancer',
+      'Dread Plague Rider',
+      'Dread Ossuary Colossus',
+    ],
+    lore: 'Any hostile mob touched by the Blood Moon or promoted to lead a frontier raid squad rises under the "Dread" prefix, radiating heightened vigor and malice.',
+    behavior: 'Leads raid columns with accelerated movement. Dread Bone Archers fire faster projectiles (300 px/s) and loose double-shot salvos.',
+    weakness: 'Isolate the Dread captain from its pack using barricades or archers; defeating one grants guaranteed bonus gold, arrows, and rare rune drops.',
+    drops: ['gold_coin', 'runestone', 'soul_shard', 'arrow_bundle', 'bone_shard'],
+  },
+  risen_thrall: {
+    id: 'risen_thrall',
+    name: 'Risen Thrall',
+    title: 'Necromancer Summoned Undead',
+    baseKind: 'corpse',
+    rank: 'Summoned',
+    aura: 'summon',
+    habitat: 'Summoned in Combat by Necromancers & Malakor',
+    baseHp: 34,
+    baseDamage: 11,
+    baseSpeed: 70,
+    statNote: 'Spawns 1 level below its summoner (+16%/lv)',
+    variants: ['Risen Thrall', 'Risen Corpse'],
+    lore: 'Hastily knit cadavers dragged up from ash and gravesoil when a Necromancer channels dark rites or panics beneath a hero’s blade.',
+    behavior: 'Slightly quicker and frailer than wandering Shambling Corpses; immediately enters hunt state to screen its master from melee attackers.',
+    weakness: 'Slaying their Necromancer stops further reinforcements. Wide sword or spear sweeps drop multiple thralls before they box you in.',
+    drops: ['gold_coin', 'bone_shard'],
   },
 };
 
@@ -3482,6 +3763,7 @@ export interface WildlifeBestiaryDef {
   name: string;
   habitat: string;
   temperament: 'Passive' | 'Skittish' | 'Territorial' | 'Predator';
+  variants?: string[];
   lore: string;
   behavior: string;
   drops: string[];
@@ -3492,6 +3774,7 @@ export const WILDLIFE_BESTIARY_DEFS: Record<AnimalKind, WildlifeBestiaryDef> = {
     name: 'Frontier Stag',
     habitat: 'Ashen Meadow & Gloomwood',
     temperament: 'Skittish',
+    variants: ['Frontier Stag', 'Woodland Stag'],
     lore: 'Fleet-footed woodland stags with branched antlers that graze near clearings and streams.',
     behavior: 'Drinks at rivers, forages berry bushes, rests by night, and bolts when startled.',
     drops: ['deer_carcass', 'antler_horn'],
@@ -3500,7 +3783,8 @@ export const WILDLIFE_BESTIARY_DEFS: Record<AnimalKind, WildlifeBestiaryDef> = {
     name: 'Bristleback Boar',
     habitat: 'Gloomwood & Mire Marsh',
     temperament: 'Territorial',
-    lore: 'Thick-hided tusked swine rooting through fallen timber and mushroom glades.',
+    variants: ['Bristleback Boar', 'Bog Boar'],
+    lore: 'Thick-hided tusked wild swine rooting through fallen timber and mushroom glades — distinct from domesticated village hogs.',
     behavior: 'Forages mushrooms & roots; charges if cornered or provoked.',
     drops: ['boar_carcass'],
   },
@@ -3508,7 +3792,8 @@ export const WILDLIFE_BESTIARY_DEFS: Record<AnimalKind, WildlifeBestiaryDef> = {
     name: 'Timber Wolf',
     habitat: 'Gloomwood, Crags & Ruins',
     temperament: 'Predator',
-    lore: 'Keen-scented pack hunters patrolling dusk-lit woods and rocky passes.',
+    variants: ['Timber Wolf', 'Crag Wolf', 'Ashen Wolf'],
+    lore: 'Keen-scented pack hunters patrolling dusk-lit woods, rocky passes, and ash-choked ruins.',
     behavior: 'Hunts rabbits and deer; stalks encroaching travelers in small packs, shy of bright torches.',
     drops: ['wolf_carcass', 'fang_trophy'],
   },
@@ -3516,6 +3801,7 @@ export const WILDLIFE_BESTIARY_DEFS: Record<AnimalKind, WildlifeBestiaryDef> = {
     name: 'Crag Grizzly',
     habitat: 'Gloomwood & Shattered Crags',
     temperament: 'Territorial',
+    variants: ['Crag Grizzly'],
     lore: 'Massive frontier bears that claim boulder dens and berry thickets.',
     behavior: 'Forages berries and drinks at streams; fiercely defends territory when approached closely.',
     drops: ['bear_carcass', 'fang_trophy'],
@@ -3524,6 +3810,7 @@ export const WILDLIFE_BESTIARY_DEFS: Record<AnimalKind, WildlifeBestiaryDef> = {
     name: 'Meadow Hare',
     habitat: 'Ashen Meadow',
     temperament: 'Skittish',
+    variants: ['Meadow Hare'],
     lore: 'Quick burrowing hares grazing clover and wild herbs across open meadows.',
     behavior: 'Active by day, sleeps at night, flees swiftly from predators and footsteps.',
     drops: ['hare_carcass'],
@@ -3532,6 +3819,7 @@ export const WILDLIFE_BESTIARY_DEFS: Record<AnimalKind, WildlifeBestiaryDef> = {
     name: 'Crag Ibex',
     habitat: 'Shattered Crags',
     temperament: 'Skittish',
+    variants: ['Crag Ibex'],
     lore: 'Sure-footed horned goats traversing scree ridges and stony outcrops.',
     behavior: 'Grazes high stone terraces and sleeps near shelter rocks at night.',
     drops: ['mutton_carcass', 'antler_horn'],
@@ -3540,7 +3828,8 @@ export const WILDLIFE_BESTIARY_DEFS: Record<AnimalKind, WildlifeBestiaryDef> = {
     name: 'Carrion Crow',
     habitat: 'Gloomwood, Crags, Marsh & Ruins',
     temperament: 'Skittish',
-    lore: 'Watchful black scavengers circling ruined towers and marsh trees.',
+    variants: ['Carrion Crow', 'Gloomwood Crow', 'Crag Raven', 'Mire Crow'],
+    lore: 'Watchful black scavengers circling ruined towers, crag cliffs, and marsh trees.',
     behavior: 'Glides between clearings day and night, scattering when danger nears.',
     drops: ['feathers', 'bone_shard'],
   },
@@ -3548,6 +3837,7 @@ export const WILDLIFE_BESTIARY_DEFS: Record<AnimalKind, WildlifeBestiaryDef> = {
     name: 'Mire Lurker',
     habitat: 'Mire Marsh',
     temperament: 'Predator',
+    variants: ['Mire Lurker'],
     lore: 'Armored marsh reptiles lurking along reed-choked bog channels.',
     behavior: 'Basks near marsh water and snaps at prey wading too close.',
     drops: ['croc_carcass', 'fang_trophy'],
@@ -3556,30 +3846,34 @@ export const WILDLIFE_BESTIARY_DEFS: Record<AnimalKind, WildlifeBestiaryDef> = {
     name: 'Dairy Cow',
     habitat: 'Village Pens',
     temperament: 'Passive',
-    lore: 'Docile settlement cattle tended in timber paddocks for milk and hides.',
-    behavior: 'Grazes calmly within village pens and sleeps after dusk.',
+    variants: ['Dairy Cow', 'Town Bull', 'Bull Calf', 'Heifer Calf'],
+    lore: 'Docile settlement cattle tended in timber paddocks for milk, beef, and hides.',
+    behavior: 'Grazes calmly within village pens, breeds calves in pairs, and sleeps after dusk.',
     drops: ['beef_carcass'],
   },
   sheep: {
     name: 'Woolly Sheep',
     habitat: 'Village Pens & Meadows',
     temperament: 'Passive',
-    lore: 'Thick-fleeced ewes raised for warm wool and frontier cloth.',
+    variants: ['Woolly Ewe', 'Woolly Ram', 'Wild Ewe', 'Wild Ram', 'Ram Lamb', 'Ewe Lamb'],
+    lore: 'Thick-fleeced flocks raised for warm wool and frontier cloth, with hardy feral ewes near meadows.',
     behavior: 'Grazes peacefully in flocks and rests under nightfall.',
     drops: ['mutton_carcass', 'wool'],
   },
   pig: {
     name: 'Village Hog',
-    habitat: 'Village Pens',
+    habitat: 'Village Pens & Frontier Clearings',
     temperament: 'Passive',
-    lore: 'Stout farmstead hogs rooting in settlement pens for scraps and acorns.',
-    behavior: 'Trots around troughs and roots for scraps.',
+    variants: ['Village Sow', 'Breeding Boar', 'Foraging Sow', 'Tusker Boarlet', 'Boar Piglet', 'Sow Piglet'],
+    lore: 'Stout farmstead hogs raised in settlement pens for pork, kept distinct from wild bristleback boars.',
+    behavior: 'Trots around troughs and roots for scraps and acorns.',
     drops: ['pork_carcass'],
   },
   chicken: {
     name: 'Farm Fowl',
     habitat: 'Village Pens',
     temperament: 'Passive',
+    variants: ['Town Hen', 'Farm Rooster', 'Cockerel Chick', 'Pullet Chick'],
     lore: 'Clucking hens and roosters providing fresh eggs and fletching feathers.',
     behavior: 'Pecks for grain by day and roosts quietly at night.',
     drops: ['fowl_carcass', 'feathers'],
@@ -3588,6 +3882,7 @@ export const WILDLIFE_BESTIARY_DEFS: Record<AnimalKind, WildlifeBestiaryDef> = {
     name: 'Barn Cat',
     habitat: 'Villages & Strongholds',
     temperament: 'Passive',
+    variants: ['Barn Cat'],
     lore: 'Alert mousers keeping village granaries free of cellar rats.',
     behavior: 'Prowls around cottages and hunts nearby rats.',
     drops: ['wool'],
@@ -3596,7 +3891,8 @@ export const WILDLIFE_BESTIARY_DEFS: Record<AnimalKind, WildlifeBestiaryDef> = {
     name: 'Cellar Rat',
     habitat: 'Alleys, Ruins & Marshes',
     temperament: 'Skittish',
-    lore: 'Scurrying vermin drawn to grain stores and damp ruins.',
+    variants: ['Cellar Rat', 'Field Rat', 'Marsh Rat', 'Ruin Rat'],
+    lore: 'Scurrying vermin drawn to grain stores, crop fields, marshes, and damp ruins.',
     behavior: 'Darts along walls and flees barn cats.',
     drops: ['bone_shard'],
   },
@@ -3604,9 +3900,187 @@ export const WILDLIFE_BESTIARY_DEFS: Record<AnimalKind, WildlifeBestiaryDef> = {
     name: 'Songbird',
     habitat: 'Ashen Meadow & Villages',
     temperament: 'Skittish',
+    variants: ['Songbird', 'Meadow Thrush'],
     lore: 'Small frontier thrushes fluttering above clearings and eaves.',
     behavior: 'Flits in short arcs by day and perches quietly at night.',
     drops: ['feathers'],
+  },
+};
+
+export type FaunaBestiaryId =
+  | 'ashwood_steed'
+  | 'warhorse'
+  | 'shadow_worg'
+  | 'messenger_raven'
+  | 'carrier_pigeon'
+  | 'honeybee_swarm';
+
+export interface FaunaBestiaryDef {
+  id: FaunaBestiaryId;
+  name: string;
+  role: 'Mount' | 'Courier Bird' | 'Apiary Fauna';
+  mountId?: Exclude<MountId, 'none'>;
+  habitat: string;
+  baseHp?: number;
+  speedBonus?: number;
+  armorBonus?: number;
+  stealthBonus?: number;
+  costGold?: number;
+  variants?: string[];
+  lore: string;
+  behavior: string;
+  utility: string;
+  yields: string[];
+}
+
+export const FAUNA_BESTIARY_DEFS: Record<FaunaBestiaryId, FaunaBestiaryDef> = {
+  ashwood_steed: {
+    id: 'ashwood_steed',
+    name: 'Ashwood Steed',
+    role: 'Mount',
+    mountId: 'ashwood_steed',
+    habitat: 'Settlement Stables · Guild Trade Roads',
+    baseHp: 160,
+    speedBonus: MOUNTS.ashwood_steed.speedBonus,
+    armorBonus: MOUNTS.ashwood_steed.armorBonus,
+    stealthBonus: MOUNTS.ashwood_steed.stealthBonus,
+    costGold: MOUNTS.ashwood_steed.costGold,
+    variants: ['Ashwood Steed', 'Caravan Draft Horse'],
+    lore: 'Sure-footed frontier horses bred along the Ashwood borderlands. They serve both as swift riding mounts and as the tireless draft teams pulling covered guild trade wagons between settlements.',
+    behavior: 'Waits calmly where hitched or grazes beside stable posts until whistled or mounted.',
+    utility: 'Grants +72 travel speed and +1 armor while ridden. Can be purchased from town stablemasters or tethered inside fenced paddocks.',
+    yields: [],
+  },
+  warhorse: {
+    id: 'warhorse',
+    name: 'Armored Warhorse',
+    role: 'Mount',
+    mountId: 'warhorse',
+    habitat: 'Stronghold Stables · Guard Garrisons',
+    baseHp: 260,
+    speedBonus: MOUNTS.warhorse.speedBonus,
+    armorBonus: MOUNTS.warhorse.armorBonus,
+    stealthBonus: MOUNTS.warhorse.stealthBonus,
+    costGold: MOUNTS.warhorse.costGold,
+    variants: ['Armored Warhorse', 'Garrison Charger'],
+    lore: 'Heavy destriers clad in riveted steel barding and caparisons, trained to hold their stride when undead warbands hammer the gates.',
+    behavior: 'Unflinching near combat and torchlight; ridden by stronghold patrols and veteran frontier knights.',
+    utility: 'Grants +82 travel speed and +6 heavy armor while mounted, with 260 mount vitality for breaching siege lines.',
+    yields: [],
+  },
+  shadow_worg: {
+    id: 'shadow_worg',
+    name: 'Shadow Worg',
+    role: 'Mount',
+    mountId: 'shadow_worg',
+    habitat: 'Ashborn & Frontier Beastmasters · Night Roads',
+    baseHp: 200,
+    speedBonus: MOUNTS.shadow_worg.speedBonus,
+    armorBonus: MOUNTS.shadow_worg.armorBonus,
+    stealthBonus: MOUNTS.shadow_worg.stealthBonus,
+    costGold: MOUNTS.shadow_worg.costGold,
+    variants: ['Shadow Worg'],
+    lore: 'A massive obsidian-pelted dire wolf broken to saddle by frontier outriders. Its padded paws carry riders across ash and bog faster than any horse.',
+    behavior: 'Prowls quietly when dismounted; low-slung stride masks its rider inside dusk shadows and fog banks.',
+    utility: 'Fastest mount in the realm (+95 speed, +2 armor, +5 stealth), ideal for scouting Blighted Ruins and slipping past night patrols.',
+    yields: [],
+  },
+  messenger_raven: {
+    id: 'messenger_raven',
+    name: 'Messenger Raven',
+    role: 'Courier Bird',
+    habitat: 'Raven Coops · Overworld Skies',
+    variants: ['Messenger Raven'],
+    lore: 'Trained jet-black ravens housed inside timber village coops, sworn to bear urgent frontier decrees, raid warnings, and faction dispatches over hostile terrain.',
+    behavior: 'Launches from Raven Coops in high arcing flights clutching a wax-sealed scroll, ignoring ground walls and fog.',
+    utility: 'Dispatches faction orders, stronghold supply calls, and urgent warnings directly through any Settlement Raven Coop.',
+    yields: [],
+  },
+  carrier_pigeon: {
+    id: 'carrier_pigeon',
+    name: 'Carrier Pigeon',
+    role: 'Courier Bird',
+    habitat: 'Raven Coops · Settlement Eaves',
+    variants: ['Carrier Pigeon'],
+    lore: 'Snow-plumed homing birds raised by guild clerks and innkeepers to carry trade ledgers, market quotes, and personal correspondence between towns.',
+    behavior: 'Flies swiftly from coop to coop with bright white wings and a scarlet-sealed parchment tied to its leg.',
+    utility: 'Delivers inter-town trade letters and supply requests via Settlement Raven Coops.',
+    yields: [],
+  },
+  honeybee_swarm: {
+    id: 'honeybee_swarm',
+    name: 'Apiary Honeybee',
+    role: 'Apiary Fauna',
+    habitat: 'Meadow Apiaries · Woven Straw Skeps',
+    variants: ['Golden Honeybee Swarm'],
+    lore: 'Docile golden bees kept in domed coiled-straw skeps beside orchards and herb plots. Their tireless humming marks a thriving frontier homestead.',
+    behavior: 'Orbits woven apiary entrances by day gathering meadow nectar, sealing comb cells with fragrant golden wax.',
+    utility: 'Maintained at built Apiary stations to yield raw honeycomb, processed into jarred honey, mead, cakes, and beeswax.',
+    yields: ['honeycomb', 'honey_jar', 'beeswax'],
+  },
+};
+
+export interface FishBestiaryDef {
+  id: FishSpeciesId;
+  name: string;
+  rarity: 'Common' | 'Uncommon';
+  habitat: string;
+  rawHp: number;
+  rawFood: number;
+  perishDays: number;
+  lore: string;
+  behavior: string;
+  culinaryUses: string[];
+}
+
+export const FISH_BESTIARY_DEFS: Record<FishSpeciesId, FishBestiaryDef> = {
+  raw_fish: {
+    id: 'raw_fish',
+    name: 'Mire Trout',
+    rarity: 'Common',
+    habitat: 'Frontier Streams · Dark Ponds & Bridges',
+    rawHp: 18,
+    rawFood: 28,
+    perishDays: 1.5,
+    lore: 'Sleek speckled trout prized by village anglers for its sweet flesh that holds up well over campfire embers or inside smokehouses.',
+    behavior: 'Rises eagerly along shaded banks and rain-rippled shallows; rain widens the bite window when angling.',
+    culinaryUses: ['grilled_fish', 'smoked_fish', 'dried_fish'],
+  },
+  raw_pike: {
+    id: 'raw_pike',
+    name: 'River Pike',
+    rarity: 'Uncommon',
+    habitat: 'Deep Rivers · Fast Channels',
+    rawHp: 20,
+    rawFood: 30,
+    perishDays: 1.5,
+    lore: 'A lean, toothy ambush predator with olive-silver flanks that patrols sunken logs and dock pilings.',
+    behavior: 'Strikes aggressively at worm bait and drags lines fast across the current; rewards steady reeling.',
+    culinaryUses: ['grilled_pike', 'smoked_fish', 'dried_fish'],
+  },
+  raw_perch: {
+    id: 'raw_perch',
+    name: 'Silver Perch',
+    rarity: 'Common',
+    habitat: 'Clear Shallows · Village Docks',
+    rawHp: 18,
+    rawFood: 28,
+    perishDays: 1.5,
+    lore: 'Bright-scaled schooling fish netted daily by settlement fishermen to keep tavern pantries stocked.',
+    behavior: 'Gathers in calm eddies near reeds and timber piers, biting reliably throughout daylight hours.',
+    culinaryUses: ['grilled_perch', 'smoked_fish', 'dried_fish'],
+  },
+  raw_carp: {
+    id: 'raw_carp',
+    name: 'Marsh Carp',
+    rarity: 'Uncommon',
+    habitat: 'Reed-Choked Bogs · Mire Marsh Pools',
+    rawHp: 22,
+    rawFood: 32,
+    perishDays: 1.5,
+    lore: 'Broad-bodied bronze carp thriving in muddy marsh waters; the heartiest freshwater catch on the frontier.',
+    behavior: 'Forages along silty bottoms near lily pads and cattails; favors warm rainstorms and baited hooks.',
+    culinaryUses: ['grilled_carp', 'smoked_fish', 'dried_fish'],
   },
 };
 

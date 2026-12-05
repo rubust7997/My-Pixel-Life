@@ -3074,6 +3074,66 @@ const ENEMY_DOLL_SPECS: Partial<Record<EnemyKind, PaperDollSpec>> = {
     pauldrons: { main: '#2d3b32', hi: '#526b5b' },
     heldTool: 'none',
   },
+  bandit_raider: {
+    skin: '#d9a782',
+    skinHi: '#ecc29f',
+    skinShadow: '#a67656',
+    eye: '#1c1512',
+    hair: '#3d281c',
+    hairHi: '#5e3f2d',
+    headgear: 'ranger_hood',
+    headgearMain: '#4d2320',
+    headgearHi: '#783832',
+    headgearTrim: '#2a1c17',
+    bodyStyle: 'leather',
+    chestMain: '#473628',
+    chestHi: '#6b523d',
+    chestShadow: '#2b2017',
+    chestTrim: '#a88346',
+    sleeveMain: '#382a20',
+    sleeveHi: '#574333',
+    forearmColor: '#694e38',
+    forearmHi: '#8a684c',
+    gloveColor: '#241a13',
+    pantsMain: '#2e2722',
+    pantsHi: '#4a3f37',
+    bootMain: '#1f1712',
+    bootHi: '#3d2f25',
+    bootSole: '#0f0b09',
+    cloakColor: '#5c2622',
+    cloakHi: '#853934',
+    pauldrons: { main: '#574232', hi: '#8c6e46' },
+    heldTool: 'none',
+  },
+  bone_golem: {
+    skin: '#d8cfbc',
+    skinHi: '#f2ebdc',
+    skinShadow: '#8c8372',
+    eye: '#ff7b29',
+    hair: '#5c5548',
+    hairHi: '#8a806f',
+    headgear: 'barbute_helm',
+    headgearMain: '#4a4540',
+    headgearHi: '#787066',
+    headgearTrim: '#ff7b29',
+    bodyStyle: 'plate',
+    chestMain: '#cfc5b0',
+    chestHi: '#ebe3d0',
+    chestShadow: '#6e6658',
+    chestTrim: '#ff7b29',
+    sleeveMain: '#9e9584',
+    sleeveHi: '#cfc5b0',
+    forearmColor: '#4f4942',
+    forearmHi: '#7d756b',
+    gloveColor: '#d8cfbc',
+    pantsMain: '#4a453f',
+    pantsHi: '#736b62',
+    bootMain: '#332f2b',
+    bootHi: '#59524b',
+    bootSole: '#171513',
+    pauldrons: { main: '#ebe3d0', hi: '#ffffff' },
+    heldTool: 'none',
+  },
 };
 
 function drawEnemyWeaponOverlay(
@@ -3128,6 +3188,70 @@ function drawEnemyWeaponOverlay(
     ctx.fillRect(-5, -21, 7, 3);
     ctx.fillStyle = '#dce0eb';
     ctx.fillRect(-6, -19, 3, 4);
+    ctx.restore();
+  } else if (kind === 'bandit_raider') {
+    // Notched iron cleaver blade + studded round buckler
+    ctx.save();
+    ctx.translate(-5, -7 - bob);
+    ctx.rotate(-0.35 + swingOffset);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-1.5, -13, 4, 15);
+    ctx.fillStyle = '#9aa0ab';
+    ctx.fillRect(-1, -12, 3, 10);
+    ctx.fillStyle = '#d4dae6';
+    ctx.fillRect(1, -12, 1, 9);
+    ctx.fillStyle = '#8c6638';
+    ctx.fillRect(-2.5, -2, 6, 2);
+    ctx.restore();
+
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(3, -11 - bob, 8, 8);
+    ctx.fillStyle = '#6b472b';
+    ctx.fillRect(4, -10 - bob, 6, 6);
+    ctx.fillStyle = '#b59457';
+    ctx.fillRect(6, -8 - bob, 2, 2);
+  } else if (kind === 'bone_golem') {
+    // Massive stone-and-bone war maul with glowing ember core
+    ctx.save();
+    ctx.translate(-6, -10 - bob);
+    ctx.rotate(-0.4 + swingOffset);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-1.5, -18, 4, 24);
+    ctx.fillStyle = '#736a5c';
+    ctx.fillRect(-0.5, -17, 2, 22);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-6, -21, 13, 9);
+    ctx.fillStyle = '#d9d0bd';
+    ctx.fillRect(-5, -20, 11, 7);
+    ctx.fillStyle = '#ff7b29';
+    ctx.fillRect(-2, -18, 5, 3);
+    ctx.fillStyle = '#ffe18c';
+    ctx.fillRect(-1, -17, 3, 1);
+    ctx.restore();
+  } else if (kind === 'bone_archer') {
+    // Curved pale bone shortbow
+    ctx.save();
+    ctx.translate(4, -8 - bob);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(0, -8, 3, 16);
+    ctx.fillStyle = '#e6decb';
+    ctx.fillRect(1, -7, 2, 14);
+    ctx.fillStyle = '#8c8372';
+    ctx.fillRect(-1, -6, 1, 12);
+    ctx.restore();
+  } else if (kind === 'necromancer') {
+    // Runic skull-topped coven staff
+    ctx.save();
+    ctx.translate(-6, -8 - bob);
+    ctx.rotate(-0.12 + swingOffset * 0.5);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-1, -17, 3, 25);
+    ctx.fillStyle = '#3b2447';
+    ctx.fillRect(0, -16, 1.5, 23);
+    ctx.fillStyle = '#9b5de5';
+    ctx.fillRect(-2, -20, 5, 4);
+    ctx.fillStyle = '#e0b3ff';
+    ctx.fillRect(-1, -19, 3, 2);
     ctx.restore();
   }
 }
@@ -3632,10 +3756,79 @@ export function drawEnemyPaperDoll(
     return;
   }
 
-  // Humanoid Undead & Coven Mobs (corpse, bone_archer, fog_stalker, crypt_knight, necromancer)
+  if (en.kind === 'ash_spider') {
+    const scuttle = moving ? Math.sin(opts.time * 18) : Math.sin(opts.time * 4) * 0.25;
+    const lungeY = en.windupTimer > 0 ? -2 : 0;
+    ctx.save();
+    ctx.scale(en.facing || 1, 1);
+    ctx.translate(0, lungeY);
+    // Contact shadow
+    ctx.fillStyle = 'rgba(12, 8, 16, 0.42)';
+    ctx.fillRect(-12, 4, 24, 4);
+    // 4 pairs of articulated chitin legs
+    const legOffsets = [-6, -2, 2, 6];
+    for (let i = 0; i < 4; i++) {
+      const lx = legOffsets[i];
+      const swing = (i % 2 === 0 ? scuttle : -scuttle) * 2.5;
+      // Upper back legs
+      ctx.fillStyle = '#141013';
+      ctx.fillRect(lx - 4 - Math.round(i * 1.1), -6 + Math.round(swing * 0.4), 5, 2);
+      ctx.fillRect(lx - 6 - Math.round(i * 1.3), -4 + Math.round(swing * 0.7), 2, 7);
+      ctx.fillStyle = '#4a384f';
+      ctx.fillRect(lx - 5 - Math.round(i * 1.3), -4 + Math.round(swing * 0.7), 1, 5);
+      // Lower front legs
+      ctx.fillStyle = '#141013';
+      ctx.fillRect(lx + 1, -4 - Math.round(swing * 0.4), 6 + i, 2);
+      ctx.fillRect(lx + 6 + i, -2 - Math.round(swing * 0.7), 2, 7);
+      ctx.fillStyle = '#5f4966';
+      ctx.fillRect(lx + 6 + i, -2 - Math.round(swing * 0.7), 1, 5);
+    }
+    // Bulbous striped abdomen (rear)
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-12, -8, 12, 10);
+    ctx.fillStyle = '#2d2333';
+    ctx.fillRect(-11, -7, 10, 8);
+    ctx.fillStyle = '#52405c';
+    ctx.fillRect(-10, -7, 8, 3);
+    // Hourglass warning chevrons
+    ctx.fillStyle = '#b84239';
+    ctx.fillRect(-8, -5, 4, 2);
+    ctx.fillRect(-7, -3, 2, 2);
+    // Chitin thorax & head (front)
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-1, -6, 10, 8);
+    ctx.fillStyle = '#3b2e42';
+    ctx.fillRect(0, -5, 8, 6);
+    ctx.fillStyle = '#685275';
+    ctx.fillRect(1, -5, 5, 2);
+    // Cluster of 4 glowing crimson eyes
+    ctx.fillStyle = '#ff4d40';
+    ctx.fillRect(5, -4, 2, 2);
+    ctx.fillRect(7, -3, 1, 1);
+    ctx.fillRect(4, -2, 1, 1);
+    ctx.fillStyle = '#ffc7a8';
+    ctx.fillRect(5, -4, 1, 1);
+    // Venomous mandibles / fangs
+    ctx.fillStyle = '#e8dec8';
+    ctx.fillRect(8, -1, 2, 3);
+    ctx.fillStyle = '#7bd65e';
+    ctx.fillRect(9, 1, 1, 2);
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  // Humanoid Undead, Outlaw & Coven Mobs
   const spec = ENEMY_DOLL_SPECS[en.kind] || ENEMY_DOLL_SPECS.corpse!;
   const view: PaperDollView = en.facing < 0 ? 'left' : 'right';
-  const scale = en.kind === 'crypt_knight' ? 1.12 : en.kind === 'necromancer' ? 1.08 : 1.0;
+  const scale =
+    en.kind === 'bone_golem'
+      ? 1.24
+      : en.kind === 'crypt_knight'
+        ? 1.12
+        : en.kind === 'necromancer'
+          ? 1.08
+          : 1.0;
 
   drawPaperDoll(ctx, spec, {
     view,
@@ -3646,7 +3839,14 @@ export function drawEnemyPaperDoll(
     scale,
   });
 
-  if (en.kind === 'crypt_knight' || en.kind === 'fog_stalker') {
+  if (
+    en.kind === 'crypt_knight' ||
+    en.kind === 'fog_stalker' ||
+    en.kind === 'bandit_raider' ||
+    en.kind === 'bone_golem' ||
+    en.kind === 'bone_archer' ||
+    en.kind === 'necromancer'
+  ) {
     ctx.save();
     ctx.scale(scale, scale);
     if (view === 'left') ctx.scale(-1, 1);

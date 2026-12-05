@@ -170,12 +170,12 @@ export function MessengerModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+      <div className="rpg-panel max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-[#252b3a] bg-[#0e1118]">
+        <div className="rpg-header-band flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[#181d2a] border border-sky-700/50 flex items-center justify-center">
+            <div className="rpg-slot w-9 h-9 flex items-center justify-center">
               <Feather className="w-5 h-5 text-sky-300" />
             </div>
             <div>

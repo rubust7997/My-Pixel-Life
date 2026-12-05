@@ -1,6 +1,13 @@
-import { X, ScrollText, CheckCircle2, Save, LogOut, PlusCircle } from 'lucide-react';
-import { Quest } from '../types/game';
+import { useMemo, useState } from 'react';
+import { X } from 'lucide-react';
+import { ChronicleEntry, Quest } from '../types/game';
 import { CoinAmount } from './CoinAmount';
+import {
+  PixelCornerRivets,
+  PixelFiligreeRule,
+  PixelHudIcon,
+  PixelWaxSeal,
+} from './MedievalChrome';
 
 interface JournalPauseModalProps {
   mode: 'quests' | 'pause';
@@ -8,6 +15,13 @@ interface JournalPauseModalProps {
   worldName: string;
   seed: number;
   coopRoomCode: string | null;
+  chronicles?: ChronicleEntry[];
+  day?: number;
+  seasonLabel?: string;
+  heroName?: string;
+  heroLevel?: number;
+  heroClass?: string;
+  killsTotal?: number;
   onClaimQuest: (questId: string) => void;
   onGenerateOfflineQuest: () => void;
   onSaveGame: () => void;
@@ -15,103 +29,433 @@ interface JournalPauseModalProps {
   onClose: () => void;
 }
 
+type TomeTab = 'active' | 'claimed' | 'chronicle';
+
 export function JournalPauseModal({
   mode,
   quests,
   worldName,
   seed,
   coopRoomCode,
+  chronicles = [],
+  day,
+  seasonLabel,
+  heroName,
+  heroLevel,
+  heroClass,
+  killsTotal,
   onClaimQuest,
   onGenerateOfflineQuest,
   onSaveGame,
   onReturnTitle,
   onClose,
 }: JournalPauseModalProps) {
+  const [tab, setTab] = useState<TomeTab>('active');
+  const [selectedQuestId, setSelectedQuestId] = useState<string | null>(null);
+
+  const activeQuests = useMemo(
+    () =>
+      quests
+        .filter((q) => !q.claimed)
+        .sort((a, b) => Number(b.completed) - Number(a.completed)),
+    [quests]
+  );
+  const claimedQuests = useMemo(() => quests.filter((q) => q.claimed), [quests]);
+  const readyCount = useMemo(
+    () => activeQuests.filter((q) => q.completed && !q.claimed).length,
+    [activeQuests]
+  );
+
+  const listQuests = tab === 'claimed' ? claimedQuests : activeQuests;
+
+  const selectedQuest = useMemo(() => {
+    if (selectedQuestId) {
+      const found = quests.find((q) => q.id === selectedQuestId);
+      if (found) return found;
+    }
+    return listQuests[0] ?? activeQuests[0] ?? claimedQuests[0] ?? null;
+  }, [selectedQuestId, quests, listQuests, activeQuests, claimedQuests]);
+
+  const progressRatio = selectedQuest
+    ? Math.max(0, Math.min(100, (selectedQuest.progress / Math.max(1, selectedQuest.targetCount)) * 100))
+    : 0;
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-xl w-full max-h-[88vh] overflow-y-auto p-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-[#252b3a] pb-3">
-          <div className="flex items-center gap-2.5">
-            <ScrollText className="w-5 h-5 text-amber-400" />
-            <div>
-              <h2 className="font-display text-xl font-bold text-[#f5efe4]">
-                {mode === 'pause' ? 'Bastion Chronicle & Menu' : 'Quest Journal'}
+    <div className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-3 md:p-6">
+      {/* Studded Dark-Leather Bound Medieval Tome */}
+      <div className="rpg-leather-tome max-w-5xl w-full max-h-[92vh] flex flex-col p-2.5 md:p-3.5 relative">
+        <PixelCornerRivets size={16} tone="gold" />
+
+        {/* Hanging Crimson Silk Ribbon Bookmark (Desktop Center Spine) */}
+        <svg
+          width="18"
+          height="40"
+          viewBox="0 0 9 20"
+          shapeRendering="crispEdges"
+          aria-hidden="true"
+          className="hidden md:block pointer-events-none absolute -top-1 left-1/2 -translate-x-1/2 z-30 drop-shadow-[0_3px_4px_rgba(0,0,0,0.75)]"
+        >
+          <rect x="0" y="0" width="9" height="19" fill="#3a0808" />
+          <rect x="1" y="0" width="7" height="17" fill="#8f1c19" />
+          <rect x="2" y="0" width="2" height="15" fill="#c73a32" />
+          <rect x="4" y="0" width="1" height="14" fill="#d8b05c" />
+          <rect x="3" y="16" width="3" height="2" fill="#3a0808" />
+          <rect x="4" y="15" width="1" height="1" fill="#3a0808" />
+          <rect x="3" y="18" width="3" height="2" fill="transparent" />
+        </svg>
+
+        {/* Top Brass Clasp Header Bar */}
+        <div className="flex items-center justify-between gap-3 px-2 pb-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <PixelHudIcon name="journal" size={22} />
+            <div className="min-w-0">
+              <h2 className="font-display text-base md:text-lg font-bold text-[#f2d99b] truncate">
+                {mode === 'pause' ? 'Bastion Grimoire & Sanctuary Menu' : 'Chronicle & Quest Tome'}
               </h2>
-              <p className="text-xs text-[#9fa4b5] font-mono-tabular">
-                {worldName} · Seed {seed} {coopRoomCode ? `· Co-op ${coopRoomCode}` : ''}
-              </p>
+              <div className="text-[11px] font-mono-tabular text-[#c9b089] truncate">
+                <span>{worldName}</span>
+                <span className="mx-1.5 text-[#755a38]" aria-hidden="true">·</span>
+                <span>Seed {seed}</span>
+                {seasonLabel && day !== undefined && (
+                  <>
+                    <span className="mx-1.5 text-[#755a38]" aria-hidden="true">·</span>
+                    <span>{seasonLabel}, Day {day}</span>
+                  </>
+                )}
+                {coopRoomCode && (
+                  <>
+                    <span className="mx-1.5 text-[#755a38]" aria-hidden="true">·</span>
+                    <span className="text-[#87dbd0]">Co-op {coopRoomCode}</span>
+                  </>
+                )}
+              </div>
             </div>
           </div>
-          <button type="button" onClick={onClose} className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
 
-        <div className="flex items-center justify-between">
-          <span className="text-xs text-[#9fa4b5]">Active Quests &amp; Notice Board</span>
           <button
             type="button"
-            onClick={onGenerateOfflineQuest}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#1b202e] hover:bg-[#262d40] border border-[#323a50] text-xs font-medium text-amber-300 cursor-pointer"
+            onClick={onClose}
+            aria-label="Close journal"
+            className="rpg-btn w-9 h-9 flex items-center justify-center cursor-pointer shrink-0"
           >
-            <PlusCircle className="w-3.5 h-3.5" />
-            Generate Offline Quest
+            <X className="w-4 h-4 text-[#f0d394]" />
           </button>
         </div>
 
-        <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
-          {quests.map((q) => (
-            <div key={q.id} className="bg-[#0b0d12] border border-[#252b3b] rounded-lg p-3.5 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-[#f5efe4] flex items-center gap-2">
-                  <span>{q.title}</span>
-                  {q.claimed && <span className="text-[11px] text-emerald-400 inline-flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> Claimed</span>}
-                </div>
-                <p className="text-xs text-[#9fa4b5] mt-0.5">{q.description}</p>
-                <div className="text-[11px] font-mono-tabular text-amber-300 mt-1">
-                  Progress: {q.progress}/{q.targetCount} · <CoinAmount copper={q.rewardGold} /> · {q.rewardXp} XP
-                  {q.rewardRep ? ` · +${q.rewardRep.amount} ${q.rewardRep.faction.replace('_', ' ')} rep` : ''}
-                </div>
+        {/* Open Two-Page Illuminated Parchment Spread */}
+        <div className="relative grid grid-cols-1 md:grid-cols-2 flex-1 min-h-0 overflow-hidden border-2 border-[#4d351d] shadow-[inset_0_0_0_2px_#9c7f50]">
+          {/* Stitched Central Book Spine Shadow (Desktop) */}
+          <div
+            aria-hidden="true"
+            className="hidden md:block pointer-events-none absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[5px] z-20"
+            style={{
+              background:
+                'linear-gradient(90deg, rgba(46,26,11,0.55) 0%, #241409 45%, #170c05 55%, rgba(46,26,11,0.55) 100%)',
+            }}
+          />
+
+          {/* LEFT PAGE: Chapter Index — Active Quests, Claimed Deeds & Chronicle Log */}
+          <div className="rpg-parchment-left flex flex-col min-h-0 max-h-[42vh] md:max-h-[58vh] p-4 md:p-6 border-b-2 md:border-b-0 border-[#7d5c32]">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-display text-lg font-bold text-[#3b1b12] leading-tight">
+                  <span className="text-2xl text-[#8a1c19] font-extrabold mr-0.5">N</span>otice Ledger
+                </h3>
+                <p className="text-[11px] font-mono-tabular text-[#5c4329] mt-0.5">
+                  {activeQuests.length} Active
+                  {readyCount > 0 ? ` · ${readyCount} Ready` : ''}
+                  {' · '}
+                  {claimedQuests.length} Completed
+                </p>
               </div>
-              {q.completed && !q.claimed && (
-                <button
-                  type="button"
-                  onClick={() => onClaimQuest(q.id)}
-                  className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 cursor-pointer"
-                >
-                  Claim
-                </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onGenerateOfflineQuest();
+                  setTab('active');
+                }}
+                className="px-2.5 py-1.5 bg-[#3b2214] hover:bg-[#522f1c] border border-[#8c6534] text-[#f5e3ba] text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-[0_2px_0_rgba(36,20,10,0.45)]"
+              >
+                <PixelHudIcon name="quill" size={14} />
+                New Bounty
+              </button>
+            </div>
+
+            <PixelFiligreeRule tone="parchment" className="my-2.5" />
+
+            {/* Interactive Inked Ledger Tabs */}
+            <div className="flex items-center gap-1 border-b border-[#8c6b3f]/55 pb-2 shrink-0">
+              {(
+                [
+                  { id: 'active', label: `Active (${activeQuests.length})` },
+                  { id: 'claimed', label: `Claimed (${claimedQuests.length})` },
+                  { id: 'chronicle', label: `Chronicle (${chronicles.length})` },
+                ] as const
+              ).map((t) => {
+                const isSelected = tab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTab(t.id)}
+                    className={`px-2.5 py-1 text-xs font-display font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'bg-[#6e1a17] text-[#fcf1d4] border border-[#3d0e0c] shadow-[inset_0_1px_0_rgba(255,212,175,0.28)]'
+                        : 'text-[#4a321c] hover:bg-[#c9b082]/60 border border-transparent'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Scrollable Parchment Index List */}
+            <div className="flex-1 min-h-0 overflow-y-auto rpg-parchment-scroll pr-1.5 mt-2 divide-y divide-[#8c6b3f]/35">
+              {tab === 'chronicle' ? (
+                chronicles.length === 0 ? (
+                  <p className="py-8 text-center text-xs italic text-[#5c4329]">
+                    No chronicle entries inked yet. Explore the realm to begin your tale.
+                  </p>
+                ) : (
+                  [...chronicles].reverse().map((entry) => (
+                    <div key={entry.id} className="py-2 text-xs leading-relaxed text-[#2d1e12]">
+                      <span
+                        className={`font-display font-bold ${
+                          entry.tone === 'omen'
+                            ? 'text-[#8c1b18]'
+                            : entry.tone === 'god'
+                              ? 'text-[#6e4b10]'
+                              : entry.tone === 'coop'
+                                ? 'text-[#1c5752]'
+                                : 'text-[#4a3118]'
+                        }`}
+                      >
+                        {entry.speaker}:{' '}
+                      </span>
+                      <span>{entry.text}</span>
+                    </div>
+                  ))
+                )
+              ) : listQuests.length === 0 ? (
+                <div className="py-8 text-center space-y-2.5">
+                  <p className="text-xs italic text-[#5c4329]">
+                    {tab === 'claimed'
+                      ? 'No bounties have been sealed and claimed yet.'
+                      : 'All active contracts are settled. Ink a fresh notice bounty.'}
+                  </p>
+                  {tab === 'active' && (
+                    <button
+                      type="button"
+                      onClick={onGenerateOfflineQuest}
+                      className="px-3 py-1.5 bg-[#3b2214] hover:bg-[#522f1c] border border-[#8c6534] text-[#f5e3ba] text-xs font-semibold cursor-pointer"
+                    >
+                      Generate Offline Quest
+                    </button>
+                  )}
+                </div>
+              ) : (
+                listQuests.map((q) => {
+                  const isCurrent = selectedQuest?.id === q.id;
+                  const isReady = q.completed && !q.claimed;
+                  return (
+                    <button
+                      key={q.id}
+                      type="button"
+                      onClick={() => setSelectedQuestId(q.id)}
+                      className={`w-full text-left py-2.5 px-2 flex items-center justify-between gap-2.5 cursor-pointer transition-colors ${
+                        isCurrent
+                          ? 'bg-[#c4a673]/55 text-[#1c1108]'
+                          : 'hover:bg-[#cfb485]/40 text-[#2e1e11]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-display text-xs font-bold truncate flex items-center gap-1.5">
+                          {isCurrent && <span className="text-[#8a1c19]" aria-hidden="true">▸</span>}
+                          <span className="truncate">{q.title}</span>
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-[#573d24] mt-0.5">
+                          {q.progress}/{q.targetCount}
+                          <span className="mx-1.5" aria-hidden="true">·</span>
+                          <span>{q.rewardXp} XP</span>
+                          {isReady && (
+                            <>
+                              <span className="mx-1.5" aria-hidden="true">·</span>
+                              <span className="text-[#1f5e32] font-bold">Ready to Claim</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      {q.claimed ? (
+                        <PixelWaxSeal variant="emerald" size={20} title="Claimed" />
+                      ) : isReady ? (
+                        <PixelWaxSeal variant="gold" size={20} title="Ready to claim" />
+                      ) : (
+                        <PixelWaxSeal variant="crimson" size={18} title="Active contract" />
+                      )}
+                    </button>
+                  );
+                })
               )}
             </div>
-          ))}
+
+            <div className="pt-2 mt-1 border-t border-[#8c6b3f]/45 flex items-center justify-between text-[10px] font-mono-tabular text-[#61472c]">
+              <span>Folio I · Realm Ledger</span>
+              <span>{quests.length} recorded</span>
+            </div>
+          </div>
+
+          {/* RIGHT PAGE: Illuminated Quest Folio Inspection Sheet */}
+          <div className="rpg-parchment-right flex flex-col justify-between min-h-0 max-h-[44vh] md:max-h-[58vh] overflow-y-auto rpg-parchment-scroll p-4 md:p-6">
+            {selectedQuest ? (
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-mono-tabular text-[#6e1a17] font-semibold">
+                      {selectedQuest.claimed
+                        ? 'Sealed & Claimed Deed'
+                        : selectedQuest.completed
+                          ? 'Completed Contract — Awaiting Seal'
+                          : 'Active Realm Contract'}
+                    </div>
+                    <h3 className="font-display text-xl font-bold text-[#24150a] leading-snug mt-0.5 text-balance">
+                      {selectedQuest.title}
+                    </h3>
+                  </div>
+                  <PixelWaxSeal
+                    variant={
+                      selectedQuest.claimed
+                        ? 'emerald'
+                        : selectedQuest.completed
+                          ? 'gold'
+                          : 'crimson'
+                    }
+                    size={36}
+                    title={selectedQuest.claimed ? 'Claimed' : selectedQuest.completed ? 'Completed' : 'In progress'}
+                  />
+                </div>
+
+                <PixelFiligreeRule tone="parchment" />
+
+                {/* Manuscript Prose Body with Drop Cap */}
+                <p className="text-sm text-[#2c1c10] leading-relaxed">
+                  <span className="float-left font-display text-4xl font-extrabold leading-[0.82] pr-2 pt-1 text-[#8a1c19]">
+                    {selectedQuest.description.charAt(0)}
+                  </span>
+                  {selectedQuest.description.slice(1)}
+                </p>
+
+                {/* Progress Tally Meter */}
+                <div className="pt-2 space-y-1.5 clear-both">
+                  <div className="flex items-center justify-between text-xs font-mono-tabular text-[#4a321c] font-semibold">
+                    <span>Tally Recorded</span>
+                    <span>
+                      {selectedQuest.progress} / {selectedQuest.targetCount}
+                    </span>
+                  </div>
+                  <div className="h-3.5 bg-[#c2a779] border-2 border-[#5c4022] p-[1px]">
+                    <div
+                      className="h-full"
+                      style={{
+                        width: `${progressRatio}%`,
+                        background:
+                          selectedQuest.claimed || selectedQuest.completed
+                            ? 'linear-gradient(180deg, #3c8c53 0%, #1f5430 100%)'
+                            : 'linear-gradient(180deg, #b53028 0%, #6e1612 100%)',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* Stipend & Honor Ledger */}
+                <div className="border-t border-b border-[#8c6b3f]/55 py-3 space-y-1.5">
+                  <div className="font-display text-xs font-bold text-[#4a3018]">
+                    Stipend &amp; Honors
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-tabular text-[#2a1b0e]">
+                    <span className="inline-flex items-center gap-1 bg-[#2b1d12] px-2 py-0.5 border border-[#7c5c32]">
+                      <CoinAmount copper={selectedQuest.rewardGold} />
+                    </span>
+                    <span className="font-semibold text-[#5e3a10]">+{selectedQuest.rewardXp} Experience</span>
+                    {selectedQuest.rewardRep && (
+                      <span className="text-[#4a3118]">
+                        +{selectedQuest.rewardRep.amount}{' '}
+                        {selectedQuest.rewardRep.faction.replace('_', ' ')} standing
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Claim Action */}
+                {selectedQuest.completed && !selectedQuest.claimed && (
+                  <button
+                    type="button"
+                    onClick={() => onClaimQuest(selectedQuest.id)}
+                    className="rpg-btn-emerald w-full py-2.5 px-4 text-xs font-display font-bold tracking-wide cursor-pointer inline-flex items-center justify-center gap-2"
+                  >
+                    <PixelWaxSeal variant="gold" size={18} />
+                    Seal &amp; Claim Bounty
+                  </button>
+                )}
+                {selectedQuest.claimed && (
+                  <div className="text-xs font-mono-tabular text-[#1e542e] font-semibold">
+                    Stipend paid in full and entered into the Bastion rolls.
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="my-auto text-center space-y-2 py-8">
+                <div className="flex justify-center">
+                  <PixelWaxSeal variant="crimson" size={40} />
+                </div>
+                <h3 className="font-display text-base font-bold text-[#3b1b12]">
+                  Blank Folio
+                </h3>
+                <p className="text-xs text-[#5c4329] max-w-xs mx-auto leading-relaxed">
+                  Select a contract from the left page or ink a new bounty to record its progress here.
+                </p>
+              </div>
+            )}
+
+            {/* Quiet Hero Stamp & Page Footer */}
+            <div className="pt-4 mt-4 border-t border-[#8c6b3f]/45 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono-tabular text-[#61472c]">
+              <span>
+                {heroName ? `${heroName} · Lv.${heroLevel ?? 1} ${heroClass ?? ''}` : 'Folio II · Contract Sheet'}
+                {killsTotal !== undefined ? ` · ${killsTotal} foes felled` : ''}
+              </span>
+              <span>Folio II</span>
+            </div>
+          </div>
         </div>
 
+        {/* Forged-Iron Sanctuary Pause Bar (Shown in Pause Mode) */}
         {mode === 'pause' && (
-          <div className="pt-2 border-t border-[#252b3a] flex flex-wrap items-center justify-between gap-2">
+          <div className="mt-2.5 pt-2.5 border-t-2 border-[#6e522e] flex flex-wrap items-center justify-between gap-2 px-1">
             <button
               type="button"
               onClick={() => {
                 onSaveGame();
                 onClose();
               }}
-              className="px-4 py-2 rounded-lg bg-[#1d2230] hover:bg-[#272e40] border border-[#343c52] text-xs font-semibold text-[#f5efe4] inline-flex items-center gap-1.5 cursor-pointer"
+              className="rpg-btn px-4 py-2 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
             >
-              <Save className="w-4 h-4 text-amber-400" />
+              <PixelHudIcon name="save" size={15} />
               Save Hero &amp; World
             </button>
+
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={onReturnTitle}
-                className="px-4 py-2 rounded-lg bg-red-950/60 hover:bg-red-900/70 border border-red-800/60 text-xs font-semibold text-red-200 inline-flex items-center gap-1.5 cursor-pointer"
+                className="rpg-btn-crimson px-4 py-2 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
               >
-                <LogOut className="w-4 h-4" />
+                <PixelHudIcon name="exit" size={15} />
                 Save &amp; Quit to Title
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0d0f14] text-xs font-semibold cursor-pointer"
+                className="rpg-btn-gold px-5 py-2 text-xs font-display tracking-wide cursor-pointer whitespace-nowrap"
               >
                 Resume
               </button>

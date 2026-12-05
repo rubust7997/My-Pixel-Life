@@ -52,14 +52,14 @@ export function DeedSignModal({
   const isFinalized = building.mode === 'sold' || building.mode === 'donated';
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-md w-full p-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-[#252b3a] pb-3">
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+      <div className="rpg-panel max-w-md w-full p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-[#4a3b2a] pb-3">
           <div className="flex items-center gap-2.5">
-            <Home className="w-5 h-5 text-amber-400" />
+            <Home className="w-5 h-5 text-[#e6c16c]" />
             <div>
-              <h2 className="font-display text-lg font-bold text-[#f5efe4]">Property Deed Sign</h2>
-              <p className="text-xs text-[#9fa4b5]">
+              <h2 className="font-display text-lg font-bold text-[#f6ecd7]">Property Deed Sign</h2>
+              <p className="text-xs text-[#b0a28b]">
                 {townName} · {factionName}
               </p>
             </div>
@@ -67,9 +67,9 @@ export function DeedSignModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer"
+            className="rpg-btn p-1.5 text-[#d6cab3] cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 

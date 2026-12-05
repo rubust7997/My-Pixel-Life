@@ -49,9 +49,9 @@ import {
   ITEM_CATALOG,
   LEVEL10_SPECIALIZATIONS,
   solveBackpackLayout,
-  UNIQUE_ITEMS,
 } from './engine/catalog';
 import { appraiseEquipmentValue, BLUEPRINT_DEFS, ensureAllSettlementEconomies } from './engine/economy';
+import { createForgedArmor, createForgedShield, createForgedWeapon } from './engine/modularForge';
 import { generateOfflineQuests } from './engine/questGen';
 import { createSharedWorldSnapshot, MultiplayerClient } from './engine/multiplayer';
 import { GameSimulation, HudSnapshot } from './engine/simulation';
@@ -68,6 +68,8 @@ import { HEARTH_TX, HEARTH_TY, TILE_SIZE } from './engine/worldGen';
 import { TitleScreen } from './components/TitleScreen';
 import { GameHUD } from './components/GameHUD';
 import { ForgeCost, PixelStudioModal, StudioEditTarget, StudioMode } from './components/PixelStudioModal';
+import { ModularForgeModal } from './components/ModularForgeModal';
+import { WowBagWindows } from './components/WowBagSystem';
 import { CraftingBuildModal } from './components/CraftingBuildModal';
 import { ColonistModal } from './components/ColonistModal';
 import { DialogueModal } from './components/DialogueModal';
@@ -88,6 +90,7 @@ import { ChestModal } from './components/ChestModal';
 
 type ActiveModal =
   | 'pixel'
+  | 'modular_forge'
   | 'craft'
   | 'garrison'
   | 'quests'
@@ -108,14 +111,33 @@ export default function App() {
   );
 
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [openBagIndices, setOpenBagIndices] = useState<number[]>([]);
+  const openBagIndicesRef = useRef<number[]>([]);
+  openBagIndicesRef.current = openBagIndices;
+  const [modularForgeCfg, setModularForgeCfg] = useState<{
+    category: 'weapon' | 'armor' | 'shield';
+    templateId?: string;
+    stationTitle?: string;
+  }>({ category: 'armor', templateId: 'tpl_breastplate', stationTitle: 'Medieval Template Forge' });
   const [messengerTab, setMessengerTab] = useState<MessengerTab>('elders');
   const [studioMode, setStudioMode] = useState<StudioMode>('full');
   const [studioTarget, setStudioTarget] = useState<StudioEditTarget | undefined>(undefined);
   const [studioAnvilOnly, setStudioAnvilOnly] = useState(false);
   const [titlePixelOpen, setTitlePixelOpen] = useState(false);
+
+  const toggleAllBags = useCallback(() => {
+    setOpenBagIndices((prev) => (prev.length > 0 ? [] : [0, 1, 2, 3, 4]));
+  }, []);
+
+  const toggleSingleBag = useCallback((bagIndex: number) => {
+    setOpenBagIndices((prev) =>
+      prev.includes(bagIndex) ? prev.filter((i) => i !== bagIndex) : [...prev, bagIndex]
+    );
+  }, []);
   const [activeNpc, setActiveNpc] = useState<WorldNPC | null>(null);
   const [activeMountVendor, setActiveMountVendor] = useState<WorldNPC | null>(null);
   const [activeStation, setActiveStation] = useState<WorkstationKind | null>(null);
+  const [activeStationTile, setActiveStationTile] = useState<{ tx: number; ty: number } | null>(null);
   const [activeChestKey, setActiveChestKey] = useState<string | null>(null);
   const [activeDeedSign, setActiveDeedSign] = useState<{
     building: VillageBuilding;
@@ -336,29 +358,35 @@ export default function App() {
               setActiveNpc(npc);
             }
           },
-          onOpenWorkstation: (kind) => {
+          onOpenWorkstation: (kind, tile) => {
             if (simRef.current) simRef.current.paused = true;
             if (kind === 'guild_board') {
+              setActiveStationTile(null);
               setActiveModal('guild');
             } else if (kind === 'mirror') {
+              setActiveStationTile(null);
               setStudioMode('mirror');
               setStudioAnvilOnly(false);
               setStudioTarget({ tab: 'hero' });
               setActiveModal('pixel');
             } else if (kind === 'beast_groomer') {
+              setActiveStationTile(null);
               setStudioMode('groomer');
               setStudioAnvilOnly(false);
               setStudioTarget({ tab: 'mount' });
               setActiveModal('pixel');
             } else if (kind === 'alchemy_altar') {
+              setActiveStationTile(null);
               setStudioMode('altar');
               setStudioAnvilOnly(false);
               setStudioTarget({ tab: 'spell' });
               setActiveModal('pixel');
             } else if (kind === 'raven_coop') {
+              setActiveStationTile(null);
               setMessengerTab('elders');
               setActiveModal('messenger');
             } else {
+              setActiveStationTile(tile ?? null);
               setActiveStation(kind);
             }
           },
@@ -497,9 +525,35 @@ export default function App() {
         else if (activeMountVendor) setActiveMountVendor(null);
         else if (activeNpc) setActiveNpc(null);
         else if (activeChestKey) setActiveChestKey(null);
-        else if (activeStation) setActiveStation(null);
-        else if (fishingOpen) setFishingOpen(false);
-        else setActiveModal((m) => (m ? null : 'pause'));
+        else if (activeStation) {
+          setActiveStation(null);
+          setActiveStationTile(null);
+        } else if (fishingOpen) setFishingOpen(false);
+        else if (activeModal) setActiveModal(null);
+        else if (openBagIndicesRef.current.length > 0) setOpenBagIndices([]);
+        else setActiveModal('pause');
+        return;
+      }
+
+      // Allow toggling WoW-style bags even while Character panel is open
+      if (
+        k === 'b' &&
+        (!activeModal || activeModal === 'character') &&
+        !activeNpc &&
+        !activeMountVendor &&
+        !activeStation &&
+        !activeChestKey &&
+        !activeDeedSign &&
+        !activeStrongholdBanner &&
+        !activeScriptedEvent &&
+        !fishingOpen
+      ) {
+        toggleAllBags();
+        return;
+      }
+
+      if (k === 'i' && activeModal === 'character') {
+        setActiveModal(null);
         return;
       }
 
@@ -526,8 +580,7 @@ export default function App() {
       if (k === 'g') { setActiveModal('garrison'); return; }
       if (k === 'm') { setActiveModal('quests'); return; }
       if (k === 'i') { setActiveModal('character'); return; }
-      if (k === 'b') { setActiveModal('guild'); return; }
-      if (k === 'n') { setMessengerTab('elders'); setActiveModal('messenger'); return; }
+      if (k === 'j') { setActiveModal('guild'); return; }
       if (k === 'u') { setActiveModal('bestiary'); return; }
       if (k === 'v') {
         sim.toggleMount();
@@ -598,6 +651,7 @@ export default function App() {
     activeScriptedEvent,
     fishingOpen,
     persistCurrentProgress,
+    toggleAllBags,
   ]);
 
   const activeTitleChar = characters.find((c) => c.id === selectedCharId) || characters[0];
@@ -1108,8 +1162,16 @@ export default function App() {
             sim.activeHotbarIndex = idx;
             sim.emitHud();
           }}
+          onDropHotbar={(slotIdx, slot) => {
+            sim.character.hotbar[slotIdx] = slot;
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          openBagIndices={openBagIndices}
+          onToggleAllBags={toggleAllBags}
+          onToggleBag={toggleSingleBag}
           onOpenModal={(m) => {
-            if (m === 'messenger') setMessengerTab('elders');
             setActiveModal(m);
           }}
           onSendChat={(text) => {
@@ -1118,6 +1180,67 @@ export default function App() {
           onRespawn={() => sim.reviveAtHearth()}
         />
       )}
+
+      {/* Floating WoW-Style Bag Windows (non-blocking during gameplay & usable beside Character Sheet) */}
+      {sim &&
+        openBagIndices.length > 0 &&
+        (!activeModal || activeModal === 'character') &&
+        !activeNpc &&
+        !activeMountVendor &&
+        !activeStation &&
+        !activeChestKey &&
+        !activeDeedSign &&
+        !activeStrongholdBanner &&
+        !activeScriptedEvent &&
+        !fishingOpen && (() => {
+          const eff = sim.getEffectiveStats();
+          return (
+            <WowBagWindows
+              character={sim.character}
+              might={eff.might ?? sim.character.stats.might}
+              carryBonus={eff.carryBonus ?? 0}
+              openBagIndices={openBagIndices}
+              elevated={activeModal === 'character'}
+              onCloseBag={(bagIdx) => setOpenBagIndices((prev) => prev.filter((i) => i !== bagIdx))}
+              onCloseAll={() => setOpenBagIndices([])}
+              onEquipWeapon={equipMainWeaponById}
+              onEquipOffhandWeapon={equipOffhandWeaponById}
+              onEquipShield={equipShieldById}
+              onEquipArmor={(slot: ArmorSlot | 'ring2', id: string | null) => {
+                const nextEquippedArmor = {
+                  ...sim.character.equippedArmor,
+                  [slot]: id,
+                };
+                if (id && slot === 'ring' && nextEquippedArmor.ring2 === id) nextEquippedArmor.ring2 = null;
+                if (id && slot === 'ring2' && nextEquippedArmor.ring === id) nextEquippedArmor.ring = null;
+                const simulated: CharacterSave = {
+                  ...sim.character,
+                  equippedArmor: nextEquippedArmor,
+                };
+                if (solveBackpackLayout(simulated).overflow.length > 0) {
+                  addChronicle('Backpack Full', `No space in pack to stow ${slot} armor.`, 'system');
+                  return;
+                }
+                sim.character.equippedArmor = nextEquippedArmor;
+                persistCurrentProgress();
+                sim.emitHud();
+                setUiRevision((v) => v + 1);
+              }}
+              onUseConsumable={useConsumableById}
+              onAssignHotbar={(slotIdx, slot: HotbarSlot) => {
+                sim.character.hotbar[slotIdx] = slot;
+                persistCurrentProgress();
+                sim.emitHud();
+                setUiRevision((v) => v + 1);
+              }}
+              onDropPackEntry={(kind, id) => {
+                sim.dropPackEntry(kind, id);
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }}
+            />
+          );
+        })()}
 
       {/* Item-Bound Pixel Studio Modal (Mirror / Anvil / Forge / Beast Groomer / Lectern) */}
       {sim && activeModal === 'pixel' && (
@@ -1364,11 +1487,13 @@ export default function App() {
         />
       )}
 
-      {/* Character, Spatial Grid Inventory, Skill Points & Specialization Modal */}
+      {/* Character Sheet, Stats, Paper-Doll Equipment & Specialization Modal */}
       {sim && activeModal === 'character' && (
         <CharacterEquipModal
           character={sim.character}
           effectiveStats={sim.getEffectiveStats()}
+          bagsOpen={openBagIndices.length > 0}
+          onOpenBags={toggleAllBags}
           onAllocateSkill={(
             stat: keyof Pick<PlayerStats, 'might' | 'agility' | 'arcana' | 'stealth' | 'defense' | 'forging' | 'gathering'>
           ) => {
@@ -1439,53 +1564,192 @@ export default function App() {
             sim.emitHud();
             setUiRevision((v) => v + 1);
           }}
-          onDropPackEntry={(kind, id) => {
-            sim.dropPackEntry(kind, id);
-            persistCurrentProgress();
-            setUiRevision((v) => v + 1);
-          }}
-          onUpdateBackpackGrid={(grid) => {
-            sim.character.backpackGrid = grid;
-            persistCurrentProgress();
-            setUiRevision((v) => v + 1);
-          }}
-          onUseConsumable={useConsumableById}
           onAssignHotbar={(slotIdx, slot: HotbarSlot) => {
             sim.character.hotbar[slotIdx] = slot;
             persistCurrentProgress();
+            sim.emitHud();
             setUiRevision((v) => v + 1);
           }}
           onClose={() => setActiveModal(null)}
         />
       )}
 
-      {/* Adventurers' Guild & Factions Modal */}
-      {sim && activeModal === 'guild' && (
-        <GuildFactionModal
+      {/* Modular Template & Material-Slot Weapon / Armor / Shield Forge Modal */}
+      {sim && activeModal === 'modular_forge' && (
+        <ModularForgeModal
           character={sim.character}
-          contracts={sim.worldSave.guildContracts}
-          onClaimContract={(qid) => {
-            const q = sim.worldSave.guildContracts.find((x) => x.id === qid);
-            if (!q || !q.completed || q.claimed) return;
-            q.claimed = true;
-            sim.character.gold += q.rewardGold;
-            sim.character.guildPoints += 18;
-            if (q.rewardRep) {
-              sim.character.factions[q.rewardRep.faction] =
-                (sim.character.factions[q.rewardRep.faction] ?? 0) + q.rewardRep.amount;
+          initialCategory={modularForgeCfg.category}
+          initialTemplateId={modularForgeCfg.templateId}
+          stationTitle={modularForgeCfg.stationTitle}
+          onForge={(preview, customName, equipNow) => {
+            for (const req of preview.requiredTotals) {
+              if (sim.getItemCount(req.id) < req.count) {
+                return {
+                  ok: false,
+                  message: `Missing ${req.name} (${sim.getItemCount(req.id)}/${req.count}).`,
+                };
+              }
             }
-            sim.addXp(q.rewardXp);
-            sfx.levelUp();
+
+            const crafter = {
+              name: sim.character.name,
+              level: sim.character.stats.level,
+              town: hud.townHint ?? hud.zoneLabel ?? 'Hearthstead',
+              day: sim.worldSave.day,
+            };
+
+            // Simulate post-consumption inventory for accurate pack capacity check
+            const postInv = sim.character.inventory
+              .map((it) => {
+                const req = preview.requiredTotals.find((r) => r.id === it.id);
+                return req ? { ...it, count: it.count - req.count } : it;
+              })
+              .filter((it) => it.count > 0);
+
+            if (preview.template.category === 'weapon') {
+              const wep = createForgedWeapon(preview, customName, crafter);
+              const twoHand = isTwoHandedWeapon(wep);
+              const simChar: CharacterSave = {
+                ...sim.character,
+                inventory: postInv,
+                weapons: [...sim.character.weapons, wep],
+                equippedWeaponId: equipNow ? wep.id : sim.character.equippedWeaponId,
+                equippedShieldId: equipNow && twoHand ? null : sim.character.equippedShieldId,
+                equippedOffhandWeaponId: equipNow && twoHand ? null : sim.character.equippedOffhandWeaponId,
+              };
+              if (solveBackpackLayout(simChar).overflow.length > 0) {
+                return { ok: false, message: 'Bags too full to hold the forged weapon.' };
+              }
+              for (const req of preview.requiredTotals) sim.consumeItem(req.id, req.count);
+              sim.character.weapons.push(wep);
+              if (equipNow) {
+                sim.character.equippedWeaponId = wep.id;
+                if (twoHand) {
+                  sim.character.equippedShieldId = null;
+                  sim.character.equippedOffhandWeaponId = null;
+                }
+                sim.character.hotbar[0] = { kind: 'weapon', refId: wep.id };
+              }
+              if (
+                wep.kind === 'bow' ||
+                wep.kind === 'crossbow' ||
+                wep.kind === 'staff' ||
+                wep.kind === 'spear'
+              ) {
+                if (!sim.character.professionXp) sim.character.professionXp = {};
+                sim.character.professionXp.carpentry = (sim.character.professionXp.carpentry ?? 0) + 14;
+              }
+              sim.addXp(28);
+              sfx.build();
+              addChronicle(
+                'Template Forge',
+                `Forged ${wep.name} (${wep.damage} DMG, ${preview.qualityLabel}).`,
+                'system'
+              );
+              persistCurrentProgress();
+              sim.emitHud();
+              setUiRevision((v) => v + 1);
+              return { ok: true, message: `Forged ${wep.name} (${wep.damage} DMG · ${preview.qualityLabel})!` };
+            }
+
+            if (preview.template.category === 'shield') {
+              const shd = createForgedShield(preview, customName, crafter);
+              const mainW = sim.character.weapons.find((w) => w.id === sim.character.equippedWeaponId) ?? null;
+              const canAutoEquip = equipNow && !isTwoHandedWeapon(mainW);
+              const simChar: CharacterSave = {
+                ...sim.character,
+                inventory: postInv,
+                shields: [...sim.character.shields, shd],
+                equippedShieldId: canAutoEquip ? shd.id : sim.character.equippedShieldId,
+                equippedOffhandWeaponId: canAutoEquip ? null : sim.character.equippedOffhandWeaponId,
+              };
+              if (solveBackpackLayout(simChar).overflow.length > 0) {
+                return { ok: false, message: 'Bags too full to hold the forged shield.' };
+              }
+              for (const req of preview.requiredTotals) sim.consumeItem(req.id, req.count);
+              sim.character.shields.push(shd);
+              if (canAutoEquip) {
+                sim.character.equippedShieldId = shd.id;
+                sim.character.equippedOffhandWeaponId = null;
+              }
+              if (!sim.character.professionXp) sim.character.professionXp = {};
+              sim.character.professionXp.carpentry = (sim.character.professionXp.carpentry ?? 0) + 14;
+              sim.addXp(24);
+              sfx.build();
+              addChronicle(
+                'Template Forge',
+                `Forged ${shd.name} (${Math.round(shd.blockMitigation * 100)}% Block, +${shd.armorBonus} Def).`,
+                'system'
+              );
+              persistCurrentProgress();
+              sim.emitHud();
+              setUiRevision((v) => v + 1);
+              return {
+                ok: true,
+                message: `Forged ${shd.name} (+${shd.armorBonus} Def · ${Math.round(shd.blockMitigation * 100)}% Block)!`,
+              };
+            }
+
+            // Armor
+            const arm = createForgedArmor(preview, customName, crafter);
+            const targetSlot: ArmorSlot | 'ring2' =
+              arm.slot === 'ring' && sim.character.equippedArmor.ring && !sim.character.equippedArmor.ring2
+                ? 'ring2'
+                : arm.slot;
+            const simChar: CharacterSave = {
+              ...sim.character,
+              inventory: postInv,
+              armors: [...sim.character.armors, arm],
+              equippedArmor: equipNow
+                ? { ...sim.character.equippedArmor, [targetSlot]: arm.id }
+                : sim.character.equippedArmor,
+            };
+            if (solveBackpackLayout(simChar).overflow.length > 0) {
+              return { ok: false, message: 'Bags too full to hold the forged armor piece.' };
+            }
+            for (const req of preview.requiredTotals) sim.consumeItem(req.id, req.count);
+            sim.character.armors.push(arm);
+            if (equipNow) {
+              sim.character.equippedArmor[targetSlot] = arm.id;
+            }
+            if (
+              preview.template.id === 'tpl_gambeson' ||
+              preview.template.id === 'tpl_brigandine' ||
+              preview.template.id === 'tpl_war_belt' ||
+              preview.template.id === 'tpl_boots'
+            ) {
+              if (!sim.character.professionXp) sim.character.professionXp = {};
+              sim.character.professionXp.tailoring = (sim.character.professionXp.tailoring ?? 0) + 16;
+            }
+            sim.addXp(28);
+            sfx.build();
+            addChronicle(
+              'Template Forge',
+              `Crafted ${arm.name} (+${arm.defense} Def, ${arm.armorClass ?? 'medium'} class, ${preview.weight} lbs).`,
+              'system'
+            );
             persistCurrentProgress();
             sim.emitHud();
             setUiRevision((v) => v + 1);
+            return {
+              ok: true,
+              message: `Crafted ${arm.name} (+${arm.defense} Def · ${arm.armorClass ?? 'medium'} class)!`,
+            };
           }}
-          onRefreshContracts={() => {
-            sim.worldSave.guildContracts = generateOfflineQuests(sim.worldSave.day, sim.character.stats.level, 3);
-            sfx.build();
-            persistCurrentProgress();
-            setUiRevision((v) => v + 1);
+          onOpenPixelStudio={() => {
+            setStudioMode('forge');
+            setStudioAnvilOnly(false);
+            setStudioTarget({ tab: 'weapon' });
+            setActiveModal('pixel');
           }}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* Realm Factions & Standings Ledger */}
+      {sim && activeModal === 'guild' && (
+        <GuildFactionModal
+          character={sim.character}
           onPledgeAllegiance={(factionId: FactionId) => {
             if ((sim.character.factions[factionId] ?? 0) < 0) return;
             if (sim.character.allegianceFaction === factionId) return;
@@ -1502,70 +1766,6 @@ export default function App() {
             persistCurrentProgress();
             sim.emitHud();
             setUiRevision((v) => v + 1);
-          }}
-          onBuyUniqueWeapon={(weaponId, costGold) => {
-            const uw = UNIQUE_ITEMS.weapons.find((w) => w.id === weaponId);
-            const isCoven = weaponId.includes('coven');
-            const reqMet = isCoven
-              ? sim.character.allegianceFaction === 'ashen_order' || (sim.character.factions.ashen_order ?? 0) >= 50
-              : sim.character.guildPoints >= 50;
-            if (!uw || sim.character.gold < costGold || !reqMet) return false;
-            if (sim.character.weapons.some((w) => w.id === uw.id)) return false;
-            const twoHand = isTwoHandedWeapon(uw);
-            const simChar: CharacterSave = {
-              ...sim.character,
-              weapons: [...sim.character.weapons, { ...uw, sprite: [...uw.sprite] }],
-              equippedWeaponId: uw.id,
-              equippedShieldId: twoHand ? null : sim.character.equippedShieldId,
-              equippedOffhandWeaponId: twoHand ? null : sim.character.equippedOffhandWeaponId,
-            };
-            if (solveBackpackLayout(simChar).overflow.length > 0) {
-              addChronicle('Backpack Full', 'Free pack space for your swapped-out weapon or offhand first.', 'system');
-              return false;
-            }
-            sim.character.gold -= costGold;
-            sim.character.weapons.push({ ...uw, sprite: [...uw.sprite] });
-            sim.character.equippedWeaponId = uw.id;
-            if (twoHand) {
-              sim.character.equippedShieldId = null;
-              sim.character.equippedOffhandWeaponId = null;
-            }
-            sim.character.hotbar[0] = { kind: 'weapon', refId: uw.id };
-            sfx.levelUp();
-            persistCurrentProgress();
-            sim.emitHud();
-            setUiRevision((v) => v + 1);
-            return true;
-          }}
-          onBuyUniqueArmor={(armorId, costGold) => {
-            const ua = UNIQUE_ITEMS.armors.find((a) => a.id === armorId);
-            const isCoven = armorId.includes('coven');
-            const reqMet = isCoven
-              ? sim.character.allegianceFaction === 'ashen_order' || (sim.character.factions.ashen_order ?? 0) >= 50
-              : sim.character.guildPoints >= 50;
-            if (!ua || sim.character.gold < costGold || !reqMet) return false;
-            if (sim.character.armors.some((a) => a.id === ua.id)) return false;
-            const simChar: CharacterSave = {
-              ...sim.character,
-              armors: [...sim.character.armors, { ...ua, sprite: [...ua.sprite] }],
-              equippedArmor: { ...sim.character.equippedArmor, [ua.slot]: ua.id },
-            };
-            if (solveBackpackLayout(simChar).overflow.length > 0) {
-              addChronicle('Backpack Full', `Free pack space for your swapped-out ${ua.slot} armor first.`, 'system');
-              return false;
-            }
-            sim.character.gold -= costGold;
-            sim.character.armors.push({ ...ua, sprite: [...ua.sprite] });
-            sim.character.equippedArmor[ua.slot] = ua.id;
-            sfx.levelUp();
-            persistCurrentProgress();
-            sim.emitHud();
-            setUiRevision((v) => v + 1);
-            return true;
-          }}
-          onOpenMessenger={() => {
-            setMessengerTab('caravans');
-            setActiveModal('messenger');
           }}
           onClose={() => setActiveModal(null)}
         />
@@ -1600,7 +1800,10 @@ export default function App() {
             }
             return res;
           }}
-          onClose={() => setActiveStation(null)}
+          onClose={() => {
+            setActiveStation(null);
+            setActiveStationTile(null);
+          }}
         />
       )}
 
@@ -1644,6 +1847,22 @@ export default function App() {
               }
               return res;
             }}
+            onTakeGear={(gearKind, gearId) => {
+              const res = sim.transferChestGearToPlayer(activeChestKey, gearKind, gearId);
+              if (res.ok) {
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onStoreGear={(gearKind, gearId) => {
+              const res = sim.transferPlayerGearToChest(activeChestKey, gearKind, gearId);
+              if (res.ok) {
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
             onClose={() => setActiveChestKey(null)}
           />
         );
@@ -1673,7 +1892,21 @@ export default function App() {
               return res;
             }}
             onWinnowRecipe={(recipeId, count) => craftRecipeById(recipeId, undefined, count)}
-            onClose={() => setActiveStation(null)}
+            onOpenStorage={
+              activeStationTile
+                ? () => {
+                    const tile = activeStationTile;
+                    setActiveStation(null);
+                    setActiveStationTile(null);
+                    const res = sim.openRegularChest(tile.tx, tile.ty);
+                    if (!res.opened) sim.paused = false;
+                  }
+                : undefined
+            }
+            onClose={() => {
+              setActiveStation(null);
+              setActiveStationTile(null);
+            }}
           />
         )}
 
@@ -1745,33 +1978,59 @@ export default function App() {
           }}
           onOpenForgeStudio={() => {
             setActiveStation(null);
+            setActiveStationTile(null);
             setStudioMode('forge');
             setStudioAnvilOnly(false);
             setStudioTarget({ tab: 'weapon' });
             setActiveModal('pixel');
           }}
+          onOpenModularForge={(category, templateId) => {
+            const st = activeStation;
+            setActiveStation(null);
+            setActiveStationTile(null);
+            setModularForgeCfg({
+              category: category ?? 'armor',
+              templateId,
+              stationTitle:
+                st === 'tanning_vat'
+                  ? 'Leatherworker Template Bench'
+                  : st === 'loom_bench'
+                    ? 'Tailor Armor Template Bench'
+                    : 'Bastion Template & Slot Forge',
+            });
+            setActiveModal('modular_forge');
+          }}
           onOpenAnvilCustomize={(target) => {
             setActiveStation(null);
+            setActiveStationTile(null);
             setStudioMode('anvil');
             setStudioAnvilOnly(true);
             setStudioTarget(target);
             setActiveModal('pixel');
           }}
-          onClose={() => setActiveStation(null)}
+          onOpenStorage={
+            activeStation === 'salting_barrel' && activeStationTile
+              ? () => {
+                  const tile = activeStationTile;
+                  setActiveStation(null);
+                  setActiveStationTile(null);
+                  const res = sim.openRegularChest(tile.tx, tile.ty);
+                  if (!res.opened) sim.paused = false;
+                }
+              : undefined
+          }
+          onClose={() => {
+            setActiveStation(null);
+            setActiveStationTile(null);
+          }}
         />
       )}
 
-      {/* Field Crafting & Arsenal Modal */}
+      {/* Bare-Handed Field Crafting Modal */}
       {sim && activeModal === 'craft' && (
         <CraftingBuildModal
           character={sim.character}
           onCraft={(id) => craftRecipeById(id)}
-          onAssignHotbar={(slotIdx, slot: HotbarSlot) => {
-            sim.character.hotbar[slotIdx] = slot;
-            persistCurrentProgress();
-            setUiRevision((v) => v + 1);
-          }}
-          onUseConsumable={useConsumableById}
           onClose={() => setActiveModal(null)}
         />
       )}
@@ -1801,6 +2060,13 @@ export default function App() {
           worldName={sim.worldSave.name}
           seed={sim.worldSave.seed}
           coopRoomCode={coopRoomCode}
+          chronicles={chronicles}
+          day={hud?.day ?? sim.worldSave.day}
+          seasonLabel={hud?.seasonLabel}
+          heroName={sim.character.name}
+          heroLevel={hud?.level ?? sim.character.stats.level}
+          heroClass={hud?.detectedClass}
+          killsTotal={hud?.killsTotal}
           onClaimQuest={(qid) => {
             const q = sim.worldSave.quests.find((x) => x.id === qid);
             if (!q || !q.completed || q.claimed) return;
@@ -2047,6 +2313,13 @@ export default function App() {
             if (caught) {
               const fishId = getRandomFishSpecies();
               sim.addItem(fishId, 1);
+              if (!sim.character.fishBestiary) sim.character.fishBestiary = {};
+              const prevFish = sim.character.fishBestiary[fishId];
+              sim.character.fishBestiary[fishId] = {
+                kills: (prevFish?.kills ?? 0) + 1,
+                firstSeenDay: prevFish?.firstSeenDay ?? sim.worldSave.day,
+                highestLevel: 1,
+              };
               sim.addXp(14);
               sfx.catchFish();
               sim.spawnFloatingText(sim.player.x, sim.player.y - 18, `+1 ${ITEM_CATALOG[fishId].name}`, '#63a6c9', 1.1);

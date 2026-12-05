@@ -4,6 +4,7 @@ import { FACTION_META } from '../engine/catalog';
 import { PaperDollPortrait } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
 import { formatCurrency } from '../engine/currency';
+import { PixelCornerRivets } from './MedievalChrome';
 
 interface VillageTrialModalProps {
   event: ScriptedEventState;
@@ -23,14 +24,15 @@ export function VillageTrialModal({
   const canPayFine = playerGold >= fine;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-4">
       <div
-        className={`bg-[#12151e] border rounded-xl max-w-lg w-full p-5 space-y-4 ${
-          event.type === 'village_trial' ? 'border-red-800/70' : 'border-amber-500/60'
+        className={`rpg-panel relative max-w-lg w-full p-5 space-y-4 ${
+          event.type === 'village_trial' ? 'border-[#8f3834]' : 'border-[#b98d42]'
         }`}
       >
-        <div className="flex items-center gap-3.5 border-b border-[#252b3a] pb-3.5">
-          <div className="w-12 h-12 rounded-lg bg-[#0b0d12] border border-[#323a50] flex items-center justify-center shrink-0">
+        <PixelCornerRivets size={7} />
+        <div className="flex items-center gap-3.5 border-b border-[#4a3b2a] pb-3.5">
+          <div className="rpg-slot w-12 h-12 flex items-center justify-center shrink-0">
             <PaperDollPortrait
               id={`elder_${event.townName}`}
               name={event.elderName}

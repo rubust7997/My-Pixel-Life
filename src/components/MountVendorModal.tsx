@@ -51,11 +51,11 @@ export function MountVendorModal({
   const discount = getFactionDiscount(rep);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-[#252b3a] pb-3">
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+      <div className="rpg-panel max-w-2xl w-full max-h-[90vh] overflow-y-auto p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-[#4a3b2a] pb-3">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-lg bg-[#090b10] border border-[#32384a] flex items-center justify-center">
+            <div className="rpg-slot w-12 h-12 flex items-center justify-center">
               <PaperDollPortrait
                 id={vendor.id}
                 name={vendor.name}

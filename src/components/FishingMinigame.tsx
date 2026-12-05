@@ -47,14 +47,14 @@ export function FishingMinigame({ weather, baitAvailable, onComplete, onCancel }
   const halfWidth = (weather === 'rain' ? 14 : 11) + (baitAvailable && useBait ? 4 : 0);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
-      <div className="bg-[#12151e] border border-[#2f3647] rounded-xl max-w-sm w-full p-5 space-y-4">
-        <div className="flex items-center justify-between">
+    <div className="fixed inset-0 z-50 bg-black/72 flex items-center justify-center p-4">
+      <div className="rpg-panel max-w-sm w-full p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-[#4a3b2a] pb-2.5">
           <div className="flex items-center gap-2">
-            <Fish className="w-5 h-5 text-sky-400" />
-            <h3 className="font-display text-lg font-bold text-[#f5efe4]">Cast Line</h3>
+            <Fish className="w-5 h-5 text-sky-300" />
+            <h3 className="font-display text-lg font-bold text-[#f6ecd7]">Cast Line</h3>
           </div>
-          <button type="button" onClick={onCancel} className="p-1 rounded hover:bg-[#1e2330] text-[#b8b3a8] cursor-pointer">
+          <button type="button" onClick={onCancel} className="rpg-btn p-1 text-[#d6cab3] cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -76,16 +76,16 @@ export function FishingMinigame({ weather, baitAvailable, onComplete, onCancel }
             : 'No worm bait in your pack'}
         </button>
 
-        <div className="relative h-8 bg-[#090b10] border border-[#2e3547] rounded-md overflow-hidden">
+        <div className="rpg-inset relative h-8 overflow-hidden">
           <div
-            className="absolute top-0 bottom-0 bg-emerald-500/35 border-x border-emerald-400"
+            className="absolute top-0 bottom-0 bg-emerald-600/40 border-x-2 border-emerald-400"
             style={{
               left: `${zoneCenter - halfWidth}%`,
               width: `${halfWidth * 2}%`,
             }}
           />
           <div
-            className="absolute top-1 bottom-1 w-2 bg-amber-400 rounded-sm"
+            className="absolute top-1 bottom-1 w-2 bg-[#f0c766] border border-[#4a3210]"
             style={{ left: `calc(${cursor}% - 4px)` }}
           />
         </div>
@@ -93,7 +93,7 @@ export function FishingMinigame({ weather, baitAvailable, onComplete, onCancel }
         <button
           type="button"
           onClick={handleReel}
-          className="w-full py-2.5 px-4 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm cursor-pointer"
+          className="rpg-btn-gold w-full py-2.5 px-4 font-display text-[#fbf2dc] font-bold text-sm tracking-wide cursor-pointer"
         >
           Reel In!
         </button>

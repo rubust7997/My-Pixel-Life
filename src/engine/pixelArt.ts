@@ -5649,6 +5649,50 @@ export const SPRITE_ITEM_WOVEN_RUG: PixelGrid16 = parseSprite16(
   { o: '#141013', G: '#b58d3d', R: '#7a2224', Y: '#ebd088' }
 );
 
+export const SPRITE_ITEM_RUSH_MAT: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '................',
+    '................',
+    '..oooooooooooo..',
+    '.oBBBBBBBBBBBBo.',
+    '.oBSsSsSsSsSsBo.',
+    '.oBsHsHsHsHsHBo.',
+    '.oBSsSsSsSsSsBo.',
+    '.oBsHsHsHsHsHBo.',
+    '.oBSsSsSsSsSsBo.',
+    '.oBBBBBBBBBBBBo.',
+    '..oooooooooooo..',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#16110c', B: '#5e4425', S: '#c7a45b', s: '#a6823e', H: '#e3c882' }
+);
+
+export const SPRITE_ITEM_PELT_MAT: PixelGrid16 = parseSprite16(
+  [
+    '................',
+    '................',
+    '..oo........oo..',
+    '.oLLo.oooo.oLLo.',
+    '.oLGFoGGGGooGLo.',
+    '..oGGFWWWWFGGo..',
+    '..oGGWWwwWWGGo..',
+    '..oGGWwwwwWGGo..',
+    '..oGGFWWWWFGGo..',
+    '.oLGFGGGGGGFGLo.',
+    '.oLLo.oGGo.oLLo.',
+    '..oo..oFFo..oo..',
+    '.......oo.......',
+    '................',
+    '................',
+    '................',
+  ],
+  { o: '#141114', L: '#704d2e', G: '#595b61', F: '#3c3e45', W: '#9da1a8', w: '#c4c7cc' }
+);
+
 export const SPRITE_ITEM_OAK_BENCH: PixelGrid16 = parseSprite16(
   [
     '................',
@@ -7700,6 +7744,48 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   coal_ore: SPRITE_ITEM_COAL_ORE,
   silver_ore: SPRITE_ITEM_SILVER_ORE,
   silver_ingot: SPRITE_ITEM_SILVER_INGOT,
+  bronze_ingot: parseSprite16(
+    [
+      '................',
+      '................',
+      '................',
+      '.....OOOOOO.....',
+      '....OHHHHHBO....',
+      '...OHHMMMMBBO...',
+      '..OHMMMMMMBBBO..',
+      '.OOMMMMMMBBBBDO.',
+      '.OMMMMMMBBBBBDO.',
+      '.OBBBBBBBBBBBDO.',
+      '.ODDDDDDDDDDDDO.',
+      '..OOOOOOOOOOOO..',
+      '................',
+      '................',
+      '................',
+      '................',
+    ],
+    { O: '#1c1209', H: '#f2ca7e', M: '#cd9443', B: '#9a6825', D: '#5e3c14' }
+  ),
+  steel_ingot: parseSprite16(
+    [
+      '................',
+      '................',
+      '................',
+      '.....OOOOOO.....',
+      '....OWHHHHMO....',
+      '...OWHMMMMMMO...',
+      '..OHMMMMMMBBBO..',
+      '.OOMMMMMMBBBBDO.',
+      '.OMMMMMMBBBBBDO.',
+      '.OBBBBBBBBBBBDO.',
+      '.ODDDDDDDDDDDDO.',
+      '..OOOOOOOOOOOO..',
+      '................',
+      '................',
+      '................',
+      '................',
+    ],
+    { O: '#10141c', W: '#f0f5fc', H: '#c6d2e3', M: '#8c9bb0', B: '#5e6b7d', D: '#38414f' }
+  ),
   raw_gem: SPRITE_ITEM_RAW_GEM,
   softwood_pine: SPRITE_ITEM_PINE_LOG,
   ironwood_log: SPRITE_ITEM_IRONWOOD,
@@ -7722,6 +7808,27 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   cheese: SPRITE_ITEM_CHEESE,
   raw_hide: SPRITE_ITEM_HIDE,
   cured_leather: SPRITE_ITEM_CURED_LEATHER,
+  leather_straps: parseSprite16(
+    [
+      '................',
+      '................',
+      '...OOOO..OOOO...',
+      '..OHMMO..OHMMO..',
+      '..OMDBO..OMDBO..',
+      '..OGGGO..OGGGO..',
+      '..OGYGO..OGYGO..',
+      '..OGGGO..OGGGO..',
+      '..OHMMO..OHMMO..',
+      '..OMBMO..OMBMO..',
+      '..OMDBO..OMDBO..',
+      '..OBDDO..OBDDO..',
+      '...OODO...OODO..',
+      '....OO.....OO...',
+      '................',
+      '................',
+    ],
+    { O: '#1a110a', H: '#b87d4b', M: '#8f5930', B: '#693f1f', D: '#452812', G: '#a68246', Y: '#f0ce78' }
+  ),
   feathers: SPRITE_ITEM_FEATHER,
   mushroom_stew: SPRITE_ITEM_STEW,
   antidote_tonic: SPRITE_ITEM_ANTIDOTE_TONIC,
@@ -7768,6 +7875,8 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   mandrake_elixir: SPRITE_ITEM_MANDRAKE_ELIXIR,
   candelabra: SPRITE_ITEM_CANDELABRA,
   woven_rug: SPRITE_ITEM_WOVEN_RUG,
+  rush_mat: SPRITE_ITEM_RUSH_MAT,
+  pelt_mat: SPRITE_ITEM_PELT_MAT,
   oak_bench: SPRITE_ITEM_OAK_BENCH,
   bookshelf: SPRITE_ITEM_BOOKSHELF,
   salting_barrel: SPRITE_ITEM_SALTING_BARREL,
