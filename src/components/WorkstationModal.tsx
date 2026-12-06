@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Flame, Hammer, Palette, CircleDot, Lock, Wrench, FlaskConical, Utensils, Minus, Plus, Recycle } from 'lucide-react';
 import { CharacterSave, WorkstationKind } from '../types/game';
 import {
@@ -14,6 +14,7 @@ import {
   ITEM_CATALOG,
   PROFESSION_META,
 } from '../engine/catalog';
+import { getRecipeCraftDurationMs, getStationProcessLabel } from '../engine/craftingTiming';
 import { BLUEPRINT_DEFS, computeGearSalvageYield } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
@@ -188,6 +189,60 @@ export function WorkstationModal({
   const [selectedSalvageKey, setSelectedSalvageKey] = useState<string | null>(null);
   const [batchQty, setBatchQty] = useState<number>(1);
   const [subFilter, setSubFilter] = useState<string>('all');
+  const [activeTask, setActiveTask] = useState<{
+    recipeId: string;
+    qty: number;
+    displayName: string;
+    totalOut: number;
+    processLabel: string;
+    durationMs: number;
+    startedAt: number;
+    now: number;
+  } | null>(null);
+
+  const activeTaskRef = useRef(activeTask);
+  activeTaskRef.current = activeTask;
+  const onCraftRecipeRef = useRef(onCraftRecipe);
+  onCraftRecipeRef.current = onCraftRecipe;
+
+  useEffect(() => {
+    setActiveTask(null);
+  }, [kind]);
+
+  const activeTaskKey = activeTask ? `${activeTask.recipeId}:${activeTask.startedAt}` : null;
+  useEffect(() => {
+    if (!activeTaskKey) return;
+    let finished = false;
+    const id = window.setInterval(() => {
+      const task = activeTaskRef.current;
+      if (!task || finished) {
+        window.clearInterval(id);
+        return;
+      }
+      const now = Date.now();
+      if (now - task.startedAt >= task.durationMs) {
+        finished = true;
+        window.clearInterval(id);
+        setActiveTask(null);
+        const ok = onCraftRecipeRef.current(task.recipeId, task.qty);
+        if (ok) {
+          setMsg({
+            ok: true,
+            text: `Produced ${task.displayName} x${task.totalOut}.`,
+          });
+          setBatchQty(1);
+        } else {
+          setMsg({
+            ok: false,
+            text: 'Check pack space or required ingredients.',
+          });
+        }
+      } else {
+        setActiveTask((prev) => (prev ? { ...prev, now } : null));
+      }
+    }, 45);
+    return () => window.clearInterval(id);
+  }, [activeTaskKey]);
 
   const stationKey: ModalStationKey = VALID_STATIONS.has(kind as ModalStationKey)
     ? (kind as ModalStationKey)
@@ -1044,43 +1099,88 @@ export function WorkstationModal({
                         )}
                       </div>
 
-                      <div className="pt-4 border-t border-[#4a3925] mt-4">
+                      <div className="pt-4 border-t border-[#4a3925] mt-4 space-y-2.5">
+                        {activeTask && (() => {
+                          const pct = Math.min(
+                            100,
+                            Math.max(0, ((activeTask.now - activeTask.startedAt) / activeTask.durationMs) * 100)
+                          );
+                          const rem = Math.max(
+                            0,
+                            (activeTask.durationMs - (activeTask.now - activeTask.startedAt)) / 1000
+                          ).toFixed(1);
+                          return (
+                            <div className="rpg-inset p-2.5 space-y-1.5 border border-[#b89152]">
+                              <div className="flex items-center justify-between text-xs gap-2">
+                                <span className="font-display font-semibold text-[#f5ead4] flex items-center gap-1.5 truncate">
+                                  <Flame className="w-3.5 h-3.5 text-[#f29d38] animate-pulse shrink-0" />
+                                  <span className="truncate">{activeTask.processLabel}</span>
+                                </span>
+                                <div className="flex items-center gap-2 font-mono-tabular shrink-0">
+                                  <span className="text-[#f0cf7b]">{rem}s</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveTask(null)}
+                                    className="text-[11px] text-[#ea867e] hover:underline cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="h-2.5 bg-[#0e0a07] border border-[#4a3925] overflow-hidden">
+                                <div
+                                  className="h-full transition-[width] duration-75"
+                                  style={{
+                                    width: `${pct}%`,
+                                    background: 'linear-gradient(90deg, #b85d19 0%, #f5cf6e 100%)',
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })()}
+
                         <button
                           type="button"
-                          disabled={!canCraftBatch}
+                          disabled={!canCraftBatch || Boolean(activeTask)}
                           onClick={() => {
-                            const ok = onCraftRecipe(activeRecipe.id, effectiveQty);
-                            if (ok) {
-                              setMsg({
-                                ok: true,
-                                text: `Produced ${displayName} x${totalOut}.`,
-                              });
-                              setBatchQty(1);
-                            } else {
-                              setMsg({
-                                ok: false,
-                                text: 'Check pack space or required ingredients.',
-                              });
-                            }
+                            const durationMs = getRecipeCraftDurationMs(activeRecipe, effectiveQty);
+                            const now = Date.now();
+                            setMsg(null);
+                            setActiveTask({
+                              recipeId: activeRecipe.id,
+                              qty: effectiveQty,
+                              displayName,
+                              totalOut,
+                              processLabel: getStationProcessLabel(activeRecipe.station, displayName, effectiveQty),
+                              durationMs,
+                              startedAt: now,
+                              now,
+                            });
                           }}
-                          className="rpg-btn-gold w-full py-2.5 px-4 text-xs font-display tracking-wide whitespace-nowrap shrink-0 cursor-pointer"
+                          className="rpg-btn-gold w-full py-2.5 px-4 text-xs font-display tracking-wide whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
                         >
-                          {!activeHasBlueprint
-                            ? 'Blueprint Locked'
-                            : !activeIsDiscovered
-                              ? 'Recipe Undiscovered'
-                              : maxBatchCount <= 0
-                                ? (() => {
-                                    const miss = activeRecipe.ingredients.find(
-                                      (ing) => countOf(ing.id) < ing.count * effectiveQty
-                                    );
-                                    if (!miss) return 'Missing Ingredients';
-                                    const shortBy = Math.max(1, miss.count * effectiveQty - countOf(miss.id));
-                                    return `Need ${shortBy} more ${ITEM_CATALOG[miss.id]?.name ?? miss.id}`;
-                                  })()
-                                : effectiveQty > 1
-                                  ? `${meta.verb} ${effectiveQty}x (${totalOut} ${displayName})`
-                                  : `${meta.verb} ${displayName}`}
+                          {activeTask
+                            ? activeTask.processLabel
+                            : !activeHasBlueprint
+                              ? 'Blueprint Locked'
+                              : !activeIsDiscovered
+                                ? 'Recipe Undiscovered'
+                                : maxBatchCount <= 0
+                                  ? (() => {
+                                      const miss = activeRecipe.ingredients.find(
+                                        (ing) => countOf(ing.id) < ing.count * effectiveQty
+                                      );
+                                      if (!miss) return 'Missing Ingredients';
+                                      const shortBy = Math.max(1, miss.count * effectiveQty - countOf(miss.id));
+                                      return `Need ${shortBy} more ${ITEM_CATALOG[miss.id]?.name ?? miss.id}`;
+                                    })()
+                                  : (() => {
+                                      const durSec = (getRecipeCraftDurationMs(activeRecipe, effectiveQty) / 1000).toFixed(1);
+                                      return effectiveQty > 1
+                                        ? `${meta.verb} ${effectiveQty}x (${totalOut} ${displayName}) · ${durSec}s`
+                                        : `${meta.verb} ${displayName} · ${durSec}s`;
+                                    })()}
                         </button>
                       </div>
                     </>

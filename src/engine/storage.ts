@@ -223,6 +223,16 @@ export function loadWorlds(): WorldSave[] {
                 : ['heartlands'],
             regions: w.regions && typeof w.regions === 'object' ? w.regions : {},
             snowPreTiles: Array.isArray(w.snowPreTiles) ? w.snowPreTiles : [],
+            npcRelations: w.npcRelations && typeof w.npcRelations === 'object' ? w.npcRelations : {},
+            spouseNpcId: w.spouseNpcId ?? null,
+            children: Array.isArray(w.children)
+              ? w.children.map((ch) => ({
+                  ...ch,
+                  stage: (ch.stage as string) === 'infant' ? 'baby' : ch.stage,
+                }))
+              : [],
+            pregnancy: w.pregnancy ?? null,
+            pendingAdoption: w.pendingAdoption ?? null,
             introSeen: w.introSeen ?? true,
           };
         });
@@ -321,6 +331,9 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
     economyState: {},
     apiaryReadyDay: {},
     snareTrapReadyDay: {},
+    npcRelations: {},
+    spouseNpcId: null,
+    children: [],
     currencyVersion: 3,
     killsTotal: 0,
     updatedAt: Date.now(),

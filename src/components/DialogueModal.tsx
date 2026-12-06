@@ -16,13 +16,23 @@ import {
   Feather,
   MessageCircle,
   Shuffle,
+  Heart,
+  Gift,
+  Swords,
+  Baby,
+  Smile,
+  Crown,
 } from 'lucide-react';
 import {
+  AdoptionPendingState,
   BackpackId,
   CharacterSave,
   DialoguePromptCategory,
   DMDialogueResponse,
   FactionId,
+  FamilyChild,
+  NpcRelationship,
+  PregnancyState,
   Quest,
   SettlementEconomy,
   TownInfo,
@@ -30,6 +40,15 @@ import {
   WeatherType,
   WorldNPC,
 } from '../types/game';
+import {
+  clampAffinity,
+  clampRomance,
+  computeRelationStatus,
+  MAX_FAMILY_CHILDREN,
+  RELATION_STATUS_META,
+  SocialActionId,
+  SocialExecutionResult,
+} from '../engine/npcRelations';
 import {
   BACKPACK_DEFS,
   canFitItemInPack,
@@ -120,6 +139,26 @@ interface DialogueModalProps {
   onPledgeAllegiance?: (factionId: FactionId) => void;
   onRecruit: (npcId: string) => void;
   onOpenMessenger?: () => void;
+  relationship?: NpcRelationship;
+  spouseNpcId?: string | null;
+  childrenList?: FamilyChild[];
+  homeStatus?: { hasHouse: boolean; hasBed: boolean };
+  pregnancy?: PregnancyState | null;
+  pendingAdoption?: AdoptionPendingState | null;
+  townPeerNames?: Array<{ id: string; name: string; roleTitle: string; occupation?: WorldNPC['occupation'] }>;
+  relationsMap?: Record<string, NpcRelationship>;
+  onSocialAction?: (npcId: string, action: SocialActionId) => SocialExecutionResult | null;
+  onGiveGift?: (npcId: string, itemId: string) => {
+    ok: boolean;
+    reply: string;
+    mood: string;
+    affinityDelta: number;
+    romanceDelta: number;
+    newStatus: string;
+  };
+  onDialogueDelta?: (npc: WorldNPC, affinityDelta: number, romanceDelta: number) => void;
+  onDuelStarted?: () => void;
+  onIntimacyStarted?: () => void;
   onClose: () => void;
 }
 
@@ -154,6 +193,19 @@ export function DialogueModal({
   onPledgeAllegiance,
   onRecruit,
   onOpenMessenger,
+  relationship,
+  spouseNpcId,
+  childrenList = [],
+  homeStatus,
+  pregnancy = null,
+  pendingAdoption = null,
+  townPeerNames = [],
+  relationsMap = {},
+  onSocialAction,
+  onGiveGift,
+  onDialogueDelta,
+  onDuelStarted,
+  onIntimacyStarted,
   onClose,
 }: DialogueModalProps) {
   const factionMeta = FACTION_META[npc.factionId] ?? FACTION_META.hearthwardens;
@@ -187,6 +239,27 @@ export function DialogueModal({
     [economyContext]
   );
   const resolvedTownName = npc.townName ?? economyContext?.town.name;
+  const [relState, setRelState] = useState<NpcRelationship>(
+    () =>
+      relationship ?? {
+        npcId: npc.id,
+        npcName: npc.name,
+        occupation: npc.occupation,
+        townName: resolvedTownName,
+        affinity: 0,
+        romance: 0,
+        status: 'stranger',
+        married: spouseNpcId === npc.id,
+        duelsWon: 0,
+        duelsLost: 0,
+        chatsToday: 0,
+        giftsToday: 0,
+        lastInteractionDay: worldContext.day,
+      }
+  );
+  const [giftPickerOpen, setGiftPickerOpen] = useState(false);
+
+  const childrenNames = useMemo(() => childrenList.map((c) => c.name), [childrenList]);
 
   const baseChatMeta = useMemo(
     () => ({
@@ -204,13 +277,18 @@ export function DialogueModal({
       factionStanding: standing,
       factionRep,
       allegianceFaction: character.allegianceFaction,
-      canTrade: npc.canTrade && !discount.hostile && professionCatalog.length > 0,
-      canRecruit: npc.canRecruit && !npc.recruited && !discount.hostile,
+      canTrade: npc.canTrade && !discount.hostile && relState.affinity > -35 && professionCatalog.length > 0,
+      canRecruit: npc.canRecruit && !npc.recruited && !discount.hostile && relState.affinity > -35,
       playerName,
       playerLevel,
       season: seasonLabel,
       shortages: shortageNames,
       surpluses: surplusNames,
+      relation: relState,
+      isSpouse: relState.married || spouseNpcId === npc.id,
+      childrenNames,
+      townPeerNames,
+      relationsMap,
       worldContext,
     }),
     [
@@ -232,6 +310,11 @@ export function DialogueModal({
       factionRep,
       character.allegianceFaction,
       discount.hostile,
+      relState,
+      spouseNpcId,
+      childrenNames,
+      townPeerNames,
+      relationsMap,
       professionCatalog.length,
       playerName,
       playerLevel,
@@ -317,12 +400,93 @@ export function DialogueModal({
       setRecentReplyIds((prev) => [...prev.slice(-28), dm.replyId!]);
     }
     setTurnCount((c) => c + 1);
+    if (dm.relationshipDelta && (dm.relationshipDelta.affinity !== 0 || dm.relationshipDelta.romance !== 0)) {
+      onDialogueDelta?.(npc, dm.relationshipDelta.affinity, dm.relationshipDelta.romance);
+      setRelState((prev) => {
+        const nextAff = clampAffinity(prev.affinity + dm.relationshipDelta!.affinity);
+        const nextRom = clampRomance(prev.romance + dm.relationshipDelta!.romance);
+        return {
+          ...prev,
+          affinity: nextAff,
+          romance: nextRom,
+          status: computeRelationStatus(nextAff, nextRom, prev.married),
+        };
+      });
+    }
     if (dm.questOffer) setPendingQuest(dm.questOffer);
     if (dm.tradeOffer && !discount.hostile) setPendingTrade(dm.tradeOffer);
     if (dm.willingToJoin && npc.canRecruit && !npc.recruited && !discount.hostile) {
       setCanJoinNow(true);
     }
   };
+
+  const triggerSocial = (action: SocialActionId, actionLabel: string) => {
+    if (!onSocialAction) return;
+    const res = onSocialAction(npc.id, action);
+    if (!res) return;
+    setTurns((prev) => [
+      ...prev,
+      { speaker: playerName, text: `[${actionLabel}]` },
+      { speaker: npc.name, text: res.reply, mood: res.mood },
+    ]);
+    setRelState((prev) => {
+      const nextAff = clampAffinity(prev.affinity + res.affinityDelta);
+      const nextRom = clampRomance(prev.romance + res.romanceDelta);
+      const nextMarried = action === 'marry' && res.ok ? true : action === 'break_up' ? false : prev.married;
+      return {
+        ...prev,
+        affinity: nextAff,
+        romance: action === 'break_up' ? 0 : nextRom,
+        married: nextMarried,
+        status: res.newStatus,
+      };
+    });
+    if (res.triggerDuel) {
+      setTimeout(() => {
+        onDuelStarted?.();
+        onClose();
+      }, 280);
+    } else if (res.triggerIntimacy) {
+      setTimeout(() => {
+        onIntimacyStarted?.();
+        onClose();
+      }, 280);
+    }
+  };
+
+  const handleGiftItem = (itemId: string, itemName: string) => {
+    if (!onGiveGift) return;
+    const res = onGiveGift(npc.id, itemId);
+    setTurns((prev) => [
+      ...prev,
+      { speaker: playerName, text: `[Gave ${itemName}]` },
+      { speaker: npc.name, text: res.reply, mood: res.mood },
+    ]);
+    if (res.ok) {
+      setRelState((prev) => {
+        const nextAff = clampAffinity(prev.affinity + res.affinityDelta);
+        const nextRom = clampRomance(prev.romance + res.romanceDelta);
+        return {
+          ...prev,
+          affinity: nextAff,
+          romance: nextRom,
+          giftsToday: prev.giftsToday + 1,
+          status: computeRelationStatus(nextAff, nextRom, prev.married),
+        };
+      });
+      setGiftPickerOpen(false);
+    } else {
+      setTradeFeedback(res.reply);
+    }
+  };
+
+  const relMeta = RELATION_STATUS_META[relState.status];
+  const affinityPct = Math.round(((relState.affinity + 100) / 200) * 100);
+  const giftableItems = character.inventory.filter((it) => it.count > 0 && it.id !== 'gold_coin');
+  const isPatron = npc.faction === 'patron';
+  const canMarry = !isPatron && !relState.married && (relState.status === 'betrothed' || (relState.affinity >= 60 && relState.romance >= 70));
+  const canPropose = !isPatron && !relState.married && relState.affinity >= 45 && relState.romance >= 50 && relState.status !== 'betrothed';
+  const canHaveChildren = relState.married && childrenList.length < MAX_FAMILY_CHILDREN;
 
   const tradeCost = pendingTrade ? Math.max(1, Math.round(pendingTrade.costGold * discount.mult)) : 0;
   const pendingTradeFits = pendingTrade ? canFitItemInPack(character, pendingTrade.giveItemId) : true;
@@ -383,6 +547,274 @@ export function DialogueModal({
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* Personal Relationship Strip & Sims Social Actions */}
+        <div className="rpg-inset p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-display font-bold" style={{ color: relMeta.color }}>
+                {relMeta.label}
+              </span>
+              <span className="text-[#9e8969]" aria-hidden="true">·</span>
+              <span className="font-mono-tabular text-[#d6cab3]">
+                Affinity <strong className="text-[#f6ecd7]">{relState.affinity >= 0 ? `+${relState.affinity}` : relState.affinity}</strong>
+              </span>
+              {(relState.romance > 0 || relState.married) && (
+                <>
+                  <span className="text-[#9e8969]" aria-hidden="true">·</span>
+                  <span className="font-mono-tabular text-[#f7b2d9]">
+                    Romance <strong>{relState.romance}/100</strong>
+                  </span>
+                </>
+              )}
+              {(relState.duelsWon > 0 || relState.duelsLost > 0) && (
+                <>
+                  <span className="text-[#9e8969]" aria-hidden="true">·</span>
+                  <span className="font-mono-tabular text-[#bfa989]">
+                    Duels {relState.duelsWon}W-{relState.duelsLost}L
+                  </span>
+                </>
+              )}
+              <span className="text-[#9e8969]" aria-hidden="true">·</span>
+              <span className="font-mono-tabular text-[#9e8969]">
+                Known {Math.max(1, worldContext.day - (relState.metDay ?? worldContext.day) + 1)}d
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {relState.married && (
+                <span className="text-[11px] text-[#f0cf7b] font-semibold inline-flex items-center gap-1">
+                  <Crown className="w-3.5 h-3.5" />
+                  Wedded Partner {childrenList.length > 0 ? `· ${childrenList.length} ${childrenList.length === 1 ? 'Child' : 'Children'}` : ''}
+                </span>
+              )}
+              {pregnancy && pregnancy.spouseNpcId === npc.id && (
+                <span className="text-[11px] text-[#f7b2d9] font-semibold">
+                  Expecting Baby · Trimester {pregnancy.trimester}/3 (Due Day {pregnancy.dueDay})
+                </span>
+              )}
+              {pendingAdoption && pendingAdoption.spouseNpcId === npc.id && (
+                <span className="text-[11px] text-[#96e3ab] font-semibold">
+                  Adoption Arrives Day {pendingAdoption.arrivalDay}
+                </span>
+              )}
+              {(relState.status === 'betrothed' || relState.married) && homeStatus && (!homeStatus.hasHouse || !homeStatus.hasBed) && (
+                <span className="text-[11px] text-[#ea867e]">
+                  Needs {!homeStatus.hasHouse ? 'Enclosed House' : 'Wooden Bed'}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="h-2 bg-[#120e0b] border border-[#3a2d1e]">
+              <div
+                className="h-full transition-all"
+                style={{ width: `${Math.max(3, affinityPct)}%`, background: relMeta.barColor }}
+              />
+            </div>
+            {(relState.romance > 0 || relState.married) && (
+              <div className="h-2 bg-[#120e0b] border border-[#3a2d1e]">
+                <div
+                  className="h-full transition-all"
+                  style={{
+                    width: `${Math.max(3, relState.romance)}%`,
+                    background: 'linear-gradient(90deg, #9c3862 0%, #ff7b9c 100%)',
+                  }}
+                />
+              </div>
+            )}
+          </div>
+
+          {onSocialAction && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => triggerSocial('chat_warm', 'Warm Chat')}
+                className="rpg-btn px-2 py-1 text-[11px] text-[#efe5d1] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Smile className="w-3 h-3 text-[#78d898]" />
+                Warm Chat
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerSocial('joke', 'Tell Joke')}
+                className="rpg-btn px-2 py-1 text-[11px] text-[#efe5d1] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Tell Joke
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerSocial('compliment', 'Compliment')}
+                className="rpg-btn px-2 py-1 text-[11px] text-[#efe5d1] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Compliment
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerSocial('deep_talk', 'Deep Talk')}
+                className="rpg-btn px-2 py-1 text-[11px] text-[#efe5d1] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Deep Talk
+              </button>
+              {(isAtTavern || npc.occupation === 'tavernkeeper' || npc.occupation === 'brewer') && (
+                <button
+                  type="button"
+                  onClick={() => triggerSocial('toast_drink', 'Raise a Toast')}
+                  className="rpg-btn px-2 py-1 text-[11px] text-[#f0cf7b] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Toast Mug
+                </button>
+              )}
+              {onGiveGift && (
+                <button
+                  type="button"
+                  onClick={() => setGiftPickerOpen((v) => !v)}
+                  className="rpg-btn-gold px-2 py-1 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Gift className="w-3 h-3" />
+                  Give Gift ({Math.max(0, 2 - relState.giftsToday)} left)
+                </button>
+              )}
+
+              {!isPatron && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => triggerSocial('flirt', 'Flirt')}
+                    className="rpg-btn px-2 py-1 text-[11px] text-[#f7b2d9] border-[#78435b] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Heart className="w-3 h-3" />
+                    Flirt
+                  </button>
+                  {relState.romance >= 15 && (
+                    <button
+                      type="button"
+                      onClick={() => triggerSocial('sweet_words', 'Sweet Words')}
+                      className="rpg-btn px-2 py-1 text-[11px] text-[#f7b2d9] border-[#78435b] whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Sweet Words
+                    </button>
+                  )}
+                  {relState.affinity >= 25 && (
+                    <button
+                      type="button"
+                      onClick={() => triggerSocial('embrace', 'Embrace')}
+                      className="rpg-btn px-2 py-1 text-[11px] text-[#f7b2d9] border-[#78435b] whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Embrace
+                    </button>
+                  )}
+                  {canPropose && (
+                    <button
+                      type="button"
+                      onClick={() => triggerSocial('propose', 'Propose Betrothal')}
+                      className="rpg-btn-gold px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Heart className="w-3 h-3" />
+                      Propose
+                    </button>
+                  )}
+                  {canMarry && (
+                    <button
+                      type="button"
+                      onClick={() => triggerSocial('marry', 'Exchange Vows')}
+                      className="rpg-btn-emerald px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Crown className="w-3 h-3" />
+                      Marry Now
+                    </button>
+                  )}
+                  {canHaveChildren && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => triggerSocial('try_for_child', 'Welcome a Child')}
+                        className="rpg-btn-emerald px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Baby className="w-3 h-3" />
+                        Have Child
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => triggerSocial('adopt_child', 'Adopt a Child')}
+                        className="rpg-btn px-2 py-1 text-[11px] text-[#96e3ab] border-[#437851] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Baby className="w-3 h-3" />
+                        Adopt Child
+                      </button>
+                    </>
+                  )}
+                  {(relState.married || relState.romance >= 22) && (
+                    <button
+                      type="button"
+                      onClick={() => triggerSocial('break_up', relState.married ? 'Divorce' : 'End Romance')}
+                      className="rpg-btn px-2 py-1 text-[11px] text-[#ea867e] border-[#6e332e] whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {relState.married ? 'Divorce' : 'Part Ways'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => triggerSocial('challenge_duel', 'Challenge to Honor Duel')}
+                    className="rpg-btn-crimson px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Swords className="w-3 h-3" />
+                    Honor Duel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => triggerSocial('insult', 'Insult')}
+                    className="rpg-btn px-2 py-1 text-[11px] text-[#ea867e] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Insult
+                  </button>
+                  {relState.affinity < 0 && (
+                    <button
+                      type="button"
+                      onClick={() => triggerSocial('apologize', 'Make Amends')}
+                      className="rpg-btn-emerald px-2 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Apologize
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {giftPickerOpen && (
+            <div className="bg-[#140f0b] border border-[#4a3925] p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-[#bfa989]">
+                <span>Choose a gift from your pack for {npc.name.split(' ')[0]}:</span>
+                <button
+                  type="button"
+                  onClick={() => setGiftPickerOpen(false)}
+                  className="text-[#f0cf7b] hover:underline cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+              {giftableItems.length === 0 ? (
+                <p className="text-[11px] italic text-[#9e8969]">Your pack holds no giftable items right now.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                  {giftableItems.map((it) => (
+                    <button
+                      key={it.id}
+                      type="button"
+                      onClick={() => handleGiftItem(it.id, it.name)}
+                      className="rpg-btn px-2 py-1 text-[11px] text-[#f6ecd7] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {ITEM_SPRITES[it.id] && <PixelCanvasIcon grid={ITEM_SPRITES[it.id]} size={16} />}
+                      <span>{it.name}</span>
+                      <span className="text-[#9e8969] font-mono-tabular">x{it.count}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Conversation Log */}
@@ -1123,6 +1555,7 @@ export function DialogueModal({
                 (
                   [
                     ['suggested', 'Suggested'],
+                    ['social', 'Social & Bonds'],
                     ['world', 'World & Beasts'],
                     ['craft', 'Craft & Trade'],
                     ['personal', 'Tales & Personal'],

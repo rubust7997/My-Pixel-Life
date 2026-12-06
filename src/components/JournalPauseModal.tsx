@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { X } from 'lucide-react';
-import { ChronicleEntry, Quest } from '../types/game';
+import { AdoptionPendingState, ChronicleEntry, FamilyChild, NpcRelationship, PregnancyState, Quest } from '../types/game';
+import { getChildStageLabel, RELATION_STATUS_META } from '../engine/npcRelations';
 import { CoinAmount } from './CoinAmount';
 import {
   PixelCornerRivets,
@@ -16,6 +17,12 @@ interface JournalPauseModalProps {
   seed: number;
   coopRoomCode: string | null;
   chronicles?: ChronicleEntry[];
+  relationships?: NpcRelationship[];
+  childrenList?: FamilyChild[];
+  spouseNpcId?: string | null;
+  pregnancy?: PregnancyState | null;
+  pendingAdoption?: AdoptionPendingState | null;
+  homeStatus?: { hasHouse: boolean; hasBed: boolean };
   day?: number;
   seasonLabel?: string;
   heroName?: string;
@@ -36,7 +43,7 @@ interface JournalPauseModalProps {
   onClose: () => void;
 }
 
-type TomeTab = 'active' | 'claimed' | 'chronicle' | 'options';
+type TomeTab = 'active' | 'claimed' | 'relations' | 'chronicle' | 'options';
 
 export function JournalPauseModal({
   mode,
@@ -45,6 +52,12 @@ export function JournalPauseModal({
   seed,
   coopRoomCode,
   chronicles = [],
+  relationships = [],
+  childrenList = [],
+  spouseNpcId = null,
+  pregnancy = null,
+  pendingAdoption = null,
+  homeStatus,
   day,
   seasonLabel,
   heroName,
@@ -203,6 +216,7 @@ export function JournalPauseModal({
                 [
                   { id: 'active', label: `Active (${activeQuests.length})` },
                   { id: 'claimed', label: `Claimed (${claimedQuests.length})` },
+                  { id: 'relations', label: `Relations (${relationships.length + childrenList.length})` },
                   { id: 'chronicle', label: `Chronicle (${chronicles.length})` },
                   { id: 'options', label: 'Options' },
                 ] as const
@@ -304,6 +318,83 @@ export function JournalPauseModal({
                       </button>
                     </div>
                   )}
+                </div>
+              ) : tab === 'relations' ? (
+                <div className="py-2 space-y-3 text-[#2d1e12]">
+                  <div>
+                    <div className="font-display text-xs font-bold text-[#6e1a17] mb-1">
+                      Household &amp; Children ({childrenList.length})
+                    </div>
+                    {homeStatus && (
+                      <div className="mb-1.5 text-[11px] font-mono-tabular text-[#5c4329]">
+                        Homestead: {homeStatus.hasHouse ? 'Enclosed House Ready' : 'No Enclosed House'} ·{' '}
+                        {homeStatus.hasBed ? 'Wooden Bed Ready' : 'No Wooden Bed'}
+                      </div>
+                    )}
+                    {pregnancy && (
+                      <div className="mb-1.5 p-2 bg-[#c99cb0]/35 border border-[#8a4562]/55 text-xs text-[#4f162d]">
+                        <strong>Expecting a Child</strong> with {pregnancy.spouseNpcName} · Trimester {pregnancy.trimester}/3 (Due Day {pregnancy.dueDay})
+                      </div>
+                    )}
+                    {pendingAdoption && (
+                      <div className="mb-1.5 p-2 bg-[#9ec29d]/35 border border-[#3d6b42]/55 text-xs text-[#19401d]">
+                        <strong>Adoption Petition Approved</strong> with {pendingAdoption.spouseNpcName} · Escort arrives Day {pendingAdoption.arrivalDay}
+                      </div>
+                    )}
+                    {!spouseNpcId && childrenList.length === 0 && !pregnancy && !pendingAdoption ? (
+                      <p className="text-[11px] italic text-[#5c4329]">
+                        Not yet wed. Build friendship and romance over several days, build an enclosed house with a wooden bed, then wed and raise children through all five growth stages.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {childrenList.map((ch) => (
+                          <div key={ch.id} className="p-2 bg-[#c9b082]/45 border border-[#8c6b3f]/60 text-xs">
+                            <div className="font-display font-bold text-[#2b170c]">
+                              {ch.name} · {getChildStageLabel(ch.stage)}
+                            </div>
+                            <div className="text-[11px] text-[#5c4329] font-mono-tabular">
+                              {ch.personality} · Skill: {ch.learnedSkill} · Affection {ch.affection}/100 · Play {ch.playfulness}/100
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <div className="font-display text-xs font-bold text-[#3b2214] mb-1">
+                      Townsfolk Bonds ({relationships.length})
+                    </div>
+                    {relationships.length === 0 ? (
+                      <p className="text-[11px] italic text-[#5c4329]">
+                        Speak, trade, gift, or duel with townsfolk to record friendships, romances, and rivalries.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {relationships.map((r) => {
+                          const meta = RELATION_STATUS_META[r.status];
+                          return (
+                            <div key={r.npcId} className="p-2 bg-[#cfb485]/35 border border-[#8c6b3f]/45 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-display font-bold text-[#24150a] truncate">
+                                  {r.married ? '♥ ' : ''}{r.npcName}
+                                </span>
+                                <span className="text-[11px] font-semibold shrink-0" style={{ color: r.affinity < 0 ? '#8c1b18' : '#1f542e' }}>
+                                  {meta.label}
+                                </span>
+                              </div>
+                              <div className="text-[11px] font-mono-tabular text-[#573d24] mt-0.5">
+                                Affinity {r.affinity >= 0 ? `+${r.affinity}` : r.affinity}
+                                {r.romance > 0 ? ` · Romance ${r.romance}` : ''}
+                                {r.duelsWon + r.duelsLost > 0 ? ` · Duels ${r.duelsWon}W-${r.duelsLost}L` : ''}
+                                {r.townName ? ` · ${r.townName}` : ''}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               ) : tab === 'chronicle' ? (
                 chronicles.length === 0 ? (

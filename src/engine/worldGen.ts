@@ -423,7 +423,7 @@ export class InfiniteWorldStore {
         roleTitle: 'Isekai God of the Hearth',
         x: HEARTH_TX * TILE_SIZE + 16,
         y: HEARTH_TY * TILE_SIZE - 8,
-        spriteKey: 'acolyte',
+        spriteKey: 'aurelion',
         persona:
           'The dying deity who pulled the player from their modern world into this crumbling medieval realm.',
         canTrade: false,

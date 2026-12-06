@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Hammer, Shield, Sword, Sparkles, RotateCcw, Palette, Scale, Check } from 'lucide-react';
 import { ArmorClassTier, CharacterSave } from '../types/game';
 import { getProfessionLevel } from '../engine/catalog';
@@ -196,13 +196,57 @@ export function ModularForgeModal({
     setFeedback(null);
   };
 
+  const [activeForge, setActiveForge] = useState<{
+    startedAt: number;
+    durationMs: number;
+    now: number;
+    label: string;
+  } | null>(null);
+
+  const activeForgeRef = useRef(activeForge);
+  activeForgeRef.current = activeForge;
+  const forgePayloadRef = useRef({ onForge, preview, customName, equipNow });
+  forgePayloadRef.current = { onForge, preview, customName, equipNow };
+
+  const activeForgeStart = activeForge?.startedAt ?? null;
+  useEffect(() => {
+    if (!activeForgeStart) return;
+    let finished = false;
+    const id = window.setInterval(() => {
+      const task = activeForgeRef.current;
+      if (!task || finished) {
+        window.clearInterval(id);
+        return;
+      }
+      const now = Date.now();
+      if (now - task.startedAt >= task.durationMs) {
+        finished = true;
+        window.clearInterval(id);
+        setActiveForge(null);
+        const { onForge: fn, preview: p, customName: nm, equipNow: eq } = forgePayloadRef.current;
+        const res = fn(p, nm.trim(), eq);
+        setFeedback({ ok: res.ok, text: res.message });
+        if (res.ok) {
+          setCustomName('');
+        }
+      } else {
+        setActiveForge((prev) => (prev ? { ...prev, now } : null));
+      }
+    }, 45);
+    return () => window.clearInterval(id);
+  }, [activeForgeStart]);
+
   const handleForgeClick = () => {
-    if (!canForge) return;
-    const res = onForge(preview, customName.trim(), equipNow);
-    setFeedback({ ok: res.ok, text: res.message });
-    if (res.ok) {
-      setCustomName('');
-    }
+    if (!canForge || activeForge) return;
+    const durationMs = activeTemplate.category === 'armor' ? 3400 : 2800;
+    const now = Date.now();
+    setFeedback(null);
+    setActiveForge({
+      startedAt: now,
+      durationMs,
+      now,
+      label: `Forging ${customName.trim() || preview.suggestedName}...`,
+    });
   };
 
   return (
@@ -736,6 +780,37 @@ export function ModularForgeModal({
 
             {/* Forge Action Footer */}
             <div className="space-y-2.5 pt-2 border-t border-[#4a3925]">
+              {activeForge && (() => {
+                const pct = Math.min(100, Math.max(0, ((activeForge.now - activeForge.startedAt) / activeForge.durationMs) * 100));
+                const rem = Math.max(0, (activeForge.durationMs - (activeForge.now - activeForge.startedAt)) / 1000).toFixed(1);
+                return (
+                  <div className="rpg-inset p-2.5 space-y-1.5 border border-[#b89152]">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-display font-semibold text-[#f5e7c6] flex items-center gap-1.5 truncate">
+                        <Hammer className="w-3.5 h-3.5 text-[#f0cf7b] animate-bounce shrink-0" />
+                        <span className="truncate">{activeForge.label}</span>
+                      </span>
+                      <div className="flex items-center gap-2 font-mono-tabular shrink-0">
+                        <span className="text-[#f0cf7b]">{rem}s</span>
+                        <button
+                          type="button"
+                          onClick={() => setActiveForge(null)}
+                          className="text-[11px] text-[#ea867e] hover:underline cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                    <div className="h-2.5 bg-[#0e0a07] border border-[#4a3925] overflow-hidden">
+                      <div
+                        className="h-full transition-[width] duration-75"
+                        style={{ width: `${pct}%`, background: 'linear-gradient(90deg, #b85d19 0%, #f5cf6e 100%)' }}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
+
               <label className="flex items-center gap-2 text-xs text-[#cbb692] cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -748,13 +823,15 @@ export function ModularForgeModal({
 
               <button
                 type="button"
-                disabled={!canForge}
+                disabled={!canForge || Boolean(activeForge)}
                 onClick={handleForgeClick}
-                className="rpg-btn-gold w-full py-2.5 px-4 text-xs font-display tracking-wide whitespace-nowrap shrink-0 cursor-pointer"
+                className="rpg-btn-gold w-full py-2.5 px-4 text-xs font-display tracking-wide whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
               >
-                {canForge
-                  ? `Forge ${activeTemplate.name}`
-                  : `Need ${Math.max(1, missingTotals[0].count - countOf(missingTotals[0].id))} more ${missingTotals[0].name}`}
+                {activeForge
+                  ? 'Working at the Anvil...'
+                  : canForge
+                    ? `Forge ${activeTemplate.name} (${activeTemplate.category === 'armor' ? '3.4s' : '2.8s'})`
+                    : `Need ${Math.max(1, missingTotals[0].count - countOf(missingTotals[0].id))} more ${missingTotals[0].name}`}
               </button>
             </div>
           </div>

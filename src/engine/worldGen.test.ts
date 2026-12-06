@@ -678,7 +678,12 @@ test('all 13 settlements have fenced livestock pens, walkable stables paddocks, 
     );
     assert.ok(dist <= 4, `Expected Grimford beekeeper near apiarySpot (dist=${dist})`);
   }
+
+  const aurelion = heartlands.npcs.find((n) => n.id === 'npc_aurelion');
+  assert.ok(aurelion, 'Expected npc_aurelion to spawn in Heartlands');
+  assert.equal(aurelion.spriteKey, 'aurelion');
 });
+
 
 
 

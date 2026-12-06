@@ -11,6 +11,7 @@ import {
   CraftQuality,
   DetectedClass,
   FactionId,
+  FamilyChild,
   HotbarSlot,
   PixelGrid16,
   PlayerStats,
@@ -93,6 +94,7 @@ import { FurnitureToolKind, FurnitureToolModal } from './components/FurnitureToo
 import { ChestModal } from './components/ChestModal';
 import { WorldAtlasModal } from './components/WorldAtlasModal';
 import { OriginIntroSlideshow } from './components/OriginIntroSlideshow';
+import { ChildCareModal } from './components/ChildCareModal';
 
 type ActiveModal =
   | 'pixel'
@@ -143,6 +145,7 @@ export default function App() {
     );
   }, []);
   const [activeNpc, setActiveNpc] = useState<WorldNPC | null>(null);
+  const [activeChild, setActiveChild] = useState<FamilyChild | null>(null);
   const [activeMountVendor, setActiveMountVendor] = useState<WorldNPC | null>(null);
   const [activeStation, setActiveStation] = useState<WorkstationKind | null>(null);
   const [activeStationTile, setActiveStationTile] = useState<{ tx: number; ty: number } | null>(null);
@@ -244,6 +247,11 @@ export default function App() {
     regionClimate: 'temperate',
     discoveredRegions: ['heartlands'],
     snowyTileCount: 0,
+    timedAction: null,
+    hasHouse: false,
+    hasBed: false,
+    pregnancy: null,
+    pendingAdoption: null,
   });
 
   const [, setUiRevision] = useState(0);
@@ -391,6 +399,10 @@ export default function App() {
               setActiveNpc(npc);
             }
           },
+          onOpenChild: (child) => {
+            if (simRef.current) simRef.current.paused = true;
+            setActiveChild(child);
+          },
           onOpenWorkstation: (kind, tile) => {
             if (simRef.current) simRef.current.paused = true;
             if (kind === 'guild_board') {
@@ -479,6 +491,7 @@ export default function App() {
       setScreen('PLAYING');
       setActiveModal(null);
       setActiveNpc(null);
+      setActiveChild(null);
       setActiveMountVendor(null);
       setActiveStation(null);
       setActiveDeedSign(null);
@@ -523,6 +536,7 @@ export default function App() {
     simRef.current.paused = Boolean(
       activeModal ||
         activeNpc ||
+        activeChild ||
         activeMountVendor ||
         activeStation ||
         activeChestKey ||
@@ -538,6 +552,7 @@ export default function App() {
   }, [
     activeModal,
     activeNpc,
+    activeChild,
     activeMountVendor,
     activeStation,
     activeChestKey,
@@ -579,6 +594,7 @@ export default function App() {
         else if (activeDeedSign) setActiveDeedSign(null);
         else if (activeMountVendor) setActiveMountVendor(null);
         else if (activeNpc) setActiveNpc(null);
+        else if (activeChild) setActiveChild(null);
         else if (activeChestKey) setActiveChestKey(null);
         else if (activeStation) {
           setActiveStation(null);
@@ -595,6 +611,7 @@ export default function App() {
         k === 'b' &&
         (!activeModal || activeModal === 'character') &&
         !activeNpc &&
+        !activeChild &&
         !activeMountVendor &&
         !activeStation &&
         !activeChestKey &&
@@ -616,6 +633,7 @@ export default function App() {
       if (
         activeModal ||
         activeNpc ||
+        activeChild ||
         activeMountVendor ||
         activeStation ||
         activeChestKey ||
@@ -714,6 +732,7 @@ export default function App() {
     screen,
     activeModal,
     activeNpc,
+    activeChild,
     activeMountVendor,
     activeStation,
     activeChestKey,
@@ -1199,6 +1218,9 @@ export default function App() {
   const useConsumableById = (itemId: string) => {
     if (!sim) return;
     if (sim.useConsumableItem(itemId)) {
+      if (activeModal === 'character') {
+        setActiveModal(null);
+      }
       persistCurrentProgress();
       sim.emitHud();
       setUiRevision((v) => v + 1);
@@ -1293,6 +1315,7 @@ export default function App() {
           onSendChat={(text) => {
             mpRef.current?.send({ type: 'chat:send', text });
           }}
+          onCancelTimedAction={() => sim.cancelTimedAction(false)}
           onRespawn={() => sim.reviveAtHearth()}
         />
       )}
@@ -1302,6 +1325,7 @@ export default function App() {
         openBagIndices.length > 0 &&
         (!activeModal || activeModal === 'character') &&
         !activeNpc &&
+        !activeChild &&
         !activeMountVendor &&
         !activeStation &&
         !activeChestKey &&
@@ -2192,6 +2216,12 @@ export default function App() {
           seed={sim.worldSave.seed}
           coopRoomCode={coopRoomCode}
           chronicles={chronicles}
+          relationships={sim.getAllRelationships()}
+          childrenList={sim.getChildren()}
+          spouseNpcId={sim.worldSave.spouseNpcId ?? null}
+          pregnancy={sim.worldSave.pregnancy ?? null}
+          pendingAdoption={sim.worldSave.pendingAdoption ?? null}
+          homeStatus={sim.getPlayerHomeStatus()}
           day={hud?.day ?? sim.worldSave.day}
           seasonLabel={hud?.seasonLabel}
           heroName={sim.character.name}
@@ -2448,10 +2478,66 @@ export default function App() {
               setMessengerTab('elders');
               setActiveModal('messenger');
             }}
+            relationship={sim.getNpcRelationship(activeNpc)}
+            spouseNpcId={sim.worldSave.spouseNpcId ?? null}
+            childrenList={sim.getChildren()}
+            homeStatus={sim.getPlayerHomeStatus()}
+            pregnancy={sim.worldSave.pregnancy ?? null}
+            pendingAdoption={sim.worldSave.pendingAdoption ?? null}
+            townPeerNames={sim.npcs
+              .filter((p) => !p.dead && p.id !== activeNpc.id && (!activeNpc.townName || p.townName === activeNpc.townName))
+              .slice(0, 12)
+              .map((p) => ({ id: p.id, name: p.name, roleTitle: p.roleTitle, occupation: p.occupation }))}
+            relationsMap={sim.worldSave.npcRelations ?? {}}
+            onSocialAction={(npcId, action) => {
+              const res = sim.performNpcSocialAction(npcId, action);
+              if (res) {
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onGiveGift={(npcId, itemId) => {
+              const res = sim.giveGiftToNpc(npcId, itemId);
+              if (res.ok) {
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onDialogueDelta={(targetNpc, affDelta, romDelta) => {
+              sim.applyDialogueRelationshipDelta(targetNpc, affDelta, romDelta);
+              setUiRevision((v) => v + 1);
+            }}
+            onDuelStarted={() => {
+              setActiveNpc(null);
+            }}
+            onIntimacyStarted={() => {
+              setActiveNpc(null);
+            }}
             onClose={() => setActiveNpc(null)}
           />
         );
       })()}
+
+      {/* Family Child Care Modal */}
+      {sim && activeChild && (
+        <ChildCareModal
+          child={activeChild}
+          playerName={sim.character.name}
+          onCareAction={(childId, action) => {
+            const res = sim.interactWithChild(childId, action);
+            if (res) {
+              const refreshed = sim.getChildren().find((c) => c.id === childId) ?? null;
+              if (refreshed) setActiveChild({ ...refreshed });
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
+            return res;
+          }}
+          onClose={() => setActiveChild(null)}
+        />
+      )}
 
       {/* Fishing Minigame */}
       {sim && fishingOpen && (

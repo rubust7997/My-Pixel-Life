@@ -1,4 +1,6 @@
 import {
+  ActiveDuelState,
+  AdoptionPendingState,
   AnimalKind,
   ArmorDef,
   ArmorSlot,
@@ -13,14 +15,18 @@ import {
   Enemy,
   EnemyKind,
   FactionId,
+  FamilyChild,
   FloatingText,
   FloorMapData,
   FoodQuality,
   HotbarSlot,
   MessengerBirdFlight,
   MountId,
+  NpcRelationship,
   PaperDollView,
   Particle,
+  PlayerTimedAction,
+  PregnancyState,
   ProfessionSkillKey,
   Projectile,
   Quest,
@@ -56,6 +62,26 @@ import {
 } from '../types/game';
 import { sfx } from './audio';
 import { isPlayerKillSource, type EnemyKillSource } from './combatRewards';
+import {
+  ADOPTION_WAIT_DAYS,
+  ChildCareActionId,
+  computeChildStage,
+  computeRelationStatus,
+  createFamilyChild,
+  executeSocialInteraction,
+  getChildStageLabel,
+  getGiftReaction,
+  getNpcSocialAmbientLine,
+  getOrInitRelationship,
+  getSpouseDailyGiftItem,
+  MAX_FAMILY_CHILDREN,
+  performChildCareAction,
+  PREGNANCY_DAYS,
+  RELATION_STATUS_META,
+  SocialActionId,
+  SocialExecutionResult,
+} from './npcRelations';
+import { getConsumableTimingMeta } from './craftingTiming';
 import {
   advanceVirtualCaravanPosition,
   CARAVAN_VIRTUAL_UPDATE_SECONDS,
@@ -176,6 +202,8 @@ import {
   isCliffMoveBlocked,
   NearestCliffStair,
 } from './terrainLandscape';
+
+export const DAY_CYCLE_SECONDS = 600;
 
 export function doesNpcJobRequireOutdoors(occupation?: WorldNPC['occupation']): boolean {
   return (
@@ -330,11 +358,17 @@ export interface HudSnapshot {
   regionClimate: string;
   discoveredRegions: RegionId[];
   snowyTileCount: number;
+  timedAction: PlayerTimedAction | null;
+  hasHouse: boolean;
+  hasBed: boolean;
+  pregnancy: PregnancyState | null;
+  pendingAdoption: AdoptionPendingState | null;
 }
 
 export interface SimulationCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
   onOpenNpc: (npc: WorldNPC) => void;
+  onOpenChild?: (child: FamilyChild) => void;
   onOpenWorkstation: (kind: WorkstationKind, tile?: { tx: number; ty: number }) => void;
   onOpenChest?: (chestKey: string) => void;
   onOpenDeedSign?: (building: VillageBuilding, townName: string, factionId: FactionId) => void;
@@ -495,11 +529,25 @@ export class GameSimulation {
   private renderTargetsRefreshedAt = Number.NEGATIVE_INFINITY;
   private renderTargetsCacheKey = '';
   private renderNearestNpc: WorldNPC | null = null;
+  private renderNearestChild: FamilyChild | null = null;
   private renderNearestMount: WorldMount | null = null;
   private renderNearestAnimal: WorldAnimal | null = null;
   private renderNearestStation: { label: string; x: number; y: number } | null = null;
   private renderVisibleNpcs: WorldNPC[] = [];
   private npcRenderInterpolationTime = 0;
+  public activeDuel: ActiveDuelState | null = null;
+  public timedAction: PlayerTimedAction | null = null;
+  private timedActionMeta: {
+    kind: PlayerTimedAction['kind'];
+    itemId?: string;
+    sleepQuality?: number;
+    innTown?: TownInfo;
+    coinCost?: number;
+    spouseNpcId?: string;
+    particleTimer: number;
+  } | null = null;
+  private npcSocialAmbientTimer = 5.5;
+  private enemyTauntCooldown = 0;
   private hitstopTimer = 0;
   private hudThrottle = 0;
   private aiTickAccumulator = 0;
@@ -603,6 +651,10 @@ export class GameSimulation {
     }
     if (!this.worldSave.apiaryReadyDay) this.worldSave.apiaryReadyDay = {};
     if (!this.worldSave.snareTrapReadyDay) this.worldSave.snareTrapReadyDay = {};
+    if (!this.worldSave.npcRelations) this.worldSave.npcRelations = {};
+    if (this.worldSave.spouseNpcId === undefined) this.worldSave.spouseNpcId = null;
+    if (!Array.isArray(this.worldSave.children)) this.worldSave.children = [];
+    this.activeDuel = null;
     for (const item of this.character.inventory) {
       const catDef = ITEM_CATALOG[item.id];
       if (catDef?.perishDays && item.freshness === undefined) {
@@ -1212,9 +1264,140 @@ export class GameSimulation {
     return this.character.inventory.find((i) => i.id === itemId)?.count ?? 0;
   }
 
-  public useConsumableItem(itemId: string): boolean {
+  public getPlayerHomeStatus(): { hasHouse: boolean; hasBed: boolean } {
+    let hasHouse = false;
+    let hasBed = false;
+
+    const isDeededToVillagers = (tx: number, ty: number, radius = 8) =>
+      this.buildings.some(
+        (b) =>
+          (b.mode === 'sold' || b.mode === 'rented' || b.mode === 'donated') &&
+          Math.hypot(b.anchorTx - tx, b.anchorTy - ty) <= radius
+      );
+
+    for (const ov of this.tileOverrides.values()) {
+      if (ov.tile === 'door' && !hasHouse && !isDeededToVillagers(ov.tx, ov.ty, 8)) {
+        const info = this.getBuildingInfoForDoor(ov.tx, ov.ty);
+        if (info.isCustom && info.enclosed) {
+          hasHouse = true;
+        }
+      }
+      if (ov.tile === 'bed' && !hasBed && !isDeededToVillagers(ov.tx, ov.ty, 6)) {
+        hasBed = true;
+      }
+      if (hasHouse && hasBed) break;
+    }
+
+    if (!hasHouse) {
+      const wallTiles = new Set<TileType>(['wood_wall', 'stone_wall', 'brick_wall', 'wood_palisade']);
+      const roofTiles = new Set<TileType>(['wood_roof', 'stone_roof']);
+      for (const s of this.strongholds) {
+        if (isDeededToVillagers(s.tx, s.ty, 8)) continue;
+        let walls = 0;
+        let roofs = 0;
+        for (let dy = -12; dy <= 12; dy++) {
+          for (let dx = -12; dx <= 12; dx++) {
+            const tile = this.worldStore.getTile(s.tx + dx, s.ty + dy);
+            if (wallTiles.has(tile)) walls += 1;
+            if (roofTiles.has(tile)) roofs += 1;
+          }
+        }
+        if (walls >= 6 && roofs >= 1) {
+          hasHouse = true;
+          break;
+        }
+      }
+    }
+
+    if (!hasHouse || !hasBed) {
+      for (const [k, fm] of this.interiorMaps.entries()) {
+        if (k.startsWith('house_')) {
+          hasHouse = true;
+          if (!hasBed && fm.tiles.some((t) => t === 'bed')) {
+            hasBed = true;
+          }
+        }
+      }
+    }
+
+    return { hasHouse, hasBed };
+  }
+
+  public cancelTimedAction(silent = false): boolean {
+    if (!this.timedAction) return false;
+    const prev = this.timedAction;
+    this.timedAction = null;
+    this.timedActionMeta = null;
+    if (!silent) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, `Cancelled ${prev.kind}`, '#b8b3a8', 0.9);
+    }
+    this.emitHud();
+    return true;
+  }
+
+  private finishTimedAction() {
+    const action = this.timedAction;
+    const meta = this.timedActionMeta;
+    this.timedAction = null;
+    this.timedActionMeta = null;
+    if (!action || !meta) return;
+
+    if (meta.kind === 'sleep') {
+      const innTown = meta.innTown;
+      const coinCost = meta.coinCost ?? 0;
+      if (innTown && coinCost > 0) {
+        if (this.character.gold < coinCost) return;
+        this.character.gold -= coinCost;
+        const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
+        if (econMap[innTown.name]) {
+          econMap[innTown.name].treasuryGold += coinCost;
+        }
+      }
+      this.lastPhase = 'Day';
+      sfx.setMusicMood(this.isNearTavernMusicZone() ? 'tavern' : 'day');
+      this.advanceToNextDawn(meta.sleepQuality ?? 1.0, 0.09);
+      sfx.catchFish();
+      this.spawnParticles(this.player.x, this.player.y, '#f7d66d', 12, 55);
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 24,
+        innTown ? `Rested at ${innTown.name.split(' ')[0]} Inn` : 'Slept Until Dawn',
+        '#63e6be',
+        1.15
+      );
+      this.emitHud();
+      return;
+    }
+
+    if (meta.kind === 'intimacy') {
+      const spouse = this.npcs.find((n) => n.id === meta.spouseNpcId && !n.dead);
+      this.worldSave.timeOfDay = (this.worldSave.timeOfDay + 0.08) % 1;
+      if (spouse && !this.worldSave.pregnancy) {
+        this.worldSave.pregnancy = {
+          spouseNpcId: spouse.id,
+          spouseNpcName: spouse.name,
+          conceivedDay: this.worldSave.day,
+          dueDay: this.worldSave.day + PREGNANCY_DAYS,
+          trimester: 1,
+          cravingsFulfilled: 0,
+        };
+        sfx.levelUp();
+        this.spawnParticles(this.player.x, this.player.y - 10, '#ff7b9c', 18, 70);
+        this.spawnFloatingText(this.player.x, this.player.y - 28, 'Expecting a Child!', '#f7b2d9', 1.25);
+        this.callbacks.onChronicle(
+          spouse.name,
+          `${spouse.name} is now with child! Trimester 1 has begun — little one expected on Day ${this.worldSave.day + PREGNANCY_DAYS}.`,
+          'npc'
+        );
+      }
+      this.emitHud();
+      return;
+    }
+
+    const itemId = meta.itemId;
+    if (!itemId) return;
     const item = this.character.inventory.find((i) => i.id === itemId);
-    if (!item || item.count <= 0 || item.category !== 'consumable') return false;
+    if (!item || item.count <= 0 || item.category !== 'consumable') return;
 
     const unlockIds = item.unlocksRecipeIds ?? ITEM_CATALOG[item.id]?.unlocksRecipeIds;
     if (unlockIds && unlockIds.length > 0) {
@@ -1222,28 +1405,27 @@ export class GameSimulation {
         this.character.discoveredRecipes = getDiscoveredStarterRecipes();
       }
       const newIds = unlockIds.filter((rid) => !this.character.discoveredRecipes!.includes(rid));
-      if (newIds.length === 0) {
-        this.spawnFloatingText(this.player.x, this.player.y - 18, 'Already Mastered These Recipes', '#b8b3a8', 0.95);
-        return false;
-      }
-      if (!this.consumeItem(itemId, 1)) return false;
+      if (newIds.length === 0) return;
+      if (!this.consumeItem(itemId, 1)) return;
       this.character.discoveredRecipes.push(...newIds);
       sfx.levelUp();
       this.spawnFloatingText(this.player.x, this.player.y - 22, `Studied ${item.name} (+${newIds.length} Recipes!)`, '#f7d66d', 1.15);
       this.callbacks.onChronicle('Codex Studied', `Read ${item.name} and unlocked ${newIds.length} medieval recipes.`, 'system');
-      return true;
+      this.emitHud();
+      return;
     }
 
     const freshness = item.freshness ?? 100;
     const eff = this.getEffectiveStats();
-    if (!this.consumeItem(itemId, 1)) return false;
+    if (!this.consumeItem(itemId, 1)) return;
 
     if (itemId === 'spoiled_food') {
       this.player.hunger = Math.min(100, this.player.hunger + (item.restoreFood ?? 10));
       this.player.hp = Math.max(1, this.player.hp - 6);
       this.spawnFloatingText(this.player.x, this.player.y - 18, 'Spoiled Food! -6 HP', '#e05545');
       sfx.hit(false);
-      return true;
+      this.emitHud();
+      return;
     }
 
     const freshMult = item.perishDays ? (freshness < 35 ? 0.55 : freshness < 65 ? 0.8 : 1.0) : 1.0;
@@ -1271,8 +1453,54 @@ export class GameSimulation {
     }
     const staleNote = item.perishDays && freshness < 40 ? ' (Stale)' : '';
     const qualNote = item.quality && item.quality !== 'common' ? ` [${item.quality.charAt(0).toUpperCase() + item.quality.slice(1)}]` : '';
-    this.spawnFloatingText(this.player.x, this.player.y - 18, `Used ${item.name}${qualNote}${staleNote}`, '#63e6be');
+    this.spawnFloatingText(this.player.x, this.player.y - 18, `Finished ${item.name}${qualNote}${staleNote}`, '#63e6be');
     sfx.catchFish();
+    this.emitHud();
+  }
+
+  public useConsumableItem(itemId: string): boolean {
+    if (this.timedAction) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, 'Finish current action first', '#f7d66d', 0.9);
+      return false;
+    }
+    const item = this.character.inventory.find((i) => i.id === itemId);
+    if (!item || item.count <= 0 || item.category !== 'consumable') return false;
+
+    const unlockIds = item.unlocksRecipeIds ?? ITEM_CATALOG[item.id]?.unlocksRecipeIds;
+    const isCodex = Boolean(unlockIds && unlockIds.length > 0);
+    if (isCodex) {
+      if (!this.character.discoveredRecipes) {
+        this.character.discoveredRecipes = getDiscoveredStarterRecipes();
+      }
+      const newIds = unlockIds!.filter((rid) => !this.character.discoveredRecipes!.includes(rid));
+      if (newIds.length === 0) {
+        this.spawnFloatingText(this.player.x, this.player.y - 18, 'Already Mastered These Recipes', '#b8b3a8', 0.95);
+        return false;
+      }
+    }
+
+    const meta = getConsumableTimingMeta(itemId, item.name, {
+      isRecipeBook: isCodex,
+      restoreMana: item.restoreMana,
+      healHp: item.healHp,
+      restoreFood: item.restoreFood,
+      restoreWarmth: item.restoreWarmth,
+    });
+
+    this.timedAction = {
+      kind: meta.kind,
+      label: meta.label,
+      elapsed: 0,
+      duration: meta.durationSec,
+      itemId,
+      accentColor: meta.accentColor,
+    };
+    this.timedActionMeta = {
+      kind: meta.kind,
+      itemId,
+      particleTimer: 0,
+    };
+    this.emitHud();
     return true;
   }
 
@@ -1739,11 +1967,20 @@ export class GameSimulation {
   public buyMountFromVendor(mountId: Exclude<MountId, 'none'>, vendor: WorldNPC): boolean {
     const rep = this.character.factions[vendor.factionId] ?? 0;
     const discount = getFactionDiscount(rep);
-    if (discount.hostile) {
-      this.spawnFloatingText(vendor.x, vendor.y - 20, 'Hostile Faction — Refused!', '#e05545', 1);
+    const personalRel = this.getNpcRelationship(vendor);
+    if (discount.hostile || personalRel.affinity <= -35) {
+      this.spawnFloatingText(
+        vendor.x,
+        vendor.y - 20,
+        personalRel.affinity <= -35 ? 'Personal Feud — Refused!' : 'Hostile Faction — Refused!',
+        '#e05545',
+        1
+      );
       this.callbacks.onChronicle(
         vendor.name,
-        `Refuses to sell mounts while your ${FACTION_META[vendor.factionId].name} standing is Unfriendly.`,
+        personalRel.affinity <= -35
+          ? `Refuses to deal with you over personal animosity (Affinity ${personalRel.affinity}). Make amends or give a thoughtful gift first.`
+          : `Refuses to sell mounts while your ${FACTION_META[vendor.factionId].name} standing is Unfriendly.`,
         'npc'
       );
       return false;
@@ -1875,11 +2112,20 @@ export class GameSimulation {
     const npc = this.npcs.find((n) => n.id === npcId);
     if (!npc || npc.recruited || !npc.canRecruit) return false;
     const rep = this.character.factions[npc.factionId] ?? 0;
-    if (rep < 0) {
-      this.spawnFloatingText(npc.x, npc.y - 20, 'Faction Standing Too Low!', '#e05545', 1);
+    const personalRel = this.getNpcRelationship(npc);
+    if (rep < 0 || personalRel.affinity <= -35) {
+      this.spawnFloatingText(
+        npc.x,
+        npc.y - 20,
+        personalRel.affinity <= -35 ? 'Personal Rivalry Too Deep!' : 'Faction Standing Too Low!',
+        '#e05545',
+        1
+      );
       this.callbacks.onChronicle(
         npc.name,
-        `Refuses to follow you until your ${FACTION_META[npc.factionId].name} standing improves.`,
+        personalRel.affinity <= -35
+          ? `Refuses to follow a rival until peace is made between you.`
+          : `Refuses to follow you until your ${FACTION_META[npc.factionId].name} standing improves.`,
         'npc'
       );
       return false;
@@ -1888,6 +2134,8 @@ export class GameSimulation {
     const colonist = createStarterColonist(npc);
     this.colonists.push(colonist);
     this.character.factions[npc.factionId] = (this.character.factions[npc.factionId] ?? 0) + 5;
+    personalRel.affinity = Math.min(100, personalRel.affinity + 10);
+    personalRel.status = computeRelationStatus(personalRel.affinity, personalRel.romance, personalRel.married);
     this.spawnFloatingText(npc.x, npc.y - 20, `${npc.name.split(' ')[0]} joined!`, '#63e6be', 1.15);
     this.callbacks.onChronicle(npc.name, `Pledged allegiance to your stronghold as a ${colonist.role}.`, 'npc');
     return true;
@@ -2083,6 +2331,10 @@ export class GameSimulation {
 
   public handleDash() {
     if (this.paused || this.isDead || this.player.dashCooldown > 0) return;
+    if (this.timedAction) {
+      if (this.timedAction.kind === 'sleep' || this.timedAction.kind === 'intimacy') return;
+      this.cancelTimedAction(false);
+    }
     if (this.getEncumbranceState().overEncumbered) {
       this.spawnFloatingText(this.player.x, this.player.y - 22, 'Overencumbered — too heavy to dash!', '#e05545', 0.95);
       return;
@@ -2414,11 +2666,20 @@ export class GameSimulation {
 
   public handleInteract() {
     if (this.paused || this.isDead) return;
-    // 1. Check nearest NPC in current zone (overworld or interior)
+    // 1. Check nearest NPC or family child in current zone
     if (this.currentZone.kind === 'overworld' || this.currentZone.kind === 'interior') {
       const nearest = this.getNearestNpc(68);
+      const nearestChild = this.currentZone.kind === 'overworld' ? this.getNearestChild(54) : null;
+      if (nearestChild && (!nearest || Math.hypot(nearestChild.x - this.player.x, nearestChild.y - this.player.y) < Math.hypot(nearest.x - this.player.x, nearest.y - this.player.y))) {
+        this.callbacks.onOpenChild?.(nearestChild);
+        return;
+      }
       if (nearest) {
         this.callbacks.onOpenNpc(nearest);
+        return;
+      }
+      if (nearestChild) {
+        this.callbacks.onOpenChild?.(nearestChild);
         return;
       }
     }
@@ -2683,6 +2944,9 @@ export class GameSimulation {
 
   public triggerPrimaryAction(worldX: number, worldY: number) {
     if (this.paused || this.isDead) return;
+    if (this.timedAction && (this.timedAction.kind === 'sleep' || this.timedAction.kind === 'intimacy')) {
+      return;
+    }
     const slot = this.getActiveHotbarSlot();
     const tx = Math.floor(worldX / TILE_SIZE);
     const ty = Math.floor(worldY / TILE_SIZE);
@@ -2697,6 +2961,9 @@ export class GameSimulation {
       if (item.category === 'consumable') {
         this.useConsumableItem(item.id);
         return;
+      }
+      if (this.timedAction) {
+        this.cancelTimedAction(false);
       }
 
       // Hoe -> tend existing crop or till soil
@@ -3369,10 +3636,16 @@ export class GameSimulation {
       }
     }
 
-    // Check melee hits against living overworld non-patron villagers/Elders & animals
-    if (this.currentZone.kind === 'overworld') {
+    // Check melee hits against overworld non-patron villagers/Elders (or active honor duelists) & animals
+    if (this.currentZone.kind === 'overworld' || this.activeDuel) {
       for (const npc of this.npcs) {
-        if (npc.recruited || npc.dead || npc.insideZoneId || npc.faction === 'patron') continue;
+        const isDuelTarget = this.activeDuel?.npcId === npc.id;
+        if (!isDuelTarget && (this.currentZone.kind !== 'overworld' || npc.recruited || npc.dead || npc.insideZoneId || npc.faction === 'patron')) {
+          continue;
+        }
+        if (isDuelTarget && npc.insideZoneId !== (this.currentZone.kind === 'interior' ? this.currentZone.id : undefined)) {
+          continue;
+        }
         const dx = npc.x - this.player.x;
         const dy = npc.y - this.player.y;
         const dist = Math.hypot(dx, dy);
@@ -3381,12 +3654,14 @@ export class GameSimulation {
             Math.atan2(Math.sin(Math.atan2(dy, dx) - angle), Math.cos(Math.atan2(dy, dx) - angle))
           );
           if (angDiff <= arc || dist < 24) {
-            const isBackstab = this.player.stealthing;
+            const isBackstab = !isDuelTarget && this.player.stealthing;
             const dmg = Math.round((weapon.damage + offhandDmgBonus) * mightBonus * (isBackstab ? weapon.critMultiplier : 1));
             this.damageNpc(npc, dmg, isBackstab);
           }
         }
       }
+    }
+    if (this.currentZone.kind === 'overworld') {
       for (let ai = this.animals.length - 1; ai >= 0; ai--) {
         const an = this.animals[ai];
         if (an.dead) continue;
@@ -4087,11 +4362,13 @@ export class GameSimulation {
         this.updateColonists(aiDt);
         this.updateNpcs(aiDt);
         this.updateAnimals(aiDt);
+        this.updateFamilyChildren(aiDt);
         this.updateCaravans(aiDt);
         this.npcRenderInterpolationTime = 0;
       } else {
         this.npcRenderInterpolationTime = this.aiTickAccumulator;
       }
+      this.updateActiveDuelMonitor(dt);
       this.updateMessengerBirds(dt);
       this.updateWatchtowers(dt);
       this.updateEnemies(dt);
@@ -4211,11 +4488,93 @@ export class GameSimulation {
     this.runVillageHusbandryCycle(true);
     this.runAutonomousElderSupplyCheck();
     this.checkPositiveDecrees();
+
+    // Pregnancy & pending adoption progression
+    const activePreg = this.worldSave.pregnancy;
+    if (activePreg) {
+      const spouse = this.npcs.find((n) => n.id === activePreg.spouseNpcId && !n.dead);
+      if (!spouse) {
+        this.worldSave.pregnancy = null;
+      } else if (this.worldSave.day >= activePreg.dueDay) {
+        const beforeCount = this.getChildren().length;
+        this.spawnFamilyChild(spouse, 'birth');
+        const kids = this.getChildren();
+        const newborn = kids.length > beforeCount ? kids[kids.length - 1] : null;
+        this.worldSave.pregnancy = null;
+        this.callbacks.onChronicle(
+          spouse.name,
+          newborn
+            ? `Joyous Tidings! ${spouse.name} brought ${newborn.name} safely into the world!`
+            : `Joyous Tidings! A healthy child was born to your household!`,
+          'npc'
+        );
+      } else {
+        const elapsed = Math.max(0, this.worldSave.day - activePreg.conceivedDay);
+        const nextTri: 1 | 2 | 3 = elapsed >= 2 ? 3 : elapsed >= 1 ? 2 : 1;
+        if (nextTri !== activePreg.trimester) {
+          activePreg.trimester = nextTri;
+          this.callbacks.onChronicle(
+            spouse.name,
+            `${spouse.name} entered Trimester ${nextTri} — the little one is due on Day ${activePreg.dueDay}.`,
+            'npc'
+          );
+        }
+      }
+    }
+
+    const pendingAdopt = this.worldSave.pendingAdoption;
+    if (pendingAdopt && this.worldSave.day >= pendingAdopt.arrivalDay) {
+      const spouse = this.npcs.find((n) => n.id === pendingAdopt.spouseNpcId && !n.dead);
+      if (spouse) {
+        const beforeCount = this.getChildren().length;
+        this.spawnFamilyChild(spouse, 'adopt');
+        const kids = this.getChildren();
+        const arrived = kids.length > beforeCount ? kids[kids.length - 1] : null;
+        this.callbacks.onChronicle(
+          spouse.name,
+          arrived
+            ? `Adoption Complete! Guild escorts brought ${arrived.name} safely to your home.`
+            : `Adoption Complete! Your newly adopted child has arrived home.`,
+          'npc'
+        );
+      }
+      this.worldSave.pendingAdoption = null;
+    }
+
+    // Family growth & daily spouse hearth moment
+    for (const child of this.worldSave.children ?? []) {
+      const nextStage = computeChildStage(child.birthDay, this.worldSave.day);
+      if (nextStage !== child.stage) {
+        child.stage = nextStage;
+        this.callbacks.onChronicle(
+          child.name,
+          `${child.name} has grown into a ${getChildStageLabel(nextStage)}!`,
+          'npc'
+        );
+      }
+    }
+    if (this.worldSave.spouseNpcId) {
+      const spouse = this.npcs.find((n) => n.id === this.worldSave.spouseNpcId && !n.dead);
+      if (spouse) {
+        const sRel = this.getNpcRelationship(spouse);
+        sRel.affinity = Math.min(100, sRel.affinity + 1);
+        const giftId = getSpouseDailyGiftItem(spouse.occupation, this.worldSave.day);
+        if (canFitItemInPack(this.character, giftId)) {
+          this.addItem(giftId, 1);
+          const giftName = ITEM_CATALOG[giftId]?.name ?? giftId;
+          this.callbacks.onChronicle(
+            spouse.name,
+            `Packed ${giftName} for your travels today. "Come home safe before nightfall, love."`,
+            'npc'
+          );
+        }
+      }
+    }
   }
 
   private updateClockAndWeather(dt: number) {
-    // Full day-night cycle takes ~180 seconds
-    this.worldSave.timeOfDay += dt / 180;
+    // Full day-night cycle takes 600 seconds (10 minutes) for relaxed exploration
+    this.worldSave.timeOfDay += dt / DAY_CYCLE_SECONDS;
     if (this.worldSave.timeOfDay >= 1) {
       this.worldSave.timeOfDay -= 1;
       this.advanceToNextDawn(0);
@@ -4252,7 +4611,7 @@ export class GameSimulation {
     }
     this.worldSave.weatherTimer -= dt;
     if (this.worldSave.weatherTimer <= 0) {
-      this.worldSave.weatherTimer = 65 + Math.random() * 55;
+      this.worldSave.weatherTimer = 95 + Math.random() * 65;
       const roll = Math.random();
       const canSnowSeason = currentSeason === 'autumn' || currentSeason === 'winter';
       let nextW: WeatherType = 'clear';
@@ -4315,7 +4674,7 @@ export class GameSimulation {
     }
     this.freshnessDecayTimer += dt;
     if (this.freshnessDecayTimer >= 6.0) {
-      const elapsedDays = this.freshnessDecayTimer / 180;
+      const elapsedDays = this.freshnessDecayTimer / DAY_CYCLE_SECONDS;
       this.freshnessDecayTimer = 0;
       this.decayInventoryFreshness(elapsedDays);
     }
@@ -4368,16 +4727,47 @@ export class GameSimulation {
     }
     p.blocking = wantsBlock;
 
+    // Active timed action progression (eating, drinking, remedies, studying, sleeping, intimacy)
+    if (this.timedAction && this.timedActionMeta) {
+      this.timedAction.elapsed += dt;
+      this.timedActionMeta.particleTimer += dt;
+      if (this.timedActionMeta.particleTimer >= 0.34) {
+        this.timedActionMeta.particleTimer = 0;
+        const k = this.timedAction.kind;
+        const pCol =
+          k === 'remedy'
+            ? '#63e6be'
+            : k === 'drink'
+              ? '#63a6c9'
+              : k === 'study'
+                ? '#f7d66d'
+                : k === 'intimacy'
+                  ? '#ff7b9c'
+                  : k === 'sleep'
+                    ? '#818cf8'
+                    : '#d69754';
+        this.spawnParticles(p.x, p.y - 12, pCol, 2, 22);
+      }
+      if (this.timedAction.elapsed >= this.timedAction.duration) {
+        this.finishTimedAction();
+      }
+    }
+
     // Movement (includes Mount Speed Bonus + Boots/Ring Speed Bonus!)
     let dx = 0;
     let dy = 0;
-    if (this.keys.has('w') || this.keys.has('arrowup')) dy -= 1;
-    if (this.keys.has('s') || this.keys.has('arrowdown')) dy += 1;
-    if (this.keys.has('a') || this.keys.has('arrowleft')) dx -= 1;
-    if (this.keys.has('d') || this.keys.has('arrowright')) dx += 1;
+    if (!this.timedAction || (this.timedAction.kind !== 'sleep' && this.timedAction.kind !== 'intimacy')) {
+      if (this.keys.has('w') || this.keys.has('arrowup')) dy -= 1;
+      if (this.keys.has('s') || this.keys.has('arrowdown')) dy += 1;
+      if (this.keys.has('a') || this.keys.has('arrowleft')) dx -= 1;
+      if (this.keys.has('d') || this.keys.has('arrowright')) dx += 1;
+    }
 
     const agiSpeed = 138 + (eff.agility - 10) * 3 + eff.mountSpeed + eff.speedBonus;
     let speed = agiSpeed;
+    if (this.timedAction) {
+      speed *= this.timedAction.kind === 'sleep' || this.timedAction.kind === 'intimacy' ? 0.1 : 0.56;
+    }
     if (p.stealthing) speed *= 0.6;
     if (p.blocking) speed *= 0.55;
     const ptxPre = Math.floor(p.x / TILE_SIZE);
@@ -4559,7 +4949,7 @@ export class GameSimulation {
     // Regen & Survival meters (wetness, ambient temperature, shelter, insulation)
     p.stamina = Math.min(this.character.stats.maxStamina, p.stamina + (p.blocking ? 6 : 19) * dt);
     p.mana = Math.min(this.character.stats.maxMana, p.mana + (4.5 + this.character.stats.arcana * 0.25) * dt);
-    p.hunger = Math.max(0, p.hunger - 0.34 * dt);
+    p.hunger = Math.max(0, p.hunger - 0.14 * dt);
 
     const env = this.getEnvironmentSurvivalInfo();
     const wadingWater = currentTile === 'water';
@@ -6051,6 +6441,43 @@ export class GameSimulation {
       }
       if (npc.swingTimer && npc.swingTimer > 0) {
         npc.swingTimer = Math.max(0, npc.swingTimer - dt);
+      }
+
+      // Live Non-Lethal Honor Duel Combat Behavior
+      if (this.activeDuel && this.activeDuel.npcId === npc.id) {
+        const dx = this.player.x - npc.x;
+        const dy = this.player.y - npc.y;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        const aimAng = Math.atan2(dy, dx);
+        npc.lookAngle = rotateTowardsAngle(npc.lookAngle ?? 0, aimAng, dt * 10);
+        npc.facing = dx >= 0 ? 1 : -1;
+        const zoneTileFn = this.currentZone.kind === 'overworld' ? owTile : (tx: number, ty: number) => this.getTile(tx, ty);
+        if (dist > 38) {
+          this.moveNpcToward(npc, this.player.x, this.player.y, 84, dt, 34, zoneTileFn, 1.05);
+        } else if ((npc.attackCooldown ?? 0) <= 0) {
+          npc.attackCooldown = 1.05;
+          npc.swingTimer = 0.25;
+          const baseDuelDmg = npc.occupation === 'guard' || npc.occupation === 'hunter' ? 17 : 12;
+          this.applyDuelDamageToPlayer(baseDuelDmg, npc);
+        }
+        continue;
+      }
+
+      // Rival / Nemesis personal grudge reaction near player
+      const personalRel = this.worldSave.npcRelations?.[npc.id];
+      if (
+        personalRel &&
+        personalRel.affinity <= -55 &&
+        this.enemyTauntCooldown <= 0 &&
+        ((this.currentZone.kind === 'overworld' && !npc.insideZoneId) ||
+          (this.currentZone.kind === 'interior' && npc.insideZoneId === this.currentZone.id))
+      ) {
+        const dPlayer = Math.hypot(this.player.x - npc.x, this.player.y - npc.y);
+        if (dPlayer < 105) {
+          this.enemyTauntCooldown = 14;
+          const glares = ['Keep walking.', 'Do not press your luck.', 'We have nothing to discuss.'];
+          this.spawnFloatingText(npc.x, npc.y - 24, glares[Math.floor(Math.random() * glares.length)], '#e08945', 0.85);
+        }
       }
 
       // Miner temporarily working underground inside a quarry mine shaft
@@ -7651,6 +8078,26 @@ export class GameSimulation {
         }
       }
     }
+
+    if (this.enemyTauntCooldown > 0) {
+      this.enemyTauntCooldown = Math.max(0, this.enemyTauntCooldown - dt);
+    }
+    this.npcSocialAmbientTimer -= dt;
+    if (this.npcSocialAmbientTimer <= 0 && this.currentZone.kind === 'overworld' && !this.activeDuel) {
+      this.npcSocialAmbientTimer = 7.5 + Math.random() * 4.5;
+      const nearby = this.npcs.filter(
+        (n) => !n.dead && !n.recruited && !n.insideZoneId && n.faction !== 'patron' && Math.hypot(n.x - this.player.x, n.y - this.player.y) < 280
+      );
+      for (let i = 0; i < nearby.length; i++) {
+        const a = nearby[i];
+        const b = nearby.find((other, idx) => idx !== i && Math.hypot(other.x - a.x, other.y - a.y) < 92);
+        if (b) {
+          const line = getNpcSocialAmbientLine(a, b);
+          this.spawnFloatingText(a.x, a.y - 24, line, '#efe5d1', 0.78);
+          break;
+        }
+      }
+    }
   }
 
   private generateNpcGreeting(npc: WorldNPC, standing: string): string {
@@ -9004,6 +9451,13 @@ export class GameSimulation {
     }
     this.worldSave.chestContainers = chestObj;
     this.worldSave.breachedStructures = this.breachedStructures.map((b) => ({ ...b }));
+    const relObj: Record<string, NpcRelationship> = {};
+    for (const [k, v] of Object.entries(this.worldSave.npcRelations ?? {})) {
+      relObj[k] = { ...v };
+    }
+    this.worldSave.npcRelations = relObj;
+    this.worldSave.spouseNpcId = this.worldSave.spouseNpcId ?? null;
+    this.worldSave.children = (this.worldSave.children ?? []).map((ch) => ({ ...ch }));
     this.worldSave.regions[this.activeRegionId] = this.snapshotCurrentRegionState();
     this.worldSave.updatedAt = Date.now();
     return this.worldSave;
@@ -10756,8 +11210,23 @@ export class GameSimulation {
 
   public damageNpc(npc: WorldNPC, dmg: number, isCrit: boolean) {
     if (npc.dead || npc.recruited || npc.faction === 'patron') return;
-    if (npc.hp === undefined) npc.hp = npc.isElder ? 160 : 80;
-    if (npc.maxHp === undefined) npc.maxHp = npc.isElder ? 160 : 80;
+    if (npc.hp === undefined) npc.hp = npc.isElder ? 160 : 90;
+    if (npc.maxHp === undefined) npc.maxHp = npc.isElder ? 160 : 90;
+
+    // Non-lethal Honor Duel resolution — zero crime or faction penalty!
+    if (this.activeDuel && this.activeDuel.npcId === npc.id) {
+      npc.hp = Math.max(1, npc.hp - dmg);
+      npc.hitFlash = 0.22;
+      sfx.hit(isCrit);
+      this.spawnParticles(npc.x, npc.y, '#f7d66d', 7, 75);
+      this.spawnFloatingText(npc.x, npc.y - 18, `-${dmg}`, '#f7d66d', 1.05);
+      const yieldHp = Math.max(8, Math.round(npc.maxHp * 0.14));
+      if (npc.hp <= yieldHp) {
+        this.finishNpcDuel('player');
+      }
+      this.emitHud();
+      return;
+    }
 
     npc.hp -= dmg;
     npc.hitFlash = 0.22;
@@ -10765,6 +11234,9 @@ export class GameSimulation {
     this.spawnParticles(npc.x, npc.y, '#a62b2b', 9, 90);
     this.spawnFloatingText(npc.x, npc.y - 18, `-${dmg}`, '#e05545', 1.1);
     this.character.factions[npc.factionId] = (this.character.factions[npc.factionId] ?? 0) - 25;
+    const rel = this.getNpcRelationship(npc);
+    rel.affinity = Math.max(-100, rel.affinity - 30);
+    rel.status = computeRelationStatus(rel.affinity, rel.romance, rel.married);
 
     if (npc.hp <= 0) {
       npc.hp = 0;
@@ -10975,6 +11447,7 @@ export class GameSimulation {
     const enc = this.getEncumbranceState();
     const env = this.getEnvironmentSurvivalInfo();
     const regionDef = getRegionDef(this.activeRegionId);
+    const homeStatus = this.getPlayerHomeStatus();
 
     this.callbacks.onHudUpdate({
       hp: Math.ceil(this.player.hp),
@@ -11034,6 +11507,11 @@ export class GameSimulation {
       regionClimate: regionDef.climate,
       discoveredRegions: [...(this.worldSave.discoveredRegions ?? [this.activeRegionId])],
       snowyTileCount: this.worldStore.getSnowyTileCount(),
+      timedAction: this.timedAction ? { ...this.timedAction } : null,
+      hasHouse: homeStatus.hasHouse,
+      hasBed: homeStatus.hasBed,
+      pregnancy: this.worldSave.pregnancy ? { ...this.worldSave.pregnancy } : null,
+      pendingAdoption: this.worldSave.pendingAdoption ? { ...this.worldSave.pendingAdoption } : null,
     });
   }
 
@@ -11073,6 +11551,7 @@ export class GameSimulation {
       this.renderTargetsRefreshedAt = this.simTime;
       this.renderTargetsCacheKey = renderCacheKey;
       this.renderNearestNpc = isOverworld || isInterior ? this.getNearestNpc(68) : null;
+      this.renderNearestChild = isOverworld ? this.getNearestChild(54) : null;
       this.renderNearestMount = isOverworld ? this.getNearestMount(72, false) : null;
       this.renderNearestAnimal =
         isOverworld && !this.renderNearestNpc ? this.getNearestAnimal(54) : null;
@@ -11188,10 +11667,15 @@ export class GameSimulation {
         activeMount: isOverworld ? this.character.activeMount : 'none',
         walkPhase: this.player.walkPhase,
         isMoving: this.player.isMoving,
+        timedAction: this.timedAction ? { ...this.timedAction } : null,
       },
       camera: this.camera,
       hoverTile: { tx: htx, ty: hty, valid: validHover, showBuildGhost, ghostTile },
       nearestNpcId: nearest ? nearest.id : null,
+      children: isOverworld ? this.getChildren() : [],
+      nearestChildId: this.renderNearestChild ? this.renderNearestChild.id : null,
+      activeDuel: this.activeDuel,
+      spouseNpcId: this.worldSave.spouseNpcId ?? null,
       mounts: isOverworld ? this.mounts : [],
       nearestMountId: nearestMount ? nearestMount.id : null,
       nearestAnimalId: nearestAnimal ? nearestAnimal.id : null,
@@ -12703,26 +13187,22 @@ export class GameSimulation {
   }
 
   public sleepUntilDawn(quality = 1.0, innTown?: TownInfo, coinCost = 0) {
-    if (innTown && coinCost > 0) {
-      if (this.character.gold < coinCost) return;
-      this.character.gold -= coinCost;
-      const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
-      if (econMap[innTown.name]) {
-        econMap[innTown.name].treasuryGold += coinCost;
-      }
-    }
-    this.lastPhase = 'Day';
-    sfx.setMusicMood(this.isNearTavernMusicZone() ? 'tavern' : 'day');
-    this.advanceToNextDawn(quality, 0.09);
-    sfx.catchFish();
-    this.spawnParticles(this.player.x, this.player.y, '#f7d66d', 12, 55);
-    this.spawnFloatingText(
-      this.player.x,
-      this.player.y - 24,
-      innTown ? `Rested at ${innTown.name.split(' ')[0]} Inn` : 'Slept Until Dawn',
-      '#63e6be',
-      1.15
-    );
+    if (this.timedAction) return;
+    if (innTown && coinCost > 0 && this.character.gold < coinCost) return;
+    this.timedAction = {
+      kind: 'sleep',
+      label: innTown ? `Resting at ${innTown.name.split(' ')[0]} Inn...` : 'Sleeping Until Dawn...',
+      elapsed: 0,
+      duration: 2.2,
+      accentColor: '#9ab6f5',
+    };
+    this.timedActionMeta = {
+      kind: 'sleep',
+      sleepQuality: quality,
+      innTown,
+      coinCost,
+      particleTimer: 0,
+    };
     this.emitHud();
   }
 
@@ -13046,6 +13526,10 @@ export class GameSimulation {
   }
 
   public buyItemFromNpcVendor(npc: WorldNPC, itemId: string, count: number): { ok: boolean; message: string } {
+    const personalRel = this.getNpcRelationship(npc);
+    if (personalRel.affinity <= -35) {
+      return { ok: false, message: `${npc.name.split(' ')[0]} refuses personal trade over bad blood (Affinity ${personalRel.affinity}).` };
+    }
     const { town, settlement, towns } = this.getSettlementEconomyForNpc(npc);
     const quote = quoteItemInSettlement(itemId, settlement, towns, town, this.worldSave.weather, this.character, npc.factionId);
     if (quote.lockedReason) return { ok: false, message: quote.lockedReason };
@@ -13068,6 +13552,10 @@ export class GameSimulation {
   }
 
   public sellItemToNpcVendor(npc: WorldNPC, itemId: string, count: number): { ok: boolean; message: string } {
+    const personalRel = this.getNpcRelationship(npc);
+    if (personalRel.affinity <= -35) {
+      return { ok: false, message: `${npc.name.split(' ')[0]} refuses to buy from a bitter rival.` };
+    }
     if (!Number.isSafeInteger(count) || count <= 0) {
       return { ok: false, message: 'Choose a valid quantity to sell.' };
     }
@@ -14766,5 +15254,407 @@ export class GameSimulation {
     sfx.build();
     this.emitHud();
     return { ok: true, message: `Stored ${give}x ${ITEM_CATALOG[itemId]?.name ?? itemId} in Stronghold Depot.` };
+  }
+
+  // ---------------- SIMS SOCIAL, RELATIONSHIPS, DUELS & FAMILY ----------------
+
+  public getNpcRelationship(npc: Pick<WorldNPC, 'id' | 'name' | 'occupation' | 'townName'>): NpcRelationship {
+    if (!this.worldSave.npcRelations) this.worldSave.npcRelations = {};
+    return getOrInitRelationship(this.worldSave.npcRelations, npc, this.worldSave.day);
+  }
+
+  public getAllRelationships(): NpcRelationship[] {
+    if (!this.worldSave.npcRelations) this.worldSave.npcRelations = {};
+    const list = Object.values(this.worldSave.npcRelations).map((r) => ({
+      ...r,
+      status: computeRelationStatus(r.affinity, r.romance, r.married),
+    }));
+    list.sort((a, b) => {
+      if (a.married !== b.married) return a.married ? -1 : 1;
+      return b.affinity + b.romance * 0.5 - (a.affinity + a.romance * 0.5);
+    });
+    return list;
+  }
+
+  public getChildren(): FamilyChild[] {
+    if (!Array.isArray(this.worldSave.children)) this.worldSave.children = [];
+    for (const ch of this.worldSave.children) {
+      ch.stage = computeChildStage(ch.birthDay, this.worldSave.day);
+    }
+    return this.worldSave.children;
+  }
+
+  public getNearestChild(maxDist = 54): FamilyChild | null {
+    const kids = this.getChildren();
+    let best: FamilyChild | null = null;
+    let bestDist = maxDist;
+    for (const ch of kids) {
+      const d = Math.hypot(ch.x - this.player.x, ch.y - this.player.y);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = ch;
+      }
+    }
+    return best;
+  }
+
+  public applyDialogueRelationshipDelta(npc: WorldNPC, affinityDelta: number, romanceDelta: number) {
+    if (!affinityDelta && !romanceDelta) return;
+    const rel = this.getNpcRelationship(npc);
+    const prevStatus = rel.status;
+    rel.affinity = Math.max(-100, Math.min(100, rel.affinity + affinityDelta));
+    rel.romance = Math.max(0, Math.min(100, rel.romance + romanceDelta));
+    rel.status = computeRelationStatus(rel.affinity, rel.romance, rel.married);
+    if (rel.status !== prevStatus) {
+      const meta = RELATION_STATUS_META[rel.status];
+      this.spawnFloatingText(npc.x, npc.y - 26, `${npc.name.split(' ')[0]}: ${meta.label}!`, meta.color, 1.05);
+    }
+    this.emitHud();
+  }
+
+  public performNpcSocialAction(npcId: string, action: SocialActionId): SocialExecutionResult | null {
+    const npc = this.npcs.find((n) => n.id === npcId && !n.dead);
+    if (!npc) return null;
+    const relation = this.getNpcRelationship(npc);
+    const homeStatus = this.getPlayerHomeStatus();
+    const res = executeSocialInteraction({
+      npc,
+      relation,
+      action,
+      day: this.worldSave.day,
+      playerName: this.character.name,
+      currentSpouseNpcId: this.worldSave.spouseNpcId ?? null,
+      childrenCount: this.getChildren().length,
+      hasEnclosedHouse: homeStatus.hasHouse,
+      hasOwnedBed: homeStatus.hasBed,
+      hasActivePregnancy: Boolean(this.worldSave.pregnancy),
+      hasPendingAdoption: Boolean(this.worldSave.pendingAdoption),
+    });
+
+    if (res.triggerMarriage) {
+      this.worldSave.spouseNpcId = npc.id;
+      const homeAnchor = this.strongholds[0] ?? { tx: HEARTH_TX, ty: HEARTH_TY + 2 };
+      npc.homeTx = homeAnchor.tx;
+      npc.homeTy = homeAnchor.ty;
+      if (npc.insideZoneId) {
+        npc.insideZoneId = undefined;
+        npc.insideFloor = undefined;
+        npc.x = (homeAnchor.tx + 1) * TILE_SIZE + 16;
+        npc.y = (homeAnchor.ty + 1) * TILE_SIZE + 16;
+      }
+      this.addXp(45);
+      sfx.levelUp();
+      this.spawnParticles(npc.x, npc.y, '#ff7b9c', 16, 85);
+      this.spawnFloatingText(npc.x, npc.y - 28, 'Just Married!', '#f7d66d', 1.25);
+    } else if (res.triggerDivorce) {
+      if (this.worldSave.spouseNpcId === npc.id) {
+        this.worldSave.spouseNpcId = null;
+      }
+      if (this.worldSave.pregnancy?.spouseNpcId === npc.id) {
+        this.worldSave.pregnancy = null;
+      }
+      if (this.worldSave.pendingAdoption?.spouseNpcId === npc.id) {
+        this.worldSave.pendingAdoption = null;
+      }
+      this.spawnFloatingText(npc.x, npc.y - 24, 'Marriage Dissolved', '#e05545', 1.05);
+    } else if (res.triggerIntimacy) {
+      npc.x = this.player.x + 20;
+      npc.y = this.player.y;
+      this.timedAction = {
+        kind: 'intimacy',
+        label: `Together in Bed with ${npc.name.split(' ')[0]}`,
+        elapsed: 0,
+        duration: 3.2,
+        accentColor: '#ff7b9c',
+      };
+      this.timedActionMeta = {
+        kind: 'intimacy',
+        spouseNpcId: npc.id,
+        particleTimer: 0,
+      };
+      this.spawnParticles(npc.x, npc.y - 8, '#ff7b9c', 10, 48);
+    } else if (res.triggerAdoptionRequest) {
+      this.worldSave.pendingAdoption = {
+        spouseNpcId: npc.id,
+        spouseNpcName: npc.name,
+        appliedDay: this.worldSave.day,
+        arrivalDay: this.worldSave.day + ADOPTION_WAIT_DAYS,
+      };
+      sfx.build();
+      this.spawnParticles(npc.x, npc.y - 8, '#f7d66d', 10, 50);
+      this.spawnFloatingText(npc.x, npc.y - 24, `Adoption Petition Filed (Day ${this.worldSave.day + ADOPTION_WAIT_DAYS})`, '#f7b2d9', 1.05);
+    } else if (res.triggerChild) {
+      this.spawnFamilyChild(npc, res.childKind ?? 'birth');
+    } else if (res.triggerDuel) {
+      this.startNpcDuel(npc, res.duelHonorMode ?? 'friendly');
+    } else if (res.ok && (res.romanceDelta > 0 || res.affinityDelta > 0)) {
+      if (res.romanceDelta > 4) {
+        this.spawnParticles(npc.x, npc.y - 8, '#ff7b9c', 6, 42);
+      }
+      this.addXp(4);
+    }
+
+    if (res.newStatus !== res.prevStatus) {
+      const meta = RELATION_STATUS_META[res.newStatus];
+      this.spawnFloatingText(npc.x, npc.y - 28, `Now ${meta.label}!`, meta.color, 1.1);
+      this.callbacks.onChronicle(npc.name, `Relationship changed: ${meta.label}.`, 'npc');
+    }
+    if (res.chronicleText) {
+      this.callbacks.onChronicle(npc.name, res.chronicleText, 'npc');
+    }
+    this.emitHud();
+    return res;
+  }
+
+  public giveGiftToNpc(
+    npcId: string,
+    itemId: string
+  ): { ok: boolean; reply: string; mood: string; affinityDelta: number; romanceDelta: number; newStatus: string } {
+    const npc = this.npcs.find((n) => n.id === npcId && !n.dead);
+    if (!npc) {
+      return { ok: false, reply: 'Nobody nearby to receive a gift.', mood: 'Neutral', affinityDelta: 0, romanceDelta: 0, newStatus: 'Stranger' };
+    }
+    if (this.getItemCount(itemId) < 1) {
+      return { ok: false, reply: 'You do not have that item in your pack.', mood: 'Neutral', affinityDelta: 0, romanceDelta: 0, newStatus: 'Stranger' };
+    }
+    const rel = this.getNpcRelationship(npc);
+    if (rel.giftsToday >= 2) {
+      return {
+        ok: false,
+        reply: `You have already showered me with gifts today, ${this.character.name}! Save some for yourself.`,
+        mood: 'Flattered',
+        affinityDelta: 0,
+        romanceDelta: 0,
+        newStatus: RELATION_STATUS_META[rel.status].label,
+      };
+    }
+
+    this.consumeItem(itemId, 1);
+    const prevStatus = rel.status;
+    const reaction = getGiftReaction(npc, itemId, rel, this.character.name);
+    rel.giftsToday += 1;
+    rel.affinity = Math.max(-100, Math.min(100, rel.affinity + reaction.affinityDelta));
+    rel.romance = Math.max(0, Math.min(100, rel.romance + reaction.romanceDelta));
+    rel.status = computeRelationStatus(rel.affinity, rel.romance, rel.married);
+
+    sfx.catchFish();
+    this.spawnParticles(npc.x, npc.y - 6, reaction.tier === 'loved' ? '#f7d66d' : '#ff7b9c', 9, 60);
+    this.spawnFloatingText(
+      npc.x,
+      npc.y - 22,
+      reaction.affinityDelta >= 0 ? `+${reaction.affinityDelta} Affinity` : `${reaction.affinityDelta} Affinity`,
+      reaction.affinityDelta >= 0 ? '#78d898' : '#e08945',
+      1.0
+    );
+    if (rel.status !== prevStatus) {
+      const meta = RELATION_STATUS_META[rel.status];
+      this.callbacks.onChronicle(npc.name, `Gift deepened your bond: ${meta.label}.`, 'npc');
+    }
+    this.addXp(6);
+    this.emitHud();
+    return {
+      ok: true,
+      reply: reaction.reply,
+      mood: reaction.mood,
+      affinityDelta: reaction.affinityDelta,
+      romanceDelta: reaction.romanceDelta,
+      newStatus: RELATION_STATUS_META[rel.status].label,
+    };
+  }
+
+  private spawnFamilyChild(spouse: WorldNPC, kind: 'birth' | 'adopt') {
+    const kids = this.getChildren();
+    if (kids.length >= MAX_FAMILY_CHILDREN) return;
+    const homeAnchor = this.strongholds[0] ?? { tx: HEARTH_TX, ty: HEARTH_TY + 2 };
+    const child = createFamilyChild({
+      player: this.character,
+      spouse,
+      day: this.worldSave.day,
+      homeTx: homeAnchor.tx,
+      homeTy: homeAnchor.ty,
+      existingNames: kids.map((k) => k.name),
+      kind,
+    });
+    kids.push(child);
+    sfx.levelUp();
+    this.spawnParticles(child.x, child.y, '#f7d66d', 16, 70);
+    this.spawnFloatingText(child.x, child.y - 22, `Welcome, ${child.name}!`, '#f7b2d9', 1.25);
+  }
+
+  public interactWithChild(childId: string, action: ChildCareActionId) {
+    const child = this.getChildren().find((c) => c.id === childId);
+    if (!child) return null;
+    const res = performChildCareAction(child, action, this.worldSave.day, this.character.name);
+    this.addXp(res.xpBonus);
+    sfx.catchFish();
+    this.spawnParticles(child.x, child.y - 6, '#f7b2d9', 8, 45);
+    this.spawnFloatingText(child.x, child.y - 20, `${child.name} (${res.mood})`, '#f7b2d9', 0.95);
+    this.emitHud();
+    return res;
+  }
+
+  public startNpcDuel(npc: WorldNPC, honorMode: 'friendly' | 'rivalry' = 'friendly') {
+    if (npc.dead || npc.faction === 'patron') return;
+    npc.maxHp = npc.maxHp ?? (npc.occupation === 'guard' ? 140 : 95);
+    npc.hp = npc.maxHp;
+    npc.downedTimer = 0;
+    npc.attackCooldown = 0.7;
+    this.activeDuel = {
+      npcId: npc.id,
+      npcName: npc.name,
+      startedAt: this.simTime,
+      npcStartHp: npc.hp,
+      npcMaxHp: npc.maxHp,
+      honorMode,
+      wagerGold: 0,
+    };
+    sfx.build();
+    this.spawnFloatingText(npc.x, npc.y - 28, `HONOR DUEL: ${npc.name.split(' ')[0]}!`, '#f7d66d', 1.2);
+    this.callbacks.onChronicle('Honor Duel', `Entered a non-lethal ${honorMode} duel with ${npc.name}! First yield settles it.`, 'system');
+  }
+
+  private applyDuelDamageToPlayer(rawDmg: number, duelist: WorldNPC) {
+    const p = this.player;
+    if (p.dodgeIframes > 0) {
+      this.spawnParticles(p.x, p.y, '#f7d66d', 8, 90);
+      this.spawnFloatingText(p.x, p.y - 22, 'DODGED!', '#78e0c8', 1.1);
+      sfx.swing(true);
+      return;
+    }
+    const eff = this.getEffectiveStats();
+    const shield = !eff.twoHanded ? this.character.shields.find((s) => s.id === this.character.equippedShieldId) : undefined;
+    let dmg = Math.max(2, rawDmg - Math.floor(eff.defense * 0.4));
+    if (p.blocking) {
+      if (p.parryWindow > 0) {
+        sfx.parry();
+        this.spawnParticles(p.x, p.y, '#f7d66d', 12, 120);
+        this.spawnFloatingText(p.x, p.y - 24, 'DUEL PARRY!', '#f7d66d', 1.2);
+        duelist.attackCooldown = 1.65;
+        this.damageNpc(duelist, Math.round(10 + eff.might * 0.7), true);
+        return;
+      }
+      const mit = shield?.blockMitigation ?? 0.35;
+      dmg = Math.max(1, Math.round(dmg * (1 - mit)));
+      sfx.block();
+      this.spawnFloatingText(p.x, p.y - 18, `Blocked (-${dmg})`, '#b4b7c4', 0.9);
+    } else {
+      sfx.hit(false);
+      this.spawnFloatingText(p.x, p.y - 18, `-${dmg}`, '#e05545', 1.0);
+    }
+    p.hitFlash = 0.18;
+    const minYieldHp = 8;
+    if (p.hp - dmg <= minYieldHp) {
+      p.hp = minYieldHp;
+      this.finishNpcDuel('npc');
+      return;
+    }
+    p.hp -= dmg;
+  }
+
+  private finishNpcDuel(winner: 'player' | 'npc' | 'draw', reason?: string) {
+    const duel = this.activeDuel;
+    if (!duel) return;
+    this.activeDuel = null;
+    const npc = this.npcs.find((n) => n.id === duel.npcId);
+    if (npc) {
+      npc.hp = npc.maxHp ?? 90;
+      const rel = this.getNpcRelationship(npc);
+      const eff = this.getEffectiveStats();
+      this.player.hp = Math.max(this.player.hp, Math.round(eff.maxHp * 0.55));
+      if (winner === 'player') {
+        rel.duelsWon += 1;
+        rel.affinity = Math.max(-100, Math.min(100, rel.affinity + (duel.honorMode === 'friendly' ? 8 : 6)));
+        rel.status = computeRelationStatus(rel.affinity, rel.romance, rel.married);
+        this.addXp(25);
+        sfx.levelUp();
+        this.spawnFloatingText(npc.x, npc.y - 28, `${npc.name.split(' ')[0]} Yields — You Win!`, '#63e6be', 1.2);
+        this.callbacks.onChronicle(npc.name, `Yielded in your honor duel! (+25 XP, Mutual Respect +${duel.honorMode === 'friendly' ? 8 : 6})`, 'npc');
+      } else if (winner === 'npc') {
+        rel.duelsLost += 1;
+        if (duel.honorMode === 'friendly') {
+          rel.affinity = Math.min(100, rel.affinity + 5);
+        } else {
+          rel.affinity = Math.max(-100, rel.affinity - 4);
+        }
+        rel.status = computeRelationStatus(rel.affinity, rel.romance, rel.married);
+        this.addXp(10);
+        this.spawnFloatingText(this.player.x, this.player.y - 28, `${npc.name.split(' ')[0]} Wins the Spar!`, '#f7d66d', 1.15);
+        this.callbacks.onChronicle(npc.name, `Won the honor duel cleanly and helped you back to your feet.`, 'npc');
+      } else {
+        this.spawnFloatingText(this.player.x, this.player.y - 26, reason ?? 'Duel Ended', '#b8b3a8', 1.0);
+      }
+    }
+    this.emitHud();
+  }
+
+  private updateActiveDuelMonitor(_dt: number) {
+    if (!this.activeDuel) return;
+    const npc = this.npcs.find((n) => n.id === this.activeDuel!.npcId);
+    if (!npc || npc.dead) {
+      this.activeDuel = null;
+      return;
+    }
+    const zoneMatch =
+      (this.currentZone.kind === 'overworld' && !npc.insideZoneId) ||
+      (this.currentZone.kind === 'interior' && npc.insideZoneId === this.currentZone.id);
+    if (!zoneMatch || Math.hypot(npc.x - this.player.x, npc.y - this.player.y) > 480) {
+      this.finishNpcDuel('draw', 'Stepped Out of Dueling Ring');
+    }
+  }
+
+  private updateFamilyChildren(dt: number) {
+    if (this.currentZone.kind !== 'overworld') return;
+    const kids = this.getChildren();
+    if (kids.length === 0) return;
+    const owTile = (tx: number, ty: number) => this.worldStore.getTile(tx, ty);
+    const homeAnchor = this.strongholds[0] ?? { tx: HEARTH_TX, ty: HEARTH_TY + 2 };
+
+    for (let i = 0; i < kids.length; i++) {
+      const ch = kids[i];
+      ch.homeTx = homeAnchor.tx;
+      ch.homeTy = homeAnchor.ty;
+      const centerPxX = homeAnchor.tx * TILE_SIZE + 16;
+      const centerPxY = homeAnchor.ty * TILE_SIZE + 16;
+      if (Math.hypot(ch.x - centerPxX, ch.y - centerPxY) > 260) {
+        ch.x = centerPxX + (i - 1) * 18;
+        ch.y = centerPxY + 20;
+      }
+
+      if (ch.stage === 'baby' || (ch.stage as string) === 'infant') {
+        ch.vx = 0;
+        ch.vy = 0;
+        ch.walkPhase = (ch.walkPhase ?? 0) + dt * 0.35;
+        continue;
+      }
+
+      // Gentle wandering around Hearth / Stronghold yard
+      const t = this.simTime * 0.55 + i * 2.1;
+      const radius = ch.stage === 'toddler' ? 28 : ch.stage === 'adult' ? 78 : 54;
+      const goalX = centerPxX + Math.cos(t) * radius;
+      const goalY = centerPxY + 18 + Math.sin(t * 0.7) * (radius * 0.65);
+      const dx = goalX - ch.x;
+      const dy = goalY - ch.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 6) {
+        const spd = ch.stage === 'toddler' ? 18 : ch.stage === 'adult' ? 38 : 30;
+        const nx = (dx / dist) * spd * dt;
+        const ny = (dy / dist) * spd * dt;
+        const prevCx = ch.x;
+        const prevCy = ch.y;
+        this.tryMoveEntity(ch, nx, ny, 7, owTile, false, true);
+        if (Math.hypot(ch.x - prevCx, ch.y - prevCy) > 0.01) {
+          ch.vx = (dx / dist) * spd;
+          ch.vy = (dy / dist) * spd;
+          ch.facing = dx >= 0 ? 1 : -1;
+          ch.walkPhase = (ch.walkPhase ?? 0) + dt * 0.9;
+        } else {
+          ch.vx = 0;
+          ch.vy = 0;
+        }
+      } else {
+        ch.vx = 0;
+        ch.vy = 0;
+      }
+    }
   }
 }

@@ -3,9 +3,11 @@ import {
   DialoguePromptOption,
   DMDialogueResponse,
   FactionId,
+  NpcRelationship,
   RaceId,
   WorldNPC,
 } from '../types/game';
+import { buildNpcNeighborGossip, clampAffinity, clampRomance, computeRelationStatus, RELATION_STATUS_META } from './npcRelations';
 
 export type StandingTier = 'hostile' | 'neutral' | 'friendly' | 'honored' | 'exalted';
 
@@ -42,6 +44,10 @@ export type ChatIntentId =
   | 'apology_standing'
   | 'compliment_thanks'
   | 'insult_threat'
+  | 'flirt_romance'
+  | 'duel_challenge'
+  | 'family_children'
+  | 'gossip_npc'
   | 'advice_survival'
   | 'followup_more'
   | 'followup_agree'
@@ -72,6 +78,11 @@ export interface OfflineChatContext {
   regionName?: string;
   shortages?: string[];
   surpluses?: string[];
+  relation?: NpcRelationship;
+  isSpouse?: boolean;
+  childrenNames?: string[];
+  townPeerNames?: Array<{ id: string; name: string; roleTitle: string; occupation?: WorldNPC['occupation'] }>;
+  relationsMap?: Record<string, NpcRelationship>;
   lastTopic?: string;
   recentReplyIds?: string[];
   askedTopics?: string[];
@@ -192,6 +203,11 @@ function fillTemplate(template: string, ctx: OfflineChatContext): string {
       ? ctx.surpluses.slice(0, 2).join(' and ')
       : 'timber and grain';
 
+  const childrenText =
+    ctx.childrenNames && ctx.childrenNames.length > 0
+      ? ctx.childrenNames.join(' and ')
+      : 'our little ones';
+
   return template
     .replace(/\{player\}/g, ctx.playerName)
     .replace(/\{npc\}/g, ctx.npcName)
@@ -211,7 +227,8 @@ function fillTemplate(template: string, ctx: OfflineChatContext): string {
     .replace(/\{structures\}/g, String(ctx.worldContext.structures))
     .replace(/\{colonists\}/g, String(ctx.worldContext.colonists))
     .replace(/\{shortage\}/g, shortageText)
-    .replace(/\{surplus\}/g, surplusText);
+    .replace(/\{surplus\}/g, surplusText)
+    .replace(/\{children\}/g, childrenText);
 }
 
 // ============================================================================
@@ -1045,6 +1062,38 @@ const TOPIC_POOLS: Record<string, { mood: string; lines: string[]; followUp?: st
       'Want specific advice on forging, farming, mythical beasts, or making coin? Just pick a question below or ask me straight!',
     ],
   },
+  flirt_romance: {
+    mood: 'Flattered',
+    lines: [
+      'Careful with eyes and words like that, {player} — folks down the lane are bound to notice us!',
+      'Hah, leave it to you to turn a normal {phase} into something my heart remembers all week.',
+      'Between cold iron and fog outside, a warm word from you hits sweeter than honey cake.',
+      'You’ve got charm to spare, {player}. Come closer by the hearth sometime when my shift ends.',
+    ],
+  },
+  duel_challenge: {
+    mood: 'Fierce',
+    lines: [
+      'Always itching to test steel, {player}! Open the Social Actions strip and press Challenge to Duel whenever you’re ready to step out.',
+      'A proper medieval honor duel is settled foot-to-foot with live blades — first to yield salutes the winner!',
+      'Careful what you ask for, {player} — swinging a hammer all day builds shoulders faster than tavern boasts!',
+    ],
+  },
+  family_children: {
+    mood: 'Warm',
+    lines: [
+      'A real hearth needs laughter as much as stone walls, {player}. Once vows are spoken at home, raising young ones changes the whole village.',
+      'Children grow fast across the seasons — from swaddled babes to bold youths learning craft beside the fire!',
+      'Tending a family takes patience, sweet tarts, and tall stories before bedtime — worth every silver coin.',
+    ],
+  },
+  gossip_npc: {
+    mood: 'Intrigued',
+    lines: [
+      'Folk in {town} talk plenty while hauling flour and ale! Folks remember kindness, slights, weddings, and fair duels alike.',
+      'Word travels faster down the cobbles than a courier pigeon whenever two townsfolk share a mug or trade sharp words.',
+    ],
+  },
   generic: {
     mood: 'Watchful',
     lines: [
@@ -1254,6 +1303,26 @@ const INTENT_RULES: IntentRule[] = [
     intent: 'advice_survival',
     weight: 6,
     patterns: [/\b(advice|tip|tips|guide|beginner|survive|survival|what should i do|where should i go|im lost|i'm lost|help me|how do i play|any suggestions)\b/i],
+  },
+  {
+    intent: 'flirt_romance',
+    weight: 9,
+    patterns: [/\b(flirt|love you|adore you|romantic|romance|kiss|hug|embrace|marry|marriage|wedding|wife|husband|spouse|sweetheart|handsome|pretty|beautiful|gorgeous|court you|date me|go out with)\b/i],
+  },
+  {
+    intent: 'duel_challenge',
+    weight: 10,
+    patterns: [/\b(duel|spar|sparring|challenge you|cross blades|settle this|honor fight|wager fight|fight me honorably)\b/i],
+  },
+  {
+    intent: 'family_children',
+    weight: 9,
+    patterns: [/\b(child|children|kids|kid|baby|babies|son|daughter|our home|raise a family|having kids|orphan|adopt)\b/i],
+  },
+  {
+    intent: 'gossip_npc',
+    weight: 8,
+    patterns: [/\b(gossip|neighbors|neighbours|villagers|other folk|townsfolk|who likes|anyone dating|who's fighting)\b/i],
   },
   {
     intent: 'insult_threat',
@@ -1517,6 +1586,15 @@ function rotateSlice<T>(items: T[], count: number, offset: number): T[] {
   return out;
 }
 
+const SOCIAL_QUESTION_POOL: DialoguePromptOption[] = [
+  { id: 'soc_gossip', label: 'Any neighbor gossip?', text: 'What are our neighbors and townsfolk talking about lately?', category: 'social', topicHint: 'gossip_npc' },
+  { id: 'soc_flirt', label: 'Pay a sweet compliment', text: 'You always brighten the whole lane — has anyone told you how wonderful you look today?', category: 'social', topicHint: 'flirt_romance' },
+  { id: 'soc_family', label: 'Talk about family & kids', text: 'What do you think about hearth, marriage, and raising children here?', category: 'social', topicHint: 'family_children' },
+  { id: 'soc_duel', label: 'Ask about an honor duel', text: 'Would you be willing to spar or cross blades in an honor duel?', category: 'social', topicHint: 'duel_challenge' },
+  { id: 'soc_joke', label: 'Share a quick laugh', text: 'Tell me a funny story or tavern joke!', category: 'social', topicHint: 'joke_story' },
+  { id: 'soc_life', label: 'What weighs on you?', text: 'What do you dream about when your workday finishes?', category: 'social', topicHint: 'personal_life' },
+];
+
 export function getQuestionDeckForNpc(
   ctx: Omit<OfflineChatContext, 'playerMessage'> & { playerMessage?: string },
   category: DialoguePromptCategory = 'suggested',
@@ -1528,6 +1606,8 @@ export function getQuestionDeckForNpc(
   const roleQs = ROLE_SPECIFIC_QUESTIONS[roleKey] ?? [];
   const asked = new Set(ctx.askedTopics ?? []);
   const baseSeed = hashSeed(`${ctx.npcName}|${ctx.worldContext.day}|${ctx.turnCount ?? 0}`) + seedOffset * 3;
+  const relStatus = ctx.relation?.status;
+  const isPersonalRival = relStatus === 'rival' || relStatus === 'nemesis';
 
   // Active riddle overrides 'suggested' deck with live multiple-choice answers!
   if (category === 'suggested' && ctx.lastTopic && ctx.lastTopic.startsWith('riddle:')) {
@@ -1544,14 +1624,40 @@ export function getQuestionDeckForNpc(
     }
   }
 
-  if (tier === 'hostile') {
+  if (tier === 'hostile' || relStatus === 'nemesis') {
     return [
-      { id: 'h_amends', label: 'How do I make amends?', text: 'How can I make amends and improve my standing?', category: 'suggested', topicHint: 'apology_standing' },
-      { id: 'h_factions', label: 'About your faction', text: 'Tell me about your faction.', category: 'suggested', topicHint: 'factions' },
+      { id: 'h_amends', label: 'How do I make amends?', text: 'How can I make amends and clear the air between us?', category: 'suggested', topicHint: 'apology_standing' },
+      { id: 'h_duel', label: 'Settle this in a duel?', text: 'Should we settle our bad blood in an honor duel?', category: 'suggested', topicHint: 'duel_challenge' },
       { id: 'h_bye', label: 'Leave quietly', text: 'Farewell — I will leave you in peace.', category: 'suggested', topicHint: 'farewell' },
     ];
   }
 
+  if (category === 'social') {
+    const customSocial: DialoguePromptOption[] = [];
+    if (ctx.isSpouse || relStatus === 'spouse') {
+      customSocial.push({
+        id: 'soc_spouse_kids',
+        label: ctx.childrenNames && ctx.childrenNames.length > 0 ? 'How are our children?' : 'Talk about children',
+        text:
+          ctx.childrenNames && ctx.childrenNames.length > 0
+            ? `How are ${ctx.childrenNames.join(' and ')} doing today, love?`
+            : 'What do you think about raising children in our home together?',
+        category: 'social',
+        topicHint: 'family_children',
+      });
+    }
+    if (isPersonalRival) {
+      customSocial.push({
+        id: 'soc_rival_peace',
+        label: 'Offer a truce',
+        text: 'Can we apologize and mend the tension between us?',
+        category: 'social',
+        topicHint: 'apology_standing',
+      });
+    }
+    const combined = [...customSocial, ...SOCIAL_QUESTION_POOL];
+    return rotateSlice(combined, 6, baseSeed);
+  }
   if (category === 'world') {
     const combined = [...roleQs.filter((q) => q.category === 'world'), ...WORLD_QUESTION_POOL];
     return rotateSlice(combined, 6, baseSeed);
@@ -1565,7 +1671,7 @@ export function getQuestionDeckForNpc(
     return rotateSlice(combined, 6, baseSeed);
   }
 
-  // 'suggested' — dynamic context-aware mix reacting to lastTopic, tavern state, role, & unasked topics!
+  // 'suggested' — dynamic context-aware mix reacting to lastTopic, relation, tavern state, role, & unasked topics!
   const picked: DialoguePromptOption[] = [];
   const seenLabels = new Set<string>();
   const addUnique = (opt: DialoguePromptOption) => {
@@ -1577,6 +1683,27 @@ export function getQuestionDeckForNpc(
   if (ctx.lastTopic && FOLLOWUP_CONTEXT_QUESTIONS[ctx.lastTopic]) {
     const fuPool = rotateSlice(FOLLOWUP_CONTEXT_QUESTIONS[ctx.lastTopic], 2, seedOffset);
     for (const q of fuPool) addUnique(q);
+  }
+
+  if (ctx.isSpouse || relStatus === 'spouse') {
+    addUnique({
+      id: 'sug_spouse_home',
+      label: ctx.childrenNames && ctx.childrenNames.length > 0 ? 'Ask about the kids' : 'Speak affectionately',
+      text:
+        ctx.childrenNames && ctx.childrenNames.length > 0
+          ? `How are ${ctx.childrenNames.join(' and ')} doing at home today?`
+          : 'Just wanted to say I love coming home to you.',
+      category: 'suggested',
+      topicHint: ctx.childrenNames && ctx.childrenNames.length > 0 ? 'family_children' : 'flirt_romance',
+    });
+  } else if (relStatus === 'friend' || relStatus === 'best_friend' || relStatus === 'sweetheart' || relStatus === 'betrothed') {
+    addUnique({
+      id: 'sug_rel_gossip',
+      label: 'Town gossip?',
+      text: 'Heard any gossip about our neighbors lately?',
+      category: 'suggested',
+      topicHint: 'gossip_npc',
+    });
   }
 
   if (ctx.isAtTavern && !asked.has('tavern_social')) {
@@ -1629,17 +1756,83 @@ export function buildOfflineNpcGreeting(
   const fullCtx: OfflineChatContext = { ...ctx, playerMessage: ctx.playerMessage ?? '' };
   const tier = getStandingTier(fullCtx.factionRep);
   const recent = new Set(fullCtx.recentReplyIds ?? []);
+  const rel = fullCtx.relation;
+  const relStatus = rel?.status;
 
-  if (tier === 'hostile') {
-    const picked = pickFresh('greet_hostile', HOSTILE_LINES.general, recent, rng);
+  if (tier === 'hostile' || relStatus === 'nemesis') {
+    const nemesisPool =
+      relStatus === 'nemesis'
+        ? [
+            'You’ve got cold nerve stepping near me again, {player}. Say your piece fast — or draw steel for a duel.',
+            'I haven’t forgotten what happened between us, {player}. Keep your distance unless you’re offering real amends.',
+          ]
+        : HOSTILE_LINES.general;
+    const picked = pickFresh('greet_hostile', nemesisPool, recent, rng);
     const text = fillTemplate(picked.text, fullCtx);
     return {
       text,
-      mood: 'Guarded',
+      mood: relStatus === 'nemesis' ? 'Furious' : 'Guarded',
       replyId: picked.id,
       topicId: 'greeting',
       npcAskedQuestion: text.includes('?'),
       suggestedQuestions: getQuestionDeckForNpc(fullCtx, 'suggested', 0),
+    };
+  }
+
+  if (relStatus === 'rival') {
+    const rivalPool = [
+      'Oh — you again, {player}. Make it quick; I still remember our last quarrel.',
+      'Speak plainly, {player}. We aren’t exactly drinking buddies these days.',
+    ];
+    const picked = pickFresh('greet_rival', rivalPool, recent, rng);
+    const text = fillTemplate(picked.text, fullCtx);
+    return {
+      text,
+      mood: 'Prickly',
+      replyId: picked.id,
+      topicId: 'greeting',
+      npcAskedQuestion: text.includes('?'),
+      suggestedQuestions: getQuestionDeckForNpc(fullCtx, 'suggested', 0),
+    };
+  }
+
+  if (fullCtx.isSpouse || relStatus === 'spouse') {
+    const hasKids = fullCtx.childrenNames && fullCtx.childrenNames.length > 0;
+    const spousePool = hasKids
+      ? [
+          'Home at last, {player}! {children} were asking when you’d return — come warm your hands beside me.',
+          'Always my favorite sight walking through the door, love! {children} have kept the hearth lively all morning.',
+        ]
+      : [
+          'Welcome back, my heart! The hearth shines brighter the moment you step inside.',
+          'There’s my favorite adventurer! Tell me all about your road today, {player}.',
+        ];
+    const picked = pickFresh('greet_spouse', spousePool, recent, rng);
+    const text = fillTemplate(picked.text, fullCtx);
+    return {
+      text,
+      mood: 'Adoring',
+      replyId: picked.id,
+      topicId: 'greeting',
+      npcAskedQuestion: text.includes('?'),
+      suggestedQuestions: getQuestionDeckForNpc({ ...fullCtx, lastTopic: 'greeting' }, 'suggested', 0),
+    };
+  }
+
+  if (relStatus === 'betrothed' || relStatus === 'sweetheart') {
+    const lovePool = [
+      'Ah — {player}! I was just hoping you’d wander past my bench today.',
+      'My heart skipped seeing you come up the lane, {player}! How are you holding up?',
+    ];
+    const picked = pickFresh('greet_sweetheart', lovePool, recent, rng);
+    const text = fillTemplate(picked.text, fullCtx);
+    return {
+      text,
+      mood: 'Affectionate',
+      replyId: picked.id,
+      topicId: 'greeting',
+      npcAskedQuestion: text.includes('?'),
+      suggestedQuestions: getQuestionDeckForNpc({ ...fullCtx, lastTopic: 'greeting' }, 'suggested', 0),
     };
   }
 
@@ -1661,10 +1854,14 @@ export function buildOfflineNpcGreeting(
   const picked = pickFresh(`greet_${roleKey}`, rolePool, recent, rng);
   let text = fillTemplate(picked.text, fullCtx);
 
-  // Subtle standing spice for high-standing heroes or Blood Moon tension
+  // Subtle personal bond / standing spice
   if (fullCtx.worldContext.weather === 'blood_moon' && fullCtx.faction !== 'patron') {
     text = `Red skies above, {player}! ${text}`;
     text = fillTemplate(text, fullCtx);
+  } else if (relStatus === 'best_friend' && fullCtx.faction !== 'patron') {
+    text = fillTemplate(`Best friend in {region}! ${picked.text}`, fullCtx);
+  } else if (relStatus === 'friend' && fullCtx.faction !== 'patron') {
+    text = fillTemplate(`Good to see a true friend! ${picked.text}`, fullCtx);
   } else if (tier === 'exalted' && fullCtx.faction !== 'patron' && !isCovenNpc(fullCtx)) {
     text = fillTemplate(`Honor to speak with you, champion! ${picked.text}`, fullCtx);
   } else if (tier === 'honored' && fullCtx.faction !== 'patron' && !isCovenNpc(fullCtx)) {
@@ -1674,13 +1871,15 @@ export function buildOfflineNpcGreeting(
   const mood =
     fullCtx.worldContext.weather === 'blood_moon'
       ? 'Anxious'
-      : tier === 'exalted' || tier === 'honored'
+      : relStatus === 'best_friend' || relStatus === 'friend'
         ? 'Warm'
-        : roleKey === 'tavernkeeper' || roleKey === 'brewer' || roleKey === 'baker'
-          ? 'Cordial'
-          : roleKey === 'patron' || roleKey === 'coven'
-            ? 'Solemn'
-            : 'Watchful';
+        : tier === 'exalted' || tier === 'honored'
+          ? 'Warm'
+          : roleKey === 'tavernkeeper' || roleKey === 'brewer' || roleKey === 'baker'
+            ? 'Cordial'
+            : roleKey === 'patron' || roleKey === 'coven'
+              ? 'Solemn'
+              : 'Watchful';
 
   return {
     text,
@@ -1745,6 +1944,37 @@ export function generateOfflineChatReply(
   const intent = classifyChatIntent(ctx.playerMessage, ctx.lastTopic);
   const roleKey = getEffectiveRoleKey(ctx);
   const cleanMsg = ctx.playerMessage.trim().toLowerCase();
+  const rel = ctx.relation;
+  const isPersonalEnemy = rel?.status === 'nemesis' || (rel?.affinity ?? 0) <= -35;
+
+  // Compute gentle relationship nudge from conversational intent
+  let affDelta = 0;
+  let romDelta = 0;
+  if (intent === 'compliment_thanks') affDelta = 4;
+  else if (intent === 'apology_standing') affDelta = rel && rel.affinity < 0 ? 8 : 3;
+  else if (intent === 'joke_story' || intent === 'tavern_social') affDelta = 3;
+  else if (intent === 'personal_life' || intent === 'gossip_npc') affDelta = 2;
+  else if (intent === 'flirt_romance') {
+    if (ctx.faction !== 'patron' && (!rel || rel.affinity >= -10)) {
+      affDelta = 3;
+      romDelta = 6;
+    } else if (isPersonalEnemy) {
+      affDelta = -3;
+    }
+  } else if (intent === 'insult_threat') {
+    affDelta = -10;
+    romDelta = -6;
+  } else if (intent !== 'farewell' && intent !== 'generic') {
+    affDelta = 1;
+  }
+
+  let nextStatusLabel: string | undefined;
+  if (rel && (affDelta !== 0 || romDelta !== 0)) {
+    const nextAff = clampAffinity(rel.affinity + affDelta);
+    const nextRom = clampRomance(rel.romance + romDelta);
+    const nextSt = computeRelationStatus(nextAff, nextRom, rel.married);
+    nextStatusLabel = RELATION_STATUS_META[nextSt].label;
+  }
 
   const buildResult = (
     reply: string,
@@ -1755,6 +1985,7 @@ export function generateOfflineChatReply(
       questOffer?: DMDialogueResponse['questOffer'];
       tradeOffer?: DMDialogueResponse['tradeOffer'];
       willingToJoin?: boolean;
+      overrideDelta?: { affinity: number; romance: number };
     }
   ): DMDialogueResponse => {
     const finalText = fillTemplate(reply, ctx).replace(/\s{2,}/g, ' ').trim();
@@ -1765,6 +1996,8 @@ export function generateOfflineChatReply(
       askedTopics: nextAsked,
       turnCount: (ctx.turnCount ?? 0) + 1,
     };
+    const finalAff = opts?.overrideDelta?.affinity ?? affDelta;
+    const finalRom = opts?.overrideDelta?.romance ?? romDelta;
     return {
       reply: finalText,
       mood,
@@ -1775,18 +2008,31 @@ export function generateOfflineChatReply(
       questOffer: opts?.questOffer ?? null,
       tradeOffer: opts?.tradeOffer ?? null,
       willingToJoin: opts?.willingToJoin ?? false,
+      relationshipDelta:
+        finalAff !== 0 || finalRom !== 0
+          ? { affinity: finalAff, romance: finalRom, statusLabel: nextStatusLabel }
+          : undefined,
     };
   };
 
-  // Hostile standing flow
-  if (tier === 'hostile') {
+  // Hostile faction standing or personal Nemesis/deep Enemy flow
+  if (tier === 'hostile' || isPersonalEnemy) {
+    if (intent === 'duel_challenge') {
+      return buildResult(
+        'If steel is what you want, {player}, step back and tap Challenge to Duel in the Social panel!',
+        'Fierce',
+        'duel_challenge',
+        'host_duel:0',
+        { overrideDelta: { affinity: 0, romance: 0 } }
+      );
+    }
     if (intent === 'trade') {
       const p = pickFresh('host_trade', HOSTILE_LINES.trade, recent, rng);
-      return buildResult(p.text, 'Cold', 'trade', p.id);
+      return buildResult(p.text, 'Cold', 'trade', p.id, { overrideDelta: { affinity: 0, romance: 0 } });
     }
     if (intent === 'recruit') {
       const p = pickFresh('host_recruit', HOSTILE_LINES.recruit, recent, rng);
-      return buildResult(p.text, 'Cold', 'recruit', p.id);
+      return buildResult(p.text, 'Cold', 'recruit', p.id, { overrideDelta: { affinity: 0, romance: 0 } });
     }
     if (intent === 'apology_standing') {
       const p = pickFresh('host_apology', HOSTILE_LINES.apology, recent, rng);
@@ -1800,7 +2046,82 @@ export function generateOfflineChatReply(
       return buildResult('See that you keep walking until you’ve mended your name with {faction}.', 'Cold', 'farewell', 'host_bye:0');
     }
     const p = pickFresh('host_gen', HOSTILE_LINES.general, recent, rng);
-    return buildResult(p.text, 'Cold', 'greeting', p.id);
+    return buildResult(p.text, 'Cold', 'greeting', p.id, { overrideDelta: { affinity: 0, romance: 0 } });
+  }
+
+  // Personal Neighbor Gossip (real townsfolk in settlement!)
+  if (intent === 'gossip_npc') {
+    if (ctx.townPeerNames && ctx.townPeerNames.length > 0 && rng() < 0.85) {
+      const dynamicGossip = buildNpcNeighborGossip(
+        { id: ctx.npcId ?? ctx.npcName, name: ctx.npcName, townName: ctx.townName },
+        ctx.townPeerNames,
+        ctx.relationsMap ?? {},
+        rng
+      );
+      if (dynamicGossip) {
+        return buildResult(dynamicGossip, 'Intrigued', 'gossip_npc', `gossip_dyn:${ctx.turnCount ?? 0}`);
+      }
+    }
+    const gp = pickFresh('topic_gossip_npc', TOPIC_POOLS.gossip_npc.lines, recent, rng);
+    return buildResult(gp.text, 'Intrigued', 'gossip_npc', gp.id);
+  }
+
+  // Romance / Flirt chat
+  if (intent === 'flirt_romance') {
+    if (ctx.faction === 'patron') {
+      return buildResult(
+        'Warmth is a fine gift among mortals, {player}, though the Ember belongs to all hearths equally.',
+        'Solemn',
+        'flirt_romance',
+        'flirt_patron:0',
+        { overrideDelta: { affinity: 1, romance: 0 } }
+      );
+    }
+    if (ctx.isSpouse || rel?.married) {
+      const spouseFlirt = [
+        'Still courting your own spouse like it was day one, {player}? You’ll never hear me complain, love!',
+        'Hearing that from you makes every dish, storm, and dawn beside our hearth feel blessed.',
+      ];
+      const sp = pickFresh('flirt_spouse', spouseFlirt, recent, rng);
+      return buildResult(sp.text, 'Adoring', 'flirt_romance', sp.id);
+    }
+    const fp = pickFresh('topic_flirt', TOPIC_POOLS.flirt_romance.lines, recent, rng);
+    return buildResult(fp.text, 'Flattered', 'flirt_romance', fp.id);
+  }
+
+  // Family & Children chat
+  if (intent === 'family_children') {
+    if ((ctx.isSpouse || rel?.married) && ctx.childrenNames && ctx.childrenNames.length > 0) {
+      const kidLines = [
+        `{children} kept busy by the hearth today! Keep checking in to play, tell them stories, and teach them crafts as they grow.`,
+        `Watching {children} grow taller each day makes me prouder than any guild banner, {player}.`,
+      ];
+      const kp = pickFresh('family_kids_live', kidLines, recent, rng);
+      return buildResult(kp.text, 'Adoring', 'family_children', kp.id);
+    }
+    if (ctx.isSpouse || rel?.married) {
+      return buildResult(
+        'Whenever you’re ready to welcome or adopt a little one into our hearth, {player}, just use the Social Actions panel right below!',
+        'Warm',
+        'family_children',
+        'family_ready:0'
+      );
+    }
+    const famP = pickFresh('topic_family', TOPIC_POOLS.family_children.lines, recent, rng);
+    return buildResult(famP.text, 'Warm', 'family_children', famP.id);
+  }
+
+  // Honor Duel discussion
+  if (intent === 'duel_challenge') {
+    if (rel && (rel.duelsWon > 0 || rel.duelsLost > 0)) {
+      const duelRec =
+        rel.duelsWon > rel.duelsLost
+          ? `Hah! Still sore from our ${rel.duelsWon + rel.duelsLost} bout(s), {player} — or itching to widen your lead? Tap Challenge to Duel anytime!`
+          : `You’ve grit, {player} — step up via Challenge to Duel whenever you want another round!`;
+      return buildResult(duelRec, 'Eager', 'duel_challenge', `duel_rec:${rel.duelsWon}`);
+    }
+    const dp = pickFresh('topic_duel', TOPIC_POOLS.duel_challenge.lines, recent, rng);
+    return buildResult(dp.text, 'Fierce', 'duel_challenge', dp.id);
   }
 
   // 1. Active riddle resolution

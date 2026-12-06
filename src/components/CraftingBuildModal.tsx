@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Lock, Hammer } from 'lucide-react';
 import { CharacterSave } from '../types/game';
 import {
@@ -7,6 +7,7 @@ import {
   isRecipeDiscovered,
   ITEM_CATALOG,
 } from '../engine/catalog';
+import { getRecipeCraftDurationMs, getStationProcessLabel } from '../engine/craftingTiming';
 import { BLUEPRINT_DEFS } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
@@ -27,6 +28,45 @@ export function CraftingBuildModal({
 }: CraftingBuildModalProps) {
   const [cat, setCat] = useState<CraftCategoryFilter>('all');
   const [msg, setMsg] = useState<string | null>(null);
+  const [activeTask, setActiveTask] = useState<{
+    recipeId: string;
+    displayName: string;
+    outputCount: number;
+    label: string;
+    durationMs: number;
+    startedAt: number;
+    now: number;
+  } | null>(null);
+
+  const activeTaskRef = useRef(activeTask);
+  activeTaskRef.current = activeTask;
+  const onCraftRef = useRef(onCraft);
+  onCraftRef.current = onCraft;
+
+  const activeTaskKey = activeTask ? `${activeTask.recipeId}:${activeTask.startedAt}` : null;
+  useEffect(() => {
+    if (!activeTaskKey) return;
+    let finished = false;
+    const id = window.setInterval(() => {
+      const task = activeTaskRef.current;
+      if (!task || finished) {
+        window.clearInterval(id);
+        return;
+      }
+      const now = Date.now();
+      if (now - task.startedAt >= task.durationMs) {
+        finished = true;
+        window.clearInterval(id);
+        setActiveTask(null);
+        if (onCraftRef.current(task.recipeId)) {
+          setMsg(`Crafted ${task.displayName} ×${task.outputCount} by hand.`);
+        }
+      } else {
+        setActiveTask((prev) => (prev ? { ...prev, now } : null));
+      }
+    }, 45);
+    return () => window.clearInterval(id);
+  }, [activeTaskKey]);
 
   const countOf = (id: string) => character.inventory.find((i) => i.id === id)?.count ?? 0;
 
@@ -96,6 +136,37 @@ export function CraftingBuildModal({
             {msg}
           </div>
         )}
+
+        {activeTask && (() => {
+          const pct = Math.min(100, Math.max(0, ((activeTask.now - activeTask.startedAt) / activeTask.durationMs) * 100));
+          const rem = Math.max(0, (activeTask.durationMs - (activeTask.now - activeTask.startedAt)) / 1000).toFixed(1);
+          return (
+            <div className="mx-5 mt-3 rpg-inset p-3 border border-[#8a683a] space-y-1.5 shrink-0">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-display font-semibold text-[#f5e7c6] flex items-center gap-2">
+                  <Hammer className="w-3.5 h-3.5 text-[#f0cf7b] animate-bounce" />
+                  {activeTask.label}
+                </span>
+                <div className="flex items-center gap-2.5 font-mono-tabular">
+                  <span className="text-[#f0cf7b]">{rem}s</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTask(null)}
+                    className="text-[11px] text-[#ea867e] hover:underline cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+              <div className="h-2.5 bg-[#0e0a07] border border-[#4a3925] overflow-hidden">
+                <div
+                  className="h-full transition-[width] duration-75"
+                  style={{ width: `${pct}%`, background: 'linear-gradient(90deg, #9c6e22 0%, #f0cf78 100%)' }}
+                />
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Recipe List */}
         <div className="flex-1 overflow-y-auto p-5 space-y-2.5">
@@ -171,19 +242,32 @@ export function CraftingBuildModal({
                   <div className="flex flex-col items-end gap-1 shrink-0">
                     <button
                       type="button"
-                      disabled={!canCraft}
+                      disabled={!canCraft || Boolean(activeTask)}
                       onClick={() => {
-                        if (onCraft(rec.id)) {
-                          setMsg(`Crafted ${displayName} ×${rec.outputCount} by hand.`);
-                        }
+                        const dur = getRecipeCraftDurationMs(rec, 1);
+                        const now = Date.now();
+                        setMsg(null);
+                        setActiveTask({
+                          recipeId: rec.id,
+                          displayName,
+                          outputCount: rec.outputCount,
+                          label: getStationProcessLabel(undefined, displayName),
+                          durationMs: dur,
+                          startedAt: now,
+                          now,
+                        });
                       }}
                       className={`px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
-                        canCraft
+                        canCraft && !activeTask
                           ? 'rpg-btn-gold text-[#fbf2dc] cursor-pointer'
                           : 'bg-[#120e0b] border border-[#2c2218] text-[#6e5d49] cursor-not-allowed'
                       }`}
                     >
-                      {!hasBlueprint ? 'Locked' : !discovered ? 'Unknown' : 'Craft'}
+                      {!hasBlueprint
+                        ? 'Locked'
+                        : !discovered
+                          ? 'Unknown'
+                          : `Craft (${(getRecipeCraftDurationMs(rec, 1) / 1000).toFixed(1)}s)`}
                     </button>
                     {!hasIngredients && hasBlueprint && discovered && (
                       <span className="text-[10px] font-mono-tabular text-[#e07e72] text-right max-w-[140px] truncate">

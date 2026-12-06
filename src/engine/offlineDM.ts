@@ -1,4 +1,4 @@
-import { BackpackId, CharacterSave, DialoguePromptOption, DMDialogueResponse, FactionId, Quest, RaceId, WorldNPC } from '../types/game';
+import { BackpackId, CharacterSave, DialoguePromptOption, DMDialogueResponse, FactionId, NpcRelationship, Quest, RaceId, WorldNPC } from '../types/game';
 import { BACKPACK_DEFS, CRAFTING_RECIPES, CraftingRecipe, DISCOVERABLE_RECIPE_HINTS, isRecipeDiscovered } from './catalog';
 import {
   buildOfflineNpcGreeting,
@@ -42,6 +42,11 @@ export interface DialogueContext {
   regionName?: string;
   shortages?: string[];
   surpluses?: string[];
+  relation?: NpcRelationship;
+  isSpouse?: boolean;
+  childrenNames?: string[];
+  townPeerNames?: Array<{ id: string; name: string; roleTitle: string; occupation?: WorldNPC['occupation'] }>;
+  relationsMap?: Record<string, NpcRelationship>;
   lastTopic?: string;
   recentReplyIds?: string[];
   askedTopics?: string[];

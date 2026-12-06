@@ -51,6 +51,7 @@ interface GameHUDProps {
   onToggleAllBags: () => void;
   onToggleBag: (bagIndex: number) => void;
   onOpenModal: (modal: 'craft' | 'garrison' | 'quests' | 'pause' | 'character' | 'guild' | 'bestiary' | 'atlas') => void;
+  onCancelTimedAction?: () => void;
   onSendChat: (text: string) => void;
   onRespawn: () => void;
 }
@@ -77,6 +78,7 @@ export function GameHUD({
   onToggleAllBags,
   onToggleBag,
   onOpenModal,
+  onCancelTimedAction,
   onSendChat,
   onRespawn,
 }: GameHUDProps) {
@@ -508,6 +510,46 @@ export function GameHUD({
 
         {/* Bottom-Center: Interaction Placard + Diablo Life Orb / Reliquary Bar / Mana Orb */}
         <div className="pointer-events-auto mx-auto flex flex-col items-center gap-1.5 max-w-full">
+          {hud.timedAction && (() => {
+            const ta = hud.timedAction;
+            const pct = ta.duration > 0 ? Math.min(100, Math.max(0, (ta.elapsed / ta.duration) * 100)) : 100;
+            const remSec = Math.max(0, ta.duration - ta.elapsed).toFixed(1);
+            const canCancel = ta.kind !== 'sleep' && ta.kind !== 'intimacy';
+            const barColor =
+              ta.kind === 'remedy'
+                ? 'linear-gradient(90deg, #2d7a47 0%, #63e6be 100%)'
+                : ta.kind === 'drink'
+                  ? 'linear-gradient(90deg, #2b6285 0%, #63a6c9 100%)'
+                  : ta.kind === 'study'
+                    ? 'linear-gradient(90deg, #6d3b9e 0%, #c084fc 100%)'
+                    : ta.kind === 'intimacy'
+                      ? 'linear-gradient(90deg, #9c3862 0%, #f472b6 100%)'
+                      : ta.kind === 'sleep'
+                        ? 'linear-gradient(90deg, #3730a3 0%, #818cf8 100%)'
+                        : 'linear-gradient(90deg, #9c5920 0%, #f29d38 100%)';
+            return (
+              <div className="rpg-hud-plate px-3.5 py-1.5 min-w-[260px] max-w-[360px] w-full space-y-1">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-display font-semibold text-[#f5ead4] truncate">{ta.label}</span>
+                  <div className="flex items-center gap-2 shrink-0 font-mono-tabular">
+                    <span className="text-[#f0cf7b]">{remSec}s</span>
+                    {canCancel && onCancelTimedAction && (
+                      <button
+                        type="button"
+                        onClick={onCancelTimedAction}
+                        className="text-[10px] text-[#ea867e] hover:text-[#ffb5ae] underline cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="h-2 bg-[#0b0806] border border-[#4a3925] overflow-hidden">
+                  <div className="h-full transition-[width] duration-75" style={{ width: `${pct}%`, background: barColor }} />
+                </div>
+              </div>
+            );
+          })()}
           {hud.nearestNpcName && (
             <div className="rpg-hud-plate px-4 py-1 text-xs font-display font-semibold text-[#f5d88f] flex items-center gap-2">
               <span className="font-mono-tabular text-[11px] px-1.5 py-0.5 bg-[#2d2115] border border-[#b89152] text-[#fff1c7]">

@@ -1,4 +1,4 @@
-import { AnimalKind, ArmorDef, CharacterGender, Enemy, EnemyKind, PaperDollView, PixelGrid16, RaceId, WeaponKind, WorldAnimal } from '../types/game';
+import { AnimalKind, ArmorDef, CharacterGender, ChildGrowthStage, Enemy, EnemyKind, PaperDollView, PixelGrid16, RaceId, TimedActionKind, WeaponKind, WorldAnimal } from '../types/game';
 import {
   ITEM_SPRITES,
   PAPER_DOLL_H,
@@ -36,7 +36,8 @@ export type PaperDollHeadgear =
   | 'miner_helm'
   | 'lumber_cap'
   | 'acolyte_hood'
-  | 'elder_crown';
+  | 'elder_crown'
+  | 'aurelion_flame';
 
 export type PaperDollBodyStyle =
   | 'tunic'
@@ -79,6 +80,10 @@ export interface PaperDollSpec {
   elfEars?: boolean;
   horns?: boolean;
   stocky?: boolean;
+  spriteScale?: number;
+  spriteScaleX?: number;
+  spriteScaleY?: number;
+  emberAura?: boolean;
   headgear: PaperDollHeadgear;
   headgearMain: string;
   headgearHi: string;
@@ -540,6 +545,8 @@ export function buildHeroPaperDollSpec(params: {
       beard: '#b85b21',
       beardHi: '#f29d38',
       stocky: true,
+      spriteScaleX: 1.02,
+      spriteScaleY: 0.54,
       headgear: 'dwarf_helm',
       headgearMain: helm,
       headgearHi: shadeColor(helm, 32),
@@ -824,6 +831,8 @@ export function buildNpcPaperDollSpec(params: {
   const applyRace = (spec: PaperDollSpec): PaperDollSpec => ({
     ...spec,
     ...raceTraits,
+    spriteScaleX: race === 'dwarf' ? 1.02 : spec.spriteScaleX,
+    spriteScaleY: race === 'dwarf' ? 0.54 : spec.spriteScaleY,
     gender,
     hairStyle: isFemale ? femaleHairStyle : 'short',
     hairRibbon: isFemale ? spec.chestTrim || femaleRibbon : undefined,
@@ -835,6 +844,46 @@ export function buildNpcPaperDollSpec(params: {
     beard: isFemale ? undefined : race === 'dwarf' ? spec.beard ?? hair : race === 'elf' ? undefined : spec.beard,
     beardHi: isFemale ? undefined : race === 'dwarf' ? spec.beardHi ?? hairHi : race === 'elf' ? undefined : spec.beardHi,
   });
+
+  // Aurelion, Ember Patron (living flame deity matching the origin intro scene)
+  if (id === 'npc_aurelion' || spriteKey === 'aurelion') {
+    return {
+      gender: 'male',
+      hairStyle: 'short',
+      skirtHem: false,
+      skin: '#ffe05c',
+      skinShadow: '#ff8a1f',
+      skinHi: '#fff7bd',
+      eye: '#ffffff',
+      hair: '#ff6f1a',
+      hairHi: '#ffd647',
+      headgear: 'aurelion_flame',
+      headgearMain: '#ff5e14',
+      headgearHi: '#ffd647',
+      headgearTrim: '#fff4ad',
+      bodyStyle: 'robe',
+      chestMain: '#8c2214',
+      chestHi: '#c43e1b',
+      chestShadow: '#4a110b',
+      chestTrim: '#ff9624',
+      sleeveMain: '#7a1c12',
+      sleeveHi: '#b3321b',
+      forearmColor: '#ff9624',
+      forearmHi: '#ffe066',
+      gloveColor: '#fff29c',
+      pantsMain: '#4d140e',
+      pantsHi: '#7a1f15',
+      bootMain: '#380e0a',
+      bootHi: '#6b1c12',
+      bootSole: '#1a0705',
+      beltMain: '#2b140e',
+      beltBuckle: '#ffd647',
+      cloakColor: '#691911',
+      cloakHi: '#a32c1b',
+      heldTool: 'none',
+      emberAura: true,
+    };
+  }
 
   // Elder / Guildmaster
   if (isElder || spriteKey === 'guildmaster' || occupation === 'elder') {
@@ -1771,6 +1820,95 @@ function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
   // 20x18 crisp pixel canvas centered around (10, 12)
   return makePartCanvas(key, 20, 18, (px, ctx) => {
     const ink = '#141013';
+    if (s.headgear === 'aurelion_flame') {
+      // Blazing living-flame visage with towering jagged tongues & crimson hooded mantle collar
+      const deepCrimson = '#47140f';
+      const cowlMain = '#7a1f15';
+      const cowlHi = '#a82f1b';
+      const scar = '#c92812';
+      const ember = '#ff5e14';
+      const amber = '#ff9c24';
+      const gold = '#ffd647';
+      const core = '#fff7bd';
+
+      // Towering jagged flame crown (y: 0..6)
+      px(9, 0, scar);
+      px(10, 0, ember);
+      px(8, 1, scar);
+      px(9, 1, ember);
+      px(10, 1, amber);
+      px(6, 2, scar);
+      px(8, 2, ember);
+      px(9, 2, amber);
+      px(10, 2, gold);
+      px(11, 2, ember);
+      px(13, 2, scar);
+      for (let x = 5; x <= 14; x++) {
+        if (x === 7 || x === 12) px(x, 3, ember);
+        else if (x >= 8 && x <= 11) px(x, 3, gold);
+        else px(x, 3, scar);
+      }
+      for (let x = 4; x <= 15; x++) {
+        if (x === 4 || x === 15) px(x, 4, scar);
+        else if (x >= 8 && x <= 12) px(x, 4, core);
+        else if (x >= 6 && x <= 13) px(x, 4, amber);
+        else px(x, 4, ember);
+      }
+      for (let x = 4; x <= 15; x++) {
+        if (x === 4) px(x, 5, scar);
+        else if (x >= 8 && x <= 13) px(x, 5, core);
+        else if (x >= 6 && x <= 14) px(x, 5, gold);
+        else px(x, 5, ember);
+      }
+
+      // Radiant golden-white flame visage (3/4 right facing) & trailing flame wisps at back (x: 3..5)
+      for (let y = 6; y <= 12; y++) {
+        const xl = y <= 8 ? 5 : 6;
+        const xr = y <= 10 ? 15 : 14;
+        for (let x = xl; x <= xr; x++) {
+          if (x === xl || x === xr) px(x, y, y <= 9 ? ember : scar);
+          else if (y >= 7 && y <= 10 && x >= 8 && x <= 13) px(x, y, core);
+          else if (x >= 7 && x <= 13) px(x, y, gold);
+          else px(x, y, amber);
+        }
+      }
+      // Subtle luminous white-gold eye glints
+      px(10, 9, '#ffffff');
+      px(13, 9, '#ffffff');
+
+      // Back flame curl & shoulder embers behind cowl
+      px(3, 8, scar);
+      px(4, 8, ember);
+      px(3, 10, scar);
+      px(4, 10, amber);
+      px(3, 11, ember);
+
+      // Fiery tapering chin-flame spilling onto the chest
+      for (let x = 8; x <= 12; x++) px(x, 13, x >= 9 && x <= 11 ? core : gold);
+      for (let x = 9; x <= 12; x++) px(x, 14, x === 10 || x === 11 ? gold : amber);
+      px(9, 15, amber);
+      px(10, 15, gold);
+      px(11, 15, ember);
+      px(10, 16, ember);
+
+      // Deep crimson draped cowl collar framing lower head & back of neck
+      for (let y = 11; y <= 17; y++) {
+        const cl = y <= 13 ? 4 : 3;
+        const cr = y <= 13 ? 7 : 8;
+        for (let x = cl; x <= cr; x++) {
+          px(x, y, x === cl || y === 17 ? deepCrimson : x === cr ? cowlHi : cowlMain);
+        }
+      }
+      // Front lapel fold of the crimson hood
+      px(13, 13, cowlHi);
+      px(13, 14, cowlMain);
+      px(14, 14, deepCrimson);
+      px(13, 15, cowlMain);
+      px(14, 15, deepCrimson);
+      px(13, 16, deepCrimson);
+      return;
+    }
+
     // Base skull / jaw (female jaw tapers slightly softer at y = 13..14)
     for (let y = 5; y <= 14; y++) {
       const xMin = y === 5 ? 6 : y === 14 ? (isFemale ? 7 : 6) : y === 13 && isFemale ? 6 : 5;
@@ -2078,6 +2216,85 @@ function getFrontHeadCanvas(s: PaperDollSpec, helmOnly = false): HTMLCanvasEleme
 
   return makePartCanvas(key, 20, 18, (px, ctx) => {
     const ink = '#141013';
+    if (!helmOnly && s.headgear === 'aurelion_flame') {
+      const deepCrimson = '#47140f';
+      const cowlMain = '#7a1f15';
+      const cowlHi = '#a82f1b';
+      const scar = '#c92812';
+      const ember = '#ff5e14';
+      const amber = '#ff9c24';
+      const gold = '#ffd647';
+      const core = '#fff7bd';
+
+      // Symmetrical towering jagged flame crown
+      px(9, 0, amber);
+      px(10, 0, amber);
+      px(9, 1, gold);
+      px(10, 1, gold);
+      px(6, 1, scar);
+      px(13, 1, scar);
+      px(6, 2, ember);
+      px(8, 2, ember);
+      px(9, 2, core);
+      px(10, 2, core);
+      px(11, 2, ember);
+      px(13, 2, ember);
+      for (let x = 5; x <= 14; x++) {
+        if (x === 5 || x === 14) px(x, 3, scar);
+        else if (x >= 8 && x <= 11) px(x, 3, core);
+        else px(x, 3, amber);
+      }
+      for (let x = 4; x <= 15; x++) {
+        if (x === 4 || x === 15) px(x, 4, scar);
+        else if (x >= 7 && x <= 12) px(x, 4, core);
+        else if (x >= 5 && x <= 14) px(x, 4, amber);
+      }
+      for (let x = 4; x <= 15; x++) {
+        if (x === 4 || x === 15) px(x, 5, ember);
+        else if (x >= 7 && x <= 12) px(x, 5, core);
+        else px(x, 5, gold);
+      }
+
+      // Symmetrical radiant flame face
+      for (let y = 6; y <= 12; y++) {
+        const xl = y <= 10 ? 5 : 6;
+        const xr = y <= 10 ? 14 : 13;
+        for (let x = xl; x <= xr; x++) {
+          if (x === xl || x === xr) px(x, y, y <= 9 ? ember : scar);
+          else if (y >= 7 && y <= 10 && x >= 7 && x <= 12) px(x, y, core);
+          else if (x >= 6 && x <= 13) px(x, y, gold);
+          else px(x, y, amber);
+        }
+      }
+      px(8, 9, '#ffffff');
+      px(11, 9, '#ffffff');
+
+      // Symmetrical chin flame wisp
+      for (let x = 8; x <= 11; x++) px(x, 13, x === 9 || x === 10 ? core : gold);
+      px(8, 14, amber);
+      px(9, 14, gold);
+      px(10, 14, gold);
+      px(11, 14, amber);
+      px(9, 15, ember);
+      px(10, 15, amber);
+      px(9, 16, scar);
+      px(10, 16, scar);
+
+      // Symmetrical crimson hooded mantle collar flaps
+      for (let y = 11; y <= 17; y++) {
+        const w = y >= 14 ? 3 : 2;
+        for (let i = 0; i < w; i++) {
+          const lx = 3 + i;
+          const rx = 16 - i;
+          px(lx, y, i === 0 || y === 17 ? deepCrimson : i === w - 1 ? cowlHi : cowlMain);
+          px(rx, y, i === 0 || y === 17 ? deepCrimson : i === w - 1 ? cowlHi : cowlMain);
+        }
+      }
+      px(4, 10, ember);
+      px(15, 10, ember);
+      return;
+    }
+
     if (!helmOnly) {
       // Symmetrical skull / jaw (female tapers delicately toward chin)
       for (let y = 5; y <= 14; y++) {
@@ -2470,6 +2687,7 @@ function getTorsoCanvas(s: PaperDollSpec): HTMLCanvasElement {
     'torso',
     isFemale ? 'F' : 'M',
     hasSkirt ? 'S' : 'N',
+    s.emberAura ? 1 : 0,
     s.bodyStyle,
     s.chestMain,
     s.chestHi,
@@ -2571,9 +2789,32 @@ function getTorsoCanvas(s: PaperDollSpec): HTMLCanvasElement {
       px(6, 4, '#cfa16b');
       px(11, 4, '#cfa16b');
     } else if (s.bodyStyle === 'robe') {
-      for (let y = isFemale ? 3 : 2; y <= 13; y++) {
-        px(8, y, s.chestTrim);
-        px(9, y, s.chestTrim);
+      if (s.emberAura) {
+        // Wide crimson hooded shoulder mantle folds & blazing golden-amber chest heart glow
+        for (let y = 1; y <= 4; y++) {
+          for (let x = xL; x <= xR; x++) {
+            if (x <= xL + 2 || x >= xR - 2) {
+              px(x, y, y <= 2 ? '#a82f1b' : '#7a1f15');
+            }
+          }
+        }
+        for (let y = 2; y <= 8; y++) {
+          px(8, y, y <= 5 ? '#fff29c' : '#ffd647');
+          px(9, y, y <= 6 ? '#fff29c' : '#ff9624');
+          if (y <= 5) {
+            px(7, y, '#ff731c');
+            px(10, y, '#ff731c');
+          }
+        }
+        for (let y = 10; y <= 14; y++) {
+          px(8, y, '#ff8a1f');
+          px(9, y, '#d94814');
+        }
+      } else {
+        for (let y = isFemale ? 3 : 2; y <= 13; y++) {
+          px(8, y, s.chestTrim);
+          px(9, y, s.chestTrim);
+        }
       }
     }
 
@@ -2646,6 +2887,7 @@ function getArmCanvas(s: PaperDollSpec, isFront: boolean): HTMLCanvasElement {
     'arm',
     isFemale ? 'F' : 'M',
     isFront ? 'F' : 'B',
+    s.emberAura ? 1 : 0,
     s.sleeveMain,
     s.sleeveHi,
     s.forearmColor,
@@ -2656,6 +2898,32 @@ function getArmCanvas(s: PaperDollSpec, isFront: boolean): HTMLCanvasElement {
   // 8x14 articulated upper arm + angled forearm + hand (pivot at (4, 2))
   return makePartCanvas(key, 8, 14, (px) => {
     const ink = '#141013';
+    if (s.emberAura) {
+      // Draped crimson robe sleeve opening into radiant golden-orange burning forearm & palm
+      for (let y = 1; y <= 6; y++) {
+        const xl = y >= 5 ? 1 : 2;
+        const xr = y >= 5 ? 6 : 5;
+        for (let x = xl; x <= xr; x++) {
+          const edge = y === 1 || x === xl || x === xr;
+          px(x, y, edge ? '#3b0e0a' : x === xl + 1 ? s.sleeveHi : s.sleeveMain);
+        }
+      }
+      for (let y = 7; y <= 10; y++) {
+        const xShift = y >= 8 ? 1 : 0;
+        for (let x = 2 + xShift; x <= 5 + xShift; x++) {
+          const edge = x === 2 + xShift || x === 5 + xShift;
+          px(x, y, edge ? '#d94814' : x === 3 + xShift ? s.forearmHi : s.forearmColor);
+        }
+      }
+      for (let y = 10; y <= 12; y++) {
+        for (let x = 3; x <= 6; x++) {
+          const edge = y === 12 || x === 3 || x === 6;
+          px(x, y, edge ? '#ff8a1f' : s.gloveColor);
+        }
+      }
+      return;
+    }
+
     if (isFemale) {
       // Sleeker contoured 3px female arm & soft sleeve puff
       for (let y = 1; y <= 6; y++) {
@@ -2953,6 +3221,115 @@ export interface DrawPaperDollOptions {
   showWeaponsInSwing?: boolean;
   hideHeldTool?: boolean;
   scale?: number;
+  time?: number;
+  ignoreRaceScale?: boolean;
+  childStage?: ChildGrowthStage;
+  timedAction?: {
+    kind: TimedActionKind;
+    progress: number;
+    itemSprite?: PixelGrid16 | null;
+  } | null;
+}
+
+export function drawBabyCradleSprite(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    skinColor: string;
+    hairColor: string;
+    eyeColor: string;
+    race: RaceId;
+    clothColor?: string;
+    time?: number;
+  }
+) {
+  const t = opts.time ?? 0;
+  const rock = Math.sin(t * 2.2) * 0.045;
+  const blanket = opts.clothColor ?? '#769cb5';
+  const blanketHi = shadeColor(blanket, 28);
+  const blanketDark = shadeColor(blanket, -28);
+  const skinShadow = shadeColor(opts.skinColor, -24);
+
+  ctx.save();
+  ctx.translate(0, 8);
+  ctx.rotate(rock);
+  ctx.translate(0, -8);
+
+  // Carved oak rockers resting near y = +12
+  ctx.fillStyle = '#3b2010';
+  ctx.fillRect(-11, 10, 22, 2);
+  ctx.fillRect(-12, 9, 2, 2);
+  ctx.fillRect(10, 9, 2, 2);
+
+  // Cradle oak body
+  ctx.fillStyle = '#141013';
+  ctx.fillRect(-11, -1, 22, 11);
+  ctx.fillStyle = '#7d4a26';
+  ctx.fillRect(-10, 0, 20, 9);
+  ctx.fillStyle = '#9c6137';
+  ctx.fillRect(-9, 1, 18, 2);
+  // Headboard post
+  ctx.fillStyle = '#5c3419';
+  ctx.fillRect(-11, -4, 3, 5);
+  ctx.fillStyle = '#9c6137';
+  ctx.fillRect(-10, -3, 2, 2);
+
+  // Soft cream pillow
+  ctx.fillStyle = '#ebe4d3';
+  ctx.fillRect(-8, 0, 6, 5);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(-7, 1, 4, 2);
+
+  // Swaddled baby head peeking from pillow
+  ctx.fillStyle = '#141013';
+  ctx.fillRect(-7, -3, 7, 7);
+  ctx.fillStyle = opts.skinColor;
+  ctx.fillRect(-6, -2, 5, 5);
+  ctx.fillStyle = skinShadow;
+  ctx.fillRect(-6, 2, 5, 1);
+
+  // Race features (elf ears / ashborn horn nubs)
+  if (opts.race === 'elf') {
+    ctx.fillStyle = opts.skinColor;
+    ctx.fillRect(-8, 0, 2, 1);
+    ctx.fillRect(-1, 0, 2, 1);
+  } else if (opts.race === 'ashborn') {
+    ctx.fillStyle = '#d4c39c';
+    ctx.fillRect(-6, -4, 1, 2);
+    ctx.fillRect(-2, -4, 1, 2);
+  }
+
+  // Hair tuft
+  ctx.fillStyle = opts.hairColor;
+  ctx.fillRect(-6, -3, 5, 2);
+  ctx.fillRect(-5, -4, 3, 1);
+
+  // Rosy cheeks + tiny blink eyes
+  ctx.fillStyle = '#e58a82';
+  ctx.fillRect(-6, 1, 1, 1);
+  ctx.fillRect(-2, 1, 1, 1);
+  const blink = Math.sin(t * 1.4) > 0.92;
+  ctx.fillStyle = blink ? '#3b241d' : opts.eyeColor;
+  ctx.fillRect(-5, 0, 1, 1);
+  ctx.fillRect(-3, 0, 1, 1);
+
+  // Quilted medieval blanket wrap
+  ctx.fillStyle = blanketDark;
+  ctx.fillRect(-1, 0, 10, 7);
+  ctx.fillStyle = blanket;
+  ctx.fillRect(0, 1, 9, 5);
+  ctx.fillStyle = blanketHi;
+  ctx.fillRect(0, 1, 8, 2);
+  ctx.fillStyle = '#f2e8d2';
+  ctx.fillRect(-1, 1, 2, 5);
+
+  // Gentle floating sleep 'z'
+  const zLift = (t * 6) % 7;
+  ctx.fillStyle = 'rgba(247, 214, 109, 0.85)';
+  ctx.fillRect(Math.round(-3 + Math.sin(t * 2) * 1.5), Math.round(-7 - zLift), 2, 1);
+  ctx.fillRect(Math.round(-2 + Math.sin(t * 2) * 1.5), Math.round(-6 - zLift), 1, 1);
+  ctx.fillRect(Math.round(-3 + Math.sin(t * 2) * 1.5), Math.round(-5 - zLift), 2, 1);
+
+  ctx.restore();
 }
 
 function drawCustomBaseCharacter(
@@ -3193,6 +3570,132 @@ function drawCustomDollWeaponsAndShield(
   ctx.restore();
 }
 
+function drawAurelionFireRing(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  phase: number
+) {
+  const rx = Math.round(cx);
+  const ry = Math.round(cy);
+  const ringPts: [number, number][] = [
+    [-1, -3],
+    [0, -3],
+    [1, -3],
+    [2, -2],
+    [3, -1],
+    [3, 0],
+    [3, 1],
+    [2, 2],
+    [1, 3],
+    [0, 3],
+    [-1, 3],
+    [-2, 2],
+    [-3, 1],
+    [-3, 0],
+    [-3, -1],
+    [-2, -2],
+  ];
+  const gapIdx = Math.floor(((phase % 1) + 1) % 1 * ringPts.length);
+  for (let i = 0; i < ringPts.length; i++) {
+    if (i === gapIdx) continue;
+    const [px, py] = ringPts[i];
+    ctx.fillStyle = (i + gapIdx) % 4 === 0 ? '#ffd647' : '#ff6f1a';
+    ctx.fillRect(rx + px, ry + py, 1, 1);
+  }
+}
+
+function drawAurelionEmberEffects(
+  ctx: CanvasRenderingContext2D,
+  view: PaperDollView,
+  bob: number,
+  time: number,
+  layer: 'back' | 'front'
+) {
+  const flicker = Math.round(Math.sin(time * 9) * 1);
+  if (layer === 'back') {
+    // Sweeping crimson cloak train & rising ember flames along the mantle hem
+    if (view === 'center') {
+      ctx.fillStyle = '#47140f';
+      ctx.fillRect(-10, -2 - bob, 20, 13);
+      ctx.fillStyle = '#7a1f15';
+      ctx.fillRect(-9, -1 - bob, 18, 11);
+      ctx.fillStyle = '#a82f1b';
+      ctx.fillRect(-8, 0 - bob, 3, 9);
+      ctx.fillRect(5, 0 - bob, 3, 9);
+      // Hem flames
+      for (const fx of [-9, -6, 5, 8]) {
+        const h = 3 + ((Math.abs(fx) + Math.abs(flicker)) % 3);
+        ctx.fillStyle = '#d93814';
+        ctx.fillRect(fx, 11 - h, 2, h);
+        ctx.fillStyle = '#ff8a1f';
+        ctx.fillRect(fx, 11 - Math.max(1, h - 1), 1, 2);
+      }
+    } else {
+      // Swept crimson cloak train trailing behind (-x)
+      ctx.fillStyle = '#47140f';
+      ctx.fillRect(-13, -8 - bob, 14, 19);
+      ctx.fillStyle = '#7a1f15';
+      ctx.fillRect(-12, -7 - bob, 12, 17);
+      ctx.fillStyle = '#a82f1b';
+      ctx.fillRect(-10, -6 - bob, 4, 14);
+      // Lower mantle flames licking upward from hem & shoulders
+      const hemFlames: [number, number, string][] = [
+        [-13, 6 + flicker, '#ff5e14'],
+        [-12, 4 - flicker, '#ffd647'],
+        [-10, 7 + flicker, '#ff8a1f'],
+        [-8, 5 - flicker, '#d93814'],
+        [-11, -10 + flicker, '#ff6f1a'],
+        [-9, -12 - flicker, '#ffd647'],
+      ];
+      for (const [fx, fy, col] of hemFlames) {
+        ctx.fillStyle = col;
+        ctx.fillRect(fx, fy - bob, 2, 3);
+      }
+    }
+    return;
+  }
+
+  // Front aura layer: warm solar glow, flickering crown wisps, floating pixel fire-rings & sparks
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 160, 48, 0.16)';
+  ctx.beginPath();
+  ctx.arc(0, -18 - bob, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 140, 32, 0.14)';
+  ctx.beginPath();
+  ctx.arc(view === 'center' ? 0 : 1, -2 - bob, 8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Animated top flame tips
+  ctx.fillStyle = flicker >= 0 ? '#ffd647' : '#ff5e14';
+  ctx.fillRect(-2, -29 - bob - Math.max(0, flicker), 2, 2);
+  ctx.fillStyle = '#ff6f1a';
+  ctx.fillRect(2, -28 - bob + Math.min(0, flicker), 2, 2);
+
+  // Two floating pixel fire-rings matching the intro pact artwork
+  const bobRingA = Math.sin(time * 2.5) * 1.4;
+  const bobRingB = Math.cos(time * 2.1 + 1.1) * 1.4;
+  if (view === 'center') {
+    drawAurelionFireRing(ctx, -12, -21 + bobRingA - bob, time * 0.45);
+    drawAurelionFireRing(ctx, 12, -8 + bobRingB - bob, time * 0.45 + 0.5);
+  } else {
+    drawAurelionFireRing(ctx, -11, -23 + bobRingA - bob, time * 0.45);
+    drawAurelionFireRing(ctx, -12, -7 + bobRingB - bob, time * 0.45 + 0.5);
+  }
+
+  // Crisp 1x1 drifting ember sparks
+  const sparkY1 = -27 - ((time * 5) % 4);
+  const sparkY2 = -15 - ((time * 4 + 2) % 4);
+  ctx.fillStyle = '#fff4b8';
+  ctx.fillRect(view === 'center' ? 11 : -8, Math.round(sparkY1 - bob), 1, 1);
+  ctx.fillStyle = '#ff9c24';
+  ctx.fillRect(view === 'center' ? -11 : -14, Math.round(sparkY2 - bob), 1, 1);
+  ctx.fillStyle = '#ffd647';
+  ctx.fillRect(view === 'center' ? 9 : 7, -2 - bob + flicker, 1, 1);
+  ctx.restore();
+}
+
 /**
  * Draws an articulated multi-part pixel-art Paper Doll centered horizontally at (0,0)
  * with feet landing near y = +12 and top of head around y = -26.
@@ -3205,15 +3708,64 @@ export function drawPaperDoll(
   const view: PaperDollView = opts.view ?? 'right';
   const walkPhase = opts.walkPhase ?? 0;
   const moving = opts.isMoving ?? walkPhase > 0.001;
-  const stride = moving ? Math.sin(walkPhase * 11) : 0;
-  const liftA = moving ? Math.max(0, Math.cos(walkPhase * 11)) * 2.1 : 0;
-  const liftB = moving ? Math.max(0, -Math.cos(walkPhase * 11)) * 2.1 : 0;
-  const bodyBob = moving ? Math.abs(Math.cos(walkPhase * 11)) * 1.1 : 0;
+  const stage = opts.childStage;
+  const timed = opts.timedAction ?? null;
+  const isSleeping = timed?.kind === 'sleep';
+  const stride = moving && !isSleeping ? Math.sin(walkPhase * 11) : 0;
+  const liftA = moving && !isSleeping ? Math.max(0, Math.cos(walkPhase * 11)) * (stage === 'toddler' ? 2.5 : 2.1) : 0;
+  const liftB = moving && !isSleeping ? Math.max(0, -Math.cos(walkPhase * 11)) * (stage === 'toddler' ? 2.5 : 2.1) : 0;
+  const bodyBob = isSleeping
+    ? Math.sin((opts.time ?? 0) * 2.5) * 0.45
+    : moving
+      ? Math.abs(Math.cos(walkPhase * 11)) * (stage === 'toddler' ? 1.45 : 1.1)
+      : 0;
   const scale = opts.scale ?? 1;
+  const raceScaleX = opts.ignoreRaceScale ? 1 : (spec.spriteScaleX ?? spec.spriteScale ?? 1);
+  const raceScaleY = opts.ignoreRaceScale ? 1 : (spec.spriteScaleY ?? spec.spriteScale ?? 1);
+  const anchorY = opts.mounted ? 3 : 12;
   const bob = Math.round(bodyBob);
+  const effectTime = opts.time ?? 0;
+
+  let drawSpec = spec;
+  if (stage === 'toddler') {
+    drawSpec = {
+      ...spec,
+      beard: undefined,
+      beardHi: undefined,
+      headgear: 'none',
+      pauldrons: undefined,
+      beltMain: undefined,
+      beltBuckle: undefined,
+      stocky: true,
+      bootMain: shadeColor(spec.chestMain, -10),
+      bootHi: shadeColor(spec.chestHi, 10),
+    };
+  } else if (stage === 'child') {
+    drawSpec = {
+      ...spec,
+      beard: undefined,
+      beardHi: undefined,
+      headgear: 'none',
+      pauldrons: undefined,
+    };
+  } else if (stage === 'teen') {
+    drawSpec = {
+      ...spec,
+      beard: undefined,
+      beardHi: undefined,
+    };
+  }
 
   ctx.save();
   ctx.scale(scale, scale);
+  if (raceScaleX !== 1 || raceScaleY !== 1) {
+    ctx.translate(0, anchorY);
+    ctx.scale(raceScaleX, raceScaleY);
+    ctx.translate(0, -anchorY);
+  }
+  if (isSleeping) {
+    ctx.translate(0, 4);
+  }
 
   // Check if user customized base Paper-Doll 32x40 grids
   let customGrid: PixelGrid16 | null = null;
@@ -3260,31 +3812,34 @@ export function drawPaperDoll(
 
   // Procedural Center (Front-Facing Symmetrical) Paper Doll
   if (view === 'center') {
-    const headCanvas = getFrontHeadCanvas(hasCustomHelm ? { ...spec, headgear: 'none' } : spec, false);
+    const headCanvas = getFrontHeadCanvas(hasCustomHelm ? { ...drawSpec, headgear: 'none' } : drawSpec, false);
     const torsoCanvas = getTorsoCanvas(
-      hasCustomChest ? { ...spec, pauldrons: undefined, bodyStyle: 'tunic' } : spec
+      hasCustomChest ? { ...drawSpec, pauldrons: undefined, bodyStyle: 'tunic' } : drawSpec
     );
-    const armCanvas = getArmCanvas(spec, true);
-    const legCanvas = getFrontLegCanvas(spec);
+    const armCanvas = getArmCanvas(drawSpec, true);
+    const legCanvas = getFrontLegCanvas(drawSpec);
 
-    if (spec.cloakColor) {
+    if (drawSpec.cloakColor) {
       ctx.fillStyle = '#141013';
       ctx.fillRect(-9, -11 - bob, 18, 19);
-      ctx.fillStyle = spec.cloakColor;
+      ctx.fillStyle = drawSpec.cloakColor;
       ctx.fillRect(-8, -10 - bob, 16, 17);
-      if (spec.cloakHi) {
-        ctx.fillStyle = spec.cloakHi;
+      if (drawSpec.cloakHi) {
+        ctx.fillStyle = drawSpec.cloakHi;
         ctx.fillRect(-7, -9 - bob, 3, 14);
         ctx.fillRect(4, -9 - bob, 3, 14);
       }
     }
-    if (spec.quiver) {
+    if (drawSpec.emberAura) {
+      drawAurelionEmberEffects(ctx, 'center', bob, effectTime, 'back');
+    }
+    if (drawSpec.quiver) {
       ctx.fillStyle = '#472c18';
       ctx.fillRect(4, -17 - bob, 4, 8);
       ctx.fillStyle = '#e8e6e1';
       ctx.fillRect(5, -20 - bob, 2, 3);
     }
-    drawBackHair(ctx, spec, 'center', bob, stride);
+    drawBackHair(ctx, drawSpec, 'center', bob, stride);
 
     // Symmetrical Legs & Boots
     if (opts.mounted) {
@@ -3311,13 +3866,18 @@ export function drawPaperDoll(
       }
     }
 
-    const shoulderOff = spec.gender === 'female' && !spec.stocky ? 1 : 0;
+    const shoulderOff = drawSpec.gender === 'female' && !drawSpec.stocky ? 1 : 0;
 
-    // Left Arm (Character's Right Arm -> Screen Left) & Main Weapon
-    const swingAngle =
-      opts.swingTimer && opts.swingTimer > 0
-        ? -0.8 + (1 - opts.swingTimer / Math.max(0.05, opts.swingDuration ?? 0.25)) * 1.7
-        : stride * 0.22;
+    // Left Arm (Character's Right Arm -> Screen Left) & Main Weapon / Timed Consumable
+    const isConsumableAnim = timed && (timed.kind === 'eat' || timed.kind === 'drink' || timed.kind === 'remedy');
+    const isStudyAnim = timed?.kind === 'study';
+    const swingAngle = isConsumableAnim
+      ? 2.15 + Math.sin(timed!.progress * Math.PI * 6) * 0.25
+      : isStudyAnim
+        ? 1.15
+        : opts.swingTimer && opts.swingTimer > 0
+          ? -0.8 + (1 - opts.swingTimer / Math.max(0.05, opts.swingDuration ?? 0.25)) * 1.7
+          : stride * 0.22;
     ctx.save();
     ctx.translate(-8 + shoulderOff, -11 - bob);
     ctx.rotate(swingAngle);
@@ -3327,8 +3887,9 @@ export function drawPaperDoll(
 
     // Right Arm (Character's Left Arm -> Screen Right) & Offhand/Shield
     const hasOffhandWeapon = isValidSpriteGrid(opts.offhandWeaponSprite);
-    const offhandAngle =
-      hasOffhandWeapon && opts.swingTimer && opts.swingTimer > 0
+    const offhandAngle = isStudyAnim
+      ? -1.1
+      : hasOffhandWeapon && opts.swingTimer && opts.swingTimer > 0
         ? 0.7 - (1 - opts.swingTimer / Math.max(0.05, opts.swingDuration ?? 0.25)) * 1.4
         : -stride * 0.22;
     ctx.save();
@@ -3339,26 +3900,69 @@ export function drawPaperDoll(
 
     // Torso, Custom Chest & Custom Belt
     ctx.drawImage(torsoCanvas, -9, -13 - bob);
+    if (stage === 'toddler') {
+      // Soft toddler bib accent
+      ctx.fillStyle = '#f2ece0';
+      ctx.fillRect(-4, -11 - bob, 8, 5);
+      ctx.fillStyle = '#e5b27a';
+      ctx.fillRect(-3, -10 - bob, 6, 1);
+    } else if (stage === 'teen') {
+      // Youth apprentice scarf
+      ctx.fillStyle = drawSpec.chestTrim;
+      ctx.fillRect(-5, -13 - bob, 10, 2);
+      ctx.fillRect(1, -11 - bob, 3, 4);
+    }
     if (hasCustomChest) {
       drawCustomChestSprite(ctx, chestGrid, bob);
     }
-    if (hasCustomBelt) {
+    if (hasCustomBelt && stage !== 'toddler') {
       drawCustomBeltSprite(ctx, beltGrid, bob);
     }
 
     // Front-Facing Head & Custom Helm
     ctx.drawImage(headCanvas, -10, -27 - bob);
-    if (hasCustomHelm) {
+    if (hasCustomHelm && stage !== 'toddler' && stage !== 'child') {
       drawCustomHelmSprite(ctx, helmGrid, bob);
     }
+    if (stage === 'toddler' || timed?.kind === 'intimacy') {
+      ctx.fillStyle = 'rgba(244, 128, 144, 0.55)';
+      ctx.fillRect(-5, -17 - bob, 2, 1);
+      ctx.fillRect(3, -17 - bob, 2, 1);
+    }
+    if (isSleeping) {
+      ctx.fillStyle = '#141013';
+      ctx.fillRect(-5, -18 - bob, 3, 1);
+      ctx.fillRect(2, -18 - bob, 3, 1);
+    }
 
-    // Held Tool or Weapon/Shield on Center View
-    if (spec.heldTool && spec.heldTool !== 'none') {
-      if (!opts.hideHeldTool) {
-        drawHeldToolInHand(ctx, spec.heldTool, -9, -2 - bob, opts.swingTimer ?? 0);
+    // Timed consumable or book item drawn in front
+    if (isConsumableAnim) {
+      const chewLift = Math.round(Math.sin(timed!.progress * Math.PI * 6) * 2);
+      if (isValidSpriteGrid(timed!.itemSprite)) {
+        const itemCanvas = getSpriteCanvas(timed!.itemSprite);
+        ctx.drawImage(itemCanvas, -6, -18 - bob + chewLift, 11, 11);
+      } else {
+        ctx.fillStyle = timed!.kind === 'drink' ? '#6cb2db' : timed!.kind === 'remedy' ? '#70c47a' : '#d69754';
+        ctx.fillRect(-3, -15 - bob + chewLift, 5, 5);
       }
-    } else {
+    } else if (isStudyAnim) {
+      ctx.fillStyle = '#472c18';
+      ctx.fillRect(-6, -11 - bob, 12, 8);
+      ctx.fillStyle = '#f5ebd6';
+      ctx.fillRect(-5, -10 - bob, 4, 6);
+      ctx.fillRect(1, -10 - bob, 4, 6);
+      ctx.fillStyle = '#cfa16b';
+      ctx.fillRect(-1, -10 - bob, 2, 6);
+    } else if (drawSpec.heldTool && drawSpec.heldTool !== 'none') {
+      if (!opts.hideHeldTool) {
+        drawHeldToolInHand(ctx, drawSpec.heldTool, -9, -2 - bob, opts.swingTimer ?? 0);
+      }
+    } else if (!isSleeping && timed?.kind !== 'intimacy') {
       drawCustomDollWeaponsAndShield(ctx, opts, 'center', bob, stride);
+    }
+
+    if (drawSpec.emberAura) {
+      drawAurelionEmberEffects(ctx, 'center', bob, effectTime, 'front');
     }
 
     ctx.restore();
@@ -3370,26 +3974,29 @@ export function drawPaperDoll(
     ctx.scale(-1, 1);
   }
 
-  const headCanvas = getHeadCanvas(hasCustomHelm ? { ...spec, headgear: 'none' } : spec);
+  const headCanvas = getHeadCanvas(hasCustomHelm ? { ...drawSpec, headgear: 'none' } : drawSpec);
   const torsoCanvas = getTorsoCanvas(
-    hasCustomChest ? { ...spec, pauldrons: undefined, bodyStyle: 'tunic' } : spec
+    hasCustomChest ? { ...drawSpec, pauldrons: undefined, bodyStyle: 'tunic' } : drawSpec
   );
-  const backArmCanvas = getArmCanvas(spec, false);
-  const frontArmCanvas = getArmCanvas(spec, true);
-  const legCanvas = getLegCanvas(spec);
+  const backArmCanvas = getArmCanvas(drawSpec, false);
+  const frontArmCanvas = getArmCanvas(drawSpec, true);
+  const legCanvas = getLegCanvas(drawSpec);
 
   // 1. Back Cloak or Quiver (behind body)
-  if (spec.cloakColor) {
+  if (drawSpec.cloakColor) {
     ctx.fillStyle = '#141013';
     ctx.fillRect(-10, -12 - bob, 11, 20);
-    ctx.fillStyle = spec.cloakColor;
+    ctx.fillStyle = drawSpec.cloakColor;
     ctx.fillRect(-9, -11 - bob, 9, 18);
-    if (spec.cloakHi) {
-      ctx.fillStyle = spec.cloakHi;
+    if (drawSpec.cloakHi) {
+      ctx.fillStyle = drawSpec.cloakHi;
       ctx.fillRect(-8, -10 - bob, 3, 15);
     }
   }
-  if (spec.quiver) {
+  if (drawSpec.emberAura) {
+    drawAurelionEmberEffects(ctx, view, bob, effectTime, 'back');
+  }
+  if (drawSpec.quiver) {
     ctx.fillStyle = '#472c18';
     ctx.fillRect(-10, -15 - bob, 4, 11);
     ctx.fillStyle = '#e8e6e1';
@@ -3397,18 +4004,21 @@ export function drawPaperDoll(
     ctx.fillStyle = '#e05545';
     ctx.fillRect(-8, -17 - bob, 2, 2);
   }
-  drawBackHair(ctx, spec, 'side', bob, stride);
+  drawBackHair(ctx, drawSpec, 'side', bob, stride);
 
   // 2. Back Arm (upper arm + forearm + hand) & Optional Dual-Wield Offhand Weapon
   const hasOffhandWeapon = isValidSpriteGrid(opts.offhandWeaponSprite);
+  const isConsumableAnim = timed && (timed.kind === 'eat' || timed.kind === 'drink' || timed.kind === 'remedy');
+  const isStudyAnim = timed?.kind === 'study';
   ctx.save();
   ctx.translate(4, -11 - bob);
-  const offhandAngle =
-    hasOffhandWeapon && opts.swingTimer && opts.swingTimer > 0
+  const offhandAngle = isStudyAnim
+    ? -0.95
+    : hasOffhandWeapon && opts.swingTimer && opts.swingTimer > 0
       ? 0.75 - (1 - opts.swingTimer / Math.max(0.05, opts.swingDuration ?? 0.25)) * 1.65
       : -stride * 0.35;
   ctx.rotate(offhandAngle);
-  if (hasOffhandWeapon && (opts.showWeaponsInSwing || !opts.swingTimer || opts.swingTimer <= 0)) {
+  if (!isConsumableAnim && !isStudyAnim && !isSleeping && timed?.kind !== 'intimacy' && hasOffhandWeapon && (opts.showWeaponsInSwing || !opts.swingTimer || opts.swingTimer <= 0)) {
     const owCanvas = getSpriteCanvas(opts.offhandWeaponSprite!);
     ctx.save();
     ctx.translate(3, 9);
@@ -3456,34 +4066,74 @@ export function drawPaperDoll(
 
   // 4. Torso / Chestpiece / Belt
   ctx.drawImage(torsoCanvas, -9, -13 - bob);
+  if (stage === 'toddler') {
+    ctx.fillStyle = '#f2ece0';
+    ctx.fillRect(-1, -11 - bob, 6, 5);
+  } else if (stage === 'teen') {
+    ctx.fillStyle = drawSpec.chestTrim;
+    ctx.fillRect(-3, -13 - bob, 8, 2);
+  }
   if (hasCustomChest) {
     drawCustomChestSprite(ctx, chestGrid, bob);
   }
-  if (hasCustomBelt) {
+  if (hasCustomBelt && stage !== 'toddler') {
     drawCustomBeltSprite(ctx, beltGrid, bob);
   }
 
   // 5. Head / Face / Eyes / Hair / Custom Helm
   ctx.drawImage(headCanvas, -10, -27 - bob);
-  if (hasCustomHelm) {
+  if (hasCustomHelm && stage !== 'toddler' && stage !== 'child') {
     drawCustomHelmSprite(ctx, helmGrid, bob);
   }
+  if (stage === 'toddler' || timed?.kind === 'intimacy') {
+    ctx.fillStyle = 'rgba(244, 128, 144, 0.55)';
+    ctx.fillRect(3, -17 - bob, 2, 1);
+  }
+  if (isSleeping) {
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(1, -18 - bob, 3, 1);
+    ctx.fillRect(6, -18 - bob, 2, 1);
+  }
 
-  // 6. Front Arm (shoulder + upper arm + sculpted forearm/bracer + hand) & Held Gear
+  // 6. Front Arm (shoulder + upper arm + sculpted forearm/bracer + hand) & Held Gear / Consumable
   ctx.save();
   ctx.translate(-5, -11 - bob);
-  const swingAngle =
-    opts.swingTimer && opts.swingTimer > 0
-      ? -0.9 + (1 - opts.swingTimer / Math.max(0.05, opts.swingDuration ?? 0.25)) * 1.9
-      : stride * 0.42;
+  const swingAngle = isConsumableAnim
+    ? -1.42 + Math.sin(timed!.progress * Math.PI * 6) * 0.25
+    : isStudyAnim
+      ? -0.92
+      : opts.swingTimer && opts.swingTimer > 0
+        ? -0.9 + (1 - opts.swingTimer / Math.max(0.05, opts.swingDuration ?? 0.25)) * 1.9
+        : stride * 0.42;
   ctx.rotate(swingAngle);
   ctx.drawImage(frontArmCanvas, -4, -1);
 
-  if (spec.heldTool && spec.heldTool !== 'none') {
-    if (!opts.hideHeldTool) {
-      drawHeldToolInHand(ctx, spec.heldTool, 2, 10, opts.swingTimer ?? 0);
+  if (isConsumableAnim) {
+    ctx.save();
+    ctx.translate(2, 10);
+    ctx.rotate(-swingAngle);
+    if (isValidSpriteGrid(timed!.itemSprite)) {
+      const itemCanvas = getSpriteCanvas(timed!.itemSprite);
+      ctx.drawImage(itemCanvas, -5, -9, 11, 11);
+    } else {
+      ctx.fillStyle = timed!.kind === 'drink' ? '#6cb2db' : timed!.kind === 'remedy' ? '#70c47a' : '#d69754';
+      ctx.fillRect(-2, -6, 5, 5);
     }
-  } else if (opts.showWeaponsInSwing || !opts.swingTimer || opts.swingTimer <= 0) {
+    ctx.restore();
+  } else if (isStudyAnim) {
+    ctx.save();
+    ctx.translate(3, 9);
+    ctx.rotate(-swingAngle);
+    ctx.fillStyle = '#472c18';
+    ctx.fillRect(-2, -5, 9, 7);
+    ctx.fillStyle = '#f5ebd6';
+    ctx.fillRect(-1, -4, 7, 5);
+    ctx.restore();
+  } else if (drawSpec.heldTool && drawSpec.heldTool !== 'none') {
+    if (!opts.hideHeldTool) {
+      drawHeldToolInHand(ctx, drawSpec.heldTool, 2, 10, opts.swingTimer ?? 0);
+    }
+  } else if (!isSleeping && timed?.kind !== 'intimacy' && (opts.showWeaponsInSwing || !opts.swingTimer || opts.swingTimer <= 0)) {
     if (isValidSpriteGrid(opts.weaponSprite)) {
       const wCanvas = getSpriteCanvas(opts.weaponSprite);
       ctx.save();
@@ -3496,13 +4146,17 @@ export function drawPaperDoll(
   ctx.restore();
 
   // Resting Shield visible at side when not actively blocking (or raised forward during Block preview)
-  if ((!opts.blocking || opts.showWeaponsInSwing) && isValidSpriteGrid(opts.shieldSprite)) {
+  if (!isConsumableAnim && !isStudyAnim && !isSleeping && timed?.kind !== 'intimacy' && (!opts.blocking || opts.showWeaponsInSwing) && isValidSpriteGrid(opts.shieldSprite)) {
     const sCanvas = getSpriteCanvas(opts.shieldSprite);
     if (opts.blocking) {
       ctx.drawImage(sCanvas, 0, -14 - bob, 13, 13);
     } else {
       ctx.drawImage(sCanvas, 3, -9 - bob, 11, 11);
     }
+  }
+
+  if (drawSpec.emberAura) {
+    drawAurelionEmberEffects(ctx, view, bob, effectTime, 'front');
   }
 
   ctx.restore();
@@ -3522,7 +4176,7 @@ export function renderPaperDollBaseToGrid(spec: PaperDollSpec, view: PaperDollVi
   ctx.clearRect(0, 0, PAPER_DOLL_W, PAPER_DOLL_H);
   ctx.save();
   ctx.translate(16, 27);
-  drawPaperDoll(ctx, spec, { view });
+  drawPaperDoll(ctx, spec, { view, ignoreRaceScale: true });
   ctx.restore();
   const data = ctx.getImageData(0, 0, PAPER_DOLL_W, PAPER_DOLL_H).data;
   for (let i = 0; i < PAPER_DOLL_LEN; i++) {

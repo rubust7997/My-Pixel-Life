@@ -1091,6 +1091,107 @@ export interface RegionWorldState {
   playerSpawn?: { tx: number; ty: number };
 }
 
+export type NpcRelationStatus =
+  | 'nemesis'
+  | 'rival'
+  | 'stranger'
+  | 'acquaintance'
+  | 'friend'
+  | 'best_friend'
+  | 'crush'
+  | 'sweetheart'
+  | 'betrothed'
+  | 'spouse';
+
+export interface NpcRelationship {
+  npcId: string;
+  npcName: string;
+  occupation?: WorldNPC['occupation'];
+  townName?: string;
+  affinity: number; // -100..100
+  romance: number; // 0..100
+  status: NpcRelationStatus;
+  married: boolean;
+  duelsWon: number;
+  duelsLost: number;
+  chatsToday: number;
+  giftsToday: number;
+  romanceToday?: number;
+  lastInteractionDay: number;
+  metDay?: number;
+  betrothedDay?: number;
+  lastGiftItemId?: string;
+  moodTag?: string;
+}
+
+export type ChildGrowthStage = 'baby' | 'toddler' | 'child' | 'teen' | 'adult';
+
+export interface FamilyChild {
+  id: string;
+  name: string;
+  parentNpcId: string;
+  parentNpcName: string;
+  race: RaceId;
+  gender: CharacterGender;
+  skinColor: string;
+  hairColor: string;
+  eyeColor: string;
+  stage: ChildGrowthStage;
+  birthDay: number;
+  lastCareDay: number;
+  affection: number; // 0..100
+  playfulness: number; // 0..100
+  learnedSkill: string;
+  personality: string;
+  x: number;
+  y: number;
+  vx?: number;
+  vy?: number;
+  facing?: number;
+  walkPhase?: number;
+  homeTx: number;
+  homeTy: number;
+  insideZoneId?: string;
+  schedulePhase?: 'play' | 'rest' | 'learn';
+}
+
+export interface PregnancyState {
+  spouseNpcId: string;
+  spouseNpcName: string;
+  conceivedDay: number;
+  dueDay: number;
+  trimester: 1 | 2 | 3;
+  cravingsFulfilled: number;
+}
+
+export interface AdoptionPendingState {
+  spouseNpcId: string;
+  spouseNpcName: string;
+  appliedDay: number;
+  arrivalDay: number;
+}
+
+export type TimedActionKind = 'eat' | 'drink' | 'remedy' | 'study' | 'sleep' | 'intimacy';
+
+export interface PlayerTimedAction {
+  kind: TimedActionKind;
+  label: string;
+  itemId?: string;
+  duration: number;
+  elapsed: number;
+  accentColor: string;
+}
+
+export interface ActiveDuelState {
+  npcId: string;
+  npcName: string;
+  startedAt: number;
+  npcStartHp: number;
+  npcMaxHp: number;
+  honorMode: 'friendly' | 'rivalry';
+  wagerGold: number;
+}
+
 export interface WorldSave {
   id: string;
   name: string;
@@ -1128,6 +1229,11 @@ export interface WorldSave {
   signLabels?: Record<string, { title: string; profession: string }>;
   apiaryReadyDay?: Record<string, number>;
   snareTrapReadyDay?: Record<string, number>;
+  npcRelations?: Record<string, NpcRelationship>;
+  spouseNpcId?: string | null;
+  children?: FamilyChild[];
+  pregnancy?: PregnancyState | null;
+  pendingAdoption?: AdoptionPendingState | null;
   currencyVersion?: number;
   introSeen?: boolean;
   killsTotal: number;
@@ -1142,7 +1248,7 @@ export interface ChronicleEntry {
   tone: 'omen' | 'god' | 'npc' | 'coop' | 'system';
 }
 
-export type DialoguePromptCategory = 'suggested' | 'world' | 'craft' | 'personal' | 'action';
+export type DialoguePromptCategory = 'suggested' | 'social' | 'world' | 'craft' | 'personal' | 'action';
 
 export interface DialoguePromptOption {
   id: string;
@@ -1175,5 +1281,11 @@ export interface DMDialogueResponse {
     label: string;
   } | null;
   willingToJoin?: boolean;
+  relationshipDelta?: {
+    affinity: number;
+    romance: number;
+    statusLabel?: string;
+  };
 }
+
 

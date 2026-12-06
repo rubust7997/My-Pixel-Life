@@ -30,7 +30,7 @@ import {
 } from './modularForge';
 import { TileType, TownInfo, WorldNPC, WorldSave } from '../types/game';
 import { getProfessionTradeCatalog, getTeachableRecipesForNpc } from './offlineDM';
-import { buildNpcPaperDollSpec } from './paperDoll';
+import { buildHeroPaperDollSpec, buildNpcPaperDollSpec } from './paperDoll';
 import {
   ARROW_DIRECTIONS,
   ARROW_SPRITE_MODELS,
@@ -997,6 +997,73 @@ test('mythical creatures, 21 new items/sprites, forge materials, and recipes are
     assert.equal(rec.station, station, `expected recipe ${recipeId} on station ${String(station)}`);
   }
 });
+
+test('Aurelion uses his intro-matched living-flame sprite and dwarves render at half human scale', () => {
+  for (const legacyOrNewKey of ['aurelion', 'acolyte'] as const) {
+    const aurelionSpec = buildNpcPaperDollSpec({
+      id: 'npc_aurelion',
+      name: 'Aurelion, Ember Patron',
+      spriteKey: legacyOrNewKey,
+      occupation: 'elder',
+      race: 'human',
+    });
+    assert.equal(aurelionSpec.headgear, 'aurelion_flame');
+    assert.equal(aurelionSpec.emberAura, true);
+    assert.equal(aurelionSpec.heldTool, 'none');
+    assert.equal(aurelionSpec.beard, undefined);
+    assert.equal(aurelionSpec.bodyStyle, 'robe');
+    assert.equal(aurelionSpec.spriteScale, undefined);
+    assert.equal(aurelionSpec.spriteScaleX, undefined);
+    assert.equal(aurelionSpec.spriteScaleY, undefined);
+  }
+
+  const dwarfHero = buildHeroPaperDollSpec({
+    heroGrid: [],
+    race: 'dwarf',
+    gender: 'male',
+  });
+  assert.equal(dwarfHero.spriteScaleX, 1.02);
+  assert.equal(dwarfHero.spriteScaleY, 0.54);
+  assert.equal(dwarfHero.stocky, true);
+
+  const dwarfFemaleHero = buildHeroPaperDollSpec({
+    heroGrid: [],
+    race: 'dwarf',
+    gender: 'female',
+  });
+  assert.equal(dwarfFemaleHero.spriteScaleX, 1.02);
+  assert.equal(dwarfFemaleHero.spriteScaleY, 0.54);
+
+  const humanHero = buildHeroPaperDollSpec({
+    heroGrid: [],
+    race: 'human',
+    gender: 'male',
+  });
+  assert.equal(humanHero.spriteScaleX, undefined);
+  assert.equal(humanHero.spriteScaleY, undefined);
+
+  const dwarfNpc = buildNpcPaperDollSpec({
+    id: 'npc_test_dwarf',
+    name: 'Torin Ironbeard',
+    spriteKey: 'artisan',
+    occupation: 'blacksmith',
+    race: 'dwarf',
+  });
+  assert.equal(dwarfNpc.spriteScaleX, 1.02);
+  assert.equal(dwarfNpc.spriteScaleY, 0.54);
+  assert.equal(dwarfNpc.stocky, true);
+
+  const elfNpc = buildNpcPaperDollSpec({
+    id: 'npc_test_elf',
+    name: 'Lyra Moonbow',
+    spriteKey: 'ranger',
+    occupation: 'hunter',
+    race: 'elf',
+  });
+  assert.equal(elfNpc.spriteScaleX, undefined);
+  assert.equal(elfNpc.spriteScaleY, undefined);
+});
+
 
 
 

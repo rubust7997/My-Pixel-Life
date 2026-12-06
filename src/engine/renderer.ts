@@ -1,13 +1,16 @@
 import {
+  ActiveDuelState,
   ArmorDef,
   CharacterGender,
   Colonist,
   CropPlot,
   Enemy,
+  FamilyChild,
   FloatingText,
   MessengerBirdFlight,
   PaperDollView,
   Particle,
+  PlayerTimedAction,
   Projectile,
   RaceId,
   RegionId,
@@ -25,12 +28,15 @@ import {
   WorldNPC,
 } from '../types/game';
 import { getCaravanCargoTotal } from './economy';
+import { getChildPaperDollScale, getChildStageLabel } from './npcRelations';
 import {
   buildHeroPaperDollSpec,
   buildNpcPaperDollSpec,
   drawAnimalPaperDoll,
+  drawBabyCradleSprite,
   drawEnemyPaperDoll,
   drawPaperDoll,
+  PaperDollHeldTool,
 } from './paperDoll';
 import { getArrowSpriteForVelocity, resolveProjectileArrowVariant } from './arrowSprites';
 import { getSpriteCanvas, isValidSpriteGrid, ITEM_SPRITES, NAMED_SPRITES } from './pixelArt';
@@ -124,10 +130,15 @@ export interface RenderState {
     activeMount: string;
     walkPhase: number;
     isMoving?: boolean;
+    timedAction?: PlayerTimedAction | null;
   };
   camera: { x: number; y: number; shake: number };
   hoverTile: { tx: number; ty: number; valid: boolean; showBuildGhost: boolean; ghostTile?: TileType };
   nearestNpcId: string | null;
+  children?: FamilyChild[];
+  nearestChildId?: string | null;
+  activeDuel?: ActiveDuelState | null;
+  spouseNpcId?: string | null;
   mounts: WorldMount[];
   nearestMountId: string | null;
   animals?: WorldAnimal[];
@@ -3962,6 +3973,7 @@ export function renderGameWorld(
         const moving = Math.hypot(npc.vx ?? 0, npc.vy ?? 0) > 2;
         const interpolationTime = state.npcInterpolationTime ?? 0;
         const walkPhase = (npc.walkPhase ?? 0) + (moving ? interpolationTime * 0.72 : 0);
+        const isDwarf = npc.race === 'dwarf';
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
         ctx.fillRect(npcX - 10, npcY + 10, 20, 5);
         const isCastingRod =
@@ -3978,6 +3990,7 @@ export function renderGameWorld(
           swingTimer: Math.max(0, (npc.swingTimer ?? 0) - interpolationTime),
           swingDuration: 0.35,
           hideHeldTool: isCastingRod,
+          time: state.time,
         });
         ctx.restore();
 
@@ -3985,26 +3998,27 @@ export function renderGameWorld(
           ctx.save();
           const waterX = npc.fishingWaterTx * TILE_SIZE + 16;
           const waterY = npc.fishingWaterTy * TILE_SIZE + 16;
-          const baseX = npcX + (npc.facing ?? 1) * 4;
-          const baseY = npcY - 5;
+          const baseX = npcX + (npc.facing ?? 1) * (isDwarf ? 2 : 4);
+          const baseY = npcY + (isDwarf ? 3 : -5);
           const dx = waterX - baseX;
           const dy = waterY - baseY;
           const aimAngle = Math.atan2(dy, dx);
-          const tipLen = 17;
+          const tipLen = isDwarf ? 13 : 17;
           const tipX = baseX + Math.cos(aimAngle) * tipLen;
           const tipY = baseY + Math.sin(aimAngle) * tipLen;
           const rodGrid = ITEM_SPRITES.fishing_rod;
           if (isValidSpriteGrid(rodGrid)) {
             const rodCanvas = getSpriteCanvas(rodGrid);
+            const rodSize = isDwarf ? 13 : 18;
             ctx.save();
             ctx.translate(baseX, baseY);
             // SPRITE_ITEM_TOOL_ROD extends diagonally from handle (4,10) to tip (15,2) -> angle ~ -0.63 rad
             ctx.rotate(aimAngle + 0.63);
-            ctx.drawImage(rodCanvas, -4, -12, 18, 18);
+            ctx.drawImage(rodCanvas, isDwarf ? -3 : -4, isDwarf ? -9 : -12, rodSize, rodSize);
             ctx.restore();
           } else {
             ctx.strokeStyle = '#6f4729';
-            ctx.lineWidth = 2;
+            ctx.lineWidth = isDwarf ? 1.5 : 2;
             ctx.beginPath();
             ctx.moveTo(baseX, baseY);
             ctx.lineTo(tipX, tipY);
@@ -4029,28 +4043,57 @@ export function renderGameWorld(
           if (carryGrid) {
             const carryCanvas = getSpriteCanvas(carryGrid);
             const cxOff = (npc.facing ?? 1) >= 0 ? 7 : -17;
+            const cyOff = isDwarf ? -5 : -12;
             ctx.fillStyle = 'rgba(13, 15, 20, 0.55)';
-            ctx.fillRect(Math.round(npcX + cxOff - 1), Math.round(npcY - 12), 12, 12);
-            ctx.drawImage(carryCanvas, Math.round(npcX + cxOff), Math.round(npcY - 11), 10, 10);
+            ctx.fillRect(Math.round(npcX + cxOff - 1), Math.round(npcY + cyOff), 12, 12);
+            ctx.drawImage(carryCanvas, Math.round(npcX + cxOff), Math.round(npcY + cyOff + 1), 10, 10);
           }
         }
 
         if (npc.hitFlash && npc.hitFlash > 0) {
           ctx.fillStyle = 'rgba(224, 85, 69, 0.5)';
-          ctx.fillRect(npcX - 12, npcY - 26, 24, 38);
+          if (isDwarf) {
+            ctx.fillRect(npcX - 12, npcY - 10, 24, 22);
+          } else {
+            ctx.fillRect(npcX - 12, npcY - 26, 24, 38);
+          }
         }
 
         if (npc.hp !== undefined && npc.maxHp && npc.hp < npc.maxHp) {
+          const hpY = isDwarf ? npcY - 17 : npcY - 34;
           ctx.fillStyle = '#141013';
-          ctx.fillRect(npcX - 14, npcY - 34, 28, 4);
+          ctx.fillRect(npcX - 14, hpY, 28, 4);
           ctx.fillStyle = '#e05545';
-          ctx.fillRect(npcX - 13, npcY - 33, Math.round(26 * Math.max(0, npc.hp / npc.maxHp)), 2);
+          ctx.fillRect(npcX - 13, hpY + 1, Math.round(26 * Math.max(0, npc.hp / npc.maxHp)), 2);
+        }
+
+        if (state.activeDuel?.npcId === npc.id) {
+          ctx.strokeStyle = '#e05545';
+          ctx.lineWidth = 1.75;
+          ctx.beginPath();
+          ctx.ellipse(npcX, npcY + 11, 14, 5, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.font = '700 8px "Plus Jakarta Sans", sans-serif';
+          ctx.fillStyle = '#0d0f14';
+          ctx.fillRect(Math.round(npcX - 24), isDwarf ? npcY - 26 : npcY - 46, 48, 11);
+          ctx.fillStyle = '#ff7b7b';
+          ctx.textAlign = 'center';
+          ctx.fillText('DUEL', npcX, (isDwarf ? npcY - 26 : npcY - 46) + 8);
+        } else if (state.spouseNpcId === npc.id) {
+          ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
+          ctx.fillStyle = '#ff7b9c';
+          ctx.textAlign = 'center';
+          ctx.fillText('♥', npcX, isDwarf ? npcY - 19 : npcY - 37);
         }
 
         if (state.nearestNpcId === npc.id) {
           ctx.strokeStyle = '#f7d66d';
           ctx.lineWidth = 1.5;
-          ctx.strokeRect(npcX - 16, npcY - 28, 32, 42);
+          if (isDwarf) {
+            ctx.strokeRect(npcX - 16, npcY - 12, 32, 26);
+          } else {
+            ctx.strokeRect(npcX - 16, npcY - 28, 32, 42);
+          }
           const roleTag =
             npc.isElder
               ? 'Elder '
@@ -4059,14 +4102,16 @@ export function renderGameWorld(
                 : npc.guardKind === 'spearman'
                   ? 'Spear '
                   : '';
-          const tagLabel = `[E] ${roleTag}${npc.name.split(' ')[0]}`;
+          const spousePrefix = state.spouseNpcId === npc.id ? '♥ ' : '';
+          const tagLabel = `[E] ${spousePrefix}${roleTag}${npc.name.split(' ')[0]}`;
           ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
           const tagW = Math.max(82, ctx.measureText(tagLabel).width + 12);
+          const tagY = isDwarf ? npcY - 25 : npcY - 44;
           ctx.fillStyle = '#0d0f14';
-          ctx.fillRect(Math.round(npcX - tagW / 2), npcY - 44, Math.round(tagW), 13);
+          ctx.fillRect(Math.round(npcX - tagW / 2), tagY, Math.round(tagW), 13);
           ctx.fillStyle = '#f7d66d';
           ctx.textAlign = 'center';
-          ctx.fillText(tagLabel, npcX, npcY - 34);
+          ctx.fillText(tagLabel, npcX, tagY + 10);
         }
       },
     });
@@ -4382,6 +4427,7 @@ export function renderGameWorld(
           gender: col.gender,
         });
         const moving = Math.hypot(col.vx ?? 0, col.vy ?? 0) > 2;
+        const isColDwarf = col.race === 'dwarf';
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
         ctx.fillRect(col.x - 10, col.y + 10, 20, 5);
         ctx.save();
@@ -4396,13 +4442,18 @@ export function renderGameWorld(
         ctx.restore();
         if (col.hitFlash > 0) {
           ctx.fillStyle = 'rgba(255,80,80,0.45)';
-          ctx.fillRect(col.x - 12, col.y - 26, 24, 38);
+          if (isColDwarf) {
+            ctx.fillRect(col.x - 12, col.y - 10, 24, 22);
+          } else {
+            ctx.fillRect(col.x - 12, col.y - 26, 24, 38);
+          }
         }
         if (col.hp < col.maxHp) {
+          const colHpY = isColDwarf ? col.y - 17 : col.y - 33;
           ctx.fillStyle = '#141013';
-          ctx.fillRect(col.x - 14, col.y - 33, 28, 4);
+          ctx.fillRect(col.x - 14, colHpY, 28, 4);
           ctx.fillStyle = '#598c4e';
-          ctx.fillRect(col.x - 13, col.y - 32, Math.round(26 * (col.hp / col.maxHp)), 2);
+          ctx.fillRect(col.x - 13, colHpY + 1, Math.round(26 * (col.hp / col.maxHp)), 2);
         }
       },
     });
@@ -4493,6 +4544,7 @@ export function renderGameWorld(
           race: rp.race,
           gender: rp.gender,
         });
+        const isRemoteDwarf = rp.race === 'dwarf';
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
         ctx.fillRect(rp.x - 10, rp.y + 10, 20, 5);
         ctx.save();
@@ -4508,7 +4560,7 @@ export function renderGameWorld(
         ctx.fillStyle = '#f7d66d';
         ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(rp.name, rp.x, rp.y - 32);
+        ctx.fillText(rp.name, rp.x, isRemoteDwarf ? rp.y - 16 : rp.y - 32);
       },
     });
   }
@@ -4527,10 +4579,22 @@ export function renderGameWorld(
         armorDefs: p.armorDefs,
       });
       const isMounted = Boolean(p.activeMount && p.activeMount !== 'none' && NAMED_SPRITES[p.activeMount]);
+      const isPlayerDwarf = p.race === 'dwarf';
       const view: PaperDollView = p.facingView ?? (p.facing < 0 ? 'left' : 'right');
 
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       ctx.fillRect(p.x - 10, p.y + 10, 20, 5);
+
+      const timedActionOpt = p.timedAction
+        ? {
+            kind: p.timedAction.kind,
+            progress:
+              p.timedAction.duration > 0
+                ? Math.min(1, Math.max(0, p.timedAction.elapsed / p.timedAction.duration))
+                : 1,
+            itemSprite: p.timedAction.itemId ? ITEM_SPRITES[p.timedAction.itemId] ?? null : null,
+          }
+        : null;
 
       ctx.save();
       if (p.stealthing) ctx.globalAlpha = 0.55;
@@ -4561,6 +4625,8 @@ export function renderGameWorld(
           blocking: p.blocking,
           swingTimer: p.swingTimer,
           swingDuration: p.swingDuration,
+          time: state.time,
+          timedAction: timedActionOpt,
         });
       } else {
         drawPaperDoll(ctx, spec, {
@@ -4578,18 +4644,48 @@ export function renderGameWorld(
           blocking: p.blocking,
           swingTimer: p.swingTimer,
           swingDuration: p.swingDuration,
+          time: state.time,
+          timedAction: timedActionOpt,
         });
       }
       ctx.restore();
 
+      if (p.timedAction) {
+        const ratio =
+          p.timedAction.duration > 0
+            ? Math.min(1, Math.max(0, p.timedAction.elapsed / p.timedAction.duration))
+            : 1;
+        const barW = 36;
+        const barY = isPlayerDwarf ? p.y - 20 : p.y - 34;
+        ctx.fillStyle = 'rgba(13, 15, 20, 0.9)';
+        ctx.fillRect(Math.round(p.x - barW / 2) - 1, Math.round(barY) - 1, barW + 2, 6);
+        ctx.fillStyle =
+          p.timedAction.kind === 'remedy'
+            ? '#52b869'
+            : p.timedAction.kind === 'drink'
+              ? '#63a6c9'
+              : p.timedAction.kind === 'study'
+                ? '#c084fc'
+                : p.timedAction.kind === 'intimacy'
+                  ? '#f472b6'
+                  : p.timedAction.kind === 'sleep'
+                    ? '#818cf8'
+                    : '#f29d38';
+        ctx.fillRect(Math.round(p.x - barW / 2), Math.round(barY), Math.round(barW * ratio), 4);
+      }
+
       if (p.hitFlash > 0) {
         ctx.fillStyle = 'rgba(224, 85, 69, 0.55)';
-        ctx.fillRect(p.x - 12, p.y - 26, 24, 38);
+        if (isPlayerDwarf) {
+          ctx.fillRect(p.x - 12, p.y - 10, 24, 22);
+        } else {
+          ctx.fillRect(p.x - 12, p.y - 26, 24, 38);
+        }
       } else if (p.dodgeIframes && p.dodgeIframes > 0) {
         ctx.strokeStyle = 'rgba(247, 214, 109, 0.8)';
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(p.x, p.y - 4, 17, 0, Math.PI * 2);
+        ctx.arc(p.x, isPlayerDwarf ? p.y + 2 : p.y - 4, isPlayerDwarf ? 14 : 17, 0, Math.PI * 2);
         ctx.stroke();
       }
 
@@ -4598,27 +4694,32 @@ export function renderGameWorld(
         const progress = 1 - p.swingTimer / Math.max(0.05, p.swingDuration);
         const wKind = p.weaponKind ?? 'sword';
         const wSprite = getSpriteCanvas(isValidSpriteGrid(p.weaponSprite) ? p.weaponSprite : NAMED_SPRITES.sword);
+        const swingCenterY = isPlayerDwarf ? p.y + 3 : p.y;
+        const wDrawSize = isPlayerDwarf ? 15 : 22;
 
         if (wKind === 'spear' || wKind === 'knuckles' || wKind === 'dagger') {
-          const reachDist = wKind === 'spear' ? 16 + Math.sin(progress * Math.PI) * 26 : 14 + Math.sin(progress * Math.PI) * 14;
+          const reachDist =
+            (wKind === 'spear' ? 16 + Math.sin(progress * Math.PI) * 26 : 14 + Math.sin(progress * Math.PI) * 14) *
+            (isPlayerDwarf ? 0.72 : 1);
           ctx.save();
-          ctx.translate(p.x + Math.cos(p.aimAngle) * reachDist, p.y + Math.sin(p.aimAngle) * reachDist);
+          ctx.translate(p.x + Math.cos(p.aimAngle) * reachDist, swingCenterY + Math.sin(p.aimAngle) * reachDist);
           ctx.rotate(p.aimAngle + Math.PI / 4);
-          ctx.drawImage(wSprite, -11, -11, 22, 22);
+          ctx.drawImage(wSprite, -wDrawSize / 2, -wDrawSize / 2, wDrawSize, wDrawSize);
           ctx.restore();
         } else {
           const swingOffset = (progress - 0.5) * (wKind === 'axe' || wKind === 'mace' ? 1.9 : 1.6);
           const angle = p.aimAngle + swingOffset;
+          const swingRadius = isPlayerDwarf ? 13 : 19;
           ctx.save();
-          ctx.translate(p.x + Math.cos(angle) * 19, p.y + Math.sin(angle) * 19);
+          ctx.translate(p.x + Math.cos(angle) * swingRadius, swingCenterY + Math.sin(angle) * swingRadius);
           ctx.rotate(angle + Math.PI / 4);
-          ctx.drawImage(wSprite, -11, -11, 22, 22);
+          ctx.drawImage(wSprite, -wDrawSize / 2, -wDrawSize / 2, wDrawSize, wDrawSize);
           ctx.restore();
 
           ctx.strokeStyle = wKind === 'axe' ? 'rgba(224, 85, 69, 0.55)' : 'rgba(247, 214, 109, 0.55)';
           ctx.lineWidth = wKind === 'axe' || wKind === 'mace' ? 4 : 3;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, 26, p.aimAngle - 0.9, p.aimAngle + 0.9);
+          ctx.arc(p.x, swingCenterY, isPlayerDwarf ? 18 : 26, p.aimAngle - 0.9, p.aimAngle + 0.9);
           ctx.stroke();
         }
 
@@ -4628,25 +4729,29 @@ export function renderGameWorld(
           const oKind = p.offhandWeaponKind ?? 'dagger';
           const oOffset = (0.5 - progress) * (oKind === 'axe' || oKind === 'mace' ? 1.7 : 1.45);
           const oAngle = p.aimAngle + oOffset;
+          const oSize = isPlayerDwarf ? 13 : 20;
           ctx.save();
-          ctx.translate(p.x + Math.cos(oAngle) * 16, p.y + Math.sin(oAngle) * 16);
+          ctx.translate(p.x + Math.cos(oAngle) * (isPlayerDwarf ? 11 : 16), swingCenterY + Math.sin(oAngle) * (isPlayerDwarf ? 11 : 16));
           ctx.rotate(oAngle + Math.PI / 4);
-          ctx.drawImage(owSprite, -10, -10, 20, 20);
+          ctx.drawImage(owSprite, -oSize / 2, -oSize / 2, oSize, oSize);
           ctx.restore();
           ctx.strokeStyle = 'rgba(130, 224, 245, 0.48)';
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, 21, p.aimAngle - 0.7, p.aimAngle + 0.7);
+          ctx.arc(p.x, swingCenterY, isPlayerDwarf ? 15 : 21, p.aimAngle - 0.7, p.aimAngle + 0.7);
           ctx.stroke();
         }
       }
 
       if (p.blocking) {
-        const bx = p.x + Math.cos(p.aimAngle) * 14;
-        const by = p.y + Math.sin(p.aimAngle) * 14;
+        const blockCenterY = isPlayerDwarf ? p.y + 3 : p.y;
+        const blockDist = isPlayerDwarf ? 9 : 14;
+        const blockSize = isPlayerDwarf ? 12 : 18;
+        const bx = p.x + Math.cos(p.aimAngle) * blockDist;
+        const by = blockCenterY + Math.sin(p.aimAngle) * blockDist;
         if (isValidSpriteGrid(p.shieldSprite)) {
           const sSprite = getSpriteCanvas(p.shieldSprite);
-          ctx.drawImage(sSprite, Math.round(bx - 9), Math.round(by - 9), 18, 18);
+          ctx.drawImage(sSprite, Math.round(bx - blockSize / 2), Math.round(by - blockSize / 2), blockSize, blockSize);
         } else {
           // Weapon/dual-wield parry guard
           const guardSprite = getSpriteCanvas(
@@ -4659,19 +4764,108 @@ export function renderGameWorld(
           ctx.save();
           ctx.translate(bx, by);
           ctx.rotate(p.aimAngle - Math.PI / 3);
-          ctx.drawImage(guardSprite, -9, -9, 18, 18);
+          ctx.drawImage(guardSprite, -blockSize / 2, -blockSize / 2, blockSize, blockSize);
           ctx.restore();
         }
         if (p.parryWindow > 0) {
           ctx.strokeStyle = '#f7d66d';
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, 20, 0, Math.PI * 2);
+          ctx.arc(p.x, blockCenterY, isPlayerDwarf ? 13 : 20, 0, Math.PI * 2);
           ctx.stroke();
         }
       }
     },
   });
+
+  for (const child of state.children ?? []) {
+    if (!isInViewport(child.x, child.y)) continue;
+    actors.push({
+      y: child.y,
+      draw: () => {
+        const isBaby = child.stage === 'baby' || (child.stage as string) === 'infant';
+        const childScale = getChildPaperDollScale(child.stage, child.race);
+        const baseSpec = getNpcPaperDollSpec(child, {
+          id: child.id,
+          name: child.name,
+          spriteKey: 'villager',
+          occupation: 'villager',
+          race: child.race,
+          gender: child.gender,
+        });
+        const adultTool: PaperDollHeldTool =
+          child.stage === 'adult'
+            ? child.learnedSkill?.toLowerCase().includes('forge') || child.learnedSkill?.toLowerCase().includes('smith')
+              ? 'hammer'
+              : child.learnedSkill?.toLowerCase().includes('arcane') || child.learnedSkill?.toLowerCase().includes('alchemy')
+                ? 'staff'
+                : child.learnedSkill?.toLowerCase().includes('wood') || child.learnedSkill?.toLowerCase().includes('forest')
+                  ? 'axe'
+                  : child.learnedSkill?.toLowerCase().includes('sword') || child.learnedSkill?.toLowerCase().includes('guard')
+                    ? 'spear'
+                    : 'ledger'
+            : 'none';
+        const spec = {
+          ...baseSpec,
+          skin: child.skinColor,
+          hair: child.hairColor,
+          eye: child.eyeColor,
+          beard: child.stage === 'adult' && child.gender === 'male' ? child.hairColor : undefined,
+          beardHi: undefined,
+          headgear: 'none' as const,
+          heldTool: adultTool,
+          spriteScaleX: childScale.scaleX,
+          spriteScaleY: childScale.scaleY,
+        };
+        const shadowW = isBaby ? 20 : Math.max(10, Math.round(18 * childScale.scaleX));
+        ctx.fillStyle = 'rgba(0,0,0,0.34)';
+        ctx.fillRect(Math.round(child.x - shadowW / 2), Math.round(child.y + 10), shadowW, 4);
+        ctx.save();
+        ctx.translate(Math.round(child.x), Math.round(child.y));
+        if (isBaby) {
+          drawBabyCradleSprite(ctx, {
+            skinColor: child.skinColor,
+            hairColor: child.hairColor,
+            eyeColor: child.eyeColor,
+            race: child.race,
+            clothColor: baseSpec.chestMain,
+            time: state.time,
+          });
+        } else {
+          ctx.scale(child.facing || 1, 1);
+          drawPaperDoll(ctx, spec, {
+            walkPhase: child.walkPhase ?? 0,
+            isMoving: child.schedulePhase !== 'rest' && (Math.abs(child.vx ?? 0) > 1 || Math.abs(child.vy ?? 0) > 1),
+            hideHeldTool: child.stage !== 'adult',
+            childStage: child.stage,
+            time: state.time,
+          });
+        }
+        ctx.restore();
+
+        if (state.nearestChildId === child.id) {
+          const boxH = isBaby ? 18 : Math.max(14, Math.round(34 * childScale.scaleY));
+          ctx.strokeStyle = '#f7b2d9';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(
+            Math.round(child.x - shadowW * 0.75),
+            Math.round(child.y + 12 - boxH - 4),
+            Math.round(shadowW * 1.5),
+            boxH + 4
+          );
+          const tagLabel = `[E] ${child.name} (${getChildStageLabel(child.stage)})`;
+          ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
+          const tagW = Math.max(82, ctx.measureText(tagLabel).width + 12);
+          const tagY = Math.round(child.y + 12 - boxH - 18);
+          ctx.fillStyle = '#0d0f14';
+          ctx.fillRect(Math.round(child.x - tagW / 2), tagY, Math.round(tagW), 13);
+          ctx.fillStyle = '#f7b2d9';
+          ctx.textAlign = 'center';
+          ctx.fillText(tagLabel, Math.round(child.x), tagY + 10);
+        }
+      },
+    });
+  }
 
   actors.sort((a, b) => a.y - b.y);
   for (const a of actors) a.draw();
@@ -4821,6 +5015,14 @@ export function renderGameWorld(
 
     for (const proj of state.projectiles) {
       if (proj.element) cutLight(proj.x, proj.y, 75);
+    }
+
+    for (const npc of state.npcs) {
+      if (npc.dead || npc.recruited) continue;
+      if (npc.id === 'npc_aurelion' || npc.spriteKey === 'aurelion') {
+        const { x: ax, y: ay } = getNpcRenderPosition(npc);
+        cutLight(ax, ay - 8, 145 + Math.sin(state.time * 7) * 6);
+      }
     }
 
     if (!state.zoneKind || state.zoneKind === 'overworld') {
@@ -5157,4 +5359,32 @@ export function renderGameWorld(
   }
   ctx.globalAlpha = 1;
   ctx.restore();
+
+  // Screen-space atmospheric veil during sleeping or hearthbed intimacy
+  const ta = state.player.timedAction;
+  if (ta && (ta.kind === 'sleep' || ta.kind === 'intimacy')) {
+    const ratio = ta.duration > 0 ? Math.min(1, Math.max(0, ta.elapsed / ta.duration)) : 1;
+    const wave = Math.sin(ratio * Math.PI);
+    ctx.save();
+    if (ta.kind === 'sleep') {
+      ctx.fillStyle = `rgba(8, 10, 22, ${(0.28 + wave * 0.56).toFixed(3)})`;
+      ctx.fillRect(0, 0, width, height);
+    } else {
+      ctx.fillStyle = `rgba(38, 16, 26, ${(0.18 + wave * 0.34).toFixed(3)})`;
+      ctx.fillRect(0, 0, width, height);
+      const glow = ctx.createRadialGradient(
+        width / 2,
+        height / 2,
+        24,
+        width / 2,
+        height / 2,
+        Math.max(width, height) * 0.55
+      );
+      glow.addColorStop(0, `rgba(244, 114, 182, ${(0.12 * wave).toFixed(3)})`);
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, width, height);
+    }
+    ctx.restore();
+  }
 }
