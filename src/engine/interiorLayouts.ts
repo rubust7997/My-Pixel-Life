@@ -1,6 +1,80 @@
 import type { FloorMapData, TileType } from '../types/game';
 
-export const INTERIOR_LAYOUT_VERSION = 2;
+export const INTERIOR_LAYOUT_VERSION = 3;
+
+const BUILDING_WALL_TILES = new Set<TileType>([
+  'wood_wall',
+  'stone_wall',
+  'brick_wall',
+  'wood_palisade',
+]);
+
+export function isBuildingWallTile(tile: TileType): boolean {
+  return BUILDING_WALL_TILES.has(tile);
+}
+
+/**
+ * Inspects the live exterior tiles around a building door so the generated interior
+ * uses the exact same wall material (wood, stone, brick, or palisade) as the outside.
+ */
+export function detectExteriorBuildingWall(
+  doorTx: number,
+  doorTy: number,
+  readTile: (tx: number, ty: number) => TileType,
+  recordedWall?: TileType,
+  fallback: TileType = 'wood_wall'
+): TileType {
+  const weights: Partial<Record<TileType, number>> = {};
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const t = readTile(doorTx + dx, doorTy + dy);
+      if (!BUILDING_WALL_TILES.has(t)) continue;
+      const w = dx === 0 || dy === 0 ? 3 : 1;
+      weights[t] = (weights[t] ?? 0) + w;
+    }
+  }
+  let bestWall: TileType | null = null;
+  let bestWeight = 0;
+  for (const candidate of ['brick_wall', 'stone_wall', 'wood_wall', 'wood_palisade'] as const) {
+    const w = weights[candidate] ?? 0;
+    if (w > bestWeight) {
+      bestWeight = w;
+      bestWall = candidate;
+    }
+  }
+  if (bestWall) return bestWall;
+  if (recordedWall && BUILDING_WALL_TILES.has(recordedWall)) return recordedWall;
+  return BUILDING_WALL_TILES.has(fallback) ? fallback : 'wood_wall';
+}
+
+/**
+ * Re-skins an existing interior floor's perimeter & structural partition walls to match
+ * the building's current exterior wall material without touching placed furniture or chests.
+ */
+export function syncInteriorFloorWalls(floor: FloorMapData, targetWall: TileType): boolean {
+  if (!BUILDING_WALL_TILES.has(targetWall)) return false;
+  const { width, height, tiles } = floor;
+  const prevWall = floor.wallTile;
+  let changed = prevWall !== targetWall;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x;
+      const cur = tiles[idx];
+      if (!BUILDING_WALL_TILES.has(cur) || cur === targetWall) continue;
+      const isPerimeter = x === 0 || y === 0 || x === width - 1 || y === height - 1;
+      if (isPerimeter || !floor.playerModified || cur === prevWall) {
+        tiles[idx] = targetWall;
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    floor.wallTile = targetWall;
+  }
+  return changed;
+}
 
 export type InteriorBuildingKind =
   | 'hall'
@@ -75,8 +149,8 @@ export function generateBuildingFloorLayout(
   const height = overrideDims?.height ?? spec.height;
   const floorTile: TileType = overrideDims?.floorTile ?? spec.floorTile;
   const wall: TileType = overrideDims?.wallTile ?? spec.wallTile;
-  // Use warm timber partitions inside wood-floored rooms and stone in halls/forges/breweries
-  const partWall: TileType = floorTile === 'stone_floor' ? wall : 'wood_wall';
+  // Match interior partitions to the building's exterior wall material for architectural realism
+  const partWall: TileType = wall;
 
   const tiles: TileType[] = new Array(width * height).fill(floorTile);
   const set = (x: number, y: number, tile: TileType) => {
@@ -178,10 +252,10 @@ export function generateBuildingFloorLayout(
       fillFloor(rightWallX + 1, 1, width - 2, midY - 1, 'wood_floor');
 
       // Partition walls with 1-2 tile wide archways
-      vWall(leftWallX, 1, height - 2, [3, 4, 9], 'stone_wall');
-      hWall(1, leftWallX - 1, midY, [], 'stone_wall');
-      vWall(rightWallX, 1, height - 2, [3, 4, 9], 'stone_wall');
-      hWall(rightWallX + 1, width - 2, midY, [], 'stone_wall');
+      vWall(leftWallX, 1, height - 2, [3, 4, 9], partWall);
+      hWall(1, leftWallX - 1, midY, [], partWall);
+      vWall(rightWallX, 1, height - 2, [3, 4, 9], partWall);
+      hWall(rightWallX + 1, width - 2, midY, [], partWall);
 
       // Central Great Hall (entry foyer -> grand carpet -> hearth)
       fillRug(cx - 1, 3, cx + 1, height - 2);
@@ -238,14 +312,14 @@ export function generateBuildingFloorLayout(
       fillFloor(rightWallX + 1, 1, width - 2, northWallY - 1, 'stone_floor');
 
       // Partition walls separating back-of-house rooms from the bustling taproom
-      vWall(leftWallX, 1, northWallY, [3], 'wood_wall');
-      hWall(1, leftWallX, northWallY, [3], 'wood_wall');
-      vWall(rightWallX, 1, northWallY, [3], 'wood_wall');
-      hWall(rightWallX, width - 2, northWallY, [width - 4], 'wood_wall');
+      vWall(leftWallX, 1, northWallY, [3], partWall);
+      hWall(1, leftWallX, northWallY, [3], partWall);
+      vWall(rightWallX, 1, northWallY, [3], partWall);
+      hWall(rightWallX, width - 2, northWallY, [width - 4], partWall);
 
       // Separate cozy east corner stair landing (open to taproom)
-      vWall(rightWallX + 1, height - 4, height - 2, [height - 3], 'wood_wall');
-      hWall(rightWallX + 1, width - 2, height - 5, [width - 4], 'wood_wall');
+      vWall(rightWallX + 1, height - 4, height - 2, [height - 3], partWall);
+      hWall(rightWallX + 1, width - 2, height - 5, [width - 4], partWall);
 
       // Central Hearth & Common Taproom
       fillRug(cx - 2, 3, cx + 2, height - 3);
@@ -291,8 +365,8 @@ export function generateBuildingFloorLayout(
       // Brewery & Malthouse: Central Fermentation Hall, West Malt & Grain Store, East Cask Cellar
       const lw = 4;
       const rw = width - 5;
-      vWall(lw, 1, height - 2, [4, 5], 'stone_wall');
-      vWall(rw, 1, height - 2, [4, 5], 'stone_wall');
+      vWall(lw, 1, height - 2, [4, 5], partWall);
+      vWall(rw, 1, height - 2, [4, 5], partWall);
 
       // Center: Fermentation Hall
       set(cx - 1, 1, 'brewing_vat');
@@ -325,8 +399,8 @@ export function generateBuildingFloorLayout(
       // Blacksmith & Armory: Central Forge Bay, West Armory Showroom, East Ingot & Coal Storeroom
       const lw = 4;
       const rw = width - 5;
-      vWall(lw, 1, height - 2, [4, 5], 'stone_wall');
-      vWall(rw, 1, height - 2, [4, 5], 'stone_wall');
+      vWall(lw, 1, height - 2, [4, 5], partWall);
+      vWall(rw, 1, height - 2, [4, 5], partWall);
 
       // Center: Forge Bay
       set(cx - 2, 1, 'smelter');
@@ -359,8 +433,8 @@ export function generateBuildingFloorLayout(
       // Mill & Bakery: Central Milling Floor, West Bakery Kitchen, East Granary Sack Room
       const lw = 4;
       const rw = width - 5;
-      vWall(lw, 1, height - 2, [4, 5], 'wood_wall');
-      vWall(rw, 1, height - 2, [4, 5], 'wood_wall');
+      vWall(lw, 1, height - 2, [4, 5], partWall);
+      vWall(rw, 1, height - 2, [4, 5], partWall);
 
       // Center: Milling Floor
       fillRug(cx - 1, 5, cx + 1, 7);
@@ -390,8 +464,8 @@ export function generateBuildingFloorLayout(
       // Apothecary & Infirmary: Central Dispensary, West Herbal Library & Study, East Patient Ward
       const lw = 4;
       const rw = width - 5;
-      vWall(lw, 1, height - 2, [4, 5], 'wood_wall');
-      vWall(rw, 1, height - 2, [4, 5], 'wood_wall');
+      vWall(lw, 1, height - 2, [4, 5], partWall);
+      vWall(rw, 1, height - 2, [4, 5], partWall);
 
       // Center: Dispensary
       fillRug(cx - 1, 4, cx + 1, 7);
@@ -425,8 +499,8 @@ export function generateBuildingFloorLayout(
       // Merchant Storehouse: Front Trading Counter, West Dry Goods Vault, East Cured Provisions Cellar
       const lw = 4;
       const rw = width - 5;
-      vWall(lw, 1, height - 2, [4, 5], 'stone_wall');
-      vWall(rw, 1, height - 2, [4, 5], 'stone_wall');
+      vWall(lw, 1, height - 2, [4, 5], partWall);
+      vWall(rw, 1, height - 2, [4, 5], partWall);
 
       // Center: Trading Counter & Receiving Bay
       fillRug(cx - 1, 4, cx + 1, 7);
@@ -457,7 +531,7 @@ export function generateBuildingFloorLayout(
     } else if (kind === 'sawmill' && width >= 11 && height >= 7) {
       // Sawmill: Main Workshop Floor + East Joiner's Office & Storage Room
       const divX = width - 5;
-      vWall(divX, 1, height - 2, [3, 4], 'wood_wall');
+      vWall(divX, 1, height - 2, [3, 4], partWall);
 
       // West: Main Carpenter Floor
       set(1, 1, 'torch_post');
@@ -478,7 +552,7 @@ export function generateBuildingFloorLayout(
     } else if (kind === 'tannery' && width >= 11 && height >= 7) {
       // Tannery & Weaver: West Tanning Room + East Loom & Tailor Room
       const divX = width - 5;
-      vWall(divX, 1, height - 2, [3, 4], 'wood_wall');
+      vWall(divX, 1, height - 2, [3, 4], partWall);
 
       // West: Tanning Room
       fillFloor(1, 1, divX - 1, height - 2, 'stone_floor');
@@ -500,7 +574,7 @@ export function generateBuildingFloorLayout(
     } else if (kind === 'butchery' && width >= 11 && height >= 7) {
       // Butchery & Smokehouse: West Chopping Shop + East Smokehouse & Brine Larder
       const divX = width - 5;
-      vWall(divX, 1, height - 2, [3, 4], 'stone_wall');
+      vWall(divX, 1, height - 2, [3, 4], partWall);
 
       // West: Chopping Shop
       fillFloor(1, 1, divX - 1, height - 2, 'stone_floor');
@@ -522,7 +596,7 @@ export function generateBuildingFloorLayout(
     } else if (kind === 'fishery' && width >= 11 && height >= 7) {
       // Waterfront Fishery: West Cleaning Room + East Drying Shed & Gear Locker
       const divX = width - 5;
-      vWall(divX, 1, height - 2, [3, 4], 'wood_wall');
+      vWall(divX, 1, height - 2, [3, 4], partWall);
 
       // West: Cleaning & Brine Room
       set(1, 1, 'iron_lantern');
@@ -542,7 +616,7 @@ export function generateBuildingFloorLayout(
     } else if (kind === 'cottage' && width >= 11 && height >= 7) {
       // Village Cottage: Cozy Living/Kitchen Room + East Private Bedroom
       const divX = width - 5;
-      vWall(divX, 1, height - 2, [3, 4], 'wood_wall');
+      vWall(divX, 1, height - 2, [3, 4], partWall);
 
       // West: Living Room & Hearth Kitchen
       fillRug(2, 3, divX - 2, height - 3);
@@ -590,9 +664,9 @@ export function generateBuildingFloorLayout(
       fillFloor(1, 1, width - 2, height - 2, 'wood_floor');
 
       // 3 distinct upper rooms across the north wing + southern gallery corridor
-      hWall(1, width - 2, hallY, [3, cx, rightWallX + 3], 'wood_wall');
-      vWall(leftWallX, 1, hallY - 1, [], 'wood_wall');
-      vWall(rightWallX, 1, hallY - 1, [], 'wood_wall');
+      hWall(1, width - 2, hallY, [3, cx, rightWallX + 3], partWall);
+      vWall(leftWallX, 1, hallY - 1, [], partWall);
+      vWall(rightWallX, 1, hallY - 1, [], partWall);
 
       // Southern Gallery Corridor & Stair Landing (aligned with 1F stairs_up at width-3, 8)
       fillRug(2, hallY + 2, rightWallX, height - 3);
@@ -634,12 +708,12 @@ export function generateBuildingFloorLayout(
       const hallY = 6;
       const closetX = 5;
 
-      hWall(1, width - 2, hallY, [3, 8, 13], 'wood_wall');
-      vWall(r1X, 1, hallY - 1, [], 'wood_wall');
-      vWall(r2X, 1, hallY - 1, [], 'wood_wall');
+      hWall(1, width - 2, hallY, [3, 8, 13], partWall);
+      vWall(r1X, 1, hallY - 1, [], partWall);
+      vWall(r2X, 1, hallY - 1, [], partWall);
       // SW Linen & Guest Supply Closet
-      vWall(closetX, hallY + 2, height - 2, [height - 3], 'wood_wall');
-      hWall(1, closetX, hallY + 2, [3], 'wood_wall');
+      vWall(closetX, hallY + 2, height - 2, [height - 3], partWall);
+      hWall(1, closetX, hallY + 2, [3], partWall);
 
       // Central Inn Hallway
       fillRug(6, hallY + 2, width - 5, hallY + 3);
@@ -678,7 +752,7 @@ export function generateBuildingFloorLayout(
     } else if ((kind === 'millhouse' || kind === 'storehouse') && width >= 13 && height >= 9) {
       // Divided loft: West Living Quarters + East Dry Storage Loft
       const divX = 6;
-      vWall(divX, 1, height - 2, [4, 5], 'wood_wall');
+      vWall(divX, 1, height - 2, [4, 5], partWall);
 
       // West: Loft Quarters / Office
       fillRug(2, 3, 4, height - 3);

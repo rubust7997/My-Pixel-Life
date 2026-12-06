@@ -1,4 +1,5 @@
 import { BiomeType, TileType } from '../types/game';
+import { shadeMinimapColorForElevation } from './terrainLandscape';
 
 export type MinimapMarkerKind =
   | 'hearth'
@@ -52,6 +53,21 @@ export function formatCompassDirection(dx: number, dy: number): string {
 }
 
 export function getMinimapTileColor(
+  tile: TileType,
+  biome: BiomeType,
+  zoneKind: 'overworld' | 'interior' | 'dungeon',
+  elevation = 0,
+  isSouthCliff = false,
+  isRamp = false
+): string {
+  const base = getBaseMinimapTileColor(tile, biome, zoneKind);
+  if (zoneKind === 'overworld' && (elevation > 0 || isSouthCliff || isRamp)) {
+    return shadeMinimapColorForElevation(base, elevation, isSouthCliff, isRamp);
+  }
+  return base;
+}
+
+function getBaseMinimapTileColor(
   tile: TileType,
   biome: BiomeType,
   zoneKind: 'overworld' | 'interior' | 'dungeon'

@@ -1,12 +1,17 @@
-import { BackpackId, CharacterSave, DMDialogueResponse, FactionId, Quest, WorldNPC } from '../types/game';
+import { BackpackId, CharacterSave, DialoguePromptOption, DMDialogueResponse, FactionId, Quest, RaceId, WorldNPC } from '../types/game';
 import { BACKPACK_DEFS, CRAFTING_RECIPES, CraftingRecipe, DISCOVERABLE_RECIPE_HINTS, isRecipeDiscovered } from './catalog';
+import {
+  buildOfflineNpcGreeting,
+  classifyChatIntent,
+  generateOfflineChatReply,
+  getElderRavenPrompts,
+  getQuestionDeckForNpc,
+} from './npcChatEngine';
+
+export { classifyChatIntent, getElderRavenPrompts, getQuestionDeckForNpc };
 
 function pick<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
-}
-
-function chance(p: number): boolean {
-  return Math.random() < p;
 }
 
 function clampInt(n: number, lo: number, hi: number): number {
@@ -14,19 +19,34 @@ function clampInt(n: number, lo: number, hi: number): number {
 }
 
 export interface DialogueContext {
+  npcId?: string;
   npcName: string;
   npcRole: string;
   npcPersona: string;
   occupation?: WorldNPC['occupation'];
+  race?: RaceId;
+  townName?: string;
+  isAtTavern?: boolean;
+  isElder?: boolean;
   faction: string;
   factionName: string;
   factionStanding: string;
   factionRep: number;
+  allegianceFaction?: FactionId | null;
   canTrade: boolean;
   canRecruit: boolean;
   playerName: string;
   playerLevel: number;
   playerMessage: string;
+  season?: string;
+  regionName?: string;
+  shortages?: string[];
+  surpluses?: string[];
+  lastTopic?: string;
+  recentReplyIds?: string[];
+  askedTopics?: string[];
+  turnCount?: number;
+  rng?: () => number;
   worldContext: {
     day: number;
     phase: string;
@@ -38,14 +58,21 @@ export interface DialogueContext {
   };
 }
 
-const KILL_TARGETS = ['corpse', 'bone_archer', 'fog_stalker', 'blight_hound', 'crypt_knight', 'necromancer'];
 const KILL_LABELS: Record<string, string> = {
   corpse: 'Shambling Corpses',
   bone_archer: 'Bone Archers',
   fog_stalker: 'Fog Stalkers',
   blight_hound: 'Blight Hounds',
+  dire_bat: 'Dire Bats',
+  wraith: 'Grave Wraiths',
   crypt_knight: 'Crypt Knights',
   necromancer: 'Necromancers',
+  mana_slime: 'Azure Mana Slimes',
+  forest_dryad: 'Sylvan Dryads',
+  mire_basilisk: 'Fen Basilisks',
+  sun_griffin: 'Suncrest Griffins',
+  frost_wyvern: 'Frostfang Wyverns',
+  ember_phoenix: 'Ashen Phoenixes',
 };
 const GATHER_TARGETS: Record<string, string> = {
   wood: 'Timber Logs',
@@ -486,201 +513,7 @@ export function getProfessionTradeCatalog(npc: {
   return [];
 }
 
-const MOODS = [
-  'Weary', 'Watchful', 'Guarded', 'Hopeful', 'Bitter', 'Resolved',
-  'Grave', 'Wary', 'Grim', 'Stern', 'Relieved', 'Anxious',
-];
-
-function standingTier(rep: number): 'hostile' | 'neutral' | 'friendly' | 'honored' | 'exalted' {
-  if (rep < 0) return 'hostile';
-  if (rep >= 150) return 'exalted';
-  if (rep >= 80) return 'honored';
-  if (rep >= 30) return 'friendly';
-  return 'neutral';
-}
-
-const OPENERS: Record<string, string[]> = {
-  hostile: [
-    'Your kind is not welcome here,',
-    'I have nothing to say to the likes of you,',
-    'Cross not my threshold again,',
-    'Keep your coin and your lies,',
-  ],
-  neutral: [
-    'Hm. You wear the look of one who has seen things,',
-    'Step closer to the fire,',
-    'The fog parts for you, it seems,',
-    'A traveler of the Ember God, are you?',
-    'Speak plainly,',
-  ],
-  friendly: [
-    'Good to see a friendly face,',
-    'The Hearth burns brighter with you near,',
-    'Ah, a true friend of the order,',
-    'Your deeds carry weight here,',
-  ],
-  honored: [
-    'You honor us with your presence,',
-    'The bards already sing of you,',
-    'We are in your debt, as always,',
-    'Stand proud, champion — you have earned it,',
-  ],
-  exalted: [
-    'Legend walks among us! Welcome,',
-    'By the Ember, it is an honor to address you,',
-    'Your name is etched in the very walls of this place,',
-  ],
-};
-
-const QUEST_LEADS: string[] = [
-  'There is something that needs doing, if you have the stomach for it.',
-  'I would ask a boon of you — dangerous work, but the coin is fair.',
-  'A matter has been pressing on my mind. Will you aid us?',
-  'The roads grow darker by the hour. I have a task that suits your blade.',
-  'If you seek purpose, I can provide it — for the right price.',
-];
-
-const TRADE_LEADS: string[] = [
-  'I have supplies to spare, if your purse is heavy enough.',
-  'Goods for sale — fair prices, no haggling.',
-  'Take a look at my stores. Everything has a cost.',
-];
-
-const RECRUIT_LEADS: string[] = [
-  'If your stronghold needs hands, I could be persuaded to join.',
-  'I have skills that would serve a bastion well. Ask, and I will come.',
-  'A place by a warm hearth... I would not refuse such an offer.',
-];
-
-const REFUSE_TRADE: string[] = [
-  'I trade with friends, not strangers. Improve your standing and return.',
-  'No goods for those the order distrusts.',
-  'Come back when your name carries less ill weight.',
-];
-
-const REFUSE_RECRUIT: string[] = [
-  'Follow you? I think not. Not until your reputation improves.',
-  'I do not pledge myself to the unproven.',
-];
-
-const GENERIC_REPLIES: string[] = [
-  'The nights grow longer. Each dusk brings more of the dead.',
-  'Keep your blade sharp and your braziers lit. That is the only advice I have.',
-  'I have seen things in the fog that would freeze your blood.',
-  'Aurelion\'s ember fades. We must hold what we can for as long as we can.',
-  'The land does not forgive the careless. Tend your crops, mend your walls.',
-  'I heard screams from the ruins last night. None who went to look returned.',
-  'Every soul out here is one bad night from the grave. Act accordingly.',
-  'Stone and iron and fire — that is what stands between us and the dark.',
-];
-
-const WEATHER_REPLIES: Record<string, string[]> = {
-  rain: [
-    'The rain washes the blood from the paths, but it also hides the stalkers.',
-    'A cold drizzle. At least the dead move slower in the muck.',
-  ],
-  fog: [
-    'The fog thickens. I do not like what it brings.',
-    'Stay close to the torchlight when the mist rolls in. Things hunt in it.',
-  ],
-  frost_gale: [
-    'The gale cuts to the bone. Light more fires or you will not see morning.',
-    'A killing frost. Your colonists will need warmth tonight.',
-  ],
-  blood_moon: [
-    'The Blood Moon rises! Bar your gates and pray to whatever still listens.',
-    'Red skies mean the necromancers walk openly. Be ready for anything.',
-  ],
-  clear: [
-    'A rare clear sky. Make the most of it before the dark returns.',
-    'The horizon is clean today. Gather what you can while it lasts.',
-  ],
-};
-
-const PHASE_REPLIES: Record<string, string[]> = {
-  Day: [
-    'Daylight is precious. Use it to gather and build, not to linger.',
-    'While the sun holds, venture out for resources. Night is not forgiving.',
-  ],
-  Dusk: [
-    'Dusk comes. Light your braziers and shutter your gates.',
-    'The shadows lengthen. If you are not behind walls soon, you may never be.',
-  ],
-  Night: [
-    'You should not be out at this hour. The dead do not rest.',
-    'Night is when they come. Keep your weapons ready and your allies close.',
-  ],
-  Dawn: [
-    'You survived the night. Count yourself fortunate.',
-    'Dawn breaks. Tend your wounded and repair what the dark has broken.',
-  ],
-};
-
-const PLAYER_KEYWORDS: { match: RegExp; replies: string[] }[] = [
-  {
-    match: /\b(quest|task|job|work|contract|bounty)\b/i,
-    replies: QUEST_LEADS,
-  },
-  {
-    match: /\b(trade|buy|sell|shop|goods|supplies|merchant|wares?)\b/i,
-    replies: TRADE_LEADS,
-  },
-  {
-    match: /\b(join|recruit|follow|come with|stronghold|garrison|settlement)\b/i,
-    replies: RECRUIT_LEADS,
-  },
-  {
-    match: /\b(hello|greetings|hail|hi|who are you|your name)\b/i,
-    replies: [
-      'I am who you see before you. What matters is what you need.',
-      'Names are cheap in these times. Actions are the only currency that counts.',
-      'You know my face and my faction. That is enough.',
-    ],
-  },
-  {
-    match: /\b(weather|fog|rain|storm|moon|sky)\b/i,
-    replies: [
-      'The skies here are never kind. Read them well or perish.',
-      'I have stopped trusting clear skies. They never last.',
-    ],
-  },
-  {
-    match: /\b(danger|threat|enemy|undead|corpse|monster|beast|necromancer)\b/i,
-    replies: [
-      'The dead do not care about courage. Only steel and fire turn them.',
-      'If you seek a fight, the night will find you soon enough.',
-      'Every creature out there has a weakness. Learn it or die.',
-    ],
-  },
-  {
-    match: /\b(build|wall|fortif|tower|gate|barricade|palisade)\b/i,
-    replies: [
-      'Walls save lives. I have seen too many die for lack of timber.',
-      'Fortify what you can. The dead test every weakness.',
-    ],
-  },
-  {
-    match: /\b(help|aid|assist|save|protect|defend)\b/i,
-    replies: [
-      'Help is earned, not given. Prove yourself and the order stands with you.',
-      'We all need aid in these times. What can you offer in return?',
-    ],
-  },
-  {
-    match: /\b(thank|appreciate|grateful)\b/i,
-    replies: [
-      'Save your thanks. Survive the night — that is gratitude enough.',
-      'Words cost nothing. Deeds are what I remember.',
-    ],
-  },
-  {
-    match: /\b(die|death|doom|end|hopeless|lost|give up)\b/i,
-    replies: [
-      'Despair is a luxury the living cannot afford. Get up and fight.',
-      'We all feel it. The difference is who keeps standing.',
-    ],
-  },
-];
+// Dialogue response banks and weighted intent engine live in ./npcChatEngine.ts (100% offline).
 
 function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['questOffer']> {
   const scale = 1 + Math.floor((ctx.worldContext.day + ctx.playerLevel) / 4) * 0.25;
@@ -1132,87 +965,10 @@ function generateTrade(ctx: DialogueContext): DMDialogueResponse['tradeOffer'] {
 }
 
 export function generateDialogue(ctx: DialogueContext): DMDialogueResponse {
-  const tier = standingTier(ctx.factionRep);
-  const msg = ctx.playerMessage.toLowerCase().trim();
-  const hostile = tier === 'hostile';
-
-  let replyText: string;
-  let mood = pick(MOODS);
-
-  if (hostile) {
-    if (/\b(trade|buy|sell|shop|goods|wares?)\b/i.test(msg)) {
-      replyText = pick(REFUSE_TRADE);
-      mood = 'Cold';
-    } else if (/\b(join|recruit|follow|come with)\b/i.test(msg)) {
-      replyText = pick(REFUSE_RECRUIT);
-      mood = 'Cold';
-    } else {
-      replyText = `${pick(OPENERS.hostile)} ${pick(GENERIC_REPLIES)}`;
-      mood = 'Cold';
-    }
-
-    return {
-      reply: replyText,
-      mood,
-      willingToJoin: false,
-      questOffer: null,
-      tradeOffer: null,
-    };
-  }
-
-  const opener = pick(OPENERS[tier]);
-  let body = pick(GENERIC_REPLIES);
-  let shouldOfferQuest = false;
-  let shouldOfferTrade = false;
-  let willingToJoin = false;
-
-  const matched = PLAYER_KEYWORDS.find((k) => k.match.test(msg));
-  if (matched) {
-    body = pick(matched.replies);
-    if (matched === PLAYER_KEYWORDS[0]) shouldOfferQuest = true;
-    if (matched === PLAYER_KEYWORDS[1] && ctx.canTrade) shouldOfferTrade = true;
-    if (matched === PLAYER_KEYWORDS[2] && ctx.canRecruit) willingToJoin = true;
-  } else {
-    const weatherKey = Object.keys(WEATHER_REPLIES).find((w) => msg.includes(w));
-    if (weatherKey && WEATHER_REPLIES[weatherKey]) {
-      body = pick(WEATHER_REPLIES[weatherKey]);
-    }
-
-    const phaseKey = Object.keys(PHASE_REPLIES).find((p) => msg.includes(p.toLowerCase()));
-    if (phaseKey && PHASE_REPLIES[phaseKey]) {
-      body = pick(PHASE_REPLIES[phaseKey]);
-    }
-  }
-
-  if (chance(0.12)) shouldOfferQuest = true;
-  if (ctx.canTrade && chance(0.1)) shouldOfferTrade = true;
-  if (ctx.canRecruit && chance(0.08)) willingToJoin = true;
-
-  if (tier === 'friendly' || tier === 'honored' || tier === 'exalted') {
-    if (chance(0.15)) willingToJoin = ctx.canRecruit ? true : willingToJoin;
-  }
-
-  const questLead = shouldOfferQuest ? ' ' + pick(QUEST_LEADS) : '';
-  const tradeLead = shouldOfferTrade ? ' ' + pick(TRADE_LEADS) : '';
-
-  replyText = `${opener} ${body}${questLead}${tradeLead}`;
-
-  if (replyText.length > 280) {
-    replyText = replyText.slice(0, 277) + '...';
-  }
-
-  const qOffer = shouldOfferQuest ? generateQuest(ctx) : null;
-  if (qOffer) {
-    qOffer.rewardGold = Math.max(1200, Math.round(qOffer.rewardGold * 0.72));
-  }
-
-  return {
-    reply: replyText,
-    mood,
-    willingToJoin,
-    questOffer: qOffer,
-    tradeOffer: shouldOfferTrade ? generateTrade(ctx) : null,
-  };
+  return generateOfflineChatReply(ctx, {
+    createQuest: () => generateQuest(ctx),
+    createTrade: () => generateTrade(ctx),
+  });
 }
 
 const CHRONICLE_TEMPLATES: Record<string, string[]> = {
@@ -1297,51 +1053,17 @@ export function generateChronicle(params: {
   return text;
 }
 
-export function generateNpcGreeting(ctx: DialogueContext): { text: string; mood: string } {
-  const tier = standingTier(ctx.factionRep);
-  if (tier === 'hostile') {
-    return {
-      text: `Keep your distance, outsider. Your standing with ${ctx.factionName} is poor — earn our trust or offer tribute before asking favors.`,
-      mood: 'Guarded',
-    };
-  }
-  if (ctx.faction === 'patron') {
-    return { text: 'The ember flickers, child of another world. What burdens your spirit before the dark closes in?', mood: 'Watchful' };
-  }
-  if (ctx.occupation === 'doctor') {
-    return {
-      text: `Step inside the infirmary and mind the simmering tinctures. Need poultices, medicinal seeds, or a chirurgeon’s dressing for your wounds?`,
-      mood: 'Watchful',
-    };
-  }
-  if (ctx.occupation === 'tavernkeeper') {
-    return {
-      text: `Pull up an oak stool by the hearth! We’ve foaming ale on tap, golden honey mead, and hot pottage fresh from the kettle.`,
-      mood: 'Cordial',
-    };
-  }
-  if (ctx.occupation === 'brewer') {
-    return {
-      text: `Mind the steam rising off the copper kettles — we’re mashing barley malt and hops today. Seeking casks, seed cuttings, or brewing lore?`,
-      mood: 'Cordial',
-    };
-  }
-  if (ctx.occupation === 'beekeeper') {
-    return {
-      text: `Move gently past the woven skeps and the bees won’t mind you. I’ve raw honeycomb, sealed honey jars, and clean beeswax candles for trade.`,
-      mood: 'Watchful',
-    };
-  }
-  if (ctx.occupation === 'baker') {
-    return {
-      text: `Fresh loaves are just coming off the brick hearth. Care for barley bread, glazed honey cake, or baking lore?`,
-      mood: 'Cordial',
-    };
-  }
-  if (ctx.faction === 'merchant' || ctx.faction === 'guild') {
-    return { text: `Well met under ${ctx.factionName} banners. Looking to trade, take a contract, or hear news of the roads?`, mood: 'Cordial' };
-  }
-  return { text: 'Keep your lantern low. What brings you out past the palisades?', mood: 'Watchful' };
+export function generateNpcGreeting(
+  ctx: Omit<DialogueContext, 'playerMessage'> & { playerMessage?: string }
+): {
+  text: string;
+  mood: string;
+  replyId: string;
+  topicId: string;
+  npcAskedQuestion: boolean;
+  suggestedQuestions: DialoguePromptOption[];
+} {
+  return buildOfflineNpcGreeting(ctx);
 }
 
 export function getTeachableRecipesForNpc(

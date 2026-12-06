@@ -423,7 +423,10 @@ export function CharacterEquipModal({
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-lg font-bold text-[#f5e7c6] truncate">
-                {character.name} <span className="text-[#a89275] font-normal">· {race.name}</span>
+                {character.name}{' '}
+                <span className="text-[#a89275] font-normal">
+                  · {race.name} · {character.gender === 'female' ? 'Female' : 'Male'}
+                </span>
               </h2>
               <div className="text-xs text-[#cbb692] font-mono-tabular flex flex-wrap items-center gap-x-2">
                 <span>

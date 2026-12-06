@@ -1,4 +1,4 @@
-import { CropPlot, PixelGrid16, RemotePlayer, TileOverride, WeatherType, WorldSave } from '../types/game';
+import { CharacterGender, CropPlot, PixelGrid16, RaceId, RemotePlayer, TileOverride, WeatherType, WorldSave } from '../types/game';
 
 export interface SharedWorldSnapshot {
   day: number;
@@ -116,6 +116,8 @@ export class MultiplayerClient {
     hp: number;
     maxHp: number;
     sprite: PixelGrid16;
+    race?: RaceId;
+    gender?: CharacterGender;
   } | null = null;
   private shouldReconnect = false;
   private reconnectTimer: number | null = null;
@@ -138,6 +140,8 @@ export class MultiplayerClient {
       hp: number;
       maxHp: number;
       sprite: PixelGrid16;
+      race?: RaceId;
+      gender?: CharacterGender;
     },
     serverAddress?: string
   ) {
@@ -204,6 +208,11 @@ export class MultiplayerClient {
             stealthing: msg.stealthing,
             blocking: msg.blocking,
             sprite: msg.sprite,
+            race:
+              msg.race === 'elf' || msg.race === 'dwarf' || msg.race === 'ashborn' || msg.race === 'human'
+                ? msg.race
+                : undefined,
+            gender: msg.gender === 'female' ? 'female' : msg.gender === 'male' ? 'male' : undefined,
             swingTimer: msg.swingTimer,
             lastSeen: Date.now(),
           });

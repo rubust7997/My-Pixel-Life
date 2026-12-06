@@ -49,6 +49,7 @@ export function ColonistModal({ colonists, onChangeRole, onClose }: ColonistModa
                         spriteKey={col.spriteKey}
                         occupation={col.role}
                         race={col.race}
+                        gender={col.gender}
                         size={36}
                       />
                     </div>

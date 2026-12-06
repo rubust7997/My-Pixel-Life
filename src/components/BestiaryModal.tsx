@@ -52,12 +52,18 @@ const ENEMY_ORDER: EnemyKind[] = [
   'ash_spider',
   'blight_hound',
   'dire_bat',
+  'mana_slime',
+  'forest_dryad',
   'fog_stalker',
   'wraith',
   'crypt_knight',
+  'mire_basilisk',
+  'sun_griffin',
+  'frost_wyvern',
   'necromancer',
   'plague_rider',
   'bone_golem',
+  'ember_phoenix',
 ];
 
 const CHAMPION_ORDER: ChampionBestiaryId[] = [

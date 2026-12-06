@@ -444,6 +444,7 @@ export interface BestiaryEntry {
 }
 
 export type PaperDollView = 'left' | 'center' | 'right';
+export type CharacterGender = 'male' | 'female';
 
 export type ProfessionSkillKey =
   | 'cooking'
@@ -459,6 +460,7 @@ export interface CharacterSave {
   name: string;
   title: string;
   race: RaceId;
+  gender?: CharacterGender;
   specializedClass: string | null;
   combatStyle: CombatStyleUsage;
   sprite: PixelGrid16;
@@ -535,6 +537,7 @@ export interface Colonist {
   hitFlash: number;
   spriteKey: string;
   race?: RaceId;
+  gender?: CharacterGender;
   personality: string;
   targetId?: string;
 }
@@ -551,7 +554,13 @@ export type EnemyKind =
   | 'plague_rider'
   | 'bandit_raider'
   | 'ash_spider'
-  | 'bone_golem';
+  | 'bone_golem'
+  | 'mana_slime'
+  | 'forest_dryad'
+  | 'frost_wyvern'
+  | 'mire_basilisk'
+  | 'sun_griffin'
+  | 'ember_phoenix';
 
 export type EnemyAIState = 'patrol' | 'stalk' | 'hunt' | 'flee' | 'bash';
 
@@ -751,6 +760,7 @@ export interface WorldNPC {
     | 'beekeeper'
     | 'baker';
   race?: RaceId;
+  gender?: CharacterGender;
   guardKind?: 'spearman' | 'archer';
   townName?: string;
   attackCooldown?: number;
@@ -841,6 +851,8 @@ export interface RemotePlayer {
   stealthing: boolean;
   blocking: boolean;
   sprite: PixelGrid16;
+  race?: RaceId;
+  gender?: CharacterGender;
   swingTimer: number;
   lastSeen: number;
 }
@@ -1130,9 +1142,23 @@ export interface ChronicleEntry {
   tone: 'omen' | 'god' | 'npc' | 'coop' | 'system';
 }
 
+export type DialoguePromptCategory = 'suggested' | 'world' | 'craft' | 'personal' | 'action';
+
+export interface DialoguePromptOption {
+  id: string;
+  label: string;
+  text: string;
+  category: DialoguePromptCategory;
+  topicHint?: string;
+}
+
 export interface DMDialogueResponse {
   reply: string;
   mood: string;
+  topicId?: string;
+  replyId?: string;
+  npcAskedQuestion?: boolean;
+  suggestedQuestions?: DialoguePromptOption[];
   questOffer?: {
     title: string;
     description: string;
@@ -1150,3 +1176,4 @@ export interface DMDialogueResponse {
   } | null;
   willingToJoin?: boolean;
 }
+

@@ -24,6 +24,7 @@ import {
   createForgedArmor,
   createForgedShield,
   createForgedWeapon,
+  FORGE_MATERIALS,
   MODULAR_TEMPLATES,
   previewModularCraft,
 } from './modularForge';
@@ -891,5 +892,111 @@ test('computeGearSalvageYield recovers materials for modular and standard gear w
   assert.equal(clothYield.find((y) => y.id === 'woven_cloth')?.count, 2);
   assert.equal(clothYield.find((y) => y.id === 'leather_straps')?.count, 1);
 });
+
+test('mythical creatures, 21 new items/sprites, forge materials, and recipes are complete and valid', () => {
+  const mythicalKinds = [
+    'mana_slime',
+    'forest_dryad',
+    'mire_basilisk',
+    'sun_griffin',
+    'frost_wyvern',
+    'ember_phoenix',
+  ] as const;
+
+  for (const kind of mythicalKinds) {
+    const def = BESTIARY_DEFS[kind];
+    assert.ok(def, `expected BESTIARY_DEFS.${kind}`);
+    assert.equal(def.category, 'Mythical', `expected Mythical category for ${kind}`);
+    assert.ok((def.baseHp ?? 0) > 0, `expected positive baseHp for ${kind}`);
+    assert.ok((def.baseDamage ?? 0) > 0, `expected positive baseDamage for ${kind}`);
+    assert.ok((def.baseSpeed ?? 0) > 0, `expected positive baseSpeed for ${kind}`);
+    assert.ok(def.habitat && def.habitat.length > 0, `expected habitat for ${kind}`);
+    assert.ok(def.lore && def.lore.length > 0, `expected lore for ${kind}`);
+    assert.ok(Array.isArray(def.drops) && def.drops.length > 0, `expected drops for ${kind}`);
+    for (const dropId of def.drops) {
+      if (dropId === 'gold_coin' || dropId === 'soul_shard') continue;
+      assert.ok(ITEM_CATALOG[dropId], `expected drop ${dropId} for ${kind} in ITEM_CATALOG`);
+    }
+  }
+  assert.equal(BESTIARY_DEFS.ember_phoenix.threat, 'Boss');
+
+  const newItems = [
+    'mana_gel',
+    'wyvern_scale',
+    'basilisk_fang',
+    'griffin_feather',
+    'phoenix_ash',
+    'fae_crystal',
+    'mythril_ingot',
+    'dragonscale_leather',
+    'mana_slime_jelly',
+    'aether_draught',
+    'phoenix_elixir',
+    'basilisk_antivenom',
+    'wyvern_broth',
+    'apple_tart',
+    'mushroom_pie',
+    'shepherds_stew',
+    'berry_jam',
+    'fae_nectar_mead',
+    'ember_spiced_ale',
+    'smoked_cheese_wheel',
+    'trail_mix',
+  ] as const;
+
+  const spriteHashes = new Set<string>();
+  for (const id of newItems) {
+    assert.ok(ITEM_CATALOG[id], `expected ITEM_CATALOG.${id}`);
+    const sprite = ITEM_SPRITES[id];
+    assert.equal(isValidSpriteGrid(sprite), true, `expected valid 16x16 sprite for ${id}`);
+    const hash = sprite.join('|');
+    assert.equal(spriteHashes.has(hash), false, `expected distinct sprite for ${id}`);
+    spriteHashes.add(hash);
+    assert.ok(MARKET_ITEM_META[id] && MARKET_ITEM_META[id].baseValue > 0, `expected market entry for ${id}`);
+  }
+
+  for (const matId of [
+    'mythril_ingot',
+    'dragonscale_leather',
+    'wyvern_scale',
+    'basilisk_fang',
+    'griffin_feather',
+    'fae_crystal',
+    'phoenix_ash',
+  ] as const) {
+    const spec = FORGE_MATERIALS[matId];
+    assert.ok(spec, `expected FORGE_MATERIALS.${matId}`);
+    assert.ok(spec.tags.length > 0, `expected forge tags for ${matId}`);
+    assert.ok(spec.durabilityRating > 0 && spec.valueCopper > 0, `expected valid stats for ${matId}`);
+  }
+
+  const recipeById = new Map(CRAFTING_RECIPES.map((r) => [r.id, r]));
+  const expectedStations: Record<string, string | undefined> = {
+    r_trail_mix: undefined,
+    r_mythril_ingot: 'smelter',
+    r_dragonscale_leather: 'tanning_vat',
+    r_phoenix_elixir: 'apothecary_bench',
+    r_aether_draught: 'apothecary_bench',
+    r_basilisk_antivenom: 'apothecary_bench',
+    r_wyvern_broth: 'campfire',
+    r_shepherds_stew: 'campfire',
+    r_mana_slime_jelly: 'campfire',
+    r_berry_jam: 'campfire',
+    r_apple_tart: 'bakery_oven',
+    r_mushroom_pie: 'bakery_oven',
+    r_fae_nectar_mead: 'brewing_vat',
+    r_ember_spiced_ale: 'brewing_vat',
+    r_smoked_cheese_wheel: 'smoke_rack',
+    r_griffin_arrows: 'carpenter_bench',
+    r_basilisk_bolts: 'carpenter_bench',
+    r_wyvern_repair_kit: 'anvil',
+  };
+  for (const [recipeId, station] of Object.entries(expectedStations)) {
+    const rec = recipeById.get(recipeId);
+    assert.ok(rec, `expected recipe ${recipeId}`);
+    assert.equal(rec.station, station, `expected recipe ${recipeId} on station ${String(station)}`);
+  }
+});
+
 
 

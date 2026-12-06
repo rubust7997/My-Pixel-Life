@@ -2,12 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { findNearestWalkableAdjacentTile } from './floorNavigation';
 import {
+  detectExteriorBuildingWall,
   generateBuildingFloorLayout,
   getBuildingInteriorSpec,
   INTERIOR_LAYOUT_VERSION,
+  isBuildingWallTile,
+  syncInteriorFloorWalls,
   type InteriorBuildingKind,
 } from './interiorLayouts';
-import { isTileSolid } from './worldGen';
+import { InfiniteWorldStore, isTileSolid } from './worldGen';
+import { REGION_ORDER } from './regions';
 import { getStorageContainerMeta, isStorageContainerTile } from './simulation';
 import type { TileType } from '../types/game';
 
@@ -229,5 +233,66 @@ test('all storage-named furniture tiles expose storage container metadata', () =
   assert.equal(isStorageContainerTile('wood_wall'), false);
   assert.equal(isStorageContainerTile('oak_bench'), false);
   assert.equal(isStorageContainerTile('forge'), false);
+});
+
+test('interior generation and wall syncing match exterior building wall materials across all five provinces', () => {
+  for (const wallMat of ['wood_wall', 'stone_wall', 'brick_wall', 'wood_palisade'] as const) {
+    for (const kind of ['hall', 'tavern', 'smithy', 'cottage', 'brewery', 'storehouse'] as const) {
+      const fm = generateBuildingFloorLayout(1, kind, {
+        width: getBuildingInteriorSpec(kind).width,
+        height: getBuildingInteriorSpec(kind).height,
+        wallTile: wallMat,
+      });
+      assert.equal(fm.wallTile, wallMat, `${kind} should record wallTile=${wallMat}`);
+      for (let y = 0; y < fm.height; y++) {
+        for (let x = 0; x < fm.width; x++) {
+          const t = fm.tiles[y * fm.width + x];
+          if (isBuildingWallTile(t)) {
+            assert.equal(
+              t,
+              wallMat,
+              `${kind} interior wall at (${x},${y}) must match exterior ${wallMat} (got ${t})`
+            );
+          }
+        }
+      }
+    }
+  }
+
+  // Re-skinning an existing unmodified interior updates perimeter and partition walls without moving furniture
+  const legacyTavern = generateBuildingFloorLayout(1, 'tavern', {
+    width: 17,
+    height: 13,
+    wallTile: 'stone_wall',
+  });
+  const doorBefore = legacyTavern.tiles[(legacyTavern.height - 1) * legacyTavern.width + 8];
+  assert.equal(syncInteriorFloorWalls(legacyTavern, 'brick_wall'), true);
+  assert.equal(legacyTavern.wallTile, 'brick_wall');
+  assert.equal(legacyTavern.tiles[(legacyTavern.height - 1) * legacyTavern.width + 8], doorBefore);
+  for (const t of legacyTavern.tiles) {
+    if (isBuildingWallTile(t)) {
+      assert.equal(t, 'brick_wall');
+    }
+  }
+
+  // Every stamped building across all 5 provinces records its exterior wall and detects the exact same material
+  for (const regionId of REGION_ORDER) {
+    const store = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, regionId);
+    assert.ok(store.buildingWalls.size > 0, `expected buildingWalls in ${regionId}`);
+    for (const [doorKey, recordedWall] of store.buildingWalls.entries()) {
+      const [dtx, dty] = doorKey.split(',').map(Number);
+      const detected = detectExteriorBuildingWall(
+        dtx,
+        dty,
+        (wx, wy) => store.getTile(wx, wy),
+        recordedWall
+      );
+      assert.equal(
+        detected,
+        recordedWall,
+        `${regionId} building at (${dtx},${dty}) detected ${detected} vs recorded ${recordedWall}`
+      );
+    }
+  }
 });
 

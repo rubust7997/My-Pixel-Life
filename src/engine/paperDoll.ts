@@ -1,4 +1,4 @@
-import { AnimalKind, ArmorDef, Enemy, EnemyKind, PaperDollView, PixelGrid16, RaceId, WeaponKind, WorldAnimal } from '../types/game';
+import { AnimalKind, ArmorDef, CharacterGender, Enemy, EnemyKind, PaperDollView, PixelGrid16, RaceId, WeaponKind, WorldAnimal } from '../types/game';
 import {
   ITEM_SPRITES,
   PAPER_DOLL_H,
@@ -61,7 +61,13 @@ export type PaperDollHeldTool =
   | 'cleaver'
   | 'fishing_rod';
 
+export type PaperDollHairStyle = 'short' | 'long' | 'braid' | 'ponytail' | 'bob';
+
 export interface PaperDollSpec {
+  gender?: CharacterGender;
+  hairStyle?: PaperDollHairStyle;
+  hairRibbon?: string;
+  skirtHem?: boolean;
   skin: string;
   skinShadow: string;
   skinHi: string;
@@ -290,6 +296,145 @@ function hashString(s: string): number {
   return h >>> 0;
 }
 
+const FEMALE_TITLE_TOKENS = new Set([
+  'hostess',
+  'sister',
+  'lady',
+  'dame',
+  'mistress',
+  'matron',
+  'priestess',
+  'huntress',
+  'shieldmaiden',
+  'duchess',
+  'baroness',
+  'queen',
+  'abbess',
+]);
+
+const MALE_TITLE_TOKENS = new Set([
+  'brother',
+  'lord',
+  'sir',
+  'father',
+  'king',
+  'baron',
+  'duke',
+  'abbot',
+  'guildmaster',
+  'quarrymaster',
+  'stablemaster',
+]);
+
+const FEMALE_NAME_TOKENS = new Set([
+  'lyra',
+  'mara',
+  'maren',
+  'hilda',
+  'lysandra',
+  'sylvi',
+  'sera',
+  'brigid',
+  'maeve',
+  'tamsin',
+  'bera',
+  'dahlia',
+  'edda',
+  'jora',
+  'seraphina',
+  'isolde',
+  'freya',
+  'astrid',
+  'sigrid',
+  'ingrid',
+  'nora',
+  'mira',
+  'elena',
+  'clara',
+  'aria',
+  'elara',
+  'faye',
+  'ysolda',
+  'linnea',
+  'helena',
+  'katrin',
+  'agnes',
+  'britta',
+  'greta',
+  'signe',
+  'solveig',
+  'nyssa',
+  'selene',
+  'vivienne',
+  'rosalind',
+  'alice',
+  'brenna',
+]);
+
+const MALE_NAME_TOKENS = new Set([
+  'aurelion',
+  'bram',
+  'thorne',
+  'halvar',
+  'aldous',
+  'corin',
+  'fenn',
+  'vaelen',
+  'aldric',
+  'torvin',
+  'corwin',
+  'kael',
+  'vesper',
+  'bran',
+  'orin',
+  'garin',
+  'tomas',
+  'garret',
+  'durnan',
+  'ansel',
+  'edric',
+  'garrick',
+  'ivo',
+  'kaelen',
+  'torin',
+  'dorian',
+  'corvus',
+  'alden',
+  'alaric',
+  'bjorn',
+  'osric',
+  'ulric',
+  'cedric',
+  'willem',
+  'henrik',
+  'leif',
+  'rurik',
+  'soren',
+]);
+
+/**
+ * Deterministically resolves an NPC's gender from explicit titles/first names,
+ * falling back to a balanced 50/50 hash for gender-neutral or generated names
+ * (so both new and legacy saved worlds have authentic male and female NPCs).
+ */
+export function inferNpcGender(id: string, name: string): CharacterGender {
+  const tokens = name
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+
+  for (const tok of tokens) {
+    if (FEMALE_TITLE_TOKENS.has(tok)) return 'female';
+    if (MALE_TITLE_TOKENS.has(tok)) return 'male';
+  }
+  for (const tok of tokens) {
+    if (FEMALE_NAME_TOKENS.has(tok)) return 'female';
+    if (MALE_NAME_TOKENS.has(tok)) return 'male';
+  }
+  return (hashString(`${id}:${name}`) & 1) === 1 ? 'female' : 'male';
+}
+
 function sampleRegionMain(grid: PixelGrid16, yStart: number, yEnd: number, excludeInk = true): string | null {
   const dim = grid.length === 1024 ? 32 : 16;
   const ys = dim === 16 ? Math.floor(yStart / 2) : yStart;
@@ -310,6 +455,7 @@ function sampleRegionMain(grid: PixelGrid16, yStart: number, yEnd: number, exclu
 export function buildHeroPaperDollSpec(params: {
   heroGrid: PixelGrid16;
   race?: RaceId;
+  gender?: CharacterGender;
   armorSprites?: {
     helm?: PixelGrid16 | null;
     chest?: PixelGrid16 | null;
@@ -325,7 +471,8 @@ export function buildHeroPaperDollSpec(params: {
     belt?: ArmorDef | null;
   };
 }): PaperDollSpec {
-  const { heroGrid, race, armorSprites, armorDefs } = params;
+  const { heroGrid, race, gender = 'male', armorSprites, armorDefs } = params;
+  const isFemale = gender === 'female';
   const grid = isValidSpriteGrid(heroGrid) ? heroGrid : [];
 
   // Infer race if not explicitly passed (e.g. remote players or preview icons)
@@ -486,6 +633,40 @@ export function buildHeroPaperDollSpec(params: {
     };
   }
 
+  spec.gender = gender;
+  if (isFemale) {
+    spec.beard = undefined;
+    spec.beardHi = undefined;
+    spec.skirtHem = true;
+    if (inferredRace === 'elf') {
+      spec.hair = '#f0e2a6';
+      spec.hairHi = '#fff9d9';
+      spec.hairStyle = 'long';
+      spec.hairRibbon = '#3d7550';
+      spec.eye = '#42a3d4';
+    } else if (inferredRace === 'dwarf') {
+      spec.hair = '#c96d28';
+      spec.hairHi = '#f7ab4a';
+      spec.hairStyle = 'braid';
+      spec.hairRibbon = '#f7d66d';
+      spec.eye = '#3d5e7a';
+    } else if (inferredRace === 'ashborn') {
+      spec.hair = '#261d30';
+      spec.hairHi = '#5e4573';
+      spec.hairStyle = 'ponytail';
+      spec.hairRibbon = '#e05545';
+    } else {
+      spec.hair = '#5e331c';
+      spec.hairHi = '#9c5b36';
+      spec.hairStyle = 'long';
+      spec.hairRibbon = '#b83b3b';
+      spec.eye = '#3b73a6';
+    }
+  } else {
+    spec.hairStyle = 'short';
+    spec.skirtHem = false;
+  }
+
   // Layer equipped Helm (inspects material + custom sprite palette)
   const helmGrid = armorSprites?.helm ?? armorDefs?.helm?.sprite;
   if (isValidSpriteGrid(helmGrid) && getSpriteContentBounds(helmGrid)) {
@@ -548,10 +729,13 @@ export function buildNpcPaperDollSpec(params: {
   spriteKey: string;
   occupation?: string;
   race?: RaceId;
+  gender?: CharacterGender;
   guardKind?: 'spearman' | 'archer';
   isElder?: boolean;
 }): PaperDollSpec {
   const { id, name, spriteKey, occupation, race = 'human', guardKind, isElder } = params;
+  const gender: CharacterGender = params.gender ?? inferNpcGender(id, name);
+  const isFemale = gender === 'female';
   const h = hashString(`${id}:${name}`);
 
   const humanSkinTones = ['#e3bc96', '#d6a57c', '#c9936b', '#f0cfb0', '#b57b56'];
@@ -598,6 +782,18 @@ export function buildNpcPaperDollSpec(params: {
             ];
   const [hair, hairHi] = hairPalette[(h >>> 3) % hairPalette.length];
 
+  const femaleHairPool: PaperDollHairStyle[] =
+    race === 'dwarf'
+      ? ['braid', 'braid', 'long']
+      : race === 'elf'
+        ? ['long', 'long', 'ponytail', 'braid']
+        : occupation === 'guard' || occupation === 'hunter' || spriteKey === 'ranger' || spriteKey === 'vanguard'
+          ? ['ponytail', 'braid', 'bob']
+          : ['long', 'braid', 'bob', 'ponytail'];
+  const femaleHairStyle = femaleHairPool[(h >>> 9) % femaleHairPool.length];
+  const ribbonColors = ['#b83b3b', '#cfa16b', '#3d7550', '#4a70a8', '#7c4ba1'];
+  const femaleRibbon = ribbonColors[(h >>> 11) % ribbonColors.length];
+
   const raceEye =
     race === 'ashborn'
       ? '#f7d66d'
@@ -605,10 +801,13 @@ export function buildNpcPaperDollSpec(params: {
         ? h % 2 === 0
           ? '#2f855a'
           : '#4fa3d1'
-        : '#221c24';
+        : isFemale
+          ? (h % 3 === 0 ? '#3b6f9c' : h % 3 === 1 ? '#3c6e4c' : '#2a202c')
+          : '#221c24';
 
-  const hasBeard =
-    race === 'dwarf'
+  const hasBeard = isFemale
+    ? false
+    : race === 'dwarf'
       ? true
       : race === 'elf'
         ? false
@@ -625,12 +824,16 @@ export function buildNpcPaperDollSpec(params: {
   const applyRace = (spec: PaperDollSpec): PaperDollSpec => ({
     ...spec,
     ...raceTraits,
+    gender,
+    hairStyle: isFemale ? femaleHairStyle : 'short',
+    hairRibbon: isFemale ? spec.chestTrim || femaleRibbon : undefined,
+    skirtHem: isFemale,
     skin,
     skinShadow: shadeColor(skin, -26),
     skinHi: shadeColor(skin, 16),
-    eye: race === 'ashborn' || race === 'elf' ? raceEye : spec.eye,
-    beard: race === 'dwarf' ? spec.beard ?? hair : race === 'elf' ? undefined : spec.beard,
-    beardHi: race === 'dwarf' ? spec.beardHi ?? hairHi : race === 'elf' ? undefined : spec.beardHi,
+    eye: race === 'ashborn' || race === 'elf' || isFemale ? raceEye : spec.eye,
+    beard: isFemale ? undefined : race === 'dwarf' ? spec.beard ?? hair : race === 'elf' ? undefined : spec.beard,
+    beardHi: isFemale ? undefined : race === 'dwarf' ? spec.beardHi ?? hairHi : race === 'elf' ? undefined : spec.beardHi,
   });
 
   // Elder / Guildmaster
@@ -1393,12 +1596,169 @@ function makePartCanvas(
   return c;
 }
 
+function getBlushColor(skin: string, horns?: boolean): string {
+  if (horns || luma(skin) < 105) return '#cc4b4b';
+  return luma(skin) > 195 ? '#eba4a4' : '#d98a84';
+}
+
+function getLipColor(skin: string, horns?: boolean): string {
+  if (horns || luma(skin) < 105) return '#7d1e26';
+  return luma(skin) > 195 ? '#d4797d' : '#b86266';
+}
+
+/**
+ * Draws the flowing back-hair layer (long waves, twin braids, high ponytail, or bob)
+ * behind the torso and head so female silhouettes read clearly even under hoods or armor.
+ */
+function drawBackHair(
+  ctx: CanvasRenderingContext2D,
+  s: PaperDollSpec,
+  view: 'center' | 'side',
+  bob: number,
+  stride: number
+) {
+  if (s.gender !== 'female') return;
+  const style: PaperDollHairStyle = s.hairStyle ?? 'long';
+  if (style === 'short') return;
+
+  const ink = '#141013';
+  const dark = shadeColor(s.hair, -22);
+  const ribbon = s.hairRibbon || '#cfa16b';
+
+  ctx.save();
+  if (view === 'center') {
+    const sway = Math.round(stride * 0.6);
+    if (style === 'long') {
+      // Lush wavy mane framing both sides down past the shoulders
+      ctx.fillStyle = ink;
+      ctx.fillRect(-8, -22 - bob, 16, 15);
+      ctx.fillRect(-9 + sway, -12 - bob, 6, 8);
+      ctx.fillRect(3 + sway, -12 - bob, 6, 8);
+      ctx.fillStyle = dark;
+      ctx.fillRect(-7, -21 - bob, 14, 13);
+      ctx.fillStyle = s.hair;
+      ctx.fillRect(-8 + sway, -11 - bob, 4, 6);
+      ctx.fillRect(4 + sway, -11 - bob, 4, 6);
+      ctx.fillRect(-7, -20 - bob, 3, 12);
+      ctx.fillRect(4, -20 - bob, 3, 12);
+      ctx.fillStyle = s.hairHi;
+      ctx.fillRect(-7, -19 - bob, 1, 7);
+      ctx.fillRect(6, -19 - bob, 1, 7);
+      ctx.fillRect(-7 + sway, -10 - bob, 1, 3);
+      ctx.fillRect(6 + sway, -10 - bob, 1, 3);
+    } else if (style === 'braid') {
+      // Twin woven plaits flanking shoulders with golden hair clasps
+      for (const side of [-1, 1] as const) {
+        const bx = side < 0 ? -7 : 4;
+        ctx.fillStyle = ink;
+        ctx.fillRect(bx - 1, -20 - bob, 4, 17);
+        for (let py = -19; py <= -5; py++) {
+          const even = ((py + 30) & 1) === 0;
+          ctx.fillStyle = even ? s.hairHi : s.hair;
+          ctx.fillRect(bx, py - bob, 2, 1);
+          if (py === -7) {
+            ctx.fillStyle = ribbon;
+            ctx.fillRect(bx, py - bob, 2, 1);
+          }
+        }
+        ctx.fillStyle = dark;
+        ctx.fillRect(bx, -5 - bob, 2, 1);
+      }
+    } else if (style === 'ponytail') {
+      // Fluffy crown volume + side tail tips visible behind the head/neck
+      ctx.fillStyle = ink;
+      ctx.fillRect(-6, -26 - bob, 12, 5);
+      ctx.fillRect(-7, -21 - bob, 14, 10);
+      ctx.fillStyle = s.hair;
+      ctx.fillRect(-5, -25 - bob, 10, 4);
+      ctx.fillRect(-6, -20 - bob, 12, 8);
+      ctx.fillStyle = s.hairHi;
+      ctx.fillRect(-3, -25 - bob, 6, 2);
+      ctx.fillStyle = ribbon;
+      ctx.fillRect(-2, -23 - bob, 4, 1);
+    } else if (style === 'bob') {
+      // Rounded shoulder-skimming bob framing the jaw
+      ctx.fillStyle = ink;
+      ctx.fillRect(-8, -22 - bob, 16, 12);
+      ctx.fillStyle = s.hair;
+      ctx.fillRect(-7, -21 - bob, 14, 10);
+      ctx.fillStyle = s.hairHi;
+      ctx.fillRect(-6, -20 - bob, 2, 6);
+      ctx.fillRect(4, -20 - bob, 2, 6);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // 3/4 side view (facing +x): back hair trails gracefully toward -x and sways with walk stride
+  ctx.translate(-5, -20 - bob);
+  ctx.rotate(stride * 0.14);
+  if (style === 'long') {
+    ctx.fillStyle = ink;
+    ctx.fillRect(-5, -2, 7, 17);
+    ctx.fillRect(-6, 5, 6, 11);
+    ctx.fillRect(-5, 14, 4, 4);
+    ctx.fillStyle = dark;
+    ctx.fillRect(-4, -1, 5, 15);
+    ctx.fillStyle = s.hair;
+    ctx.fillRect(-5, 6, 5, 9);
+    ctx.fillRect(-4, 13, 3, 4);
+    ctx.fillRect(-4, 0, 4, 8);
+    ctx.fillStyle = s.hairHi;
+    ctx.fillRect(-3, 1, 2, 6);
+    ctx.fillRect(-4, 8, 2, 5);
+  } else if (style === 'braid') {
+    ctx.fillStyle = ink;
+    ctx.fillRect(-4, 0, 5, 17);
+    ctx.fillRect(-5, 10, 4, 8);
+    for (let y = 1; y <= 15; y++) {
+      const shift = y >= 10 ? -1 : 0;
+      ctx.fillStyle = (y & 1) === 0 ? s.hairHi : s.hair;
+      ctx.fillRect(-3 + shift, y, 3, 1);
+      ctx.fillStyle = dark;
+      ctx.fillRect(-3 + shift + (y % 2), y, 1, 1);
+    }
+    ctx.fillStyle = ribbon;
+    ctx.fillRect(-4, 14, 3, 1);
+    ctx.fillStyle = s.hairHi;
+    ctx.fillRect(-4, 16, 2, 1);
+  } else if (style === 'ponytail') {
+    // High swept ponytail tied with bright ribbon
+    ctx.fillStyle = ribbon;
+    ctx.fillRect(-2, -3, 3, 3);
+    ctx.fillStyle = ink;
+    ctx.fillRect(-7, -4, 6, 7);
+    ctx.fillRect(-8, 1, 6, 9);
+    ctx.fillRect(-7, 9, 4, 4);
+    ctx.fillStyle = s.hair;
+    ctx.fillRect(-6, -3, 4, 6);
+    ctx.fillRect(-7, 2, 4, 7);
+    ctx.fillRect(-6, 9, 2, 3);
+    ctx.fillStyle = s.hairHi;
+    ctx.fillRect(-5, -3, 2, 4);
+    ctx.fillRect(-6, 3, 2, 4);
+  } else if (style === 'bob') {
+    ctx.fillStyle = ink;
+    ctx.fillRect(-4, -1, 6, 10);
+    ctx.fillStyle = s.hair;
+    ctx.fillRect(-3, 0, 4, 8);
+    ctx.fillStyle = s.hairHi;
+    ctx.fillRect(-2, 1, 2, 5);
+  }
+  ctx.restore();
+}
+
 function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
+  const isFemale = s.gender === 'female';
   const key = [
     'head',
+    isFemale ? 'F' : 'M',
+    s.hairStyle || 'short',
+    s.hairRibbon || '',
     s.skin,
     s.eye,
     s.hair,
+    s.hairHi,
     s.beard || '',
     s.elfEars ? 1 : 0,
     s.horns ? 1 : 0,
@@ -1411,10 +1771,10 @@ function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
   // 20x18 crisp pixel canvas centered around (10, 12)
   return makePartCanvas(key, 20, 18, (px, ctx) => {
     const ink = '#141013';
-    // Base skull / jaw (x: 5..14, y: 5..15)
+    // Base skull / jaw (female jaw tapers slightly softer at y = 13..14)
     for (let y = 5; y <= 14; y++) {
-      const xMin = y === 5 || y === 14 ? 6 : 5;
-      const xMax = y === 5 || y === 14 ? 14 : 15;
+      const xMin = y === 5 ? 6 : y === 14 ? (isFemale ? 7 : 6) : y === 13 && isFemale ? 6 : 5;
+      const xMax = y === 5 ? 14 : y === 14 ? (isFemale ? 13 : 14) : 15;
       for (let x = xMin; x <= xMax; x++) {
         const border = y === 5 || y === 14 || x === xMin || x === xMax;
         if (border) px(x, y, ink);
@@ -1450,33 +1810,72 @@ function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
     px(13, 9, s.eye);
     px(12, 10, '#f5f2ea');
     px(13, 10, '#141013');
-    // Subtle eyebrows
-    px(8, 8, s.hair);
-    px(9, 8, s.hair);
-    px(12, 8, s.hair);
-    px(13, 8, s.hair);
 
-    // Hair base (top & back locks)
-    if (s.headgear === 'none' || s.headgear === 'elf_circlet' || s.headgear === 'ember_crown' || s.headgear === 'elder_crown') {
+    if (isFemale) {
+      // Crisp outer eyelash flicks, bright eye sparkle, rosy cheek blush, & soft lip tint
+      px(7, 9, ink);
+      px(14, 9, ink);
+      px(8, 8, shadeColor(s.hair, -10));
+      px(9, 8, s.hair);
+      px(12, 8, s.hair);
+      px(13, 8, shadeColor(s.hair, -10));
+      const blush = getBlushColor(s.skin, s.horns);
+      px(7, 11, blush);
+      px(13, 11, blush);
+      px(11, 12, getLipColor(s.skin, s.horns));
+    } else {
+      // Subtle eyebrows
+      px(8, 8, s.hair);
+      px(9, 8, s.hair);
+      px(12, 8, s.hair);
+      px(13, 8, s.hair);
+    }
+
+    // Hair base (top & swept bangs / side locks)
+    const openCrown =
+      s.headgear === 'none' ||
+      s.headgear === 'elf_circlet' ||
+      s.headgear === 'ember_crown' ||
+      s.headgear === 'elder_crown' ||
+      s.headgear === 'ashborn_horns';
+    if (openCrown) {
       for (let x = 5; x <= 14; x++) {
         px(x, 4, ink);
         px(x, 5, s.hairHi);
         px(x, 6, s.hair);
       }
-      px(6, 7, s.hair);
-      px(7, 7, s.hair);
-      px(13, 7, s.hairHi);
-      px(14, 7, s.hair);
-      px(4, 6, ink);
-      px(4, 7, ink);
-      px(4, 8, ink);
-      px(5, 6, s.hair);
-      px(5, 7, s.hair);
-      px(5, 8, s.hair);
+      if (isFemale) {
+        // Fuller crown & swept side-parted bangs
+        for (let x = 6; x <= 14; x++) px(x, 3, ink);
+        for (let x = 6; x <= 13; x++) px(x, 4, x % 3 === 0 ? s.hairHi : s.hair);
+        px(6, 7, s.hair);
+        px(7, 7, s.hairHi);
+        px(8, 7, s.hair);
+        px(13, 7, s.hairHi);
+        px(14, 7, s.hair);
+        // Side framing lock running down past cheek & jaw
+        for (let y = 6; y <= 15; y++) {
+          px(4, y, ink);
+          px(5, y, y <= 10 ? s.hairHi : s.hair);
+          if (y <= 13) px(6, y, s.hair);
+        }
+        px(5, 16, ink);
+      } else {
+        px(6, 7, s.hair);
+        px(7, 7, s.hair);
+        px(13, 7, s.hairHi);
+        px(14, 7, s.hair);
+        px(4, 6, ink);
+        px(4, 7, ink);
+        px(4, 8, ink);
+        px(5, 6, s.hair);
+        px(5, 7, s.hair);
+        px(5, 8, s.hair);
+      }
     }
 
-    // Beard (Dwarves, Elders, Townsfolk)
-    if (s.beard) {
+    // Beard (Dwarves, Elders, Townsfolk — never on female sprites)
+    if (s.beard && !isFemale) {
       for (let x = 6; x <= 14; x++) {
         px(x, 12, s.beard);
         px(x, 13, x % 2 === 0 ? s.beardHi || s.beard : s.beard);
@@ -1510,6 +1909,17 @@ function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
         px(7, 5, s.headgearTrim);
         px(13, 5, s.headgearTrim);
       }
+      if (isFemale) {
+        // Swept bangs & flowing side lock peeking naturally out from inside the hood
+        for (let x = 7; x <= 13; x++) px(x, 6, x % 2 === 0 ? s.hairHi : s.hair);
+        px(7, 7, s.hair);
+        px(14, 7, s.hair);
+        for (let y = 8; y <= 15; y++) {
+          px(5, y, ink);
+          px(6, y, y <= 11 ? s.hairHi : s.hair);
+        }
+        px(6, 16, ink);
+      }
     } else if (s.headgear === 'steel_helm' || s.headgear === 'dwarf_helm' || s.headgear === 'barbute_helm') {
       for (let y = 2; y <= 7; y++) {
         const xl = y === 2 ? 6 : 4;
@@ -1519,15 +1929,16 @@ function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
           px(x, y, border ? ink : y <= 4 ? s.headgearHi : s.headgearMain);
         }
       }
-      // Cheekplates & noseguard
-      for (let y = 7; y <= 12; y++) {
+      // Cheekplates & noseguard (slightly open for female framing braids/locks)
+      const cheekEnd = isFemale ? 11 : 12;
+      for (let y = 7; y <= cheekEnd; y++) {
         px(4, y, ink);
         px(5, y, s.headgearMain);
-        px(6, y, s.headgearHi);
+        if (!isFemale) px(6, y, s.headgearHi);
         px(15, y, ink);
         px(14, y, s.headgearMain);
       }
-      if (s.headgear === 'barbute_helm') {
+      if (s.headgear === 'barbute_helm' && !isFemale) {
         px(10, 7, s.headgearHi);
         px(10, 8, s.headgearMain);
         px(10, 9, s.headgearMain);
@@ -1535,6 +1946,13 @@ function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
       }
       if (s.headgearTrim) {
         for (let x = 7; x <= 13; x++) px(x, 6, s.headgearTrim);
+      }
+      if (isFemale) {
+        for (let y = 8; y <= 15; y++) {
+          px(5, y, y === 15 ? ink : s.hair);
+          px(6, y, y % 2 === 0 ? s.hairHi : s.hair);
+        }
+        px(6, 16, ink);
       }
     } else if (s.headgear === 'elf_circlet' || s.headgear === 'ember_crown' || s.headgear === 'elder_crown') {
       const trim = s.headgearTrim || '#f7d66d';
@@ -1575,6 +1993,14 @@ function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
         px(x, 6, x === 1 || x === 18 ? ink : s.headgearHi);
         px(x, 7, ink);
       }
+      if (isFemale) {
+        for (let y = 8; y <= 15; y++) {
+          px(4, y, ink);
+          px(5, y, y % 2 === 0 ? s.hairHi : s.hair);
+          if (y <= 12) px(6, y, s.hair);
+        }
+        px(5, 16, ink);
+      }
     } else if (s.headgear === 'merchant_beret') {
       for (let y = 2; y <= 6; y++) {
         for (let x = 4; x <= 16; x++) {
@@ -1585,6 +2011,14 @@ function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
       px(14, 1, '#fff4d6');
       px(15, 1, '#f7d66d');
       px(15, 2, '#f7d66d');
+      if (isFemale) {
+        for (let x = 6; x <= 14; x++) px(x, 6, x % 3 === 0 ? s.hairHi : s.hair);
+        for (let y = 7; y <= 15; y++) {
+          px(4, y, ink);
+          px(5, y, y <= 11 ? s.hairHi : s.hair);
+        }
+        px(5, 16, ink);
+      }
     } else if (s.headgear === 'smith_cap' || s.headgear === 'lumber_cap' || s.headgear === 'miner_helm') {
       for (let y = 3; y <= 6; y++) {
         for (let x = 5; x <= 15; x++) {
@@ -1598,6 +2032,13 @@ function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
         px(14, 4, '#cfa16b');
         px(15, 4, '#fff3a1');
         px(15, 5, '#f29d38');
+      }
+      if (isFemale) {
+        for (let y = 8; y <= 15; y++) {
+          px(4, y, ink);
+          px(5, y, y % 2 === 0 ? s.hairHi : s.hair);
+        }
+        px(5, 16, ink);
       }
     }
     if (s.horns && s.headgear !== 'ashborn_horns') {
@@ -1616,11 +2057,16 @@ function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
 }
 
 function getFrontHeadCanvas(s: PaperDollSpec, helmOnly = false): HTMLCanvasElement {
+  const isFemale = s.gender === 'female';
   const key = [
     helmOnly ? 'fhead_helm' : 'fhead',
+    isFemale ? 'F' : 'M',
+    s.hairStyle || 'short',
+    s.hairRibbon || '',
     s.skin,
     s.eye,
     s.hair,
+    s.hairHi,
     s.beard || '',
     s.elfEars ? 1 : 0,
     s.horns ? 1 : 0,
@@ -1633,10 +2079,10 @@ function getFrontHeadCanvas(s: PaperDollSpec, helmOnly = false): HTMLCanvasEleme
   return makePartCanvas(key, 20, 18, (px, ctx) => {
     const ink = '#141013';
     if (!helmOnly) {
-      // Symmetrical skull / jaw (x: 5..14, y: 5..14)
+      // Symmetrical skull / jaw (female tapers delicately toward chin)
       for (let y = 5; y <= 14; y++) {
-        const xMin = y === 5 || y === 14 ? 6 : 5;
-        const xMax = y === 5 || y === 14 ? 13 : 14;
+        const xMin = y === 5 ? 6 : y === 14 ? (isFemale ? 7 : 6) : y === 13 && isFemale ? 6 : 5;
+        const xMax = y === 5 ? 13 : y === 14 ? (isFemale ? 12 : 13) : y === 13 && isFemale ? 13 : 14;
         for (let x = xMin; x <= xMax; x++) {
           const border = y === 5 || y === 14 || x === xMin || x === xMax;
           if (border) px(x, y, ink);
@@ -1676,39 +2122,76 @@ function getFrontHeadCanvas(s: PaperDollSpec, helmOnly = false): HTMLCanvasEleme
       px(12, 9, '#f5f2ea');
       px(11, 10, '#141013');
       px(12, 10, '#f5f2ea');
-      // Eyebrows
-      px(7, 8, s.hair);
-      px(8, 8, s.hair);
-      px(11, 8, s.hair);
-      px(12, 8, s.hair);
+
+      if (isFemale) {
+        // Outer eyelash wings, arched brows, rosy cheeks, & soft lip tint
+        px(6, 9, ink);
+        px(13, 9, ink);
+        px(7, 8, s.hair);
+        px(8, 8, shadeColor(s.hair, -10));
+        px(11, 8, shadeColor(s.hair, -10));
+        px(12, 8, s.hair);
+        const blush = getBlushColor(s.skin, s.horns);
+        px(6, 11, blush);
+        px(13, 11, blush);
+        const lip = getLipColor(s.skin, s.horns);
+        px(9, 12, lip);
+        px(10, 12, lip);
+      } else {
+        // Eyebrows
+        px(7, 8, s.hair);
+        px(8, 8, s.hair);
+        px(11, 8, s.hair);
+        px(12, 8, s.hair);
+      }
 
       // Symmetrical Hair
-      if (
+      const openCrown =
         s.headgear === 'none' ||
         s.headgear === 'elf_circlet' ||
         s.headgear === 'ember_crown' ||
-        s.headgear === 'elder_crown'
-      ) {
+        s.headgear === 'elder_crown' ||
+        s.headgear === 'ashborn_horns';
+      if (openCrown) {
         for (let x = 5; x <= 14; x++) {
           px(x, 4, ink);
           px(x, 5, s.hairHi);
           px(x, 6, s.hair);
         }
-        px(6, 7, s.hair);
-        px(13, 7, s.hair);
-        for (const sx of [4, 15]) {
-          px(sx, 6, ink);
-          px(sx, 7, ink);
-          px(sx, 8, ink);
+        if (isFemale) {
+          for (let x = 6; x <= 13; x++) px(x, 3, ink);
+          for (let x = 6; x <= 13; x++) px(x, 4, x === 8 || x === 11 ? s.hairHi : s.hair);
+          // Parted curtain bangs
+          px(6, 7, s.hair);
+          px(7, 7, s.hairHi);
+          px(12, 7, s.hairHi);
+          px(13, 7, s.hair);
+          // Symmetrical framing locks flowing down past cheeks
+          for (let y = 6; y <= 15; y++) {
+            px(4, y, ink);
+            px(5, y, y <= 11 ? s.hairHi : s.hair);
+            px(14, y, y <= 11 ? s.hairHi : s.hair);
+            px(15, y, ink);
+          }
+          px(5, 16, ink);
+          px(14, 16, ink);
+        } else {
+          px(6, 7, s.hair);
+          px(13, 7, s.hair);
+          for (const sx of [4, 15]) {
+            px(sx, 6, ink);
+            px(sx, 7, ink);
+            px(sx, 8, ink);
+          }
+          px(5, 6, s.hair);
+          px(5, 7, s.hair);
+          px(14, 6, s.hair);
+          px(14, 7, s.hair);
         }
-        px(5, 6, s.hair);
-        px(5, 7, s.hair);
-        px(14, 6, s.hair);
-        px(14, 7, s.hair);
       }
 
-      // Symmetrical Beard
-      if (s.beard) {
+      // Symmetrical Beard (never on female sprites)
+      if (s.beard && !isFemale) {
         for (let x = 6; x <= 13; x++) {
           px(x, 12, s.beard);
           px(x, 13, x % 2 === 0 ? s.beardHi || s.beard : s.beard);
@@ -1743,6 +2226,23 @@ function getFrontHeadCanvas(s: PaperDollSpec, helmOnly = false): HTMLCanvasEleme
         px(6, 5, s.headgearTrim);
         px(13, 5, s.headgearTrim);
       }
+      if (isFemale && !helmOnly) {
+        // Curtain bangs & dual framing side locks cascading beneath the hood
+        for (let x = 6; x <= 13; x++) {
+          if (x === 9 || x === 10) continue;
+          px(x, 6, x === 7 || x === 12 ? s.hairHi : s.hair);
+        }
+        px(6, 7, s.hair);
+        px(13, 7, s.hair);
+        for (let y = 10; y <= 15; y++) {
+          px(4, y, ink);
+          px(5, y, y <= 12 ? s.hairHi : s.hair);
+          px(14, y, y <= 12 ? s.hairHi : s.hair);
+          px(15, y, ink);
+        }
+        px(5, 16, ink);
+        px(14, 16, ink);
+      }
     } else if (s.headgear === 'steel_helm' || s.headgear === 'dwarf_helm' || s.headgear === 'barbute_helm') {
       for (let y = 2; y <= 7; y++) {
         const xl = y === 2 ? 6 : 4;
@@ -1752,13 +2252,14 @@ function getFrontHeadCanvas(s: PaperDollSpec, helmOnly = false): HTMLCanvasEleme
           px(x, y, border ? ink : y <= 4 ? s.headgearHi : s.headgearMain);
         }
       }
-      for (let y = 7; y <= 12; y++) {
+      const cheekEnd = isFemale ? 11 : 12;
+      for (let y = 7; y <= cheekEnd; y++) {
         px(4, y, ink);
         px(5, y, s.headgearMain);
         px(14, y, s.headgearMain);
         px(15, y, ink);
       }
-      if (s.headgear === 'barbute_helm') {
+      if (s.headgear === 'barbute_helm' && !isFemale) {
         px(9, 7, s.headgearHi);
         px(10, 7, s.headgearHi);
         px(9, 8, s.headgearMain);
@@ -1768,6 +2269,16 @@ function getFrontHeadCanvas(s: PaperDollSpec, helmOnly = false): HTMLCanvasEleme
       }
       if (s.headgearTrim) {
         for (let x = 6; x <= 13; x++) px(x, 6, s.headgearTrim);
+      }
+      if (isFemale && !helmOnly) {
+        for (let y = 11; y <= 15; y++) {
+          px(4, y, ink);
+          px(5, y, y % 2 === 0 ? s.hairHi : s.hair);
+          px(14, y, y % 2 === 0 ? s.hairHi : s.hair);
+          px(15, y, ink);
+        }
+        px(5, 16, ink);
+        px(14, 16, ink);
       }
     } else if (s.headgear === 'elf_circlet' || s.headgear === 'ember_crown' || s.headgear === 'elder_crown') {
       const trim = s.headgearTrim || '#f7d66d';
@@ -1810,6 +2321,16 @@ function getFrontHeadCanvas(s: PaperDollSpec, helmOnly = false): HTMLCanvasEleme
         px(x, 6, x === 1 || x === 18 ? ink : s.headgearHi);
         px(x, 7, ink);
       }
+      if (isFemale && !helmOnly) {
+        for (let y = 8; y <= 15; y++) {
+          px(4, y, ink);
+          px(5, y, y % 2 === 0 ? s.hairHi : s.hair);
+          px(14, y, y % 2 === 0 ? s.hairHi : s.hair);
+          px(15, y, ink);
+        }
+        px(5, 16, ink);
+        px(14, 16, ink);
+      }
     } else if (s.headgear === 'merchant_beret') {
       for (let y = 2; y <= 6; y++) {
         for (let x = 4; x <= 15; x++) {
@@ -1819,6 +2340,16 @@ function getFrontHeadCanvas(s: PaperDollSpec, helmOnly = false): HTMLCanvasEleme
       px(13, 1, '#fff4d6');
       px(14, 1, '#f7d66d');
       px(14, 2, '#f7d66d');
+      if (isFemale && !helmOnly) {
+        for (let y = 7; y <= 15; y++) {
+          px(4, y, ink);
+          px(5, y, y <= 11 ? s.hairHi : s.hair);
+          px(14, y, y <= 11 ? s.hairHi : s.hair);
+          px(15, y, ink);
+        }
+        px(5, 16, ink);
+        px(14, 16, ink);
+      }
     } else if (s.headgear === 'smith_cap' || s.headgear === 'lumber_cap' || s.headgear === 'miner_helm') {
       for (let y = 3; y <= 6; y++) {
         for (let x = 5; x <= 14; x++) {
@@ -1831,6 +2362,16 @@ function getFrontHeadCanvas(s: PaperDollSpec, helmOnly = false): HTMLCanvasEleme
         px(10, 4, '#fff3a1');
         px(9, 5, '#f29d38');
         px(10, 5, '#f29d38');
+      }
+      if (isFemale && !helmOnly) {
+        for (let y = 8; y <= 15; y++) {
+          px(4, y, ink);
+          px(5, y, y % 2 === 0 ? s.hairHi : s.hair);
+          px(14, y, y % 2 === 0 ? s.hairHi : s.hair);
+          px(15, y, ink);
+        }
+        px(5, 16, ink);
+        px(14, 16, ink);
       }
     }
     if (s.horns && s.headgear !== 'ashborn_horns') {
@@ -1923,8 +2464,12 @@ function getProfileHelmOverlayCanvas(s: PaperDollSpec): HTMLCanvasElement {
 }
 
 function getTorsoCanvas(s: PaperDollSpec): HTMLCanvasElement {
+  const isFemale = s.gender === 'female';
+  const hasSkirt = Boolean(s.skirtHem && isFemale);
   const key = [
     'torso',
+    isFemale ? 'F' : 'M',
+    hasSkirt ? 'S' : 'N',
     s.bodyStyle,
     s.chestMain,
     s.chestHi,
@@ -1936,28 +2481,42 @@ function getTorsoCanvas(s: PaperDollSpec): HTMLCanvasElement {
     s.pauldrons ? `${s.pauldrons.main}:${s.pauldrons.hi}` : '',
   ].join('|');
 
-  // 18x15 torso & hips/belt canvas
-  return makePartCanvas(key, 18, 15, (px) => {
+  // 18x18 torso, cinched waist, hips/belt, & optional flared female skirt / battle-tasset hem
+  return makePartCanvas(key, 18, 18, (px) => {
     const ink = '#141013';
-    const xL = s.stocky ? 2 : 3;
-    const xR = s.stocky ? 15 : 14;
+    const xL = s.stocky ? (isFemale ? 3 : 2) : isFemale ? 4 : 3;
+    const xR = s.stocky ? (isFemale ? 14 : 15) : isFemale ? 13 : 14;
 
-    // Collar & neck opening
+    // Collar & neck opening (slightly softer curved neckline on female sprites)
     px(8, 0, ink);
     px(9, 0, ink);
     px(7, 1, s.chestTrim);
-    px(8, 1, s.skinShadow);
-    px(9, 1, s.skinShadow);
+    px(8, 1, isFemale ? s.skin : s.skinShadow);
+    px(9, 1, isFemale ? s.skinHi : s.skinShadow);
     px(10, 1, s.chestTrim);
 
-    // Chest torso block (y: 2..11)
+    // Chest torso block (y: 2..11) — hourglass cinch at waist (y: 7..9) for female silhouettes
     for (let y = 2; y <= 11; y++) {
-      const inset = y >= 9 && s.bodyStyle !== 'robe' ? 1 : 0;
-      for (let x = xL + inset; x <= xR - inset; x++) {
-        const border = x === xL + inset || x === xR - inset || y === 11;
+      let inset = 0;
+      if (isFemale) {
+        if (y === 2) inset = 0;
+        else if (y >= 7 && y <= 9) inset = 1; // cinched hourglass waist
+        else if (y >= 10) inset = -1; // flared hips / tunic skirt base
+      } else {
+        inset = y >= 9 && s.bodyStyle !== 'robe' ? 1 : 0;
+      }
+      const rowL = Math.max(1, xL + inset);
+      const rowR = Math.min(16, xR - inset);
+      for (let x = rowL; x <= rowR; x++) {
+        const border = x === rowL || x === rowR || (y === 11 && !hasSkirt);
         if (border) {
           px(x, y, ink);
-        } else if (x <= xL + inset + 2) {
+        } else if (x <= rowL + (isFemale ? 1 : 2)) {
+          px(x, y, s.chestShadow);
+        } else if (isFemale && (y === 4 || y === 5) && x >= rowL + 2 && x <= rowR - 2) {
+          // Subtle feminine bust highlight contour
+          px(x, y, x === 8 || x === 9 ? s.chestMain : s.chestHi);
+        } else if (isFemale && y === 6 && x >= rowL + 2 && x <= rowR - 2) {
           px(x, y, s.chestShadow);
         } else if (x >= 9 && y <= 6) {
           px(x, y, s.chestHi);
@@ -1965,6 +2524,14 @@ function getTorsoCanvas(s: PaperDollSpec): HTMLCanvasElement {
           px(x, y, s.chestMain);
         }
       }
+    }
+
+    if (isFemale && s.bodyStyle !== 'plate') {
+      // Soft open collar accent
+      px(8, 2, s.skin);
+      px(9, 2, s.skin);
+      px(7, 2, s.chestTrim);
+      px(10, 2, s.chestTrim);
     }
 
     // Style-specific details (chest plate ribs, tabard cross, apron straps, doublet buttons, overalls)
@@ -1975,7 +2542,7 @@ function getTorsoCanvas(s: PaperDollSpec): HTMLCanvasElement {
       px(8, 6, s.chestTrim);
       px(9, 6, s.chestTrim);
     } else if (s.bodyStyle === 'tabard' || s.bodyStyle === 'doublet') {
-      for (let y = 2; y <= 10; y++) {
+      for (let y = isFemale ? 3 : 2; y <= 10; y++) {
         px(9, y, s.chestTrim);
         if (y === 5) {
           px(7, y, s.chestTrim);
@@ -1989,9 +2556,11 @@ function getTorsoCanvas(s: PaperDollSpec): HTMLCanvasElement {
       for (let x = 6; x <= 11; x++) px(x, 2, s.sleeveHi);
       px(6, 3, '#cfa16b');
       px(11, 3, '#cfa16b');
-      for (let y = 10; y <= 13; y++) {
-        for (let x = 5; x <= 12; x++) {
-          px(x, y, y === 13 || x === 5 || x === 12 ? ink : s.chestMain);
+      if (!hasSkirt) {
+        for (let y = 10; y <= 13; y++) {
+          for (let x = 5; x <= 12; x++) {
+            px(x, y, y === 13 || x === 5 || x === 12 ? ink : s.chestMain);
+          }
         }
       }
     } else if (s.bodyStyle === 'overalls') {
@@ -2002,32 +2571,69 @@ function getTorsoCanvas(s: PaperDollSpec): HTMLCanvasElement {
       px(6, 4, '#cfa16b');
       px(11, 4, '#cfa16b');
     } else if (s.bodyStyle === 'robe') {
-      for (let y = 2; y <= 13; y++) {
+      for (let y = isFemale ? 3 : 2; y <= 13; y++) {
         px(8, y, s.chestTrim);
         px(9, y, s.chestTrim);
       }
     }
 
-    // Heavy Belt & Brass/Steel Buckle (y: 9..11)
+    // Flared feminine skirt / dress / armored battle-tasset hem over upper thighs
+    if (hasSkirt) {
+      const isLongDress = s.bodyStyle === 'robe' || s.bodyStyle === 'apron' || s.bodyStyle === 'tunic' || s.bodyStyle === 'doublet';
+      const hemBottom = isLongDress ? 16 : 14;
+      for (let y = 11; y <= hemBottom; y++) {
+        const flare = y >= 13 ? 2 : 1;
+        const sl = Math.max(1, xL - flare);
+        const sr = Math.min(16, xR + flare);
+        for (let x = sl; x <= sr; x++) {
+          const isBorder = x === sl || x === sr || y === hemBottom;
+          if (isBorder) {
+            px(x, y, ink);
+          } else if (y === hemBottom - 1) {
+            px(x, y, s.chestTrim);
+          } else if (x <= sl + 1 || x === 7 || x === 10) {
+            px(x, y, s.chestShadow); // subtle pleated skirt fold lines
+          } else if (x === 8 || x === 9 || x === sr - 2) {
+            px(x, y, s.chestHi);
+          } else {
+            px(x, y, s.chestMain);
+          }
+        }
+      }
+      if (s.bodyStyle === 'apron') {
+        // Crisp light apron bib down front center of skirt
+        for (let y = 11; y <= hemBottom - 2; y++) {
+          for (let x = 7; x <= 10; x++) {
+            px(x, y, x === 8 || x === 9 ? s.sleeveHi : s.sleeveMain);
+          }
+        }
+      }
+    }
+
+    // Belt / Fitted Waist Sash & Brass/Steel Buckle (y: 8..10 on female waist, 9..10 on male)
     const beltCol = s.beltMain || '#59361e';
     const beltDark = shadeColor(beltCol, -22);
     const buckleCol = s.beltBuckle || '#fff3a1';
-    for (let x = xL + 1; x <= xR - 1; x++) {
-      px(x, 9, beltDark);
-      px(x, 10, beltCol);
+    const beltY = isFemale ? 8 : 9;
+    const beltL = isFemale ? xL + 1 : xL + 1;
+    const beltR = isFemale ? xR - 1 : xR - 1;
+    for (let x = beltL; x <= beltR; x++) {
+      px(x, beltY, beltDark);
+      px(x, beltY + 1, beltCol);
     }
-    px(8, 9, s.chestTrim);
-    px(9, 9, buckleCol);
-    px(8, 10, s.chestTrim);
-    px(9, 10, s.chestTrim);
+    px(8, beltY, s.chestTrim);
+    px(9, beltY, buckleCol);
+    px(8, beltY + 1, s.chestTrim);
+    px(9, beltY + 1, s.chestTrim);
 
-    // Shoulder Pauldrons if armored
+    // Shoulder Pauldrons if armored (slightly sleeker on female sprites)
     if (s.pauldrons) {
-      for (let y = 1; y <= 4; y++) {
+      const pHeight = isFemale ? 3 : 4;
+      for (let y = 1; y <= pHeight; y++) {
         for (const px0 of [xL - 1, xR - 1]) {
           px(px0, y, ink);
           px(px0 + 1, y, y === 1 ? ink : s.pauldrons.hi);
-          px(px0 + 2, y, y === 1 || y === 4 ? ink : s.pauldrons.main);
+          px(px0 + 2, y, y === 1 || y === pHeight ? ink : s.pauldrons.main);
         }
       }
     }
@@ -2035,8 +2641,10 @@ function getTorsoCanvas(s: PaperDollSpec): HTMLCanvasElement {
 }
 
 function getArmCanvas(s: PaperDollSpec, isFront: boolean): HTMLCanvasElement {
+  const isFemale = s.gender === 'female';
   const key = [
     'arm',
+    isFemale ? 'F' : 'M',
     isFront ? 'F' : 'B',
     s.sleeveMain,
     s.sleeveHi,
@@ -2048,6 +2656,34 @@ function getArmCanvas(s: PaperDollSpec, isFront: boolean): HTMLCanvasElement {
   // 8x14 articulated upper arm + angled forearm + hand (pivot at (4, 2))
   return makePartCanvas(key, 8, 14, (px) => {
     const ink = '#141013';
+    if (isFemale) {
+      // Sleeker contoured 3px female arm & soft sleeve puff
+      for (let y = 1; y <= 6; y++) {
+        const xl = y <= 3 ? 2 : 3;
+        const xr = 5;
+        for (let x = xl; x <= xr; x++) {
+          const edge = y === 1 || x === xl || x === xr;
+          px(x, y, edge ? ink : x === xl + 1 ? s.sleeveHi : s.sleeveMain);
+        }
+      }
+      for (let y = 6; y <= 10; y++) {
+        const xShift = y >= 8 ? 1 : 0;
+        for (let x = 3 + xShift; x <= 5 + xShift; x++) {
+          const edge = x === 3 + xShift || x === 5 + xShift;
+          if (edge) px(x, y, ink);
+          else if (y === 9) px(x, y, '#262129');
+          else px(x, y, s.forearmHi);
+        }
+      }
+      for (let y = 10; y <= 12; y++) {
+        for (let x = 3; x <= 5; x++) {
+          const edge = y === 12 || x === 3 || x === 5;
+          px(x, y, edge ? ink : s.gloveColor);
+        }
+      }
+      return;
+    }
+
     // Upper Arm / Sleeve (y: 1..6, x: 2..5)
     for (let y = 1; y <= 6; y++) {
       for (let x = 2; x <= 5; x++) {
@@ -2076,8 +2712,10 @@ function getArmCanvas(s: PaperDollSpec, isFront: boolean): HTMLCanvasElement {
 }
 
 function getLegCanvas(s: PaperDollSpec): HTMLCanvasElement {
+  const isFemale = s.gender === 'female';
   const key = [
     'leg',
+    isFemale ? 'F' : 'M',
     s.pantsMain,
     s.pantsHi,
     s.bootMain,
@@ -2088,39 +2726,42 @@ function getLegCanvas(s: PaperDollSpec): HTMLCanvasElement {
   // 8x14 articulated leg: thigh/trouser (0..5), knee (5..6), greave/cuff (6..8), detailed boot (8..13)
   return makePartCanvas(key, 8, 14, (px) => {
     const ink = '#141013';
-    // Thigh & Knee (x: 1..5, y: 0..7)
+    const xL = isFemale ? 2 : 1;
+    // Thigh & Knee (y: 0..7)
     for (let y = 0; y <= 7; y++) {
-      for (let x = 1; x <= 5; x++) {
-        const edge = x === 1 || x === 5;
+      for (let x = xL; x <= 5; x++) {
+        const edge = x === xL || x === 5;
         if (edge) px(x, y, ink);
         else if (y === 5) px(x, y, shadeColor(s.pantsMain, -16)); // knee crease
         else px(x, y, x === 3 || x === 4 ? s.pantsHi : s.pantsMain);
       }
     }
     // Boot Cuff & Ankle (y: 7..9)
-    for (let x = 1; x <= 5; x++) {
-      px(x, 7, x === 1 || x === 5 ? ink : s.bootHi);
-      px(x, 8, x === 1 || x === 5 ? ink : s.bootMain);
+    for (let x = xL; x <= 5; x++) {
+      px(x, 7, x === xL || x === 5 ? ink : s.bootHi);
+      px(x, 8, x === xL || x === 5 ? ink : s.bootMain);
     }
     px(4, 8, '#cfa16b'); // boot buckle glint!
 
-    // Detailed Boot Shaft, Vamp & Toe Cap extending +1px forward (y: 9..13, x: 1..6)
+    // Detailed Boot Shaft, Vamp & Toe Cap extending +1px forward (y: 9..13)
     for (let y = 9; y <= 13; y++) {
       const xEnd = y >= 11 ? 6 : 5;
-      for (let x = 1; x <= xEnd; x++) {
-        const edge = x === 1 || x === xEnd || y === 13;
+      for (let x = xL; x <= xEnd; x++) {
+        const edge = x === xL || x === xEnd || y === 13;
         if (y === 13) px(x, y, s.bootSole);
         else if (edge) px(x, y, ink);
         else if (y === 11 && x >= 3) px(x, y, s.bootHi); // rounded boot toe highlight
-        else px(x, y, x === 2 ? s.bootMain : s.bootHi);
+        else px(x, y, x === xL + 1 ? s.bootMain : s.bootHi);
       }
     }
   });
 }
 
 function getFrontLegCanvas(s: PaperDollSpec): HTMLCanvasElement {
+  const isFemale = s.gender === 'female';
   const key = [
     'fleg',
+    isFemale ? 'F' : 'M',
     s.pantsMain,
     s.pantsHi,
     s.bootMain,
@@ -2131,26 +2772,28 @@ function getFrontLegCanvas(s: PaperDollSpec): HTMLCanvasElement {
   // 7x14 straight front-facing leg & symmetrical boot
   return makePartCanvas(key, 7, 14, (px) => {
     const ink = '#141013';
+    const xL = isFemale ? 2 : 1;
+    const xR = 5;
     for (let y = 0; y <= 6; y++) {
-      for (let x = 1; x <= 5; x++) {
-        const edge = x === 1 || x === 5;
+      for (let x = xL; x <= xR; x++) {
+        const edge = x === xL || x === xR;
         if (edge) px(x, y, ink);
         else if (y === 5) px(x, y, shadeColor(s.pantsMain, -16));
-        else px(x, y, x === 2 || x === 3 ? s.pantsHi : s.pantsMain);
+        else px(x, y, x === xL + 1 || x === 3 ? s.pantsHi : s.pantsMain);
       }
     }
-    for (let x = 1; x <= 5; x++) {
-      px(x, 7, x === 1 || x === 5 ? ink : s.bootHi);
-      px(x, 8, x === 1 || x === 5 ? ink : s.bootMain);
+    for (let x = xL; x <= xR; x++) {
+      px(x, 7, x === xL || x === xR ? ink : s.bootHi);
+      px(x, 8, x === xL || x === xR ? ink : s.bootMain);
     }
     px(3, 8, '#cfa16b');
     for (let y = 9; y <= 13; y++) {
-      for (let x = 1; x <= 5; x++) {
-        const edge = x === 1 || x === 5 || y === 13;
+      for (let x = xL; x <= xR; x++) {
+        const edge = x === xL || x === xR || y === 13;
         if (y === 13) px(x, y, s.bootSole);
         else if (edge) px(x, y, ink);
-        else if (y === 11 && (x === 2 || x === 3)) px(x, y, s.bootHi);
-        else px(x, y, x === 4 ? s.bootMain : s.bootHi);
+        else if (y === 11 && (x === xL + 1 || x === 3)) px(x, y, s.bootHi);
+        else px(x, y, x === xR - 1 ? s.bootMain : s.bootHi);
       }
     }
   });
@@ -2641,6 +3284,7 @@ export function drawPaperDoll(
       ctx.fillStyle = '#e8e6e1';
       ctx.fillRect(5, -20 - bob, 2, 3);
     }
+    drawBackHair(ctx, spec, 'center', bob, stride);
 
     // Symmetrical Legs & Boots
     if (opts.mounted) {
@@ -2667,13 +3311,15 @@ export function drawPaperDoll(
       }
     }
 
+    const shoulderOff = spec.gender === 'female' && !spec.stocky ? 1 : 0;
+
     // Left Arm (Character's Right Arm -> Screen Left) & Main Weapon
     const swingAngle =
       opts.swingTimer && opts.swingTimer > 0
         ? -0.8 + (1 - opts.swingTimer / Math.max(0.05, opts.swingDuration ?? 0.25)) * 1.7
         : stride * 0.22;
     ctx.save();
-    ctx.translate(-8, -11 - bob);
+    ctx.translate(-8 + shoulderOff, -11 - bob);
     ctx.rotate(swingAngle);
     ctx.scale(-1, 1);
     ctx.drawImage(armCanvas, -4, -1);
@@ -2686,7 +3332,7 @@ export function drawPaperDoll(
         ? 0.7 - (1 - opts.swingTimer / Math.max(0.05, opts.swingDuration ?? 0.25)) * 1.4
         : -stride * 0.22;
     ctx.save();
-    ctx.translate(7, -11 - bob);
+    ctx.translate(7 - shoulderOff, -11 - bob);
     ctx.rotate(offhandAngle);
     ctx.drawImage(armCanvas, -4, -1);
     ctx.restore();
@@ -2751,6 +3397,7 @@ export function drawPaperDoll(
     ctx.fillStyle = '#e05545';
     ctx.fillRect(-8, -17 - bob, 2, 2);
   }
+  drawBackHair(ctx, spec, 'side', bob, stride);
 
   // 2. Back Arm (upper arm + forearm + hand) & Optional Dual-Wield Offhand Weapon
   const hasOffhandWeapon = isValidSpriteGrid(opts.offhandWeaponSprite);
@@ -3813,6 +4460,399 @@ export function drawEnemyPaperDoll(
     ctx.fillRect(8, -1, 2, 3);
     ctx.fillStyle = '#7bd65e';
     ctx.fillRect(9, 1, 1, 2);
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (en.kind === 'mana_slime') {
+    const hop = Math.abs(Math.sin(opts.time * (moving ? 9.5 : 4.2)));
+    const squashX = 1 + (1 - hop) * 0.14;
+    const squashY = 0.86 + hop * 0.24;
+    const jumpY = moving ? -hop * 6.5 : -hop * 2;
+    ctx.save();
+    ctx.fillStyle = 'rgba(18, 42, 68, 0.42)';
+    ctx.fillRect(-10, 5, 20, 4);
+    ctx.translate(0, jumpY + (en.windupTimer > 0 ? -3 : 0));
+    ctx.scale(squashX, squashY);
+    // Outer silhouette outline
+    ctx.fillStyle = '#0d2642';
+    ctx.fillRect(-10, -7, 20, 12);
+    ctx.fillRect(-8, -11, 16, 4);
+    ctx.fillRect(-5, -13, 10, 2);
+    // Translucent azure body
+    ctx.fillStyle = '#1f7ec4';
+    ctx.fillRect(-9, -6, 18, 10);
+    ctx.fillRect(-7, -10, 14, 4);
+    ctx.fillRect(-4, -12, 8, 2);
+    // Lower darker depth band
+    ctx.fillStyle = '#155894';
+    ctx.fillRect(-9, 1, 18, 3);
+    // Bright cyan inner glow
+    ctx.fillStyle = '#4ad2ff';
+    ctx.fillRect(-6, -9, 12, 7);
+    // Floating luminous golden-white mana core
+    const coreY = Math.round(Math.sin(opts.time * 5.2) * 1.4);
+    ctx.fillStyle = '#ffe680';
+    ctx.fillRect(-2, -6 + coreY, 4, 4);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-1, -5 + coreY, 2, 2);
+    // Glossy pixel highlights
+    ctx.fillStyle = '#d4f7ff';
+    ctx.fillRect(-6, -10, 3, 2);
+    ctx.fillRect(-7, -8, 2, 2);
+    // Eyes
+    ctx.fillStyle = '#0b1e36';
+    const ex = (en.facing || 1) > 0 ? 1 : -1;
+    ctx.fillRect(-4 + ex, -3, 2, 2);
+    ctx.fillRect(3 + ex, -3, 2, 2);
+    // Floating mana droplets
+    const d1 = ((opts.time * 16) % 10);
+    ctx.fillStyle = 'rgba(130, 238, 255, 0.8)';
+    ctx.fillRect(-11, Math.round(2 - d1), 2, 2);
+    ctx.fillRect(10, Math.round(-1 - ((d1 + 5) % 10)), 2, 2);
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (en.kind === 'forest_dryad') {
+    const floatY = Math.sin(opts.time * 3.6) * 2.2;
+    const sway = moving ? Math.sin(opts.time * 8) * 1.4 : Math.sin(opts.time * 2.2) * 0.6;
+    ctx.save();
+    ctx.fillStyle = 'rgba(12, 28, 18, 0.36)';
+    ctx.fillRect(-9, 7, 18, 4);
+    ctx.scale(en.facing || 1, 1);
+    ctx.translate(0, floatY);
+    // Orbiting emerald leaf motes
+    for (let i = 0; i < 3; i++) {
+      const a = opts.time * 2.4 + i * 2.09;
+      ctx.fillStyle = i === 0 ? '#a8ff9e' : '#58d68d';
+      ctx.fillRect(Math.round(Math.cos(a) * 11), Math.round(-8 + Math.sin(a) * 5), 2, 2);
+    }
+    // Flowing bark & vine skirt
+    ctx.fillStyle = '#182b1c';
+    ctx.fillRect(-7, -3, 14, 11);
+    ctx.fillStyle = '#2d5c37';
+    ctx.fillRect(-6, -2, 12, 9);
+    ctx.fillStyle = '#4f9959';
+    ctx.fillRect(-4, -2, 8, 7);
+    ctx.fillStyle = '#6b4a2e';
+    ctx.fillRect(-2, 0, 4, 8);
+    // Torso & moss mantle
+    ctx.fillStyle = '#523822';
+    ctx.fillRect(-5, -11, 10, 9);
+    ctx.fillStyle = '#7d5736';
+    ctx.fillRect(-4, -10, 8, 7);
+    ctx.fillStyle = '#3f8a4c';
+    ctx.fillRect(-6, -11, 12, 3);
+    ctx.fillStyle = '#8ef09c';
+    ctx.fillRect(-4, -11, 3, 2);
+    // Head
+    ctx.fillStyle = '#9ac48b';
+    ctx.fillRect(-4, -18, 8, 7);
+    ctx.fillStyle = '#c5e8b7';
+    ctx.fillRect(-3, -17, 6, 4);
+    // Glowing emerald eyes
+    ctx.fillStyle = '#d9ff85';
+    ctx.fillRect(-1, -15, 2, 2);
+    ctx.fillRect(2, -15, 2, 2);
+    // Leafy hair & branched antlers with blossoms
+    ctx.fillStyle = '#295732';
+    ctx.fillRect(-5, -19, 10, 3);
+    ctx.fillRect(-6, -17, 2, 7);
+    ctx.fillStyle = '#5c3c22';
+    ctx.fillRect(-5, -23, 2, 5);
+    ctx.fillRect(-7, -25, 3, 2);
+    ctx.fillRect(3, -23, 2, 5);
+    ctx.fillRect(4, -25, 3, 2);
+    // Glowing blossoms
+    ctx.fillStyle = '#ff9ec7';
+    ctx.fillRect(-7, -26, 2, 2);
+    ctx.fillRect(5, -26, 2, 2);
+    ctx.fillStyle = '#ffe875';
+    ctx.fillRect(-1, -21, 3, 2);
+    // Nature staff
+    ctx.save();
+    ctx.translate(6, -6 + sway * 0.4);
+    ctx.rotate(en.windupTimer > 0 ? 0.35 : 0.08);
+    ctx.fillStyle = '#472c16';
+    ctx.fillRect(0, -14, 2, 22);
+    ctx.fillStyle = '#7dffb2';
+    ctx.fillRect(-1, -17, 4, 4);
+    ctx.fillStyle = '#f2ffe6';
+    ctx.fillRect(0, -16, 2, 2);
+    ctx.restore();
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (en.kind === 'mire_basilisk') {
+    const slither = Math.sin(opts.time * (moving ? 11 : 4.2));
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 20, 14, 0.46)';
+    ctx.fillRect(-16, 5, 32, 5);
+    ctx.scale(en.facing || 1, 1);
+    // Undulating spiked tail (left)
+    ctx.fillStyle = '#122417';
+    ctx.fillRect(-17, -1 + Math.round(slither * 2), 9, 5);
+    ctx.fillStyle = '#29613a';
+    ctx.fillRect(-16, 0 + Math.round(slither * 2), 8, 3);
+    ctx.fillStyle = '#c4a83b';
+    ctx.fillRect(-14, -2 + Math.round(slither * 2), 2, 2);
+    // Low scaled reptile body & clawed legs
+    ctx.fillStyle = '#122417';
+    ctx.fillRect(-10, -5, 19, 10);
+    ctx.fillStyle = '#225933';
+    ctx.fillRect(-9, -4, 17, 8);
+    ctx.fillStyle = '#3b8c52';
+    ctx.fillRect(-8, -4, 15, 3);
+    ctx.fillStyle = '#87b863';
+    ctx.fillRect(-7, 2, 13, 2);
+    // Dorsal crest spines
+    ctx.fillStyle = '#d9b945';
+    for (let sx = -8; sx <= 4; sx += 4) {
+      ctx.fillRect(sx, -7, 2, 3);
+    }
+    // Squat clawed legs
+    const legOff = Math.round(slither * 2);
+    ctx.fillStyle = '#1b4728';
+    ctx.fillRect(-7 + legOff, 3, 4, 4);
+    ctx.fillRect(3 - legOff, 3, 4, 4);
+    ctx.fillStyle = '#e8e0c5';
+    ctx.fillRect(-4 + legOff, 6, 2, 1);
+    ctx.fillRect(6 - legOff, 6, 2, 1);
+    // Flared golden hood & raised crested head
+    const hoodY = en.windupTimer > 0 ? -3 : 0;
+    ctx.fillStyle = '#122417';
+    ctx.fillRect(4, -14 + hoodY, 10, 12);
+    ctx.fillStyle = '#b88f28';
+    ctx.fillRect(5, -13 + hoodY, 4, 10);
+    ctx.fillStyle = '#f0d45c';
+    ctx.fillRect(6, -12 + hoodY, 2, 7);
+    ctx.fillStyle = '#2b7341';
+    ctx.fillRect(7, -12 + hoodY, 10, 8);
+    ctx.fillStyle = '#49ad67';
+    ctx.fillRect(8, -12 + hoodY, 8, 3);
+    // Horn crown
+    ctx.fillStyle = '#f2e4a2';
+    ctx.fillRect(7, -16 + hoodY, 2, 4);
+    ctx.fillRect(10, -15 + hoodY, 2, 3);
+    // Toxic glowing amber-lime eye
+    ctx.fillStyle = '#fff04a';
+    ctx.fillRect(12, -10 + hoodY, 3, 2);
+    ctx.fillStyle = '#14120c';
+    ctx.fillRect(14, -10 + hoodY, 1, 2);
+    // Venom fangs & spit glint
+    ctx.fillStyle = '#f4f0dc';
+    ctx.fillRect(14, -5 + hoodY, 2, 3);
+    ctx.fillStyle = '#6bff4d';
+    ctx.fillRect(15, -3 + hoodY, 2, en.windupTimer > 0 ? 4 : 2);
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (en.kind === 'sun_griffin') {
+    const flap = Math.sin(opts.time * (moving ? 14 : 7));
+    const hoverY = -5 + Math.sin(opts.time * 5.2) * 2.5;
+    ctx.save();
+    ctx.fillStyle = 'rgba(20, 14, 10, 0.34)';
+    ctx.fillRect(-13, 8, 26, 4);
+    ctx.scale(en.facing || 1, 1);
+    ctx.translate(0, hoverY + (en.windupTimer > 0 ? -3 : 0));
+    // Back sweeping golden wing
+    ctx.fillStyle = '#5c3412';
+    ctx.fillRect(-11, -14 + Math.round(flap * 6), 14, 7);
+    ctx.fillStyle = '#c4832d';
+    ctx.fillRect(-10, -13 + Math.round(flap * 6), 12, 5);
+    // Tawny lion tail with gold tuft
+    ctx.fillStyle = '#8c5a24';
+    ctx.fillRect(-16, -2 + Math.round(-flap * 2), 6, 2);
+    ctx.fillStyle = '#f0be59';
+    ctx.fillRect(-18, -3 + Math.round(-flap * 2), 3, 4);
+    // Lion hindquarters + feathered chest
+    ctx.fillStyle = '#241409';
+    ctx.fillRect(-11, -6, 21, 11);
+    ctx.fillStyle = '#b57b36';
+    ctx.fillRect(-10, -5, 11, 9);
+    ctx.fillStyle = '#e0a753';
+    ctx.fillRect(-9, -5, 9, 4);
+    ctx.fillStyle = '#f7e5b5';
+    ctx.fillRect(0, -6, 9, 10);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(2, -5, 6, 4);
+    // Front eagle talons & hind paws
+    ctx.fillStyle = '#e6ad32';
+    ctx.fillRect(4, 4, 3, 5);
+    ctx.fillRect(7, 7, 2, 2);
+    ctx.fillStyle = '#8c5a24';
+    ctx.fillRect(-8, 4, 4, 5);
+    // Eagle head, crest & hooked beak
+    ctx.fillStyle = '#241409';
+    ctx.fillRect(5, -15, 10, 10);
+    ctx.fillStyle = '#fff5d6';
+    ctx.fillRect(6, -14, 8, 8);
+    ctx.fillStyle = '#f2c357';
+    ctx.fillRect(4, -17, 5, 3);
+    ctx.fillStyle = '#241409';
+    ctx.fillRect(10, -12, 2, 2);
+    ctx.fillStyle = '#ffbf2b';
+    ctx.fillRect(14, -12, 4, 3);
+    ctx.fillRect(16, -9, 2, 2);
+    // Front sweeping feathered wing
+    const wy = Math.round(-flap * 7);
+    ctx.fillStyle = '#241409';
+    ctx.fillRect(-13, -10 + wy, 17, 8);
+    ctx.fillStyle = '#d99834';
+    ctx.fillRect(-12, -9 + wy, 15, 6);
+    ctx.fillStyle = '#ffe085';
+    ctx.fillRect(-10, -9 + wy, 12, 3);
+    ctx.fillStyle = '#fff5d6';
+    ctx.fillRect(-12, -4 + wy, 3, 2);
+    ctx.fillRect(-8, -4 + wy, 3, 2);
+    ctx.fillRect(-4, -4 + wy, 3, 2);
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (en.kind === 'frost_wyvern') {
+    const flap = Math.sin(opts.time * (moving ? 11.5 : 6));
+    const hoverY = -7 + Math.sin(opts.time * 4.4) * 3;
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 22, 36, 0.36)';
+    ctx.fillRect(-15, 9, 30, 5);
+    ctx.scale(en.facing || 1, 1);
+    ctx.translate(0, hoverY + (en.windupTimer > 0 ? -3 : 0));
+    // Back membrane wing
+    ctx.fillStyle = '#1b3852';
+    ctx.fillRect(-14, -18 + Math.round(flap * 7), 18, 10);
+    ctx.fillStyle = '#3f76a3';
+    ctx.fillRect(-12, -16 + Math.round(flap * 7), 14, 7);
+    // Barbed frost whip-tail
+    ctx.fillStyle = '#142638';
+    ctx.fillRect(-20, 0 + Math.round(-flap * 3), 12, 4);
+    ctx.fillStyle = '#4e8ab8';
+    ctx.fillRect(-19, 1 + Math.round(-flap * 3), 10, 2);
+    ctx.fillStyle = '#c4f2ff';
+    ctx.fillRect(-22, -1 + Math.round(-flap * 3), 3, 4);
+    // Armored drake torso
+    ctx.fillStyle = '#101f2e';
+    ctx.fillRect(-10, -7, 20, 12);
+    ctx.fillStyle = '#2d5c85';
+    ctx.fillRect(-9, -6, 18, 10);
+    ctx.fillStyle = '#6db2de';
+    ctx.fillRect(-8, -6, 15, 4);
+    ctx.fillStyle = '#cbeeff';
+    ctx.fillRect(-6, 1, 12, 3);
+    // Talons
+    ctx.fillStyle = '#b5e8ff';
+    ctx.fillRect(-3, 5, 3, 5);
+    ctx.fillRect(3, 5, 3, 5);
+    // Long serpentine neck & horned dragon head
+    ctx.fillStyle = '#101f2e';
+    ctx.fillRect(6, -15, 7, 11);
+    ctx.fillStyle = '#3c77a6';
+    ctx.fillRect(7, -14, 5, 9);
+    ctx.fillStyle = '#101f2e';
+    ctx.fillRect(8, -19, 12, 8);
+    ctx.fillStyle = '#5394c4';
+    ctx.fillRect(9, -18, 10, 6);
+    ctx.fillStyle = '#a8e4ff';
+    ctx.fillRect(10, -18, 7, 2);
+    // Swept ivory horns
+    ctx.fillStyle = '#eefaff';
+    ctx.fillRect(5, -22, 5, 2);
+    ctx.fillRect(7, -20, 3, 2);
+    // Glowing frost eye
+    ctx.fillStyle = '#7affff';
+    ctx.fillRect(14, -16, 3, 2);
+    // Frost breath charge glow
+    if (en.windupTimer > 0) {
+      ctx.fillStyle = 'rgba(130, 244, 255, 0.85)';
+      ctx.fillRect(19, -15, 4, 4);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(20, -14, 2, 2);
+    }
+    // Front beating drake wing
+    const wy = Math.round(-flap * 8);
+    ctx.fillStyle = '#101f2e';
+    ctx.fillRect(-15, -13 + wy, 20, 10);
+    ctx.fillStyle = '#4a8ec2';
+    ctx.fillRect(-14, -12 + wy, 18, 8);
+    ctx.fillStyle = '#8ad3f5';
+    ctx.fillRect(-13, -12 + wy, 16, 3);
+    ctx.fillStyle = '#d9f7ff';
+    ctx.fillRect(-14, -12 + wy, 2, 8);
+    ctx.fillRect(-7, -12 + wy, 2, 8);
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (en.kind === 'ember_phoenix') {
+    const flap = Math.sin(opts.time * 10.5);
+    const hoverY = -10 + Math.sin(opts.time * 4.2) * 3.5;
+    ctx.save();
+    // Glowing ember shadow underneath
+    ctx.fillStyle = 'rgba(255, 118, 28, 0.34)';
+    ctx.fillRect(-14, 9, 28, 4);
+    ctx.scale(en.facing || 1, 1);
+    ctx.translate(0, hoverY);
+    // Orbiting Aurelion-style fire sparks
+    for (let i = 0; i < 4; i++) {
+      const a = opts.time * 3.1 + i * (Math.PI / 2);
+      ctx.fillStyle = i % 2 === 0 ? '#fff08a' : '#ff6f1f';
+      ctx.fillRect(Math.round(Math.cos(a) * 16), Math.round(-4 + Math.sin(a) * 10), 3, 3);
+    }
+    // Streaming solar tail ribbons
+    const tailWave = Math.round(Math.sin(opts.time * 9) * 3);
+    ctx.fillStyle = '#a81f0c';
+    ctx.fillRect(-23, -1 + tailWave, 14, 4);
+    ctx.fillStyle = '#ff6b1a';
+    ctx.fillRect(-21, -2 - tailWave, 13, 3);
+    ctx.fillStyle = '#ffdb58';
+    ctx.fillRect(-19, 0 + tailWave, 10, 2);
+    // Back flame wing
+    ctx.fillStyle = '#b8250e';
+    ctx.fillRect(-14, -20 + Math.round(flap * 8), 20, 10);
+    ctx.fillStyle = '#ff8c24';
+    ctx.fillRect(-12, -18 + Math.round(flap * 8), 16, 6);
+    // Radiant firebird chest & torso
+    ctx.fillStyle = '#5c1108';
+    ctx.fillRect(-9, -7, 19, 12);
+    ctx.fillStyle = '#d93814';
+    ctx.fillRect(-8, -6, 17, 10);
+    ctx.fillStyle = '#ff8e24';
+    ctx.fillRect(-6, -5, 13, 8);
+    ctx.fillStyle = '#ffe97d';
+    ctx.fillRect(-2, -4, 8, 5);
+    // Neck, crowned head & golden beak
+    ctx.fillStyle = '#d93814';
+    ctx.fillRect(6, -15, 7, 10);
+    ctx.fillStyle = '#ff9d2e';
+    ctx.fillRect(7, -18, 9, 8);
+    ctx.fillStyle = '#fff29e';
+    ctx.fillRect(5, -23, 3, 6);
+    ctx.fillRect(9, -22, 3, 5);
+    ctx.fillStyle = '#ff5514';
+    ctx.fillRect(4, -24, 2, 3);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(12, -16, 2, 2);
+    ctx.fillStyle = '#ffd54f';
+    ctx.fillRect(16, -15, 4, 3);
+    // Front sweeping flame wing
+    const wy = Math.round(-flap * 9);
+    ctx.fillStyle = '#7a1608';
+    ctx.fillRect(-16, -14 + wy, 22, 11);
+    ctx.fillStyle = '#e64212';
+    ctx.fillRect(-15, -13 + wy, 20, 9);
+    ctx.fillStyle = '#ff9e24';
+    ctx.fillRect(-13, -12 + wy, 17, 5);
+    ctx.fillStyle = '#fff08a';
+    ctx.fillRect(-11, -12 + wy, 13, 2);
     ctx.restore();
     ctx.restore();
     return;

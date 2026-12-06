@@ -3,6 +3,7 @@ import {
   ArmorDef,
   ArmorSlot,
   BackpackId,
+  CharacterGender,
   CharacterSave,
   ChronicleEntry,
   ColonistRole,
@@ -59,8 +60,11 @@ import {
   createNewWorldSave,
   deleteCharacter,
   deleteWorld,
+  GameOptions,
   loadCharacters,
+  loadGameOptions,
   loadWorlds,
+  saveGameOptions,
   upsertCharacter,
   upsertWorld,
 } from './engine/storage';
@@ -154,6 +158,24 @@ export default function App() {
   const [originIntroOpen, setOriginIntroOpen] = useState(false);
   const [muted, setMuted] = useState(false);
   const [musicEnabled, setMusicEnabled] = useState(true);
+  const [gameOptions, setGameOptions] = useState<GameOptions>(() => loadGameOptions());
+  const toggleHillStairIndicators = useCallback(() => {
+    setGameOptions((prev) => {
+      const next: GameOptions = {
+        ...prev,
+        showHillStairIndicators: !prev.showHillStairIndicators,
+      };
+      saveGameOptions(next);
+      if (simRef.current) {
+        simRef.current.showHillStairIndicators = next.showHillStairIndicators;
+      }
+      return next;
+    });
+  }, []);
+  const handleToggleMute = useCallback(() => {
+    sfx.muted = !sfx.muted;
+    setMuted(sfx.muted);
+  }, []);
   const [coopConnected, setCoopConnected] = useState(false);
   const [coopRoomCode, setCoopRoomCode] = useState<string | null>(null);
   const [coopConnectionError, setCoopConnectionError] = useState<string | null>(null);
@@ -444,6 +466,8 @@ export default function App() {
               type: 'player:sync',
               ...payload,
               sprite: simRef.current?.character.sprite ?? [],
+              race: simRef.current?.character.race ?? 'human',
+              gender: simRef.current?.character.gender ?? 'male',
             }),
           onSyncClock: (day, timeOfDay, weather) =>
             mp.send({ type: 'world:clock', day, timeOfDay, weather }),
@@ -461,6 +485,7 @@ export default function App() {
       setActiveStrongholdBanner(null);
       setActiveScriptedEvent(null);
       setFishingOpen(false);
+      sim.showHillStairIndicators = loadGameOptions().showHillStairIndicators;
       const shouldShowIntro = !world.introSeen;
       if (shouldShowIntro) {
         sim.paused = true;
@@ -478,11 +503,19 @@ export default function App() {
           hp: sim.player.hp,
           maxHp: char.stats.maxHp,
           sprite: char.sprite,
+          race: char.race,
+          gender: char.gender ?? 'male',
         }, serverAddress);
       }
     },
     [addChronicle, persistCurrentProgress]
   );
+
+  useEffect(() => {
+    if (simRef.current) {
+      simRef.current.showHillStairIndicators = gameOptions.showHillStairIndicators;
+    }
+  }, [gameOptions.showHillStairIndicators]);
 
   // Sync simulation pause state whenever any modal is open
   useEffect(() => {
@@ -709,8 +742,8 @@ export default function App() {
           characters={characters}
           selectedCharId={selectedCharId}
           onSelectChar={setSelectedCharId}
-          onCreateChar={(name: string, race: RaceId) => {
-            const nc = createDefaultCharacter(name, 'Hearthbound', race);
+          onCreateChar={(name: string, race: RaceId, gender: CharacterGender) => {
+            const nc = createDefaultCharacter(name, 'Hearthbound', race, gender);
             const list = upsertCharacter(nc);
             setCharacters(list);
             setSelectedCharId(nc.id);
@@ -730,20 +763,35 @@ export default function App() {
               setSelectedWorldId(list.length > 0 ? list[0].id : 'new');
             }
           }}
-          onStartSolo={(worldName, seed) => {
-            const world =
-              selectedWorldId === 'new'
-                ? createNewWorldSave(worldName, seed)
-                : worlds.find((w) => w.id === selectedWorldId) || createNewWorldSave(worldName, seed);
-            if (selectedWorldId === 'new') {
-              const updated = upsertWorld(world);
-              setWorlds(updated);
-              setSelectedWorldId(world.id);
+          onStartNewJourney={({ useExistingHero, heroName, race, gender, worldName, seed }) => {
+            let hero = activeTitleChar;
+            if (!useExistingHero || !hero) {
+              const nc = createDefaultCharacter(heroName, 'Cinderbound', race, gender);
+              const list = upsertCharacter(nc);
+              setCharacters(list);
+              setSelectedCharId(nc.id);
+              hero = nc;
             }
+            const world = createNewWorldSave(worldName, seed);
+            // Prologue slideshow already played immediately before character creation
+            world.introSeen = true;
+            const updatedWorlds = upsertWorld(world);
+            setWorlds(updatedWorlds);
+            setSelectedWorldId(world.id);
+            launchSimulation(hero, world);
+          }}
+          onLoadWorld={(worldId) => {
+            const world = worlds.find((w) => w.id === worldId);
+            if (!world) return;
+            if (world.introSeen === undefined) {
+              world.introSeen = true;
+            }
+            setSelectedWorldId(world.id);
             launchSimulation(activeTitleChar, world);
           }}
           onStartCoop={(roomCode, seed, serverAddress) => {
             const world = createNewWorldSave(`Co-op ${roomCode}`, seed);
+            world.introSeen = true;
             launchSimulation(activeTitleChar, world, roomCode, serverAddress);
           }}
           lanHostingAvailable={Boolean(window.myPixelLifeDesktop)}
@@ -757,6 +805,10 @@ export default function App() {
           }}
           musicEnabled={musicEnabled}
           onToggleMusic={handleToggleMusic}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          showHillStairIndicators={gameOptions.showHillStairIndicators}
+          onToggleHillStairIndicators={toggleHillStairIndicators}
           onMenuInteract={() => sfx.startMusic('menu')}
         />
 
@@ -768,6 +820,14 @@ export default function App() {
             canSpendMaterials={false}
             onSaveHeroSprite={(sprite: PixelGrid16) => {
               const updated = { ...activeTitleChar, sprite: [...sprite] };
+              setCharacters(upsertCharacter(updated));
+            }}
+            onChangeHeroGender={(gender: CharacterGender) => {
+              const updated: CharacterSave = {
+                ...activeTitleChar,
+                gender,
+                paperDollViews: undefined,
+              };
               setCharacters(upsertCharacter(updated));
             }}
             onSaveHeroViews={(views) => {
@@ -1308,6 +1368,13 @@ export default function App() {
           canSpendMaterials={true}
           onSaveHeroSprite={(sprite) => {
             sim.character.sprite = [...sprite];
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          onChangeHeroGender={(gender: CharacterGender) => {
+            sim.character.gender = gender;
+            sim.character.paperDollViews = undefined;
             persistCurrentProgress();
             sim.emitHud();
             setUiRevision((v) => v + 1);
@@ -2131,6 +2198,12 @@ export default function App() {
           heroLevel={hud?.level ?? sim.character.stats.level}
           heroClass={hud?.detectedClass}
           killsTotal={hud?.killsTotal}
+          showHillStairIndicators={gameOptions.showHillStairIndicators}
+          onToggleHillStairIndicators={toggleHillStairIndicators}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          musicEnabled={musicEnabled}
+          onToggleMusic={handleToggleMusic}
           onClaimQuest={(qid) => {
             const q = sim.worldSave.quests.find((x) => x.id === qid);
             if (!q || !q.completed || q.claimed) return;
@@ -2175,6 +2248,7 @@ export default function App() {
       {/* Origin Story Intro Slideshow */}
       {sim && originIntroOpen && (
         <OriginIntroSlideshow
+          mode="replay"
           characterName={sim.character.name}
           worldName={sim.worldSave.name}
           onComplete={() => {

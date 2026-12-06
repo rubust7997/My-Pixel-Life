@@ -18,12 +18,33 @@ import {
   WorldMount,
   WorldNPC,
 } from '../types/game';
+import { inferNpcGender } from './paperDoll';
 import {
   getRegionDef,
   isInsideRegionBounds,
   REGION_DEFS,
   RegionSettlementSpec,
 } from './regions';
+import {
+  getTownLayoutPlan,
+  isInsideTownMask,
+  isTownPerimeterWall,
+  StampedBuildingDoor,
+  TownBuildingKind,
+  TownFootprintMeta,
+  TownLayoutPlan,
+} from './townLayouts';
+import {
+  buildRegionFlattenZones,
+  buildSmoothedChunkElevation,
+  canTraverseElevationStep,
+  CliffDir,
+  ElevationLevel,
+  FlattenZone,
+  hasStairOnEdge,
+  isHillRampTile,
+  isLowlandForcedTile,
+} from './terrainLandscape';
 
 export const CHUNK_SIZE = 16;
 export const REGION_SIZE = 96;
@@ -76,79 +97,6 @@ function fbm(x: number, y: number, seed: number): number {
     amp *= 0.5;
   }
   return val;
-}
-
-const VILLAGE_NAMES = [
-  'Timberham',
-  'Ashford',
-  'Mirewatch',
-  'Craghold',
-  'Briarbrook',
-  'Duskvale',
-  'Stonebridge',
-  'Frostford',
-  'Emberstead',
-  'Crowhollow',
-  'Highmoor',
-  'Ironcrossing',
-];
-
-export interface VillageBlueprint {
-  rx: number;
-  ry: number;
-  name: string;
-  cx: number;
-  cy: number;
-  kind: TownInfo['kind'];
-  factionId: FactionId;
-  hasStable: boolean;
-  hasGuildBoard: boolean;
-}
-
-function getProceduralVillageForRegion(rx: number, ry: number, seed: number): VillageBlueprint | null {
-  // Starter sanctuary & towns occupy rx=0,ry=0 and border of rx=1,ry=0/1
-  if (rx === 0 && ry === 0) return null;
-
-  const h = hash2D(rx, ry, seed + 4242);
-  if (h > 0.62) return null; // Frontier villages spaced widely across 96x96 regions
-
-  const offsetX = 22 + Math.floor(hash2D(rx, ry, seed + 111) * 52);
-  const offsetY = 22 + Math.floor(hash2D(rx, ry, seed + 222) * 52);
-  const cx = rx * REGION_SIZE + offsetX;
-  const cy = ry * REGION_SIZE + offsetY;
-
-  // Guarantee long adventurous wilderness stretches between starter hubs & procedural towns
-  if (
-    Math.hypot(cx - HEARTH_TX, cy - HEARTH_TY) < 88 ||
-    Math.hypot(cx - 12, cy - 20) < 76 ||
-    Math.hypot(cx - 104, cy - 84) < 76
-  ) {
-    return null;
-  }
-
-  const nameIdx = Math.abs(Math.imul(rx, 31) + Math.imul(ry, 17) + seed) % VILLAGE_NAMES.length;
-  const ew = rx === 0 ? '' : `${rx > 0 ? 'E' : 'W'}${Math.abs(rx)}`;
-  const ns = ry === 0 ? '' : `${ry > 0 ? 'S' : 'N'}${Math.abs(ry)}`;
-  const name = `${VILLAGE_NAMES[nameIdx]} (${ns}${ew})`;
-
-  const kindRoll = hash2D(rx, ry, seed + 333);
-  const kind: TownInfo['kind'] =
-    kindRoll < 0.35 ? 'guild_citadel' : kindRoll < 0.7 ? 'outpost' : 'marsh_haven';
-  const factionRoll = hash2D(rx, ry, seed + 444);
-  const factionId: FactionId =
-    factionRoll < 0.38 ? 'hearthwardens' : factionRoll < 0.74 ? 'guild' : 'ashen_order';
-
-  return {
-    rx,
-    ry,
-    name,
-    cx,
-    cy,
-    kind,
-    factionId,
-    hasStable: hash2D(rx, ry, seed + 555) < 0.45,
-    hasGuildBoard: kind === 'guild_citadel' || hash2D(rx, ry, seed + 666) < 0.4,
-  };
 }
 
 export function computeBiomeAndBaseTile(
@@ -330,6 +278,8 @@ export class InfiniteWorldStore {
   public chunkBiomes = new Map<string, BiomeType[]>();
   public chunkBaseTiles = new Map<string, TileType[]>();
   public chunkTiles = new Map<string, TileType[]>();
+  private chunkElevations = new Map<string, Uint8Array>();
+  private flattenZones: FlattenZone[] = [];
   public generatedChunks = new Set<string>();
   public generatedRegions = new Set<string>();
 
@@ -341,6 +291,7 @@ export class InfiniteWorldStore {
   public mounts: WorldMount[] = [];
   public villageCrops = new Map<string, CropPlot>();
   public buildingKinds = new Map<string, 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'sawmill' | 'tannery' | 'storehouse' | 'apothecary' | 'butchery' | 'fishery' | 'tavern' | 'brewery'>();
+  public buildingWalls = new Map<string, TileType>();
   public signLabels = new Map<string, { title: string; profession: string }>();
   public gates: Array<{
     id: string;
@@ -352,6 +303,7 @@ export class InfiniteWorldStore {
     cardinal: 'N' | 'S' | 'E' | 'W';
   }> = [];
   private stampedTownCenters = new Set<string>();
+  public townFootprints = new Map<string, TownFootprintMeta>();
   private stampedQuarryCenters = new Set<string>();
   private stampedKeepCenters = new Set<string>();
   public quarryZones: Array<{
@@ -376,6 +328,7 @@ export class InfiniteWorldStore {
   ) {
     this.seed = seed;
     this.regionId = regionId;
+    this.flattenZones = buildRegionFlattenZones(regionId);
     this.currentWorldDay = initialWorldDay;
     this.recruitedIds = new Set(recruitedIds);
     for (const id of harvestedNodeIds) {
@@ -1339,6 +1292,9 @@ export class InfiniteWorldStore {
   }
 
   public ensureNpcWalkable(npc: WorldNPC) {
+    if (!npc.gender) {
+      npc.gender = inferNpcGender(npc.id, npc.name);
+    }
     if (!npc.insideZoneId) {
       const curTx = Math.floor(npc.x / TILE_SIZE);
       const curTy = Math.floor(npc.y / TILE_SIZE);
@@ -1403,6 +1359,7 @@ export class InfiniteWorldStore {
     const wallHp = wallTile === 'stone_wall' || wallTile === 'brick_wall' ? 240 : 110;
     const roofTile: TileType = wallTile === 'stone_wall' || wallTile === 'brick_wall' ? 'stone_roof' : 'wood_roof';
     this.buildingKinds.set(`${doorTx},${doorTy}`, kind);
+    this.buildingWalls.set(`${doorTx},${doorTy}`, wallTile);
     for (let ty = y0; ty <= y1; ty++) {
       for (let tx = x0; tx <= x1; tx++) {
         const isFrontWall = ty === doorTy && (doorTy === y1 || doorTy === y0);
@@ -1504,6 +1461,73 @@ export class InfiniteWorldStore {
           else carveSingleTile(rx + 1, ry);
         }
       }
+    }
+  }
+
+  /**
+   * Carves a natural, gently meandering medieval road between two exterior anchors.
+   * Uses smooth perpendicular sine/harmonic bends that taper cleanly to zero at both endpoints
+   * so roads meet town gates straight-on while looking organic across the overworld and atlas.
+   */
+  private carveWindingRoad(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    roadTile: TileType = 'cobble_path',
+    width = 1
+  ) {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 14) {
+      this.carveRoad(x0, y0, x1, y1, roadTile, width);
+      return;
+    }
+
+    const nx = -dy / dist;
+    const ny = dx / dist;
+    const segments = Math.max(4, Math.min(12, Math.round(dist / 12)));
+    const phaseA = hash2D(x0 + x1, y0 - y1, this.seed + 709) * Math.PI * 2;
+    const phaseB = hash2D(x0 - y1, y0 + x1, this.seed + 919) * Math.PI * 2;
+    const sign = hash2D(x0, y1, this.seed + 313) > 0.5 ? 1 : -1;
+    const maxAmp = Math.min(9.5, Math.max(2.5, dist * 0.11));
+
+    const insideAnyTown = (tx: number, ty: number) => {
+      for (const fp of this.townFootprints.values()) {
+        if (tx >= fp.minWx - 1 && tx <= fp.maxWx + 1 && ty >= fp.minWy - 1 && ty <= fp.maxWy + 1) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const waypoints: Array<[number, number]> = [[x0, y0]];
+    for (let s = 1; s < segments; s++) {
+      const t = s / segments;
+      // Smooth envelope tapering to 0 at endpoints
+      const env = Math.sin(t * Math.PI);
+      const wave =
+        Math.sin(t * Math.PI * 2 + phaseA) * 0.65 * sign +
+        Math.sin(t * Math.PI * 3.5 + phaseB) * 0.35;
+      let offset = wave * maxAmp * env;
+      let wx = Math.round(x0 + dx * t + nx * offset);
+      let wy = Math.round(y0 + dy * t + ny * offset);
+      if (!isInsideRegionBounds(wx, wy, this.regionId, 6) || insideAnyTown(wx, wy)) {
+        offset = 0;
+        wx = Math.round(x0 + dx * t);
+        wy = Math.round(y0 + dy * t);
+      }
+      if (!insideAnyTown(wx, wy) && isInsideRegionBounds(wx, wy, this.regionId, 4)) {
+        waypoints.push([wx, wy]);
+      }
+    }
+    waypoints.push([x1, y1]);
+
+    for (let i = 0; i < waypoints.length - 1; i++) {
+      const [ax, ay] = waypoints[i];
+      const [bx, by] = waypoints[i + 1];
+      this.carveRoad(ax, ay, bx, by, roadTile, width);
     }
   }
 
@@ -1764,6 +1788,34 @@ export class InfiniteWorldStore {
         : townKind === 'marsh_haven' || isSuncrest || isThornmire
           ? 'brick_wall'
           : 'wood_palisade';
+
+    const matchedTown = this.towns.find((t) => t.tx === cx && t.ty === cy);
+    const customPlan = getTownLayoutPlan(matchedTown?.name, townKind, this.regionId, cx, cy);
+    if (customPlan) {
+      this.stampCustomTownFromPlan(
+        cx,
+        cy,
+        isGuildTown,
+        townKind,
+        customPlan,
+        matchedTown?.name ?? tKey,
+        {
+          mainRoadTile,
+          sidePathTile,
+          cottageWallTile,
+          civicWallTile,
+          civicFloorTile,
+          yardGroundTile,
+          perimeterWallTile,
+          isFrostfang,
+          isThornmire,
+          isSuncrest,
+          isAshen,
+        },
+        spawnedNpcs
+      );
+      return;
+    }
 
     // 1. Clear central plaza & unobstructed street network leading to all 4 gates and inner districts
     for (let dy = -2; dy <= 2; dy++) {
@@ -2278,17 +2330,954 @@ export class InfiniteWorldStore {
     this.signLabels.set(`${cx + 13},${cy + 7}`, { title: 'Meadow Apiary', profession: 'Beekeeper' });
     this.carveRoad(cx + 11, cy + 8, cx + 15, cy + 8, sidePathTile);
 
+    // Record Oakhaven's canonical footprint & add subtle natural meadow texture to open yard grass
+    const classicMeta: TownFootprintMeta = {
+      townName: matchedTown?.name ?? tKey,
+      archetype: 'classic_citadel',
+      cx,
+      cy,
+      minWx,
+      maxWx,
+      minWy,
+      maxWy,
+      chamfer: { nw: 0, ne: 0, sw: 0, se: 0 },
+      gates: {
+        north: { tx: cx, ty: minWy, padTx: cx, padTy: minWy - 1 },
+        south: { tx: cx, ty: maxWy, padTx: cx, padTy: maxWy + 1 },
+        west: { tx: minWx, ty: cy, padTx: minWx - 1, padTy: cy },
+        east: { tx: maxWx, ty: cy, padTx: maxWx + 1, padTy: cy },
+      },
+      gatePads: exteriorGatePads,
+      buildings: [
+        { kind: 'hall', doorTx: cx, doorTy: cy - 4, outsideTx: cx, outsideTy: cy - 3, x0: cx - 3, y0: cy - 8, x1: cx + 3, y1: cy - 4 },
+        { kind: 'smithy', doorTx: cx - 8, doorTy: cy - 2, outsideTx: cx - 8, outsideTy: cy - 1, x0: cx - 11, y0: cy - 6, x1: cx - 5, y1: cy - 2 },
+        { kind: 'millhouse', doorTx: cx + 7, doorTy: cy - 2, outsideTx: cx + 7, outsideTy: cy - 1, x0: cx + 5, y0: cy - 6, x1: cx + 10, y1: cy - 2 },
+        { kind: 'cottage', doorTx: cx - 11, doorTy: cy + 2, outsideTx: cx - 11, outsideTy: cy + 1, x0: cx - 13, y0: cy + 2, x1: cx - 9, y1: cy + 5 },
+        { kind: 'cottage', doorTx: cx - 5, doorTy: cy + 3, outsideTx: cx - 5, outsideTy: cy + 2, x0: cx - 7, y0: cy + 3, x1: cx - 3, y1: cy + 6 },
+        { kind: 'cottage', doorTx: cx, doorTy: cy + 8, outsideTx: cx, outsideTy: cy + 7, x0: cx - 2, y0: cy + 8, x1: cx + 2, y1: cy + 11 },
+        { kind: 'sawmill', doorTx: cx + 15, doorTy: cy + 3, outsideTx: cx + 15, outsideTy: cy + 2, x0: cx + 13, y0: cy + 3, x1: cx + 17, y1: cy + 6 },
+        { kind: 'tannery', doorTx: cx - 17, doorTy: cy + 3, outsideTx: cx - 17, outsideTy: cy + 2, x0: cx - 19, y0: cy + 3, x1: cx - 15, y1: cy + 6 },
+        { kind: 'storehouse', doorTx: cx + 4, doorTy: cy + 15, outsideTx: cx + 4, outsideTy: cy + 14, x0: cx + 2, y0: cy + 15, x1: cx + 7, y1: cy + 19 },
+        { kind: 'apothecary', doorTx: cx - 5, doorTy: cy + 15, outsideTx: cx - 5, outsideTy: cy + 14, x0: cx - 7, y0: cy + 15, x1: cx - 3, y1: cy + 19 },
+        { kind: 'butchery', doorTx: cx - 11, doorTy: cy + 15, outsideTx: cx - 11, outsideTy: cy + 14, x0: cx - 13, y0: cy + 15, x1: cx - 9, y1: cy + 18 },
+        { kind: 'tavern', doorTx: cx + 5, doorTy: cy - 12, outsideTx: cx + 5, outsideTy: cy - 11, x0: cx + 2, y0: cy - 16, x1: cx + 8, y1: cy - 12 },
+        { kind: 'brewery', doorTx: cx - 6, doorTy: cy - 12, outsideTx: cx - 6, outsideTy: cy - 11, x0: cx - 8, y0: cy - 16, x1: cx - 3, y1: cy - 12 },
+      ],
+      farmCenter: { tx: cx + 6, ty: cy + 6 },
+      farmBounds: { minTx: cx + 4, maxTx: cx + 9, minTy: cy + 6, maxTy: cy + 9 },
+      penCenter: { tx: cx - 10, ty: cy + 9 },
+      penBounds: { minTx: cx - 12, maxTx: cx - 9, minTy: cy + 8, maxTy: cy + 10 },
+      stablesSpot: { tx: cx + 5, ty: cy + 2 },
+      stablesPaddock: {
+        minTx: cx + 5,
+        maxTx: cx + 8,
+        minTy: cy + 2,
+        maxTy: cy + 3,
+        slots: [
+          { tx: cx + 5, ty: cy + 2 },
+          { tx: cx + 7, ty: cy + 2 },
+          { tx: cx + 6, ty: cy + 3 },
+        ],
+      },
+      apiarySpot: { tx: cx + 15, ty: cy + 8 },
+      hunterSpot: { tx: cx + 9, ty: cy + 14 },
+      plazaSpots: [
+        { tx: cx - 2, ty: cy + 2 },
+        { tx: cx + 2, ty: cy + 2 },
+        { tx: cx - 1, ty: cy + 1 },
+        { tx: cx + 1, ty: cy + 1 },
+      ],
+      perimeterWallTile: wallTile,
+      wallSamples: [
+        { tx: minWx, ty: minWy },
+        { tx: maxWx, ty: minWy },
+        { tx: minWx, ty: maxWy },
+        { tx: maxWx, ty: maxWy },
+      ],
+    };
+    this.townFootprints.set(classicMeta.townName, classicMeta);
+    for (let wy = minWy + 1; wy < maxWy; wy++) {
+      for (let wx = minWx + 1; wx < maxWx; wx++) {
+        if (this.getTileRawUnsafe(wx, wy) === 'grass' && hash2D(wx, wy, this.seed + 881) > 0.78) {
+          this.writeBaseAndTileRaw(wx, wy, 'wildflower_turf');
+        }
+      }
+    }
+
     this.stampWaterfrontFishery(cx, cy, spawnedNpcs);
+  }
+
+  private stampCustomTownFromPlan(
+    cx: number,
+    cy: number,
+    isGuildTown: boolean,
+    townKind: TownInfo['kind'],
+    plan: TownLayoutPlan,
+    townName: string,
+    palette: {
+      mainRoadTile: TileType;
+      sidePathTile: TileType;
+      cottageWallTile: TileType;
+      civicWallTile: TileType;
+      civicFloorTile: TileType;
+      yardGroundTile: TileType;
+      perimeterWallTile: TileType;
+      isFrostfang: boolean;
+      isThornmire: boolean;
+      isSuncrest: boolean;
+      isAshen: boolean;
+    },
+    spawnedNpcs: WorldNPC[]
+  ) {
+    const {
+      mainRoadTile,
+      sidePathTile,
+      cottageWallTile,
+      civicWallTile,
+      civicFloorTile,
+      yardGroundTile,
+      perimeterWallTile,
+      isFrostfang,
+      isThornmire,
+      isSuncrest,
+      isAshen,
+    } = palette;
+
+    const minWx = cx + plan.minX;
+    const maxWx = cx + plan.maxX;
+    const minWy = cy + plan.minY;
+    const maxWy = cy + plan.maxY;
+
+    // Ensure all chunks overlapped by the custom perimeter exist before writing
+    const chx0 = Math.floor((minWx - 6) / CHUNK_SIZE);
+    const chx1 = Math.floor((maxWx + 6) / CHUNK_SIZE);
+    const chy0 = Math.floor((minWy - 6) / CHUNK_SIZE);
+    const chy1 = Math.floor((maxWy + 6) / CHUNK_SIZE);
+    for (let chy = chy0; chy <= chy1; chy++) {
+      for (let chx = chx0; chx <= chx1; chx++) {
+        this.ensureChunkExistsBare(chx, chy);
+      }
+    }
+
+    const accentGround: TileType = isFrostfang
+      ? 'alpine_slate'
+      : isThornmire
+        ? 'forest_floor'
+        : isSuncrest
+          ? 'wildflower_turf'
+          : isAshen
+            ? 'basalt_ground'
+            : 'wildflower_turf';
+    const subtleGround: TileType = isFrostfang
+      ? 'snow_ground'
+      : isThornmire
+        ? 'moss_stone'
+        : isSuncrest
+          ? 'limestone_ground'
+          : isAshen
+            ? 'ruin_floor'
+            : 'forest_floor';
+
+    const occupied = new Set<string>();
+    const reservedRoads = new Set<string>();
+    const markOccupied = (tx: number, ty: number) => occupied.add(`${tx},${ty}`);
+
+    // 1. Lay organic base turf inside the chamfered perimeter (clears any wild water/marsh pockets inside walls)
+    for (let dy = plan.minY; dy <= plan.maxY; dy++) {
+      for (let dx = plan.minX; dx <= plan.maxX; dx++) {
+        if (!isInsideTownMask(dx, dy, plan)) continue;
+        const wx = cx + dx;
+        const wy = cy + dy;
+        const n = hash2D(wx, wy, this.seed + 421);
+        const cluster = Math.sin(dx * 0.35 + cx) * Math.cos(dy * 0.35 + cy);
+        const tile: TileType =
+          cluster > 0.45 && n > 0.35
+            ? accentGround
+            : cluster < -0.58 && n > 0.72
+              ? subtleGround
+              : yardGroundTile;
+        this.safeWriteTownTile(wx, wy, tile, true);
+      }
+    }
+
+    // 2. Stamp scenic garden patches before roads/buildings so unused corners feel alive
+    for (const g of plan.gardens) {
+      for (let dy = g.y0; dy <= g.y1; dy++) {
+        for (let dx = g.x0; dx <= g.x1; dx++) {
+          if (!isInsideTownMask(dx, dy, plan) || isTownPerimeterWall(dx, dy, plan)) continue;
+          const wx = cx + dx;
+          const wy = cy + dy;
+          if (g.kind === 'wildflower' || g.kind === 'herb_cloister') {
+            this.safeWriteTownTile(wx, wy, isFrostfang ? 'snow_ground' : 'wildflower_turf', true);
+          } else if (g.kind === 'grove') {
+            this.safeWriteTownTile(wx, wy, isAshen ? 'ash_sand' : 'forest_floor', true);
+          } else if (g.kind === 'brazier_court') {
+            this.safeWriteTownTile(wx, wy, isFrostfang ? 'alpine_slate' : 'stone_ground', true);
+          }
+        }
+      }
+    }
+
+    // 3. Stamp chamfered/shaped perimeter wall & offset 2-tile gates
+    const wallHp = perimeterWallTile === 'stone_wall' ? 240 : perimeterWallTile === 'brick_wall' ? 290 : 140;
+    const nGateX = cx + plan.gates.northX;
+    const sGateX = cx + plan.gates.southX;
+    const wGateY = cy + plan.gates.westY;
+    const eGateY = cy + plan.gates.eastY;
+    const wallSamples: Array<{ tx: number; ty: number }> = [];
+
+    for (let dy = plan.minY; dy <= plan.maxY; dy++) {
+      for (let dx = plan.minX; dx <= plan.maxX; dx++) {
+        if (!isTownPerimeterWall(dx, dy, plan)) continue;
+        const wx = cx + dx;
+        const wy = cy + dy;
+        const isNorthGate = dy === plan.minY && (wx === nGateX - 1 || wx === nGateX);
+        const isSouthGate = dy === plan.maxY && (wx === sGateX - 1 || wx === sGateX);
+        const isWestGate = dx === plan.minX && (wy === wGateY || wy === wGateY + 1);
+        const isEastGate = dx === plan.maxX && (wy === eGateY || wy === eGateY + 1);
+        if (isNorthGate || isSouthGate || isWestGate || isEastGate) {
+          this.safeWriteTownTile(wx, wy, 'cobble_path', true);
+          this.safeWriteTownTile(wx, wy, 'town_gate', false, 220, 220);
+          reservedRoads.add(`${wx},${wy}`);
+        } else {
+          this.safeWriteTownTile(wx, wy, perimeterWallTile, false, wallHp, wallHp);
+          markOccupied(wx, wy);
+          if (wallSamples.length < 16 && (Math.abs(dx) + Math.abs(dy)) % 5 === 0) {
+            wallSamples.push({ tx: wx, ty: wy });
+          }
+        }
+      }
+    }
+
+    const exteriorGatePads: Array<[number, number]> = [
+      [nGateX - 1, minWy - 1], [nGateX, minWy - 1],
+      [sGateX - 1, maxWy + 1], [sGateX, maxWy + 1],
+      [minWx - 1, wGateY], [minWx - 1, wGateY + 1],
+      [maxWx + 1, eGateY], [maxWx + 1, eGateY + 1],
+    ];
+    for (const [gx, gy] of exteriorGatePads) {
+      this.safeWriteTownTile(gx, gy, 'cobble_path', true);
+    }
+    for (const [txp, typ] of [
+      [nGateX - 2, minWy - 1], [nGateX + 1, minWy - 1],
+      [sGateX - 2, maxWy + 1], [sGateX + 1, maxWy + 1],
+      [minWx - 1, wGateY - 1], [minWx - 1, wGateY + 2],
+      [maxWx + 1, eGateY - 1], [maxWx + 1, eGateY + 2],
+    ]) {
+      this.safeWriteTownTile(txp, typ, 'torch_post', false, 55, 55);
+    }
+
+    // Inner gate threshold tiles stay guaranteed open road
+    const innerGateThresholds: Array<[number, number]> = [
+      [nGateX, minWy + 1], [nGateX - 1, minWy + 1],
+      [sGateX, maxWy - 1], [sGateX - 1, maxWy - 1],
+      [minWx + 1, wGateY], [minWx + 1, wGateY + 1],
+      [maxWx - 1, eGateY], [maxWx - 1, eGateY + 1],
+    ];
+    for (const [ix, iy] of innerGateThresholds) {
+      this.safeWriteTownTile(ix, iy, mainRoadTile, true);
+      reservedRoads.add(`${ix},${iy}`);
+    }
+
+    // 4. Stamp central plaza (styled distinctly per archetype)
+    const plaza = plan.plaza;
+    const plazaCx = cx + Math.round((plaza.x0 + plaza.x1) / 2);
+    const plazaCy = cy + Math.round((plaza.y0 + plaza.y1) / 2);
+    for (let dy = plaza.y0; dy <= plaza.y1; dy++) {
+      for (let dx = plaza.x0; dx <= plaza.x1; dx++) {
+        const wx = cx + dx;
+        const wy = cy + dy;
+        const isCloisterCore =
+          plaza.style === 'cloister' &&
+          dx > plaza.x0 + 1 &&
+          dx < plaza.x1 - 1 &&
+          dy > plaza.y0 + 1 &&
+          dy < plaza.y1 - 1;
+        if (isCloisterCore) {
+          this.safeWriteTownTile(wx, wy, isFrostfang ? 'snow_ground' : 'wildflower_turf', true);
+        } else {
+          this.safeWriteTownTile(wx, wy, mainRoadTile, true);
+          reservedRoads.add(`${wx},${wy}`);
+        }
+      }
+    }
+
+    // Corner plaza lanterns
+    const plazaCorners: Array<[number, number]> = [
+      [cx + plaza.x0, cy + plaza.y0],
+      [cx + plaza.x1, cy + plaza.y0],
+      [cx + plaza.x0, cy + plaza.y1],
+      [cx + plaza.x1, cy + plaza.y1],
+    ];
+    for (const [lx, ly] of plazaCorners) {
+      this.safeWriteTownTile(lx, ly, 'torch_post', false, 55, 55);
+      markOccupied(lx, ly);
+    }
+
+    // Focal civic monument (offset 1 tile north of plaza center so (cx,cy) stays walkable!)
+    const focalTx = plazaCx;
+    const focalTy = plazaCy === cy && plazaCx === cx ? cy - 1 : plazaCy;
+    if (isGuildTown || plaza.focal === 'guild_board') {
+      this.safeWriteTownTile(focalTx, focalTy, 'guild_board', false, 200, 200);
+    } else if (plaza.focal === 'campfire' || isFrostfang || isAshen) {
+      this.safeWriteTownTile(focalTx, focalTy, 'campfire', false, 95, 95);
+    } else if (plaza.focal === 'well') {
+      this.safeWriteTownTile(focalTx, focalTy, 'iron_lantern', false, 140, 140);
+    } else {
+      this.safeWriteTownTile(focalTx, focalTy, 'torch_post', false, 55, 55);
+    }
+    markOccupied(focalTx, focalTy);
+
+    // Market stalls, bench, and Raven Coop positioned tastefully around the plaza edges
+    const leftStallTx = cx + plaza.x0;
+    const rightStallTx = cx + plaza.x1;
+    const coopTx = rightStallTx;
+    const coopTy = cy + plaza.y0 + 1;
+    if (coopTy < cy + plaza.y1) {
+      this.safeWriteTownTile(coopTx, coopTy, 'raven_coop', false, 130, 130);
+      markOccupied(coopTx, coopTy);
+    }
+    if (cy + plaza.y0 + 1 < cy + plaza.y1) {
+      this.safeWriteTownTile(leftStallTx, cy + plaza.y0 + 1, 'market_stall', false, 120, 120);
+      markOccupied(leftStallTx, cy + plaza.y0 + 1);
+    }
+    if (cy + plaza.y1 - 1 > cy + plaza.y0 + 1) {
+      this.safeWriteTownTile(leftStallTx, cy + plaza.y1 - 1, 'oak_bench', false, 70, 70);
+      markOccupied(leftStallTx, cy + plaza.y1 - 1);
+      this.safeWriteTownTile(rightStallTx, cy + plaza.y1 - 1, 'market_stall', false, 120, 120);
+      markOccupied(rightStallTx, cy + plaza.y1 - 1);
+    }
+
+    // 5. Stamp all 13 buildings and record exact door coordinates
+    const stampedBuildings: StampedBuildingDoor[] = [];
+    const pendingSigns: Array<{
+      doorTx: number;
+      doorTy: number;
+      outsideTx: number;
+      outsideTy: number;
+      title: string;
+      profession: string;
+    }> = [];
+    const pendingProps: Array<{ tx: number; ty: number; tile: TileType; hp: number }> = [];
+
+    for (const b of plan.buildings) {
+      const bx0 = cx + b.x0;
+      const by0 = cy + b.y0;
+      const bx1 = cx + b.x1;
+      const by1 = cy + b.y1;
+      const doorTx = Math.floor((bx0 + bx1) / 2);
+      const doorTy = b.doorFace === 'south' ? by1 : by0;
+      const outsideTx = doorTx;
+      const outsideTy = b.doorFace === 'south' ? by1 + 1 : by0 - 1;
+      const bWall: TileType =
+        b.wallStyle === 'stone'
+          ? 'stone_wall'
+          : b.wallStyle === 'cottage'
+            ? cottageWallTile
+            : b.wallStyle === 'tavern'
+              ? isFrostfang || isAshen
+                ? 'stone_wall'
+                : 'brick_wall'
+              : civicWallTile;
+      const bFloor: TileType = b.wallStyle === 'stone' ? 'stone_floor' : civicFloorTile;
+
+      this.stampBuilding(bx0, by0, bx1, by1, bWall, bFloor, doorTx, doorTy, b.kind, []);
+      for (let ty = by0; ty <= by1; ty++) {
+        for (let tx = bx0; tx <= bx1; tx++) {
+          markOccupied(tx, ty);
+        }
+      }
+      this.safeWriteTownTile(outsideTx, outsideTy, mainRoadTile, true);
+      reservedRoads.add(`${outsideTx},${outsideTy}`);
+
+      stampedBuildings.push({
+        kind: b.kind,
+        doorTx,
+        doorTy,
+        outsideTx,
+        outsideTy,
+        x0: bx0,
+        y0: by0,
+        x1: bx1,
+        y1: by1,
+      });
+
+      if (b.kind === 'hall') {
+        pendingSigns.push({
+          doorTx,
+          doorTy,
+          outsideTx,
+          outsideTy,
+          title: isThornmire ? 'Abbey Chapter Hall' : `${townName.split(' ')[0]} Hall`,
+          profession: 'Steward',
+        });
+      } else if (b.signTitle && b.signProf) {
+        pendingSigns.push({
+          doorTx,
+          doorTy,
+          outsideTx,
+          outsideTy,
+          title: b.signTitle,
+          profession: b.signProf,
+        });
+      }
+
+      if (b.facadeProps) {
+        for (const p of b.facadeProps) {
+          const ptx = doorTx + p.offsetFromDoor;
+          const pty = outsideTy;
+          if (ptx >= bx0 && ptx <= bx1 && ptx !== doorTx) {
+            pendingProps.push({ tx: ptx, ty: pty, tile: p.tile, hp: p.hp ?? 100 });
+          }
+        }
+      }
+    }
+
+    // 6. Stamp outdoor settlement yards (Pen, Stables, Farmstead, Apiary, Hunter Post)
+    const yardAprons: Array<[number, number]> = [];
+
+    // Livestock Pen
+    const penX0 = cx + plan.pen.x0;
+    const penX1 = cx + plan.pen.x1;
+    const penY0 = cy + plan.pen.y0;
+    const penY1 = cy + plan.pen.y1;
+    const penGateTx = Math.floor((penX0 + penX1) / 2);
+    const penGateTy = plan.pen.gateFace === 'north' ? penY0 : penY1;
+    const penOutTy = plan.pen.gateFace === 'north' ? penY0 - 1 : penY1 + 1;
+    for (let ty = penY0; ty <= penY1; ty++) {
+      for (let tx = penX0; tx <= penX1; tx++) {
+        this.safeWriteTownTile(tx, ty, yardGroundTile, true);
+        const onEdge = tx === penX0 || tx === penX1 || ty === penY0 || ty === penY1;
+        if (onEdge) {
+          const isGate = tx === penGateTx && ty === penGateTy;
+          this.safeWriteTownTile(tx, ty, isGate ? 'pen_gate' : 'wood_fence', false, isGate ? 85 : 75, isGate ? 85 : 75);
+        }
+        markOccupied(tx, ty);
+      }
+    }
+    this.safeWriteTownTile(penX0 + 1, penY1 - 1, 'irrigated_trench', true);
+    yardAprons.push([penGateTx, penOutTy]);
+
+    // Roofed Stables & Paddock
+    const stX0 = cx + plan.stables.x0;
+    const stX1 = cx + plan.stables.x1;
+    const stY0 = cy + plan.stables.y0;
+    const stY1 = cy + plan.stables.y1;
+    const stGateTx = Math.floor((stX0 + stX1) / 2);
+    const stGateTy = plan.stables.gateFace === 'north' ? stY0 : stY1;
+    const stRoofY = plan.stables.gateFace === 'north' ? stY1 : stY0;
+    const stOutTy = plan.stables.gateFace === 'north' ? stY0 - 1 : stY1 + 1;
+    for (let ty = stY0; ty <= stY1; ty++) {
+      for (let tx = stX0; tx <= stX1; tx++) {
+        this.safeWriteTownTile(tx, ty, ty === stRoofY ? 'wood_floor' : sidePathTile, true);
+        if (ty === stRoofY) {
+          const isEnd = tx === stX0 || tx === stX1;
+          this.safeWriteTownTile(tx, ty, isEnd ? 'wood_wall' : 'wood_roof', false, 110, 110);
+        } else if (tx === stX0 || tx === stX1 || ty === stGateTy) {
+          const isGate = tx === stGateTx && ty === stGateTy;
+          this.safeWriteTownTile(tx, ty, isGate ? 'pen_gate' : 'wood_fence', false, isGate ? 85 : 75, isGate ? 85 : 75);
+        }
+        markOccupied(tx, ty);
+      }
+    }
+    const groomY = stRoofY === stY1 ? Math.max(stY0 + 1, stY1 - 1) : Math.min(stY1 - 1, stY0 + 1);
+    this.safeWriteTownTile(Math.max(stX0 + 1, stX1 - 1), groomY, 'beast_groomer', false, 110, 110);
+    yardAprons.push([stGateTx, stOutTy]);
+    pendingSigns.push({
+      doorTx: stGateTx,
+      doorTy: stGateTy,
+      outsideTx: stGateTx,
+      outsideTy: stOutTy,
+      title: 'Village Stables',
+      profession: 'Stables',
+    });
+
+    // Irrigated Regional Farmstead
+    const fmX0 = cx + plan.farm.x0;
+    const fmX1 = cx + plan.farm.x1;
+    const fmY0 = cy + plan.farm.y0;
+    const fmY1 = cy + plan.farm.y1;
+    const canalY = Math.floor((fmY0 + fmY1) / 2);
+    const cropTypes: CropType[] = isFrostfang
+      ? ['barley', 'cabbage', 'garlic', 'wheat', 'hops', 'chamomile']
+      : isThornmire
+        ? ['mandrake', 'nightshade', 'chamomile', 'garlic', 'flax', 'hops']
+        : isSuncrest
+          ? ['wheat', 'sunroot', 'hops', 'poppy', 'chamomile', 'barley']
+          : isAshen
+            ? ['nightshade', 'mandrake', 'garlic', 'poppy', 'barley', 'flax']
+            : ['wheat', 'barley', 'cabbage', 'garlic', 'hops', 'sunroot', 'flax', 'chamomile', 'poppy'];
+    for (let ty = fmY0; ty <= fmY1; ty++) {
+      for (let tx = fmX0; tx <= fmX1; tx++) {
+        markOccupied(tx, ty);
+        if (ty === canalY) {
+          this.safeWriteTownTile(tx, ty, 'irrigated_trench', true);
+          continue;
+        }
+        this.safeWriteTownTile(tx, ty, 'tilled_soil', true);
+        const key = `${tx},${ty}`;
+        const h = hash2D(tx, ty, this.seed + 515);
+        if (h < 0.78 && !this.villageCrops.has(key)) {
+          const cType = cropTypes[Math.abs(tx + ty) % cropTypes.length];
+          const stage = h < 0.25 ? 0 : h < 0.55 ? 1 : 2;
+          this.villageCrops.set(key, {
+            tx,
+            ty,
+            type: cType,
+            stage,
+            growthProgress: Math.floor(h * 60),
+            watered: true,
+          });
+        }
+      }
+    }
+    const fmOutTx = Math.floor((fmX0 + fmX1) / 2);
+    const fmOutTy = plan.farm.gateFace === 'north' ? fmY0 - 1 : fmY1 + 1;
+    yardAprons.push([fmOutTx, fmOutTy]);
+    pendingSigns.push({
+      doorTx: fmOutTx,
+      doorTy: plan.farm.gateFace === 'north' ? fmY0 : fmY1,
+      outsideTx: fmOutTx,
+      outsideTy: fmOutTy,
+      title: isThornmire ? 'Herb & Reed Beds' : isSuncrest ? 'Terrace Orchards' : 'Town Farmstead',
+      profession: 'Farmstead',
+    });
+
+    // Fenced Apiary
+    const apX0 = cx + plan.apiary.x0;
+    const apX1 = cx + plan.apiary.x1;
+    const apY0 = cy + plan.apiary.y0;
+    const apY1 = cy + plan.apiary.y1;
+    const apGateTx = Math.floor((apX0 + apX1) / 2);
+    const apGateTy = plan.apiary.gateFace === 'north' ? apY0 : apY1;
+    const apOutTy = plan.apiary.gateFace === 'north' ? apY0 - 1 : apY1 + 1;
+    for (let ty = apY0; ty <= apY1; ty++) {
+      for (let tx = apX0; tx <= apX1; tx++) {
+        this.safeWriteTownTile(tx, ty, yardGroundTile, true);
+        const onEdge = tx === apX0 || tx === apX1 || ty === apY0 || ty === apY1;
+        if (onEdge) {
+          const isGate = tx === apGateTx && ty === apGateTy;
+          this.safeWriteTownTile(tx, ty, isGate ? 'pen_gate' : 'wood_fence', false, isGate ? 85 : 75, isGate ? 85 : 75);
+        }
+        markOccupied(tx, ty);
+      }
+    }
+    const apMidY = Math.min(apY1 - 1, apY0 + 1);
+    const apLowY = Math.max(apY0 + 1, apY1 - 1);
+    this.safeWriteTownTile(Math.min(apX1 - 1, apX0 + 1), apMidY, 'apiary', false, 80, 80);
+    this.safeWriteTownTile(Math.max(apX0 + 1, apX1 - 1), apMidY, 'apiary', false, 80, 80);
+    this.safeWriteTownTile(apGateTx, apLowY, 'apiary', false, 80, 80);
+    yardAprons.push([apGateTx, apOutTy]);
+    pendingSigns.push({
+      doorTx: apGateTx,
+      doorTy: apGateTy,
+      outsideTx: apGateTx,
+      outsideTy: apOutTy,
+      title: 'Meadow Apiary',
+      profession: 'Beekeeper',
+    });
+
+    // Hunter Post
+    const hTx = cx + plan.hunter.x;
+    const hTy = cy + plan.hunter.y;
+    if (isInsideTownMask(plan.hunter.x, plan.hunter.y, plan) && !occupied.has(`${hTx},${hTy}`)) {
+      this.safeWriteTownTile(hTx, hTy, 'campfire', false, 70, 70);
+      markOccupied(hTx, hTy);
+      if (!occupied.has(`${hTx + 1},${hTy}`) && !isTownPerimeterWall(plan.hunter.x + 1, plan.hunter.y, plan)) {
+        this.safeWriteTownTile(hTx + 1, hTy, 'drying_rack', false, 90, 90);
+        markOccupied(hTx + 1, hTy);
+      }
+      yardAprons.push([hTx, hTy - 1]);
+    }
+
+    // 7. Carve organic interior street network via weighted 4-connected BFS (guarantees 100% reachability & never clips buildings!)
+    const routeStartTx = !occupied.has(`${cx},${cy}`) ? cx : plazaCx;
+    const routeStartTy = !occupied.has(`${cx},${cy}`) ? cy : plazaCy + (focalTy === plazaCy ? 1 : 0);
+    this.safeWriteTownTile(routeStartTx, routeStartTy, mainRoadTile, true);
+    reservedRoads.add(`${routeStartTx},${routeStartTy}`);
+
+    const routeTownLane = (goalTx: number, goalTy: number, tile: TileType) => {
+      const gKey = `${goalTx},${goalTy}`;
+      if (occupied.has(gKey)) return;
+      const sKey = `${routeStartTx},${routeStartTy}`;
+      if (sKey === gKey) return;
+
+      const distMap = new Map<string, number>([[sKey, 0]]);
+      const prev = new Map<string, string | null>([[sKey, null]]);
+      // Simple bucketed Dijkstra (edge costs are strictly 1 or 3)
+      const buckets: Array<Array<[number, number]>> = [[[routeStartTx, routeStartTy]]];
+      const dirs: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      let found = false;
+
+      for (let cost = 0; cost < buckets.length && !found; cost++) {
+        const bucket = buckets[cost];
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const [tx, ty] = bucket[i];
+          const k = `${tx},${ty}`;
+          if ((distMap.get(k) ?? Infinity) < cost) continue;
+          if (k === gKey) {
+            found = true;
+            break;
+          }
+          for (const [ox, oy] of dirs) {
+            const nx = tx + ox;
+            const ny = ty + oy;
+            const dx = nx - cx;
+            const dy = ny - cy;
+            if (!isInsideTownMask(dx, dy, plan) || isTownPerimeterWall(dx, dy, plan)) continue;
+            const nk = `${nx},${ny}`;
+            if (occupied.has(nk)) continue;
+            const step = reservedRoads.has(nk) ? 1 : 3;
+            const nextCost = cost + step;
+            if (nextCost < (distMap.get(nk) ?? Infinity)) {
+              distMap.set(nk, nextCost);
+              prev.set(nk, k);
+              while (buckets.length <= nextCost) buckets.push([]);
+              buckets[nextCost].push([nx, ny]);
+            }
+          }
+        }
+      }
+
+      if (!found) return;
+      let cur: string | null = gKey;
+      while (cur) {
+        const comma = cur.indexOf(',');
+        const rx = Number(cur.slice(0, comma));
+        const ry = Number(cur.slice(comma + 1));
+        if (!reservedRoads.has(cur) || tile === mainRoadTile) {
+          this.safeWriteTownTile(rx, ry, reservedRoads.has(cur) ? this.getTileRawUnsafe(rx, ry) : tile, true);
+        }
+        reservedRoads.add(cur);
+        cur = prev.get(cur) ?? null;
+      }
+    };
+
+    // Route primary 4 gate avenues with cobble
+    routeTownLane(nGateX, minWy + 1, mainRoadTile);
+    routeTownLane(nGateX - 1, minWy + 1, mainRoadTile);
+    routeTownLane(sGateX, maxWy - 1, mainRoadTile);
+    routeTownLane(sGateX - 1, maxWy - 1, mainRoadTile);
+    routeTownLane(minWx + 1, wGateY, mainRoadTile);
+    routeTownLane(minWx + 1, wGateY + 1, mainRoadTile);
+    routeTownLane(maxWx - 1, eGateY, mainRoadTile);
+    routeTownLane(maxWx - 1, eGateY + 1, mainRoadTile);
+
+    // Optional architectural spine lanes (clipped safely to unoccupied interior tiles)
+    for (const [lx0, ly0, lx1, ly1] of plan.extraLanes) {
+      const steps = Math.max(1, Math.abs(lx1 - lx0) + Math.abs(ly1 - ly0));
+      for (let i = 0; i <= steps; i++) {
+        const dx = Math.round(lx0 + ((lx1 - lx0) * i) / steps);
+        const dy = Math.round(ly0 + ((ly1 - ly0) * i) / steps);
+        const wx = cx + dx;
+        const wy = cy + dy;
+        if (isInsideTownMask(dx, dy, plan) && !isTownPerimeterWall(dx, dy, plan) && !occupied.has(`${wx},${wy}`)) {
+          this.safeWriteTownTile(wx, wy, sidePathTile, true);
+          reservedRoads.add(`${wx},${wy}`);
+        }
+      }
+    }
+
+    // Route every building door apron to the central plaza
+    for (const sb of stampedBuildings) {
+      const isMajor = sb.kind === 'hall' || sb.kind === 'tavern' || sb.kind === 'smithy' || sb.kind === 'storehouse' || sb.kind === 'millhouse';
+      routeTownLane(sb.outsideTx, sb.outsideTy, isMajor ? mainRoadTile : sidePathTile);
+    }
+
+    // Route every outdoor yard apron to the central plaza
+    for (const [yx, yy] of yardAprons) {
+      if (isInsideTownMask(yx - cx, yy - cy, plan) && !occupied.has(`${yx},${yy}`)) {
+        routeTownLane(yx, yy, sidePathTile);
+      }
+    }
+
+    // 8. Place facade props & profession signs strictly on verified non-road, non-solid yard tiles AFTER road carving!
+    const isFreeYardTile = (tx: number, ty: number) => {
+      const dx = tx - cx;
+      const dy = ty - cy;
+      if (!isInsideTownMask(dx, dy, plan) || isTownPerimeterWall(dx, dy, plan)) return false;
+      const k = `${tx},${ty}`;
+      if (occupied.has(k) || reservedRoads.has(k)) return false;
+      const cur = this.getTileRawUnsafe(tx, ty);
+      return cur !== 'cobble_path' && cur !== 'dirt_path' && cur !== 'snow_path' && cur !== 'wood_bridge' && !isTileSolid(cur);
+    };
+
+    for (const prop of pendingProps) {
+      if (isFreeYardTile(prop.tx, prop.ty)) {
+        this.safeWriteTownTile(prop.tx, prop.ty, prop.tile, false, prop.hp, prop.hp);
+        markOccupied(prop.tx, prop.ty);
+      }
+    }
+
+    for (const sg of pendingSigns) {
+      const candidates: Array<[number, number]> = [
+        [sg.outsideTx + 1, sg.outsideTy],
+        [sg.outsideTx - 1, sg.outsideTy],
+        [sg.outsideTx + 2, sg.outsideTy],
+        [sg.outsideTx - 2, sg.outsideTy],
+        [sg.outsideTx + 1, sg.outsideTy + (sg.outsideTy > sg.doorTy ? 1 : -1)],
+        [sg.outsideTx - 1, sg.outsideTy + (sg.outsideTy > sg.doorTy ? 1 : -1)],
+      ];
+      for (const [stx, sty] of candidates) {
+        if (isFreeYardTile(stx, sty)) {
+          this.safeWriteTownTile(stx, sty, 'profession_sign', false, 75, 75);
+          this.signLabels.set(`${stx},${sty}`, { title: sg.title, profession: sg.profession });
+          markOccupied(stx, sty);
+          break;
+        }
+      }
+    }
+
+    // 9. Scenic garden lanterns / braziers & inner corner watchtowers tucked safely on free yard tiles
+    for (const g of plan.gardens) {
+      const gcx = cx + Math.floor((g.x0 + g.x1) / 2);
+      const gcy = cy + Math.floor((g.y0 + g.y1) / 2);
+      if (isFreeYardTile(gcx, gcy)) {
+        const decor: TileType =
+          g.kind === 'brazier_court' ? 'campfire' : g.kind === 'herb_cloister' ? 'torch_post' : 'oak_bench';
+        this.safeWriteTownTile(gcx, gcy, decor, false, 75, 75);
+        markOccupied(gcx, gcy);
+      }
+    }
+
+    const towerSeeds: Array<[number, number]> = [
+      [plan.minX + Math.max(2, Math.ceil(plan.chamfer.nw / 2) + 1), plan.minY + Math.max(2, Math.ceil(plan.chamfer.nw / 2) + 1)],
+      [plan.maxX - Math.max(2, Math.ceil(plan.chamfer.se / 2) + 1), plan.maxY - Math.max(2, Math.ceil(plan.chamfer.se / 2) + 1)],
+    ];
+    if (isGuildTown || isAshen || isFrostfang) {
+      towerSeeds.push(
+        [plan.maxX - Math.max(2, Math.ceil(plan.chamfer.ne / 2) + 1), plan.minY + Math.max(2, Math.ceil(plan.chamfer.ne / 2) + 1)],
+        [plan.minX + Math.max(2, Math.ceil(plan.chamfer.sw / 2) + 1), plan.maxY - Math.max(2, Math.ceil(plan.chamfer.sw / 2) + 1)]
+      );
+    }
+    for (const [tdx, tdy] of towerSeeds) {
+      const twx = cx + tdx;
+      const twy = cy + tdy;
+      if (isFreeYardTile(twx, twy)) {
+        this.safeWriteTownTile(twx, twy, 'watchtower', false, 210, 210);
+        markOccupied(twx, twy);
+      }
+    }
+
+    // 10. Exterior Lumber Camp & Quarry tucked outside actual east/west wall bounds
+    const campTx = maxWx + 4;
+    const campTy = eGateY - 5;
+    if (this.stampLumberCamp(campTx, campTy, isFrostfang ? 'Frostwood Yard' : isThornmire ? 'Cypress Yard' : 'Lumber Camp')) {
+      this.carveRoad(maxWx + 1, eGateY, campTx, campTy + 2, 'dirt_path');
+    }
+    const quarryTx = minWx - 5;
+    const quarryTy = wGateY - 5;
+    if (this.stampQuarryMine(quarryTx, quarryTy, townKind === 'guild_citadel' ? 'Citadel Quarry' : 'Ironstone Quarry', townKind === 'guild_citadel' || isAshen || isFrostfang)) {
+      this.carveRoad(quarryTx, quarryTy + 3, minWx - 1, wGateY, 'dirt_path');
+    }
+
+    // Record TownFootprintMeta for highways, region gates, waterfront fishery, and NPC syncing
+    const plazaSpots: Array<{ tx: number; ty: number }> = [];
+    for (let dy = plaza.y0; dy <= plaza.y1; dy++) {
+      for (let dx = plaza.x0; dx <= plaza.x1; dx++) {
+        const px = cx + dx;
+        const py = cy + dy;
+        if (!occupied.has(`${px},${py}`)) {
+          plazaSpots.push({ tx: px, ty: py });
+        }
+      }
+    }
+    if (plazaSpots.length === 0) plazaSpots.push({ tx: routeStartTx, ty: routeStartTy });
+
+    const stInnerMinY = stRoofY === stY1 ? stY0 + 1 : stY0 + 1;
+    const stInnerMaxY = stRoofY === stY1 ? Math.max(stY0 + 1, stY1 - 1) : Math.max(stY0 + 1, stY1 - 1);
+    const stInnerMinX = stX0 + 1;
+    const stInnerMaxX = Math.max(stX0 + 1, stX1 - 1);
+    const groomX = Math.max(stX0 + 1, stX1 - 1);
+    const stableSlots: Array<{ tx: number; ty: number }> = [];
+    for (let sy = stInnerMinY; sy <= stInnerMaxY; sy++) {
+      for (let sx = stInnerMinX; sx <= stInnerMaxX; sx++) {
+        if (sx === groomX && sy === groomY) continue;
+        stableSlots.push({ tx: sx, ty: sy });
+      }
+    }
+    if (stableSlots.length === 0) {
+      stableSlots.push({ tx: stGateTx, ty: stInnerMinY });
+    }
+
+    const meta: TownFootprintMeta = {
+      townName,
+      archetype: plan.archetype,
+      cx,
+      cy,
+      minWx,
+      maxWx,
+      minWy,
+      maxWy,
+      chamfer: plan.chamfer,
+      gates: {
+        north: { tx: nGateX, ty: minWy, padTx: nGateX, padTy: minWy - 1 },
+        south: { tx: sGateX, ty: maxWy, padTx: sGateX, padTy: maxWy + 1 },
+        west: { tx: minWx, ty: wGateY, padTx: minWx - 1, padTy: wGateY },
+        east: { tx: maxWx, ty: eGateY, padTx: maxWx + 1, padTy: eGateY },
+      },
+      gatePads: exteriorGatePads,
+      buildings: stampedBuildings,
+      farmCenter: { tx: fmOutTx, ty: fmOutTy },
+      farmBounds: { minTx: fmX0, maxTx: fmX1, minTy: fmY0, maxTy: fmY1 },
+      penCenter: { tx: penGateTx, ty: penOutTy },
+      penBounds: {
+        minTx: penX0 + 1,
+        maxTx: Math.max(penX0 + 1, penX1 - 1),
+        minTy: penY0 + 1,
+        maxTy: Math.max(penY0 + 1, penY1 - 1),
+      },
+      stablesSpot: { tx: stGateTx, ty: stOutTy },
+      stablesPaddock: {
+        minTx: stInnerMinX,
+        maxTx: stInnerMaxX,
+        minTy: stInnerMinY,
+        maxTy: stInnerMaxY,
+        slots: stableSlots,
+      },
+      apiarySpot: { tx: apGateTx, ty: apOutTy },
+      hunterSpot: { tx: hTx, ty: Math.max(minWy + 2, hTy - 1) },
+      plazaSpots,
+      perimeterWallTile,
+      wallSamples,
+    };
+    this.townFootprints.set(townName, meta);
+
+    // Sync any pre-created NPCs (such as Grimford Crossing's starter roster) to the real stamped doors
+    this.syncTownNpcsToFootprint(townName);
+    this.stampWaterfrontFishery(cx, cy, spawnedNpcs);
+  }
+
+  private syncTownNpcsToFootprint(townName: string) {
+    const meta = this.townFootprints.get(townName);
+    if (!meta || meta.archetype === 'classic_citadel') return;
+
+    const findB = (kind: TownBuildingKind) => meta.buildings.find((b) => b.kind === kind);
+    const cottages = meta.buildings.filter((b) => b.kind === 'cottage');
+    const cottageAt = (i: number) => cottages[i % Math.max(1, cottages.length)] ?? findB('hall');
+
+    const assignDoorWork = (npc: WorldNPC, b: StampedBuildingDoor | undefined, homeB?: StampedBuildingDoor) => {
+      if (!b) return;
+      npc.workTx = b.outsideTx;
+      npc.workTy = b.outsideTy;
+      npc.workDoorTx = b.doorTx;
+      npc.workDoorTy = b.doorTy;
+      npc.x = b.outsideTx * TILE_SIZE + 16;
+      npc.y = b.outsideTy * TILE_SIZE + 16;
+      const h = homeB ?? b;
+      npc.homeTx = h.outsideTx;
+      npc.homeTy = h.outsideTy;
+      npc.homeDoorTx = h.doorTx;
+      npc.homeDoorTy = h.doorTy;
+    };
+
+    let plazaCursor = 0;
+    const nextPlazaSpot = () => {
+      const spot = meta.plazaSpots[plazaCursor % meta.plazaSpots.length];
+      plazaCursor += 1;
+      return spot;
+    };
+
+    for (const npc of this.npcs) {
+      if (npc.townName !== townName) continue;
+      switch (npc.occupation) {
+        case 'elder':
+          assignDoorWork(npc, findB('hall'), findB('hall'));
+          break;
+        case 'blacksmith':
+          assignDoorWork(npc, findB('smithy'), cottageAt(0));
+          break;
+        case 'miller':
+        case 'baker':
+          assignDoorWork(npc, findB('millhouse'), cottageAt(1));
+          break;
+        case 'carpenter':
+          assignDoorWork(npc, findB('sawmill'), findB('sawmill'));
+          break;
+        case 'tanner':
+          assignDoorWork(npc, findB('tannery'), findB('tannery'));
+          break;
+        case 'merchant':
+          assignDoorWork(npc, findB('storehouse'), cottageAt(2));
+          break;
+        case 'doctor':
+        case 'scholar':
+          assignDoorWork(npc, findB('apothecary'), cottageAt(2));
+          break;
+        case 'butcher':
+          assignDoorWork(npc, findB('butchery'), findB('butchery'));
+          break;
+        case 'tavernkeeper':
+          assignDoorWork(npc, findB('tavern'), findB('tavern'));
+          break;
+        case 'brewer':
+          assignDoorWork(npc, findB('brewery'), findB('brewery'));
+          break;
+        case 'farmer': {
+          const home = cottageAt(2);
+          npc.workTx = meta.farmCenter.tx;
+          npc.workTy = meta.farmCenter.ty;
+          npc.x = meta.farmCenter.tx * TILE_SIZE + 16;
+          npc.y = meta.farmCenter.ty * TILE_SIZE + 16;
+          if (home) {
+            npc.homeTx = home.outsideTx;
+            npc.homeTy = home.outsideTy;
+            npc.homeDoorTx = home.doorTx;
+            npc.homeDoorTy = home.doorTy;
+          }
+          break;
+        }
+        case 'stablemaster':
+          npc.workTx = meta.stablesSpot.tx;
+          npc.workTy = meta.stablesSpot.ty;
+          npc.homeTx = meta.stablesSpot.tx;
+          npc.homeTy = meta.stablesSpot.ty;
+          npc.x = meta.stablesSpot.tx * TILE_SIZE + 16;
+          npc.y = meta.stablesSpot.ty * TILE_SIZE + 16;
+          break;
+        case 'beekeeper':
+          npc.workTx = meta.apiarySpot.tx;
+          npc.workTy = meta.apiarySpot.ty;
+          npc.homeTx = meta.apiarySpot.tx;
+          npc.homeTy = meta.apiarySpot.ty;
+          npc.x = meta.apiarySpot.tx * TILE_SIZE + 16;
+          npc.y = meta.apiarySpot.ty * TILE_SIZE + 16;
+          break;
+        case 'hunter': {
+          const butch = findB('butchery');
+          npc.workTx = butch ? butch.outsideTx : meta.hunterSpot.tx;
+          npc.workTy = butch ? butch.outsideTy : meta.hunterSpot.ty;
+          npc.homeTx = meta.hunterSpot.tx;
+          npc.homeTy = meta.hunterSpot.ty;
+          npc.x = meta.hunterSpot.tx * TILE_SIZE + 16;
+          npc.y = meta.hunterSpot.ty * TILE_SIZE + 16;
+          break;
+        }
+        case 'fisherman':
+          // Placed dynamically by stampWaterfrontFishery on real exterior shore tiles
+          break;
+        default: {
+          const spot = nextPlazaSpot();
+          npc.homeTx = spot.tx;
+          npc.homeTy = spot.ty;
+          npc.x = spot.tx * TILE_SIZE + 16;
+          npc.y = spot.ty * TILE_SIZE + 16;
+          break;
+        }
+      }
+    }
   }
 
   private stampWaterfrontFishery(cx: number, cy: number, spawnedNpcs: WorldNPC[]) {
     const town = this.towns.find((candidate) => candidate.tx === cx && candidate.ty === cy);
     if (!town || this.npcs.some((npc) => npc.townName === town.name && npc.occupation === 'fisherman')) return;
 
-    const minX = cx - 20;
-    const maxX = cx + 19;
-    const minY = cy - 18;
-    const maxY = cy + 21;
+    const fp = this.townFootprints.get(town.name);
+    const minX = fp ? fp.minWx : cx - 20;
+    const maxX = fp ? fp.maxWx : cx + 19;
+    const minY = fp ? fp.minWy : cy - 18;
+    const maxY = fp ? fp.maxWy : cy + 21;
     const wallDistance = (tx: number, ty: number) => {
       const dx = tx < minX ? minX - tx : tx > maxX ? tx - maxX : 0;
       const dy = ty < minY ? minY - ty : ty > maxY ? ty - maxY : 0;
@@ -2297,16 +3286,18 @@ export class InfiniteWorldStore {
     };
     const outsideTown = (tx: number, ty: number) =>
       tx < minX || tx > maxX || ty < minY || ty > maxY;
-    const gatePads: Array<[number, number]> = [
-      [cx - 1, minY - 1],
-      [cx, minY - 1],
-      [cx - 1, maxY + 1],
-      [cx, maxY + 1],
-      [minX - 1, cy],
-      [minX - 1, cy + 1],
-      [maxX + 1, cy],
-      [maxX + 1, cy + 1],
-    ];
+    const gatePads: Array<[number, number]> = fp
+      ? fp.gatePads
+      : [
+          [cx - 1, minY - 1],
+          [cx, minY - 1],
+          [cx - 1, maxY + 1],
+          [cx, maxY + 1],
+          [minX - 1, cy],
+          [minX - 1, cy + 1],
+          [maxX + 1, cy],
+          [maxX + 1, cy + 1],
+        ];
     const candidates: Array<{
       x0: number;
       y0: number;
@@ -2756,12 +3747,18 @@ export class InfiniteWorldStore {
     }
     if (
       this.gates.some((g) => Math.abs(tx - g.tx) <= 3 && Math.abs(ty - g.ty) <= 3) ||
-      this.towns.some(
-        (t) =>
-          (tx >= t.tx - 22 && tx <= t.tx + 21 && ty >= t.ty - 20 && ty <= t.ty + 23) ||
-          (tx >= t.tx + 21 && tx <= t.tx + 25 && ty >= t.ty - 7 && ty <= t.ty - 3) ||
-          (tx >= t.tx - 27 && tx <= t.tx - 23 && ty >= t.ty - 7 && ty <= t.ty - 3)
-      )
+      this.isTileInsideAnyTown(tx, ty, 2) ||
+      this.towns.some((t) => {
+        const fp = this.townFootprints.get(t.name);
+        const minWx = fp ? fp.minWx : t.tx - 20;
+        const maxWx = fp ? fp.maxWx : t.tx + 19;
+        const eGateY = fp ? fp.gates.east.ty : t.ty;
+        const wGateY = fp ? fp.gates.west.ty : t.ty;
+        return (
+          (tx >= maxWx + 2 && tx <= maxWx + 6 && ty >= eGateY - 7 && ty <= eGateY - 3) ||
+          (tx >= minWx - 7 && tx <= minWx - 3 && ty >= wGateY - 7 && ty <= wGateY - 3)
+        );
+      })
     ) {
       return null;
     }
@@ -3035,22 +4032,23 @@ export class InfiniteWorldStore {
     return `${first[fIdx]} ${surname}`;
   }
 
-  private ensureWaterfrontCove(cx: number, cy: number) {
-    const minX = cx - 20;
-    const maxX = cx + 19;
-    const minY = cy - 18;
-    const maxY = cy + 21;
+  private ensureWaterfrontCove(cx: number, cy: number, townName?: string, townKind: TownInfo['kind'] = 'outpost') {
+    const plan = getTownLayoutPlan(townName, townKind, this.regionId, cx, cy);
+    const minX = plan ? cx + plan.minX : cx - 20;
+    const maxX = plan ? cx + plan.maxX : cx + 19;
+    const minY = plan ? cy + plan.minY : cy - 18;
+    const maxY = plan ? cy + plan.maxY : cy + 21;
     for (let wy = minY - 4; wy <= maxY + 4; wy++) {
       for (let wx = minX - 4; wx <= maxX + 4; wx++) {
         if (wx >= minX && wx <= maxX && wy >= minY && wy <= maxY) continue;
         if (this.getTileRawUnsafe(wx, wy) === 'water') return;
       }
     }
-    // Carve natural shoreline lake south-east of east gate so fishery & fisherman always appear cleanly
+    // Carve natural shoreline cove south-east of east gate so fishery & fisherman always appear cleanly
     for (let wy = cy + 4; wy <= cy + 9; wy++) {
-      for (let wx = maxX + 4; wx <= maxX + 9; wx++) {
+      for (let wx = maxX + 3; wx <= maxX + 8; wx++) {
         this.ensureChunkExistsBare(Math.floor(wx / CHUNK_SIZE), Math.floor(wy / CHUNK_SIZE));
-        const inCore = wx >= maxX + 5 && wx <= maxX + 8 && wy >= cy + 5 && wy <= cy + 8;
+        const inCore = wx >= maxX + 4 && wx <= maxX + 7 && wy >= cy + 5 && wy <= cy + 8;
         this.writeBaseAndTileRaw(wx, wy, inCore ? 'water' : 'marsh');
       }
     }
@@ -3071,7 +4069,7 @@ export class InfiniteWorldStore {
       }
     }
     if (spec.waterfront) {
-      this.ensureWaterfrontCove(spec.tx, spec.ty);
+      this.ensureWaterfrontCove(spec.tx, spec.ty, spec.name, spec.kind);
     }
 
     const factionId: FactionId =
@@ -3092,6 +4090,7 @@ export class InfiniteWorldStore {
 
     const addTownNpc = (npc: WorldNPC) => {
       if (!this.npcs.some((n) => n.id === npc.id)) {
+        if (!npc.gender) npc.gender = inferNpcGender(npc.id, npc.name);
         this.npcs.push(npc);
         createdNpcs.push(npc);
       }
@@ -3412,42 +4411,74 @@ export class InfiniteWorldStore {
       homeDoorTy: spec.ty - 12,
     });
 
+    this.syncTownNpcsToFootprint(spec.name);
     return createdNpcs;
   }
 
   private connectSettlementHighway(
-    a: { tx: number; ty: number },
-    b: { tx: number; ty: number },
+    a: { tx: number; ty: number; name?: string },
+    b: { tx: number; ty: number; name?: string },
     roadTile: TileType = 'cobble_path',
     width = 2
   ) {
-    const dx = b.tx - a.tx;
-    const dy = b.ty - a.ty;
-    let startX = a.tx;
-    let startY = a.ty;
-    let endX = b.tx;
-    let endY = b.ty;
-    if (Math.abs(dx) >= Math.abs(dy)) {
-      startX = dx >= 0 ? a.tx + 20 : a.tx - 21;
-      startY = a.ty;
-      endX = dx >= 0 ? b.tx - 21 : b.tx + 20;
-      endY = b.ty;
-    } else {
-      startX = a.tx;
-      startY = dy >= 0 ? a.ty + 22 : a.ty - 19;
-      endX = b.tx;
-      endY = dy >= 0 ? b.ty - 19 : b.ty + 22;
-    }
-    this.carveRoad(startX, startY, endX, endY, roadTile, width);
+    const startPt = this.getGateRoadAnchorForTown(a, b.tx, b.ty);
+    const endPt = this.getGateRoadAnchorForTown(b, a.tx, a.ty);
+    this.carveWindingRoad(startPt.tx, startPt.ty, endPt.tx, endPt.ty, roadTile, width);
   }
 
-  private getGateRoadAnchorForTown(town: { tx: number; ty: number }, targetTx: number, targetTy: number) {
+  private getGateRoadAnchorForTown(town: { tx: number; ty: number; name?: string }, targetTx: number, targetTy: number) {
+    const matched = this.towns.find((t) => t.tx === town.tx && t.ty === town.ty);
+    const resolvedName = town.name ?? matched?.name;
+    const fp = resolvedName ? this.townFootprints.get(resolvedName) : undefined;
     const dx = targetTx - town.tx;
     const dy = targetTy - town.ty;
+    if (fp) {
+      if (Math.abs(dx) >= Math.abs(dy)) {
+        const g = dx >= 0 ? fp.gates.east : fp.gates.west;
+        return { tx: g.padTx, ty: g.padTy };
+      }
+      const g = dy >= 0 ? fp.gates.south : fp.gates.north;
+      return { tx: g.padTx, ty: g.padTy };
+    }
+    const plan = getTownLayoutPlan(resolvedName, matched?.kind ?? 'outpost', this.regionId, town.tx, town.ty);
+    if (plan) {
+      if (Math.abs(dx) >= Math.abs(dy)) {
+        return dx >= 0
+          ? { tx: town.tx + plan.maxX + 1, ty: town.ty + plan.gates.eastY }
+          : { tx: town.tx + plan.minX - 1, ty: town.ty + plan.gates.westY };
+      }
+      return dy >= 0
+        ? { tx: town.tx + plan.gates.southX, ty: town.ty + plan.maxY + 1 }
+        : { tx: town.tx + plan.gates.northX, ty: town.ty + plan.minY - 1 };
+    }
     if (Math.abs(dx) >= Math.abs(dy)) {
       return dx >= 0 ? { tx: town.tx + 20, ty: town.ty } : { tx: town.tx - 21, ty: town.ty };
     }
     return dy >= 0 ? { tx: town.tx, ty: town.ty + 22 } : { tx: town.tx, ty: town.ty - 19 };
+  }
+
+  public isTileInsideAnyTown(tx: number, ty: number, padding = 0): boolean {
+    for (const town of this.towns) {
+      const fp = this.townFootprints.get(town.name);
+      if (fp) {
+        if (
+          tx >= fp.minWx - padding &&
+          tx <= fp.maxWx + padding &&
+          ty >= fp.minWy - padding &&
+          ty <= fp.maxWy + padding
+        ) {
+          return true;
+        }
+      } else if (
+        tx >= town.tx - 22 - padding &&
+        tx <= town.tx + 22 + padding &&
+        ty >= town.ty - 22 - padding &&
+        ty <= town.ty + 22 + padding
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private stampRegionGates(hubTx: number, hubTy: number) {
@@ -3457,15 +4488,23 @@ export class InfiniteWorldStore {
       this.gates.push({ ...g });
       this.ensureChunkExistsBare(Math.floor((g.tx - 3) / CHUNK_SIZE), Math.floor((g.ty - 3) / CHUNK_SIZE));
       this.ensureChunkExistsBare(Math.floor((g.tx + 3) / CHUNK_SIZE), Math.floor((g.ty + 3) / CHUNK_SIZE));
-      this.removeNodesInRadius(g.tx, g.ty, 4.2);
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          this.safeWriteTownTile(g.tx + dx, g.ty + dy, 'cobble_path', true);
+      this.removeNodesInRadius(g.tx, g.ty, 4.4);
+      // Isekai waystone sanctuary ring: wildflowers & ancient rune cobbles framing the portal
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const dist = Math.abs(dx) + Math.abs(dy);
+          if (dist <= 2) {
+            this.safeWriteTownTile(g.tx + dx, g.ty + dy, 'cobble_path', true);
+          } else if (dist === 3 && this.regionId !== 'frostfang_reach' && this.regionId !== 'ashen_marches') {
+            this.safeWriteTownTile(g.tx + dx, g.ty + dy, 'wildflower_turf', true);
+          }
         }
       }
       this.safeWriteTownTile(g.tx, g.ty, 'region_gate', false, 9999, 9999);
-      this.safeWriteTownTile(g.tx - 1, g.ty - 1, 'torch_post', false, 55, 55);
-      this.safeWriteTownTile(g.tx + 1, g.ty - 1, 'torch_post', false, 55, 55);
+      this.safeWriteTownTile(g.tx - 1, g.ty - 1, 'iron_lantern', false, 110, 110);
+      this.safeWriteTownTile(g.tx + 1, g.ty - 1, 'iron_lantern', false, 110, 110);
+      this.safeWriteTownTile(g.tx - 1, g.ty + 1, 'torch_post', false, 65, 65);
+      this.safeWriteTownTile(g.tx + 1, g.ty + 1, 'torch_post', false, 65, 65);
       // Place gate signpost diagonally off the cardinal approach axes so no N/S/E/W road is obstructed
       this.safeWriteTownTile(g.tx + 2, g.ty - 1, 'profession_sign', false, 75, 75);
       this.signLabels.set(`${g.tx + 2},${g.ty - 1}`, {
@@ -3475,7 +4514,7 @@ export class InfiniteWorldStore {
       const startPt = hubTown
         ? this.getGateRoadAnchorForTown(hubTown, g.tx, g.ty)
         : { tx: hubTx, ty: hubTy };
-      this.carveRoad(startPt.tx, startPt.ty, g.tx, g.ty, 'dirt_path', 2);
+      this.carveWindingRoad(startPt.tx, startPt.ty, g.tx, g.ty, 'dirt_path', 2);
     }
   }
 
@@ -3501,7 +4540,8 @@ export class InfiniteWorldStore {
       const briar = region.settlements.find((s) => s.name === 'Briarbrook Mill');
       if (briar) {
         this.stampCuratedSettlement(briar, 2);
-        this.carveRoad(HEARTH_TX, HEARTH_TY + 3, briar.tx, briar.ty - 19, 'cobble_path', 2);
+        const briarAnchor = this.getGateRoadAnchorForTown(briar, HEARTH_TX, HEARTH_TY);
+        this.carveWindingRoad(HEARTH_TX, HEARTH_TY + 3, briarAnchor.tx, briarAnchor.ty, 'cobble_path', 2);
       }
       this.stampRegionGates(HEARTH_TX, HEARTH_TY);
       return;
@@ -3531,12 +4571,13 @@ export class InfiniteWorldStore {
       if (lm.kind === 'quarry') {
         const isDeep = region.dangerTier >= 3;
         if (this.stampQuarryMine(lm.tx, lm.ty, lm.name, isDeep)) {
-          this.carveRoad(gateAnchor.tx, gateAnchor.ty, lm.tx, lm.ty + 2, 'dirt_path', 1);
+          this.carveWindingRoad(gateAnchor.tx, gateAnchor.ty, lm.tx, lm.ty + 2, 'dirt_path', 1);
           this.carveRoad(lm.tx, lm.ty + 2, lm.tx, lm.ty, 'cobble_path', 1);
           const minerId = `npc_lm_miner_${this.regionId}_${li}`;
+          const minerName = `Prospector ${this.generateVillagerName(lm.tx, lm.ty, li + 1).split(' ')[0]}`;
           this.npcs.push({
             id: minerId,
-            name: `Prospector ${this.generateVillagerName(lm.tx, lm.ty, li + 1).split(' ')[0]}`,
+            name: minerName,
             roleTitle: `${lm.name} Foreman`,
             x: lm.tx * TILE_SIZE + 16,
             y: lm.ty * TILE_SIZE + 16,
@@ -3549,6 +4590,7 @@ export class InfiniteWorldStore {
             factionId: 'hearthwardens',
             occupation: 'miner',
             race: this.pickNpcRace(minerId, 'miner', 'hearthwardens'),
+            gender: inferNpcGender(minerId, minerName),
             workTx: lm.tx,
             workTy: lm.ty,
             homeTx: lm.tx,
@@ -3557,7 +4599,7 @@ export class InfiniteWorldStore {
         }
       } else if (lm.kind === 'lumber_camp') {
         if (this.stampLumberCamp(lm.tx, lm.ty, lm.name)) {
-          this.carveRoad(gateAnchor.tx, gateAnchor.ty, lm.tx, lm.ty + 2, 'dirt_path', 1);
+          this.carveWindingRoad(gateAnchor.tx, gateAnchor.ty, lm.tx, lm.ty + 2, 'dirt_path', 1);
           this.carveRoad(lm.tx, lm.ty + 2, lm.tx, lm.ty + 1, 'dirt_path', 1);
         }
       } else if (lm.kind === 'keep' || lm.kind === 'coven') {
@@ -3621,7 +4663,19 @@ export class InfiniteWorldStore {
         this.stampTownIntoLoadedChunks(104, 84, false, 'outpost', newNpcs);
       }
       if (touchesHearth) {
-        this.removeNodesInRadius(HEARTH_TX, HEARTH_TY, 4.5);
+        this.removeNodesInRadius(HEARTH_TX, HEARTH_TY, 5.4);
+        // Wildflower & ancient summoning-ring meadow framing Aurelion's Awakening Hearthstone
+        for (let dy = -4; dy <= 4; dy++) {
+          for (let dx = -4; dx <= 4; dx++) {
+            const r = Math.hypot(dx, dy);
+            if (r > 2.4 && r <= 4.3) {
+              const cur = this.getTileRawUnsafe(HEARTH_TX + dx, HEARTH_TY + dy);
+              if (cur === 'grass' || cur === 'forest_floor') {
+                this.writeBaseAndTileRaw(HEARTH_TX + dx, HEARTH_TY + dy, 'wildflower_turf');
+              }
+            }
+          }
+        }
         this.writeTileRaw(HEARTH_TX, HEARTH_TY, 'hearth', 9999, 9999);
         for (let dy = -2; dy <= 2; dy++) {
           for (let dx = -2; dx <= 2; dx++) {
@@ -3631,14 +4685,20 @@ export class InfiniteWorldStore {
             }
           }
         }
-        this.writeTileRaw(HEARTH_TX - 2, HEARTH_TY - 2, 'torch_post', 55, 55);
-        this.writeTileRaw(HEARTH_TX + 2, HEARTH_TY - 2, 'torch_post', 55, 55);
-        this.carveRoad(HEARTH_TX - 2, HEARTH_TY - 2, 34, 32, 'cobble_path');
-        this.carveRoad(34, 32, 32, 20, 'cobble_path');
-        this.carveRoad(HEARTH_TX + 2, HEARTH_TY + 2, 74, 68, 'cobble_path');
-        this.carveRoad(74, 68, 83, 84, 'cobble_path');
-        this.carveRoad(HEARTH_TX - 2, HEARTH_TY + 2, 28, 65, 'dirt_path');
-        this.carveRoad(HEARTH_TX + 2, HEARTH_TY - 2, 64, 34, 'dirt_path');
+        this.writeTileRaw(HEARTH_TX - 2, HEARTH_TY - 2, 'iron_lantern', 120, 120);
+        this.writeTileRaw(HEARTH_TX + 2, HEARTH_TY - 2, 'iron_lantern', 120, 120);
+        this.writeTileRaw(HEARTH_TX - 2, HEARTH_TY + 2, 'torch_post', 65, 65);
+        this.writeTileRaw(HEARTH_TX + 2, HEARTH_TY + 2, 'torch_post', 65, 65);
+        this.writeTileRaw(HEARTH_TX + 3, HEARTH_TY - 1, 'profession_sign', 95, 95);
+        this.signLabels.set(`${HEARTH_TX + 3},${HEARTH_TY - 1}`, {
+          title: "Aurelion's Hearthstone",
+          profession: 'Shrine of the Second Life',
+        });
+        this.carveWindingRoad(HEARTH_TX - 2, HEARTH_TY - 2, 32, 20, 'cobble_path', 2);
+        const grimAnchor = this.getGateRoadAnchorForTown({ tx: 104, ty: 84, name: 'Grimford Crossing' }, HEARTH_TX, HEARTH_TY);
+        this.carveWindingRoad(HEARTH_TX + 2, HEARTH_TY + 2, grimAnchor.tx, grimAnchor.ty, 'cobble_path', 2);
+        this.carveWindingRoad(HEARTH_TX - 2, HEARTH_TY + 2, 28, 65, 'dirt_path', 1);
+        this.carveWindingRoad(HEARTH_TX + 2, HEARTH_TY - 2, 64, 34, 'dirt_path', 1);
       }
 
       if (minTx <= 44 && maxTx >= 38 && minTy <= 63 && maxTy >= 57) {
@@ -3851,6 +4911,66 @@ export class InfiniteWorldStore {
     return computeBiomeAndBaseTile(tx, ty, this.seed, this.regionId).biome;
   }
 
+  private getChunkElevationArray(cx: number, cy: number): Uint8Array {
+    const key = this.getChunkKey(cx, cy);
+    let arr = this.chunkElevations.get(key);
+    if (!arr) {
+      arr = buildSmoothedChunkElevation(
+        cx,
+        cy,
+        CHUNK_SIZE,
+        this.seed,
+        this.regionId,
+        this.flattenZones
+      );
+      this.chunkElevations.set(key, arr);
+    }
+    return arr;
+  }
+
+  public getElevation(tx: number, ty: number): ElevationLevel {
+    if (!isInsideRegionBounds(tx, ty, this.regionId, 3)) return 0;
+    const { cx, cy, idx } = this.getTileChunkCoords(tx, ty);
+    const raw = this.getChunkElevationArray(cx, cy)[idx] as ElevationLevel;
+    if (raw === 0) return 0;
+    const tile = this.getTile(tx, ty);
+    if (isLowlandForcedTile(tile)) return 0;
+    return raw;
+  }
+
+  public hasCliffStair(tx: number, ty: number, dir: CliffDir): boolean {
+    return hasStairOnEdge(
+      tx,
+      ty,
+      dir,
+      (x, y) => this.getElevation(x, y),
+      (x, y) => this.getTile(x, y),
+      this.seed
+    );
+  }
+
+  public isHillRamp(tx: number, ty: number): boolean {
+    return isHillRampTile(
+      tx,
+      ty,
+      (x, y) => this.getElevation(x, y),
+      (x, y) => this.getTile(x, y),
+      this.seed
+    );
+  }
+
+  public canTraverseElevation(fromTx: number, fromTy: number, toTx: number, toTy: number): boolean {
+    return canTraverseElevationStep(
+      fromTx,
+      fromTy,
+      toTx,
+      toTy,
+      (x, y) => this.getElevation(x, y),
+      (x, y) => this.getTile(x, y),
+      this.seed
+    );
+  }
+
   public setTile(tx: number, ty: number, tile: TileType, hp?: number, maxHp?: number) {
     if (!isInsideRegionBounds(tx, ty, this.regionId, 2)) return;
     this.snowTiles.delete(`${tx},${ty}`);
@@ -3890,6 +5010,7 @@ export function createStarterColonist(npc: WorldNPC): Colonist {
     hitFlash: 0,
     spriteKey: npc.spriteKey,
     race: npc.race,
+    gender: npc.gender ?? inferNpcGender(npc.id, npc.name),
     personality: npc.persona,
   };
 }

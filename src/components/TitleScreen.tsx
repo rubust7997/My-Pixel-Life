@@ -1,35 +1,109 @@
 import { useState } from 'react';
 import {
-  Users,
+  ArrowLeft,
+  BookOpen,
+  ChevronRight,
   Copy,
-  Wifi,
+  Dices,
+  Film,
+  Flame,
+  FolderOpen,
+  Paintbrush,
+  Play,
   Plus,
-  Globe,
-  Shield,
-  Sword,
-  Sparkles,
-  Hammer,
+  SlidersHorizontal,
   Trash2,
+  User,
+  Users,
+  Volume2,
+  VolumeX,
+  Wifi,
 } from 'lucide-react';
-import { CharacterSave, RaceId, WorldSave } from '../types/game';
+import { CharacterGender, CharacterSave, RaceId, WorldSave } from '../types/game';
 import { RACES } from '../engine/catalog';
 import { buildWebSocketUrl } from '../engine/multiplayer';
 import { LayeredHeroIcon, RacePaperDollPreview } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
-import { PixelCornerRivets, PixelFiligreeRule, PixelHudIcon } from './MedievalChrome';
+import {
+  PixelCornerRivets,
+  PixelFiligreeRule,
+  PixelWaxSeal,
+} from './MedievalChrome';
+import { OriginIntroSlideshow } from './OriginIntroSlideshow';
 import titleBackdropImg from '../assets/images/pixel_life_title_backdrop_1795957833842.jpg';
+
+const RANDOM_MALE_NAMES = [
+  'Aldric',
+  'Rowan',
+  'Kaelen',
+  'Torin',
+  'Bram',
+  'Dorian',
+  'Corvus',
+  'Garrick',
+  'Alaric',
+  'Orin',
+];
+
+const RANDOM_FEMALE_NAMES = [
+  'Seraphina',
+  'Maren',
+  'Isolde',
+  'Freya',
+  'Lyra',
+  'Astrid',
+  'Sylvi',
+  'Maeve',
+  'Dahlia',
+  'Brigid',
+];
+
+const RANDOM_REALM_NAMES = [
+  'Ashen Bastion',
+  'Emberhold',
+  'Cindervale',
+  'Hearthspire',
+  'Ironcrest',
+  'Duskwatch',
+  'Oakhaven Reach',
+  'Gloomfall',
+  'Sunward Marches',
+];
+
+const RACE_IDS: RaceId[] = ['human', 'elf', 'dwarf', 'ashborn'];
+
+type MenuView =
+  | 'home'
+  | 'intro'
+  | 'preview_intro'
+  | 'create'
+  | 'load'
+  | 'coop'
+  | 'heroes'
+  | 'controls'
+  | 'options';
+
+export interface NewJourneyPayload {
+  useExistingHero: boolean;
+  heroName: string;
+  race: RaceId;
+  gender: CharacterGender;
+  worldName: string;
+  seed?: number;
+}
 
 interface TitleScreenProps {
   characters: CharacterSave[];
   selectedCharId: string;
   onSelectChar: (id: string) => void;
-  onCreateChar: (name: string, race: RaceId) => void;
+  onCreateChar: (name: string, race: RaceId, gender: CharacterGender) => void;
   onDeleteChar: (id: string) => void;
   worlds: WorldSave[];
   selectedWorldId: string | 'new';
   onSelectWorld: (id: string | 'new') => void;
   onDeleteWorld: (id: string) => void;
-  onStartSolo: (newWorldName: string, newSeed?: number) => void;
+  onStartNewJourney: (payload: NewJourneyPayload) => void;
+  onLoadWorld: (worldId: string) => void;
   onStartCoop: (roomCode: string, seed?: number, serverAddress?: string) => void;
   lanHostingAvailable: boolean;
   lanHosting: { addresses: string[]; port: number } | null;
@@ -39,6 +113,10 @@ interface TitleScreenProps {
   onOpenPixelStudioOnTitle: () => void;
   musicEnabled: boolean;
   onToggleMusic: () => void;
+  muted: boolean;
+  onToggleMute: () => void;
+  showHillStairIndicators: boolean;
+  onToggleHillStairIndicators: () => void;
   onMenuInteract: () => void;
 }
 
@@ -52,7 +130,8 @@ export function TitleScreen({
   selectedWorldId,
   onSelectWorld,
   onDeleteWorld,
-  onStartSolo,
+  onStartNewJourney,
+  onLoadWorld,
   onStartCoop,
   lanHostingAvailable,
   lanHosting,
@@ -62,43 +141,92 @@ export function TitleScreen({
   onOpenPixelStudioOnTitle,
   musicEnabled,
   onToggleMusic,
+  muted,
+  onToggleMute,
+  showHillStairIndicators,
+  onToggleHillStairIndicators,
   onMenuInteract,
 }: TitleScreenProps) {
-  const [menuTab, setMenuTab] = useState<'play' | 'heroes' | 'codex'>('play');
-  const [newCharName, setNewCharName] = useState('');
-  const [newCharRace, setNewCharRace] = useState<RaceId>('human');
-  const [showNewChar, setShowNewChar] = useState(false);
-  const [newWorldName, setNewWorldName] = useState('Ashen Bastion');
-  const [seedInput, setSeedInput] = useState('');
-  const [coopMode, setCoopMode] = useState(false);
-  const [roomCode, setRoomCode] = useState(
-    () => new URLSearchParams(window.location.search).get('room')?.trim().toUpperCase().slice(0, 16) || 'ASHEN-42'
-  );
+  const initialRoomParam = new URLSearchParams(window.location.search)
+    .get('room')
+    ?.trim()
+    .toUpperCase()
+    .slice(0, 16);
+
+  const [view, setView] = useState<MenuView>(() => (initialRoomParam ? 'coop' : 'home'));
+  const [imgFailed, setImgFailed] = useState(false);
+
+  // New Game (Character & Realm Creation) state
+  const [useExistingHero, setUseExistingHero] = useState(false);
+  const [draftHeroName, setDraftHeroName] = useState('');
+  const [draftRace, setDraftRace] = useState<RaceId>('human');
+  const [draftGender, setDraftGender] = useState<CharacterGender>('male');
+  const [previewAngle, setPreviewAngle] = useState<'left' | 'center' | 'right'>('center');
+  const [draftWorldName, setDraftWorldName] = useState('Ashen Bastion');
+  const [draftSeed, setDraftSeed] = useState('');
+
+  // Heroes roster quick-create state
+  const [rosterName, setRosterName] = useState('');
+  const [rosterRace, setRosterRace] = useState<RaceId>('human');
+  const [rosterGender, setRosterGender] = useState<CharacterGender>('male');
+  const [showRosterCreate, setShowRosterCreate] = useState(false);
+
+  // Co-op multiplayer state
+  const [roomCode, setRoomCode] = useState(initialRoomParam || 'CINDER-42');
+  const [coopSeed, setCoopSeed] = useState('');
   const [serverAddress, setServerAddress] = useState('');
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState('');
-  const [imgFailed, setImgFailed] = useState(false);
+
+  // Inline delete confirmation IDs (no window.confirm)
   const [confirmDeleteWorldId, setConfirmDeleteWorldId] = useState<string | null>(null);
   const [confirmDeleteCharId, setConfirmDeleteCharId] = useState<string | null>(null);
 
   const activeChar = characters.find((c) => c.id === selectedCharId) || characters[0];
-  const activeRace = activeChar ? RACES[activeChar.race || 'human'] : RACES.human;
+  const sortedWorlds = [...worlds].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  const continueWorld =
+    worlds.find((w) => w.id === selectedWorldId) ?? sortedWorlds[0] ?? null;
+  const draftRaceDef = RACES[draftRace];
 
-  const handleStart = () => {
+  const openView = (next: MenuView) => {
     onMenuInteract();
-    const parsedSeed = seedInput.trim() ? Number(seedInput.trim()) || undefined : undefined;
-    if (coopMode) {
-      try {
-        buildWebSocketUrl(serverAddress, window.location);
-      } catch (error) {
-        setConnectionError(error instanceof Error ? error.message : 'Enter a valid multiplayer server address.');
-        return;
-      }
-      setConnectionError(null);
-      onStartCoop(roomCode.trim().toUpperCase().slice(0, 16) || 'ASHEN-42', parsedSeed, serverAddress.trim() || undefined);
-    } else {
-      onStartSolo(newWorldName || 'Ashen Bastion', parsedSeed);
+    setConfirmDeleteWorldId(null);
+    setConfirmDeleteCharId(null);
+    setView(next);
+  };
+
+  const handleLaunchNewJourney = () => {
+    onMenuInteract();
+    const parsedSeed = draftSeed.trim() ? Number(draftSeed.trim()) || undefined : undefined;
+    const cleanHero = draftHeroName.trim() || 'Ashwalker';
+    const cleanWorld = draftWorldName.trim() || 'Ashen Bastion';
+    onStartNewJourney({
+      useExistingHero,
+      heroName: cleanHero,
+      race: draftRace,
+      gender: draftGender,
+      worldName: cleanWorld,
+      seed: parsedSeed,
+    });
+  };
+
+  const handleStartCoop = () => {
+    onMenuInteract();
+    const parsedSeed = coopSeed.trim() ? Number(coopSeed.trim()) || undefined : undefined;
+    try {
+      buildWebSocketUrl(serverAddress, window.location);
+    } catch (error) {
+      setConnectionError(
+        error instanceof Error ? error.message : 'Enter a valid multiplayer server address.'
+      );
+      return;
     }
+    setConnectionError(null);
+    onStartCoop(
+      roomCode.trim().toUpperCase().slice(0, 16) || 'CINDER-42',
+      parsedSeed,
+      serverAddress.trim() || undefined
+    );
   };
 
   const copyInvite = async (inviteUrl: string, address: string) => {
@@ -106,204 +234,929 @@ export function TitleScreen({
       await navigator.clipboard.writeText(inviteUrl);
       setCopyStatus(`Invite copied for ${address}.`);
     } catch {
-      setCopyStatus('Copy was blocked. Share the host address and room code above instead.');
+      setCopyStatus('Copy blocked. Share the host address and room code above.');
     }
   };
+
+  const pickRandom = (list: string[], current: string) => {
+    const filtered = list.filter((item) => item !== current);
+    return filtered[Math.floor(Math.random() * filtered.length)] ?? list[0];
+  };
+
+  // Full-screen Prologue Intro Slideshow (runs BEFORE character creation on New Game!)
+  if (view === 'intro') {
+    return (
+      <OriginIntroSlideshow
+        mode="new_game"
+        ctaLabel="Shape Your New Life"
+        skipLabel="Skip to Creation"
+        onComplete={() => setView('create')}
+      />
+    );
+  }
+
+  if (view === 'preview_intro') {
+    return (
+      <OriginIntroSlideshow
+        mode="preview"
+        ctaLabel="Return to Menu"
+        skipLabel="Close"
+        onComplete={() => setView('home')}
+      />
+    );
+  }
 
   return (
     <div
       onClick={onMenuInteract}
-      className="relative w-screen h-screen overflow-hidden bg-[#0b0d12] text-[#e5e1d8] flex flex-col justify-between"
+      className="relative w-screen h-screen overflow-hidden bg-[#09080c] text-[#e8dfc8] flex flex-col justify-between"
     >
-      {/* Bespoke 16:9 Key Art Backdrop with measured contrast scrim */}
+      {/* Full-bleed atmospheric medieval bastion key art */}
       <div className="absolute inset-0">
         {!imgFailed ? (
           <img
             src={titleBackdropImg}
-            alt="My Pixel Life fortified medieval bastion in fog"
+            alt="Cinderbound fortified medieval bastion shrouded in ember mist"
             onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover object-center opacity-75"
+            className="w-full h-full object-cover object-center opacity-80"
           />
         ) : (
-          <div className="w-full h-full bg-gradient-to-br from-[#141720] via-[#1b161e] to-[#0b0d12]" />
+          <div className="w-full h-full bg-gradient-to-br from-[#191214] via-[#121018] to-[#08070a]" />
         )}
-        <div className="absolute inset-0 bg-gradient-to-r from-[#08070a]/96 via-[#0a080c]/74 to-[#08070a]/22" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#08070a]/94 via-transparent to-[#08070a]/60" />
+        {/* Strong left/bottom dark contrast scrim keeping bastion visible on right */}
+        <div
+          className={`absolute inset-0 transition-colors duration-300 ${
+            view === 'home'
+              ? 'bg-gradient-to-r from-[#070609]/96 via-[#0a080d]/72 to-[#070609]/24'
+              : 'bg-[#070609]/84 backdrop-blur-[2px]'
+          }`}
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#060508]/92 via-transparent to-[#060508]/65" />
+        {/* Warm subtle ember glow along the lower left */}
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_16%_84%,rgba(194,74,22,0.16),transparent_48%)]" />
       </div>
 
-      {/* Top Navigation & Music Bar */}
-      <header className="relative z-10 px-8 md:px-14 lg:px-20 pt-5 flex items-center justify-between gap-3">
-        <div className="rpg-hud-plate flex items-center gap-1 p-1">
-          {[
-            { id: 'play', label: 'Campaign & Co-op' },
-            { id: 'heroes', label: 'Heroes & Races' },
-            { id: 'codex', label: 'Controls & Guide' },
-          ].map((t) => (
+      {/* Top Utility Bar */}
+      <header className="relative z-10 flex items-center justify-between px-6 md:px-10 pt-5 pb-2 gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          {view !== 'home' ? (
             <button
-              key={t.id}
               type="button"
-              onClick={() => setMenuTab(t.id as typeof menuTab)}
-              className={`px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                menuTab === t.id
-                  ? 'rpg-btn-gold text-[#f7eccd]'
-                  : 'text-[#b6a994] hover:text-[#f2e8d4] border border-transparent'
-              }`}
+              onClick={() => openView('home')}
+              className="rpg-btn px-3.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
-              {t.label}
+              <ArrowLeft size={14} />
+              Main Menu
             </button>
-          ))}
+          ) : (
+            <div className="flex items-center gap-2 text-[11px] font-mono-tabular uppercase tracking-[0.22em] text-[#cbb386]/90 truncate">
+              <Flame size={13} className="text-[#e37d2b] shrink-0" />
+              <span className="truncate">Five Provinces · Dark Fantasy Survival RPG</span>
+            </div>
+          )}
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleMusic}
-          className="rpg-btn inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-[#ede2cc] cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <PixelHudIcon name={musicEnabled ? 'music' : 'sound_off'} size={16} />
-          <span>{musicEnabled ? 'Music: On' : 'Music: Muted'}</span>
-        </button>
+        <div className="flex items-center gap-3 shrink-0">
+          {activeChar && view === 'home' && (
+            <button
+              type="button"
+              onClick={() => openView('heroes')}
+              className="hidden sm:inline-flex items-center gap-2 text-xs text-[#d6c29a] hover:text-[#f7e5b7] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              title="Switch or customize active hero"
+            >
+              <LayeredHeroIcon character={activeChar} size={22} />
+              <span className="font-medium">{activeChar.name}</span>
+              <span className="text-[#8e7854] font-mono-tabular">
+                Lv.{activeChar.stats.level}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleMusic();
+            }}
+            className="rpg-btn px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {musicEnabled ? <Volume2 size={14} className="text-[#e6c274]" /> : <VolumeX size={14} className="text-[#9e8c6e]" />}
+            {musicEnabled ? 'Music On' : 'Music Off'}
+          </button>
+        </div>
       </header>
 
-      {/* Main Left-Aligned Launch Panel */}
-      <div className="relative z-10 flex-1 flex items-center px-8 md:px-14 lg:px-20">
-        <div className="w-full max-w-[490px] space-y-5">
-          {/* Bespoke Pixel-Crisp Medieval Title Lockup */}
-          <div className="space-y-2">
-            <div className="flex items-center gap-3.5">
-              <div className="rpg-slot w-11 h-11 flex items-center justify-center shrink-0">
-                <svg width="32" height="32" viewBox="0 0 16 16" shapeRendering="crispEdges" className="pixelated" aria-hidden="true">
-                  <rect x="7" y="1" width="2" height="2" fill="#f7d66d" />
-                  <rect x="6" y="3" width="4" height="2" fill="#f29d38" />
-                  <rect x="5" y="5" width="6" height="2" fill="#e86a24" />
-                  <rect x="7" y="4" width="2" height="2" fill="#fff2b2" />
-                  <rect x="7" y="7" width="2" height="5" fill="#d8caa8" />
-                  <rect x="4" y="11" width="8" height="2" fill="#b78e46" />
-                  <rect x="5" y="11" width="6" height="1" fill="#e6c478" />
-                  <rect x="7" y="13" width="2" height="2" fill="#7c5b27" />
-                </svg>
-              </div>
-              <h1 className="font-display text-4xl md:text-5xl font-bold tracking-wide text-[#f6ecd7] leading-none drop-shadow-[0_3px_6px_rgba(0,0,0,0.92)]">
-                My Pixel Life
-              </h1>
-            </div>
-            <PixelFiligreeRule />
-            <p className="text-sm text-[#c8bba4] leading-relaxed max-w-md">
-              Summoned into a dying realm of mist, towns, and encroaching undead. Forge pixel arms,
-              choose your race &amp; mounts, rise through the Adventurers&apos; Guild, and survive the night.
-            </p>
-          </div>
-
-          {menuTab === 'play' && (
-            <>
-              {/* Active Hero Summary Card */}
-              <div className="rpg-panel relative p-4 space-y-3">
-                <PixelCornerRivets size={7} />
-                <div className="flex items-center justify-between gap-2 border-b border-[#3a2f22] pb-2">
-                  <span className="text-xs font-medium text-[#b6a78e]">Active Hero · Portable Save</span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={onOpenPixelStudioOnTitle}
-                      className="text-xs text-[#e6c16c] hover:text-[#f7de9c] font-medium whitespace-nowrap cursor-pointer"
-                    >
-                      Hero Sprite
-                    </button>
-                    <span className="text-[#5e4c36]" aria-hidden="true">·</span>
-                    <button
-                      type="button"
-                      onClick={() => setMenuTab('heroes')}
-                      className="text-xs text-[#ede2cc] hover:text-[#e6c16c] font-medium whitespace-nowrap cursor-pointer"
-                    >
-                      Switch / New
-                    </button>
-                  </div>
+      {/* Main Content Stage */}
+      <main className="relative z-10 flex-1 flex items-center px-6 md:px-10 py-3 overflow-y-auto">
+        {view === 'home' && (
+          <div className="w-full max-w-6xl mx-auto flex flex-col justify-center">
+            <div className="max-w-md space-y-6">
+              {/* Brand Title Lockup */}
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2.5 text-[11px] font-mono-tabular uppercase tracking-[0.28em] text-[#df9c4d]">
+                  <span className="h-[1px] w-7 bg-[#c98133]" />
+                  <span>Chronicles of the Second Life</span>
                 </div>
 
-                {activeChar && (
-                  <div className="flex items-center gap-3">
-                    <div className="rpg-slot w-12 h-12 flex items-center justify-center shrink-0">
-                      <LayeredHeroIcon character={activeChar} size={42} />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-display text-sm font-bold text-[#f6ecd7] truncate">
-                          {activeChar.name} · {activeRace.name}
-                        </span>
-                        <span className="text-xs font-mono-tabular text-[#e6c16c] shrink-0">Lv.{activeChar.stats.level}</span>
+                <h1
+                  className="font-display text-5xl sm:text-6xl font-bold tracking-[0.08em] uppercase leading-none text-[#f6e3b4]"
+                  style={{
+                    textShadow:
+                      '0 2px 0 #4d260f, 0 5px 18px rgba(0,0,0,0.92), 0 0 32px rgba(217,108,32,0.34)',
+                  }}
+                >
+                  Cinderbound
+                </h1>
+
+                <p className="text-sm sm:text-[15px] text-[#cbbca0] leading-relaxed max-w-sm font-serif italic">
+                  Taken from a midnight road and bound in living flame—forge a new life across five medieval provinces.
+                </p>
+              </div>
+
+              <div className="h-[1px] w-72 bg-gradient-to-r from-[#b8863b]/80 via-[#6b4d27]/50 to-transparent" />
+
+              {/* Primary Forged RPG Menu Stack */}
+              <nav className="flex flex-col gap-2.5 max-w-[320px]" aria-label="Main menu">
+                {continueWorld && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onMenuInteract();
+                      onLoadWorld(continueWorld.id);
+                    }}
+                    className="rpg-btn-gold w-full px-5 py-3 text-left flex items-center justify-between gap-3 cursor-pointer group"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-display text-sm font-bold tracking-[0.12em] uppercase flex items-center gap-2 whitespace-nowrap">
+                        <Play size={14} className="fill-current shrink-0" />
+                        Continue
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[#b6a78e] font-mono-tabular">
-                        <span className="inline-flex items-center gap-1"><Sword className="w-3 h-3 text-[#e09c44]" /> {activeChar.stats.might} Might</span>
-                        <span className="inline-flex items-center gap-1"><Shield className="w-3 h-3 text-[#c8ccd6]" /> {activeChar.stats.defense} Def</span>
-                        <span className="inline-flex items-center gap-1"><Sparkles className="w-3 h-3 text-[#b58ee8]" /> {activeChar.stats.arcana} Arc</span>
-                        <span className="inline-flex items-center gap-1"><Hammer className="w-3 h-3 text-[#7bc998]" /> {activeChar.stats.forging} Forge</span>
+                      <div className="text-[11px] font-mono-tabular text-[#351f0b]/90 truncate mt-0.5">
+                        {continueWorld.name} · Day {continueWorld.day}
                       </div>
                     </div>
-                  </div>
+                    <ChevronRight size={16} className="shrink-0 opacity-80 group-hover:translate-x-0.5 transition-transform" />
+                  </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => openView('intro')}
+                  className={`${
+                    continueWorld ? 'rpg-btn' : 'rpg-btn-gold'
+                  } w-full px-5 py-3 text-left flex items-center justify-between gap-3 cursor-pointer group`}
+                >
+                  <div className="min-w-0">
+                    <div className="font-display text-sm font-bold tracking-[0.12em] uppercase flex items-center gap-2 whitespace-nowrap">
+                      <Flame
+                        size={15}
+                        className={`shrink-0 ${continueWorld ? 'text-[#e88735]' : 'text-[#4d1c08]'}`}
+                      />
+                      New Game
+                    </div>
+                    <div
+                      className={`text-[11px] font-mono-tabular truncate mt-0.5 ${
+                        continueWorld ? 'text-[#a89474]' : 'text-[#351f0b]/90'
+                      }`}
+                    >
+                      Watch prologue & forge a hero
+                    </div>
+                  </div>
+                  <ChevronRight size={16} className="shrink-0 opacity-75 group-hover:translate-x-0.5 transition-transform" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openView('load')}
+                  className="rpg-btn w-full px-5 py-2.5 text-left flex items-center justify-between gap-3 cursor-pointer text-xs font-display tracking-[0.12em] uppercase whitespace-nowrap"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <FolderOpen size={14} className="text-[#d4b06a] shrink-0" />
+                    Load Realm
+                  </span>
+                  <span className="font-mono-tabular text-[11px] text-[#9f8a68]">
+                    {worlds.length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openView('heroes')}
+                  className="rpg-btn w-full px-5 py-2.5 text-left flex items-center justify-between gap-3 cursor-pointer text-xs font-display tracking-[0.12em] uppercase whitespace-nowrap"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <User size={14} className="text-[#d4b06a] shrink-0" />
+                    Heroes
+                  </span>
+                  <span className="font-mono-tabular text-[11px] text-[#9f8a68]">
+                    {characters.length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openView('coop')}
+                  className="rpg-btn w-full px-5 py-2.5 text-left flex items-center justify-between gap-3 cursor-pointer text-xs font-display tracking-[0.12em] uppercase whitespace-nowrap"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Users size={14} className="text-[#d4b06a] shrink-0" />
+                    Co-op Multiplayer
+                  </span>
+                  <ChevronRight size={14} className="opacity-55 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openView('controls')}
+                  className="rpg-btn w-full px-5 py-2.5 text-left flex items-center justify-between gap-3 cursor-pointer text-xs font-display tracking-[0.12em] uppercase whitespace-nowrap"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <BookOpen size={14} className="text-[#d4b06a] shrink-0" />
+                    Controls & Guide
+                  </span>
+                  <ChevronRight size={14} className="opacity-55 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openView('options')}
+                  className="rpg-btn w-full px-5 py-2.5 text-left flex items-center justify-between gap-3 cursor-pointer text-xs font-display tracking-[0.12em] uppercase whitespace-nowrap"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <SlidersHorizontal size={14} className="text-[#d4b06a] shrink-0" />
+                    Options
+                  </span>
+                  <ChevronRight size={14} className="opacity-55 shrink-0" />
+                </button>
+              </nav>
+
+              {/* Quiet secondary text link to preview the prologue */}
+              <div className="pt-1 flex items-center gap-5 text-xs text-[#a89474]">
+                <button
+                  type="button"
+                  onClick={() => openView('preview_intro')}
+                  className="inline-flex items-center gap-1.5 hover:text-[#f2d48f] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Film size={13} className="text-[#d98438]" />
+                  Watch Prologue
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onMenuInteract();
+                    openView('create');
+                  }}
+                  className="inline-flex items-center gap-1.5 hover:text-[#f2d48f] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Plus size={13} className="text-[#c9a45c]" />
+                  Quick Character Setup
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* CHARACTER & REALM CREATION (Flow step directly following the Intro Slideshow) */}
+        {view === 'create' && (
+          <div className="rpg-panel relative w-full max-w-4xl mx-auto p-5 md:p-6 my-auto">
+            <PixelCornerRivets size={14} tone="gold" />
+
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <PixelWaxSeal variant="crimson" size={34} />
+                <div className="min-w-0">
+                  <div className="text-[11px] font-mono-tabular uppercase tracking-[0.2em] text-[#e5a454]">
+                    Step II · Rebirth in Cinderbound
+                  </div>
+                  <h2 className="font-display text-xl md:text-2xl font-bold text-[#f7e7c0] truncate">
+                    Shape Your New Vessel
+                  </h2>
+                </div>
               </div>
 
-              {/* Solo Realm vs Co-op Bastion */}
-              <div className="rpg-panel relative p-4 space-y-3">
-                <PixelCornerRivets size={7} />
-                <div className="rpg-inset flex items-center gap-1 p-1">
-                  <button
-                    type="button"
-                    onClick={() => setCoopMode(false)}
-                    className={`flex-1 inline-flex items-center justify-center gap-2 py-1.5 px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                      !coopMode ? 'rpg-btn-gold text-[#f7eccd]' : 'text-[#b0a28b] hover:text-[#f2e8d4]'
-                    }`}
-                  >
-                    <Globe className="w-3.5 h-3.5" />
-                    Solo World
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCoopMode(true)}
-                    className={`flex-1 inline-flex items-center justify-center gap-2 py-1.5 px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                      coopMode ? 'rpg-btn-gold text-[#f7eccd]' : 'text-[#b0a28b] hover:text-[#f2e8d4]'
-                    }`}
-                  >
-                    <Users className="w-3.5 h-3.5" />
-                    Co-op Multiplayer
-                  </button>
+              <button
+                type="button"
+                onClick={() => openView('intro')}
+                className="rpg-btn px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Film size={13} />
+                Replay Prologue
+              </button>
+            </div>
+
+            <PixelFiligreeRule className="mb-4" />
+
+            <div className="grid grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] gap-5 items-stretch">
+              {/* Left Altar: Live Paper-Doll Portrait */}
+              <div className="rpg-inset p-4 bg-[#0d0a0c] flex flex-col justify-between gap-4">
+                <div className="text-center space-y-2">
+                  <div className="text-[11px] font-mono-tabular uppercase tracking-[0.18em] text-[#cbb386]">
+                    {useExistingHero && activeChar
+                      ? 'Returning Soul'
+                      : `${draftRaceDef.name} · ${draftGender === 'female' ? 'Female' : 'Male'}`}
+                  </div>
+
+                  <div className="relative mx-auto w-44 h-48 flex items-center justify-center border border-[#543c24]/80 bg-[radial-gradient(circle_at_50%_72%,rgba(208,92,28,0.28),rgba(10,8,12,0.96)_72%)]">
+                    {useExistingHero && activeChar ? (
+                      <LayeredHeroIcon character={activeChar} size={118} />
+                    ) : (
+                      <RacePaperDollPreview
+                        race={draftRace}
+                        gender={draftGender}
+                        view={previewAngle}
+                        size={128}
+                      />
+                    )}
+                  </div>
+
+                  {!useExistingHero && (
+                    <div className="flex items-center justify-center gap-1 pt-1">
+                      {(['left', 'center', 'right'] as const).map((angle) => (
+                        <button
+                          key={angle}
+                          type="button"
+                          onClick={() => setPreviewAngle(angle)}
+                          className={`px-2.5 py-1 text-[10px] font-mono-tabular uppercase border cursor-pointer transition-colors ${
+                            previewAngle === angle
+                              ? 'bg-[#b57a29] border-[#f2cf7e] text-[#1a0f07] font-bold'
+                              : 'bg-[#1a130e] border-[#4f3a24] text-[#b9a17a] hover:border-[#9e7438]'
+                          }`}
+                        >
+                          {angle}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                {!coopMode ? (
-                  <div className="space-y-2.5">
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={selectedWorldId}
-                        onChange={(e) => {
-                          onSelectWorld(e.target.value);
-                          setConfirmDeleteWorldId(null);
-                        }}
-                        aria-label="Select World Save"
-                        className="flex-1 min-w-0 bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-2 text-sm text-[#f5efe4] focus:outline-none focus:border-amber-500"
+                {/* Unboxed race lore & attribute modifiers */}
+                <div className="border-t border-[#4a3622]/70 pt-3 space-y-2 text-xs">
+                  {useExistingHero && activeChar ? (
+                    <>
+                      <p className="text-[#d6c29a] font-serif leading-relaxed">
+                        {activeChar.name} · Level {activeChar.stats.level}{' '}
+                        {RACES[activeChar.race || 'human'].name} ·{' '}
+                        {activeChar.gender === 'female' ? 'Female' : 'Male'}
+                      </p>
+                      <div className="text-[11px] font-mono-tabular text-[#b8a27c]">
+                        HP {activeChar.stats.maxHp} · Might {activeChar.stats.might} · Agility{' '}
+                        {activeChar.stats.agility}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-[#c9b796] font-serif leading-relaxed text-[12px]">
+                        {draftRaceDef.lore}
+                      </p>
+                      <div className="text-[11px] font-mono-tabular text-[#e8c373] pt-1">
+                        {draftRaceDef.bonuses}
+                      </div>
+                      <div className="text-[11px] font-mono-tabular text-[#a99677]">
+                        Base HP {100 + draftRaceDef.hpBonus}
+                        {draftRaceDef.defenseBonus > 0 ? ` · DEF +${draftRaceDef.defenseBonus}` : ''}
+                        {draftRaceDef.forgingBonus > 0 ? ` · Forge +${draftRaceDef.forgingBonus}` : ''}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Right Column: Hero & Realm Fields */}
+              <div className="flex flex-col justify-between gap-4">
+                <div className="space-y-4">
+                  {/* New vs Existing Hero switch (clean segmented buttons, no pills) */}
+                  {characters.length > 0 && (
+                    <div className="flex items-center justify-between gap-2 border-b border-[#4a3622]/70 pb-2.5">
+                      <span className="text-[11px] font-mono-tabular uppercase tracking-[0.16em] text-[#bfa77e]">
+                        Origin Vessel
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setUseExistingHero(false)}
+                          className={`px-3 py-1 text-[11px] font-semibold border cursor-pointer whitespace-nowrap ${
+                            !useExistingHero
+                              ? 'bg-[#8f5e20] border-[#f0cd7e] text-[#fff3d1]'
+                              : 'bg-[#1a130e] border-[#4f3a24] text-[#b9a17a] hover:border-[#8f5e20]'
+                          }`}
+                        >
+                          Forge New Hero
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setUseExistingHero(true)}
+                          className={`px-3 py-1 text-[11px] font-semibold border cursor-pointer whitespace-nowrap ${
+                            useExistingHero
+                              ? 'bg-[#8f5e20] border-[#f0cd7e] text-[#fff3d1]'
+                              : 'bg-[#1a130e] border-[#4f3a24] text-[#b9a17a] hover:border-[#8f5e20]'
+                          }`}
+                        >
+                          Use Saved Hero
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {!useExistingHero ? (
+                    <>
+                      {/* Hero Name */}
+                      <div>
+                        <label
+                          htmlFor="cb-hero-name"
+                          className="block text-[11px] font-mono-tabular uppercase tracking-[0.16em] text-[#d6be92] mb-1.5"
+                        >
+                          Hero Name
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="cb-hero-name"
+                            type="text"
+                            maxLength={24}
+                            value={draftHeroName}
+                            onChange={(e) => setDraftHeroName(e.target.value)}
+                            placeholder={
+                              draftGender === 'female'
+                                ? 'Enter your name (e.g. Seraphina)'
+                                : 'Enter your name (e.g. Aldric)'
+                            }
+                            className="flex-1 bg-[#140f0c] border-2 border-[#5a4229] focus:border-[#e0b25c] outline-none px-3.5 py-2 text-sm text-[#f7ebd0] placeholder:text-[#7a684e]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDraftHeroName((prev) =>
+                                pickRandom(
+                                  draftGender === 'female' ? RANDOM_FEMALE_NAMES : RANDOM_MALE_NAMES,
+                                  prev
+                                )
+                              )
+                            }
+                            className="rpg-btn px-3 py-2 text-xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                            title="Roll a medieval name"
+                          >
+                            <Dices size={14} />
+                            Roll
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Gender Selector */}
+                      <div>
+                        <div className="text-[11px] font-mono-tabular uppercase tracking-[0.16em] text-[#d6be92] mb-1.5">
+                          Gender
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          {(['male', 'female'] as const).map((g) => {
+                            const selected = draftGender === g;
+                            return (
+                              <button
+                                key={g}
+                                type="button"
+                                onClick={() => setDraftGender(g)}
+                                aria-pressed={selected}
+                                className={`py-2 px-3 border-2 text-xs font-display font-bold tracking-wider uppercase cursor-pointer transition-colors ${
+                                  selected
+                                    ? 'bg-[#8f5e20] border-[#f0cd7e] text-[#fff4d6]'
+                                    : 'bg-[#15100c] border-[#4a3622] text-[#cbb690] hover:border-[#8c6738]'
+                                }`}
+                              >
+                                {g === 'female' ? 'Female' : 'Male'}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Race Selection Grid */}
+                      <div>
+                        <div className="text-[11px] font-mono-tabular uppercase tracking-[0.16em] text-[#d6be92] mb-1.5">
+                          Lineage
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {RACE_IDS.map((rid) => {
+                            const r = RACES[rid];
+                            const selected = draftRace === rid;
+                            return (
+                              <button
+                                key={rid}
+                                type="button"
+                                onClick={() => setDraftRace(rid)}
+                                className={`p-2.5 border-2 text-left flex items-center gap-3 cursor-pointer transition-colors ${
+                                  selected
+                                    ? 'bg-[#2c1f14] border-[#e6be6c] text-[#f9ebd0]'
+                                    : 'bg-[#15100c] border-[#4a3622] text-[#cbb690] hover:border-[#8c6738]'
+                                }`}
+                              >
+                                <div className="w-10 h-12 shrink-0 flex items-center justify-center bg-[#0d0a08] border border-[#493522]">
+                                  <RacePaperDollPreview race={rid} gender={draftGender} size={36} />
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="font-display text-xs font-bold tracking-wide truncate">
+                                    {r.name}
+                                  </div>
+                                  <div className="text-[10px] font-mono-tabular text-[#d9b66c] leading-snug mt-0.5">
+                                    {r.bonuses}
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    /* Existing hero picker */
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {characters.map((c) => {
+                        const selected = c.id === activeChar?.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => onSelectChar(c.id)}
+                            className={`w-full p-2.5 border-2 text-left flex items-center justify-between gap-3 cursor-pointer ${
+                              selected
+                                ? 'bg-[#2c1f14] border-[#e6be6c]'
+                                : 'bg-[#15100c] border-[#4a3622] hover:border-[#8c6738]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <LayeredHeroIcon character={c} size={34} />
+                              <div className="min-w-0">
+                                <div className="text-sm font-display font-bold text-[#f7e7c0] truncate">
+                                  {c.name}
+                                </div>
+                                <div className="text-[11px] font-mono-tabular text-[#b8a27c]">
+                                  Lv.{c.stats.level} · {RACES[c.race || 'human'].name} ·{' '}
+                                  {c.gender === 'female' ? 'Female' : 'Male'}
+                                </div>
+                              </div>
+                            </div>
+                            <CoinAmount copper={c.gold ?? 0} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Realm Name & Optional Seed */}
+                  <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_160px] gap-3 pt-1 border-t border-[#4a3622]/60">
+                    <div>
+                      <label
+                        htmlFor="cb-realm-name"
+                        className="block text-[11px] font-mono-tabular uppercase tracking-[0.16em] text-[#d6be92] mb-1.5"
                       >
-                        <option value="new">+ Generate New Procedural Realm (with Towns)</option>
-                        {worlds.map((w) => (
-                          <option key={w.id} value={w.id}>
-                            {w.name} — Day {w.day} · {w.colonists.length} Colonists · Seed {w.seed}
-                          </option>
-                        ))}
-                      </select>
-                      {selectedWorldId !== 'new' && (
-                        confirmDeleteWorldId === selectedWorldId ? (
-                          <div className="flex items-center gap-1 shrink-0">
+                        Realm Name
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          id="cb-realm-name"
+                          type="text"
+                          maxLength={28}
+                          value={draftWorldName}
+                          onChange={(e) => setDraftWorldName(e.target.value)}
+                          placeholder="Ashen Bastion"
+                          className="flex-1 min-w-0 bg-[#140f0c] border-2 border-[#5a4229] focus:border-[#e0b25c] outline-none px-3 py-2 text-sm text-[#f7ebd0]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftWorldName((prev) => pickRandom(RANDOM_REALM_NAMES, prev))
+                          }
+                          className="rpg-btn px-2.5 py-2 cursor-pointer shrink-0"
+                          title="Randomize realm name"
+                        >
+                          <Dices size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="cb-world-seed"
+                        className="block text-[11px] font-mono-tabular uppercase tracking-[0.16em] text-[#d6be92] mb-1.5"
+                      >
+                        World Seed
+                      </label>
+                      <input
+                        id="cb-world-seed"
+                        type="text"
+                        inputMode="numeric"
+                        value={draftSeed}
+                        onChange={(e) => setDraftSeed(e.target.value.replace(/[^\d-]/g, '').slice(0, 12))}
+                        placeholder="Random"
+                        className="w-full bg-[#140f0c] border-2 border-[#5a4229] focus:border-[#e0b25c] outline-none px-3 py-2 text-sm font-mono-tabular text-[#f7ebd0] placeholder:text-[#7a684e]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Summary & Awaken CTA */}
+                <div className="space-y-3 pt-2 border-t border-[#4a3622]/70">
+                  <div className="text-[11px] font-mono-tabular text-[#a99677]">
+                    Heartlands Start · 5 Connected Provinces · 13 Unique Villages · Customize sprite anytime via Mirror
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openView('home')}
+                      className="rpg-btn px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleLaunchNewJourney}
+                      className="rpg-btn-gold px-6 py-2.5 text-xs sm:text-sm font-display font-bold tracking-[0.1em] uppercase inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Flame size={15} />
+                      Awaken in the Realm
+                      <ChevronRight size={15} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* LOAD SAVED REALM */}
+        {view === 'load' && (
+          <div className="rpg-panel relative w-full max-w-3xl mx-auto p-5 md:p-6 my-auto">
+            <PixelCornerRivets size={14} tone="gold" />
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+              <div>
+                <div className="text-[11px] font-mono-tabular uppercase tracking-[0.18em] text-[#e0bd74]">
+                  Chronicle Archives
+                </div>
+                <h2 className="font-display text-xl font-bold text-[#f7e7c0]">
+                  Load Saved Realm
+                </h2>
+              </div>
+              {activeChar && (
+                <button
+                  type="button"
+                  onClick={() => openView('heroes')}
+                  className="rpg-btn px-3 py-1.5 text-xs inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <LayeredHeroIcon character={activeChar} size={20} />
+                  Hero: {activeChar.name} (Lv.{activeChar.stats.level})
+                </button>
+              )}
+            </div>
+            <PixelFiligreeRule className="mb-4" />
+
+            {sortedWorlds.length === 0 ? (
+              <div className="rpg-inset p-8 text-center space-y-3">
+                <p className="text-sm text-[#cbb896] font-serif">
+                  No realms have been forged yet. Begin a new journey to awaken in Cinderbound.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => openView('intro')}
+                  className="rpg-btn-gold px-5 py-2 text-xs font-display tracking-wider uppercase inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Flame size={14} />
+                  Start New Game
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[54vh] overflow-y-auto pr-1">
+                {sortedWorlds.map((w) => {
+                  const isConfirming = confirmDeleteWorldId === w.id;
+                  const isSelected = w.id === selectedWorldId;
+                  return (
+                    <div
+                      key={w.id}
+                      onClick={() => onSelectWorld(w.id)}
+                      className={`p-3.5 border-2 flex flex-wrap items-center justify-between gap-3 cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-[#2a1e13] border-[#e4bc69]'
+                          : 'bg-[#16110d] border-[#4b3723] hover:border-[#8a6536]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-display text-base font-bold text-[#f7e7c0] truncate">
+                          {w.name}
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-[#b8a27c] mt-0.5">
+                          Day {w.day} · Seed {w.seed} · {(w.colonists ?? []).length} Colonists ·{' '}
+                          {w.activeRegionId?.replace('_', ' ') ?? 'heartlands'}
+                        </div>
+                      </div>
+
+                      <div
+                        className="flex items-center gap-2 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {isConfirming ? (
+                          <>
                             <button
                               type="button"
                               onClick={() => {
-                                onDeleteWorld(selectedWorldId);
+                                onDeleteWorld(w.id);
                                 setConfirmDeleteWorldId(null);
                               }}
-                              className="px-2.5 py-2 rounded bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer"
+                              className="px-3 py-1.5 text-xs font-semibold bg-[#7a1e18] border border-[#e07060] text-[#ffe8e3] cursor-pointer whitespace-nowrap"
                             >
-                              Delete?
+                              Confirm Delete
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteWorldId(null)}
-                              className="px-2 py-2 rounded bg-[#1b202e] hover:bg-[#262d40] text-[#b8b3a8] text-xs cursor-pointer"
+                              className="rpg-btn px-2.5 py-1.5 text-xs cursor-pointer whitespace-nowrap"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteWorldId(w.id)}
+                              className="rpg-btn p-2 text-[#b88976] hover:text-[#f29986] cursor-pointer"
+                              aria-label={`Delete ${w.name}`}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectWorld(w.id);
+                                onLoadWorld(w.id);
+                              }}
+                              className="rpg-btn-gold px-4 py-1.5 text-xs font-display tracking-wider uppercase inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            >
+                              <Play size={12} className="fill-current" />
+                              Enter
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* HEROES ROSTER (Portable heroes across solo & co-op realms) */}
+        {view === 'heroes' && (
+          <div className="rpg-panel relative w-full max-w-3xl mx-auto p-5 md:p-6 my-auto">
+            <PixelCornerRivets size={14} tone="gold" />
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+              <div>
+                <div className="text-[11px] font-mono-tabular uppercase tracking-[0.18em] text-[#e0bd74]">
+                  Portable Roster
+                </div>
+                <h2 className="font-display text-xl font-bold text-[#f7e7c0]">
+                  Heroes of Cinderbound
+                </h2>
+              </div>
+              <div className="flex items-center gap-2">
+                {activeChar && (
+                  <button
+                    type="button"
+                    onClick={onOpenPixelStudioOnTitle}
+                    className="rpg-btn px-3 py-1.5 text-xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Paintbrush size={13} />
+                    Edit Sprite
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowRosterCreate((v) => !v)}
+                  className="rpg-btn-gold px-3.5 py-1.5 text-xs font-display tracking-wide inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Plus size={13} />
+                  {showRosterCreate ? 'Close' : 'New Hero'}
+                </button>
+              </div>
+            </div>
+            <PixelFiligreeRule className="mb-4" />
+
+            {showRosterCreate && (
+              <div className="rpg-inset p-4 mb-4 space-y-3 bg-[#120e0b]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="w-9 h-10 shrink-0 flex items-center justify-center bg-[#0d0a08] border border-[#4b3723]">
+                    <RacePaperDollPreview race={rosterRace} gender={rosterGender} size={32} />
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={rosterName}
+                    onChange={(e) => setRosterName(e.target.value)}
+                    placeholder="Hero name..."
+                    className="flex-1 min-w-[160px] bg-[#1a140f] border-2 border-[#5a4229] focus:border-[#e0b25c] outline-none px-3 py-1.5 text-sm text-[#f7ebd0]"
+                  />
+                  <div className="flex items-center gap-1">
+                    {(['male', 'female'] as const).map((g) => (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => setRosterGender(g)}
+                        aria-pressed={rosterGender === g}
+                        className={`px-2.5 py-1.5 text-xs border cursor-pointer whitespace-nowrap ${
+                          rosterGender === g
+                            ? 'bg-[#8f5e20] border-[#f0cd7e] text-[#fff4d6] font-semibold'
+                            : 'bg-[#1a130e] border-[#4b3723] text-[#c4ad86]'
+                        }`}
+                      >
+                        {g === 'female' ? 'Female' : 'Male'}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {RACE_IDS.map((rid) => (
+                      <button
+                        key={rid}
+                        type="button"
+                        onClick={() => setRosterRace(rid)}
+                        className={`px-2.5 py-1.5 text-xs border cursor-pointer whitespace-nowrap ${
+                          rosterRace === rid
+                            ? 'bg-[#8f5e20] border-[#f0cd7e] text-[#fff4d6] font-semibold'
+                            : 'bg-[#1a130e] border-[#4b3723] text-[#c4ad86]'
+                        }`}
+                      >
+                        {RACES[rid].name.split(' ').slice(-1)[0]}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const clean = rosterName.trim();
+                      if (!clean) return;
+                      onCreateChar(clean, rosterRace, rosterGender);
+                      setRosterName('');
+                      setShowRosterCreate(false);
+                    }}
+                    className="rpg-btn-gold px-4 py-1.5 text-xs font-display tracking-wide cursor-pointer whitespace-nowrap"
+                  >
+                    Create
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2.5 max-h-[52vh] overflow-y-auto pr-1">
+              {characters.map((c) => {
+                const isSelected = c.id === activeChar?.id;
+                const isConfirming = confirmDeleteCharId === c.id;
+                return (
+                  <div
+                    key={c.id}
+                    onClick={() => onSelectChar(c.id)}
+                    className={`p-3.5 border-2 flex flex-wrap items-center justify-between gap-3 cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'bg-[#2a1e13] border-[#e4bc69]'
+                        : 'bg-[#16110d] border-[#4b3723] hover:border-[#8a6536]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-11 h-11 bg-[#0d0a08] border border-[#523b25] flex items-center justify-center shrink-0">
+                        <LayeredHeroIcon character={c} size={36} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-display text-sm font-bold text-[#f7e7c0] truncate">
+                          {c.name}
+                          {isSelected && (
+                            <span className="ml-2 text-[10px] font-mono-tabular uppercase tracking-widest text-[#e5be6a]">
+                              Active
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-[#b8a27c]">
+                          Lv.{c.stats.level} · {RACES[c.race || 'human'].name} ·{' '}
+                          {c.gender === 'female' ? 'Female' : 'Male'} · HP{' '}
+                          {c.stats.maxHp} · Might {c.stats.might} · Agility {c.stats.agility}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      className="flex items-center gap-3 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <CoinAmount copper={c.gold ?? 0} />
+                      {characters.length > 1 &&
+                        (isConfirming ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteChar(c.id);
+                                setConfirmDeleteCharId(null);
+                              }}
+                              className="px-2.5 py-1 text-xs bg-[#7a1e18] border border-[#e07060] text-[#ffe8e3] cursor-pointer whitespace-nowrap"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteCharId(null)}
+                              className="rpg-btn px-2 py-1 text-xs cursor-pointer"
                             >
                               No
                             </button>
@@ -311,323 +1164,318 @@ export function TitleScreen({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setConfirmDeleteWorldId(selectedWorldId)}
-                            title="Delete Selected World"
-                            className="p-2 rounded bg-red-950/50 hover:bg-red-900/60 border border-red-900/50 text-red-300 cursor-pointer shrink-0"
+                            onClick={() => setConfirmDeleteCharId(c.id)}
+                            className="rpg-btn p-1.5 text-[#b88976] hover:text-[#f29986] cursor-pointer"
+                            aria-label={`Delete ${c.name}`}
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Trash2 size={14} />
                           </button>
-                        )
-                      )}
+                        ))}
                     </div>
-                    {selectedWorldId === 'new' && (
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          value={newWorldName}
-                          onChange={(e) => setNewWorldName(e.target.value)}
-                          placeholder="Realm Name"
-                          className="bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-1.5 text-xs text-[#f5efe4] focus:outline-none focus:border-amber-500"
-                        />
-                        <input
-                          type="text"
-                          value={seedInput}
-                          onChange={(e) => setSeedInput(e.target.value)}
-                          placeholder="Seed (optional)"
-                          className="bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-1.5 text-xs font-mono-tabular text-[#f5efe4] focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                    )}
                   </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[11px] text-[#9fa4b5] mb-1" htmlFor="coop-room-code">Co-op Room Code</label>
-                        <input
-                          id="coop-room-code"
-                          type="text"
-                          value={roomCode}
-                          maxLength={16}
-                          onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-                          placeholder="ASHEN-42"
-                          className="w-full bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-1.5 text-xs font-mono-tabular text-amber-300 focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-[#9fa4b5] mb-1" htmlFor="coop-world-seed">World Seed (if Host)</label>
-                        <input
-                          id="coop-world-seed"
-                          type="text"
-                          value={seedInput}
-                          onChange={(e) => setSeedInput(e.target.value)}
-                          placeholder="Auto"
-                          className="w-full bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-1.5 text-xs font-mono-tabular text-[#f5efe4] focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-[#9fa4b5] mb-1" htmlFor="coop-server-address">
-                        Server address <span className="text-[#7c8296]">(optional)</span>
-                      </label>
-                      <input
-                        id="coop-server-address"
-                        type="text"
-                        value={serverAddress}
-                        onChange={(e) => {
-                          setServerAddress(e.target.value);
-                          setConnectionError(null);
-                        }}
-                        placeholder="Leave blank for this server · 192.168.1.25:3000"
-                        autoComplete="url"
-                        spellCheck={false}
-                        className="w-full bg-[#0b0d12] border border-[#323848] rounded px-2.5 py-1.5 text-xs font-mono-tabular text-[#f5efe4] focus:outline-none focus:border-amber-500"
-                      />
-                    </div>
-                    {connectionError && <p role="alert" className="text-xs text-red-300">{connectionError}</p>}
-                    {lanHostingAvailable && (
-                      <div className="space-y-2 border-t border-[#2c3140] pt-2">
-                        <button
-                          type="button"
-                          disabled={lanHostingBusy}
-                          onClick={() => onSetLanHosting(!lanHosting)}
-                          className="inline-flex items-center gap-2 rounded border border-[#465064] bg-[#1a1f2c] px-3 py-1.5 text-xs font-semibold text-[#e5e1d8] hover:bg-[#252c3b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400 disabled:cursor-wait disabled:opacity-60"
-                        >
-                          <Wifi className="h-3.5 w-3.5 text-teal-300" />
-                          {lanHostingBusy ? 'Updating LAN host…' : lanHosting ? 'Stop LAN hosting' : 'Host on LAN'}
-                        </button>
-                        {!lanHosting && (
-                          <p className="text-[11px] leading-relaxed text-[#9fa4b5]">
-                            The game listens only on this device until you start LAN hosting.
-                          </p>
-                        )}
-                        {lanHosting && (
-                          <div role="status" className="space-y-2 text-[11px] text-[#c5c9d4]">
-                            <p>
-                              LAN hosting is active. Room code: <strong className="font-mono-tabular text-amber-300">{roomCode.trim().toUpperCase().slice(0, 16) || 'ASHEN-42'}</strong>
-                            </p>
-                            {lanHosting.addresses.length > 0 ? lanHosting.addresses.map((address) => {
-                              const inviteUrl = `http://${address}:${lanHosting.port}/?room=${encodeURIComponent(roomCode.trim().toUpperCase().slice(0, 16) || 'ASHEN-42')}`;
-                              return (
-                                <div key={address} className="flex min-w-0 items-center gap-2">
-                                  <code className="min-w-0 flex-1 truncate text-teal-200">{address}:{lanHosting.port}</code>
-                                  <button
-                                    type="button"
-                                    onClick={() => void copyInvite(inviteUrl, address)}
-                                    className="inline-flex shrink-0 items-center gap-1 rounded bg-[#252c3b] px-2 py-1 text-[#e5e1d8] hover:bg-[#30394b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400"
-                                  >
-                                    <Copy className="h-3 w-3" />
-                                    Copy invite
-                                  </button>
-                                </div>
-                              );
-                            }) : <p>No LAN address was found on this device.</p>}
-                            <p>Allow inbound TCP port {lanHosting.port} on your private network firewall.</p>
-                            {copyStatus && <p aria-live="polite" className="text-teal-200">{copyStatus}</p>}
-                          </div>
-                        )}
-                        {lanHostingError && <p role="alert" className="text-xs text-red-300">{lanHostingError}</p>}
-                      </div>
-                    )}
-                  </div>
-                )}
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* CO-OP MULTIPLAYER */}
+        {view === 'coop' && (
+          <div className="rpg-panel relative w-full max-w-2xl mx-auto p-5 md:p-6 my-auto">
+            <PixelCornerRivets size={14} tone="gold" />
+            <div className="mb-3">
+              <div className="text-[11px] font-mono-tabular uppercase tracking-[0.18em] text-[#e0bd74]">
+                Shared Frontier
+              </div>
+              <h2 className="font-display text-xl font-bold text-[#f7e7c0]">
+                Co-op Multiplayer
+              </h2>
+            </div>
+            <PixelFiligreeRule className="mb-4" />
+
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="cb-room-code"
+                    className="block text-[11px] font-mono-tabular uppercase tracking-[0.14em] text-[#d6be92] mb-1"
+                  >
+                    Room Code
+                  </label>
+                  <input
+                    id="cb-room-code"
+                    type="text"
+                    maxLength={16}
+                    value={roomCode}
+                    onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+                    className="w-full bg-[#140f0c] border-2 border-[#5a4229] focus:border-[#e0b25c] outline-none px-3 py-2 text-sm font-mono-tabular text-[#f7ebd0]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="cb-coop-seed"
+                    className="block text-[11px] font-mono-tabular uppercase tracking-[0.14em] text-[#d6be92] mb-1"
+                  >
+                    Optional Seed
+                  </label>
+                  <input
+                    id="cb-coop-seed"
+                    type="text"
+                    inputMode="numeric"
+                    value={coopSeed}
+                    onChange={(e) => setCoopSeed(e.target.value.replace(/[^\d-]/g, '').slice(0, 12))}
+                    placeholder="Random"
+                    className="w-full bg-[#140f0c] border-2 border-[#5a4229] focus:border-[#e0b25c] outline-none px-3 py-2 text-sm font-mono-tabular text-[#f7ebd0]"
+                  />
+                </div>
               </div>
 
-              <button
-                type="button"
-                onClick={handleStart}
-                className="rpg-btn-gold w-full py-3.5 px-6 font-display font-bold text-base tracking-wider text-[#fbf2dc] cursor-pointer shadow-[0_6px_18px_rgba(0,0,0,0.75)]"
-              >
-                {coopMode ? 'Enter Co-op Realm' : selectedWorldId === 'new' ? 'Enter Dying World' : 'Continue Survival'}
-              </button>
-            </>
-          )}
+              <div>
+                <label
+                  htmlFor="cb-server-addr"
+                  className="block text-[11px] font-mono-tabular uppercase tracking-[0.14em] text-[#d6be92] mb-1"
+                >
+                  Server Address (optional)
+                </label>
+                <input
+                  id="cb-server-addr"
+                  type="text"
+                  value={serverAddress}
+                  onChange={(e) => setServerAddress(e.target.value)}
+                  placeholder="Default host (or ws://192.168.x.x:3000)"
+                  className="w-full bg-[#140f0c] border-2 border-[#5a4229] focus:border-[#e0b25c] outline-none px-3 py-2 text-sm font-mono-tabular text-[#f7ebd0]"
+                />
+              </div>
 
-          {menuTab === 'heroes' && (
-            <div className="rpg-panel relative p-4 space-y-3">
-              <PixelCornerRivets size={7} />
-              <div className="flex items-center justify-between border-b border-[#3a2f22] pb-2">
-                <span className="font-display text-sm font-bold text-[#f6ecd7]">Hero Roster &amp; Race Creation</span>
+              {connectionError && (
+                <div className="text-xs text-[#f29c8b] border border-[#94392b] bg-[#2e120f] px-3 py-2">
+                  {connectionError}
+                </div>
+              )}
+
+              {lanHostingAvailable && (
+                <div className="rpg-inset p-3.5 space-y-2 bg-[#130f0c]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold inline-flex items-center gap-1.5 text-[#e6c67c]">
+                      <Wifi size={14} />
+                      Desktop LAN Hosting
+                    </span>
+                    <button
+                      type="button"
+                      disabled={lanHostingBusy}
+                      onClick={() => onSetLanHosting(!lanHosting)}
+                      className="rpg-btn px-3 py-1 text-xs cursor-pointer whitespace-nowrap"
+                    >
+                      {lanHostingBusy ? 'Updating...' : lanHosting ? 'Stop Hosting' : 'Host on LAN'}
+                    </button>
+                  </div>
+                  {lanHostingError && (
+                    <div className="text-xs text-[#f29c8b]">{lanHostingError}</div>
+                  )}
+                  {lanHosting &&
+                    lanHosting.addresses.map((addr) => {
+                      const inviteUrl = `http://${addr}:${lanHosting.port}/?room=${encodeURIComponent(
+                        roomCode || 'CINDER-42'
+                      )}`;
+                      return (
+                        <div
+                          key={addr}
+                          className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular text-[#cbb896]"
+                        >
+                          <span className="truncate">{inviteUrl}</span>
+                          <button
+                            type="button"
+                            onClick={() => void copyInvite(inviteUrl, addr)}
+                            className="rpg-btn px-2 py-1 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <Copy size={11} />
+                            Copy
+                          </button>
+                        </div>
+                      );
+                    })}
+                  {copyStatus && <div className="text-[11px] text-[#e5c377]">{copyStatus}</div>}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#4a3622]/70">
+                <span className="text-xs text-[#b8a27c] truncate">
+                  Joining as <strong className="text-[#f5e3b8]">{activeChar?.name}</strong>
+                </span>
                 <button
                   type="button"
-                  onClick={() => setShowNewChar((v) => !v)}
-                  className="inline-flex items-center gap-1 text-xs text-[#e6c16c] hover:text-[#f7de9c] font-semibold cursor-pointer whitespace-nowrap"
+                  onClick={handleStartCoop}
+                  className="rpg-btn-gold px-5 py-2 text-xs font-display tracking-wider uppercase inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  {showNewChar ? 'Back to Roster' : 'Create New Hero'}
+                  <Users size={14} />
+                  Join / Host Room
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* CONTROLS & GUIDE */}
+        {view === 'controls' && (
+          <div className="rpg-panel relative w-full max-w-3xl mx-auto p-5 md:p-6 my-auto">
+            <PixelCornerRivets size={14} tone="gold" />
+            <div className="mb-3">
+              <div className="text-[11px] font-mono-tabular uppercase tracking-[0.18em] text-[#e0bd74]">
+                Field Manual
+              </div>
+              <h2 className="font-display text-xl font-bold text-[#f7e7c0]">
+                Controls & Survival Guide
+              </h2>
+            </div>
+            <PixelFiligreeRule className="mb-4" />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div className="rpg-parchment p-4 text-[#2b1a0f] space-y-2">
+                <h3 className="font-display text-xs font-bold uppercase tracking-widest border-b border-[#8c6b3f]/45 pb-1 text-[#5c2b10]">
+                  Movement & Combat
+                </h3>
+                <div className="grid grid-cols-[110px_1fr] gap-y-1.5 font-serif text-[13px]">
+                  <span className="font-mono-tabular font-semibold text-xs">W A S D / Arrows</span>
+                  <span>Move hero across roads & villages</span>
+                  <span className="font-mono-tabular font-semibold text-xs">Left Click</span>
+                  <span>Attack, swing tool, or fire bow</span>
+                  <span className="font-mono-tabular font-semibold text-xs">Right Click</span>
+                  <span>Cast spell or raise shield</span>
+                  <span className="font-mono-tabular font-semibold text-xs">Space</span>
+                  <span>Dodge roll</span>
+                  <span className="font-mono-tabular font-semibold text-xs">E</span>
+                  <span>Talk, open doors, use stations & loot</span>
+                  <span className="font-mono-tabular font-semibold text-xs">F</span>
+                  <span>Mount or dismount steed</span>
+                </div>
+              </div>
+
+              <div className="rpg-parchment p-4 text-[#2b1a0f] space-y-2">
+                <h3 className="font-display text-xs font-bold uppercase tracking-widest border-b border-[#8c6b3f]/45 pb-1 text-[#5c2b10]">
+                  Interface & World
+                </h3>
+                <div className="grid grid-cols-[110px_1fr] gap-y-1.5 font-serif text-[13px]">
+                  <span className="font-mono-tabular font-semibold text-xs">B / I</span>
+                  <span>Open / close inventory bags</span>
+                  <span className="font-mono-tabular font-semibold text-xs">C</span>
+                  <span>Character panel & attributes</span>
+                  <span className="font-mono-tabular font-semibold text-xs">M</span>
+                  <span>World Atlas & province map</span>
+                  <span className="font-mono-tabular font-semibold text-xs">J / Esc</span>
+                  <span>Journal, factions, quests & save</span>
+                  <span className="font-mono-tabular font-semibold text-xs">1 – 9</span>
+                  <span>Select hotbar tools & gear</span>
+                  <span className="font-mono-tabular font-semibold text-xs">H</span>
+                  <span>Interact at settlement hearths</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 pt-3 border-t border-[#4a3622]/70 text-xs text-[#cbb896] leading-relaxed font-serif">
+              Every province holds unique walled towns, taverns where villagers gather at dusk, workbenches for modular weapon and armor forging, and region waystones linking the Heartlands, Frostfang Reach, Thornmire Fen, Suncrest Highlands, and Ashen Marches.
+            </div>
+          </div>
+        )}
+
+        {/* OPTIONS */}
+        {view === 'options' && (
+          <div className="rpg-panel relative w-full max-w-2xl mx-auto p-5 md:p-6 my-auto">
+            <PixelCornerRivets size={14} tone="gold" />
+            <div className="mb-3">
+              <div className="text-[11px] font-mono-tabular uppercase tracking-[0.18em] text-[#e0bd74]">
+                Preferences
+              </div>
+              <h2 className="font-display text-xl font-bold text-[#f7e7c0]">
+                Options
+              </h2>
+            </div>
+            <PixelFiligreeRule className="mb-4" />
+
+            <div className="rpg-parchment p-4 md:p-5 text-[#2b1a0f] divide-y divide-[#8c6b3f]/40">
+              <div className="flex items-start justify-between gap-4 py-3 first:pt-0">
+                <div className="min-w-0">
+                  <div className="font-display text-sm font-bold text-[#3b2214]">
+                    Hill Stair Indicators
+                  </div>
+                  <p className="font-serif text-[13px] leading-snug text-[#5c4329] mt-0.5">
+                    Show ridge chevrons on back and side stairs, nearest-stair arrows when bumping cliffs, and gold minimap stair markers.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showHillStairIndicators}
+                  onClick={onToggleHillStairIndicators}
+                  className={`px-4 py-1.5 text-xs font-display font-bold tracking-wider uppercase border shrink-0 cursor-pointer transition-colors ${
+                    showHillStairIndicators
+                      ? 'bg-[#2c5c34] text-[#f5eed4] border-[#1b3a20]'
+                      : 'bg-[#5c4935] text-[#e6d5b5] border-[#3a2d20]'
+                  }`}
+                >
+                  {showHillStairIndicators ? 'On' : 'Off'}
                 </button>
               </div>
 
-              {showNewChar ? (
-                <div className="space-y-3">
-                  <div className="flex items-center gap-3 bg-[#0b0d12] border border-[#262c3b] rounded-lg p-2.5">
-                    <div className="w-14 h-16 rounded bg-[#090b10] border border-[#2f3647] flex items-center justify-center shrink-0">
-                      <RacePaperDollPreview race={newCharRace} size={58} />
-                    </div>
-                    <div className="flex-1 min-w-0 space-y-1.5">
-                      <input
-                        type="text"
-                        value={newCharName}
-                        onChange={(e) => setNewCharName(e.target.value)}
-                        placeholder="Enter hero name..."
-                        maxLength={20}
-                        className="w-full bg-[#12151e] border border-[#323848] rounded px-3 py-1.5 text-sm text-[#f5efe4] focus:outline-none focus:border-amber-500"
-                      />
-                      <div className="text-[11px] font-mono-tabular text-amber-300 truncate">
-                        {RACES[newCharRace].name} · {RACES[newCharRace].bonuses}
-                      </div>
-                    </div>
+              <div className="flex items-start justify-between gap-4 py-3">
+                <div className="min-w-0">
+                  <div className="font-display text-sm font-bold text-[#3b2214]">
+                    Sound Effects &amp; Master Audio
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(Object.keys(RACES) as RaceId[]).map((rid) => {
-                      const r = RACES[rid];
-                      return (
-                        <button
-                          key={rid}
-                          type="button"
-                          onClick={() => setNewCharRace(rid)}
-                          className={`p-2 rounded border text-left flex items-start gap-2 cursor-pointer ${
-                            newCharRace === rid
-                              ? 'bg-amber-500/15 border-amber-400 text-[#f5efe4]'
-                              : 'bg-[#0b0d12] border-[#262c3b] text-[#b8b3a8] hover:border-[#424b63]'
-                          }`}
-                        >
-                          <div className="w-9 h-11 rounded bg-[#090b10] border border-[#222838] flex items-center justify-center shrink-0 mt-0.5">
-                            <RacePaperDollPreview race={rid} size={40} />
-                          </div>
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="text-xs font-bold text-[#f5efe4]">{r.name}</div>
-                            <div className="text-[10px] font-mono-tabular text-amber-300 leading-tight">{r.bonuses}</div>
-                            <div className="text-[10px] text-[#9fa4b5] leading-snug">{r.lore}</div>
-                          </div>
-                        </button>
-                      );
-                    })}
+                  <p className="font-serif text-[13px] leading-snug text-[#5c4329] mt-0.5">
+                    Mute or restore combat, crafting, and ambient realm audio.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={!muted}
+                  onClick={onToggleMute}
+                  className={`px-4 py-1.5 text-xs font-display font-bold tracking-wider uppercase border shrink-0 cursor-pointer transition-colors ${
+                    !muted
+                      ? 'bg-[#2c5c34] text-[#f5eed4] border-[#1b3a20]'
+                      : 'bg-[#6e1a17] text-[#fcf1d4] border-[#3d0e0c]'
+                  }`}
+                >
+                  {muted ? 'Muted' : 'On'}
+                </button>
+              </div>
+
+              <div className="flex items-start justify-between gap-4 py-3 last:pb-0">
+                <div className="min-w-0">
+                  <div className="font-display text-sm font-bold text-[#3b2214]">
+                    Realm Music
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (newCharName.trim()) {
-                        onCreateChar(newCharName.trim(), newCharRace);
-                        setNewCharName('');
-                        setShowNewChar(false);
-                      }
-                    }}
-                    className="w-full py-2 rounded bg-amber-500 hover:bg-amber-400 text-[#0d0f14] font-semibold text-xs cursor-pointer"
-                  >
-                    Create {RACES[newCharRace].name} Hero
-                  </button>
+                  <p className="font-serif text-[13px] leading-snug text-[#5c4329] mt-0.5">
+                    Toggle menu, tavern, village, and wilderness music.
+                  </p>
                 </div>
-              ) : (
-                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                  {characters.map((c) => {
-                    const r = RACES[c.race || 'human'];
-                    const selected = c.id === activeChar?.id;
-                    return (
-                      <div
-                        key={c.id}
-                        className={`p-2.5 rounded border flex items-center justify-between gap-2 ${
-                          selected ? 'bg-amber-500/12 border-amber-400' : 'bg-[#0b0d12] border-[#262c3b]'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onSelectChar(c.id)}
-                          className="flex items-center gap-2.5 flex-1 text-left cursor-pointer min-w-0"
-                        >
-                          <LayeredHeroIcon character={c} size={36} />
-                          <div className="min-w-0">
-                            <div className="text-xs font-bold text-[#f5efe4] truncate">
-                              {c.name} · {r.name}
-                            </div>
-                            <div className="text-[11px] font-mono-tabular text-[#9fa4b5]">
-                              Lv.{c.stats.level} {c.specializedClass || 'Traveler'} · <CoinAmount copper={c.gold} /> · {c.weapons.length} weapons
-                            </div>
-                          </div>
-                        </button>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectChar(c.id);
-                              onOpenPixelStudioOnTitle();
-                            }}
-                            className="px-2 py-1 rounded bg-[#1b202e] hover:bg-[#262d40] text-[11px] text-amber-300 cursor-pointer"
-                          >
-                            Edit Art
-                          </button>
-                          {characters.length > 1 && (
-                            confirmDeleteCharId === c.id ? (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    onDeleteChar(c.id);
-                                    setConfirmDeleteCharId(null);
-                                  }}
-                                  className="px-2 py-1 rounded bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold cursor-pointer"
-                                >
-                                  Confirm
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteCharId(null)}
-                                  className="px-1.5 py-1 rounded bg-[#1b202e] text-[#b8b3a8] text-[11px] cursor-pointer"
-                                >
-                                  No
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteCharId(c.id)}
-                                title="Delete Hero"
-                                className="p-1.5 rounded bg-red-950/50 hover:bg-red-900/60 text-red-300 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {menuTab === 'codex' && (
-            <div className="rpg-panel relative p-4 space-y-2.5 text-xs text-[#d6cab3]">
-              <PixelCornerRivets size={7} />
-              <div className="flex items-center gap-2 font-display text-sm font-bold text-[#f6ecd7] border-b border-[#3a2f22] pb-2">
-                <PixelHudIcon name="journal" size={16} />
-                <span>Survival &amp; Combat Controls</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={musicEnabled}
+                  onClick={onToggleMusic}
+                  className={`px-4 py-1.5 text-xs font-display font-bold tracking-wider uppercase border shrink-0 cursor-pointer transition-colors ${
+                    musicEnabled
+                      ? 'bg-[#2c5c34] text-[#f5eed4] border-[#1b3a20]'
+                      : 'bg-[#5c4935] text-[#e6d5b5] border-[#3a2d20]'
+                  }`}
+                >
+                  {musicEnabled ? 'On' : 'Off'}
+                </button>
               </div>
-              <div className="grid grid-cols-2 gap-2 font-mono-tabular text-[11px]">
-                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">WASD / Arrows — Move</div>
-                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">Left-Click — Attack / Tool / Build</div>
-                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">Right-Click / F — Block &amp; Parry</div>
-                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">C / Shift — Stealth Ambush</div>
-                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">E — Talk / Enter Door, Crypt, Stairs</div>
-                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">V — Mount / Dismount Steed</div>
-                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">I — Character, Stats &amp; Equipment</div>
-                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">B — Open Bags · J — Factions</div>
-                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">U — Bestiary · K — Craft · G — Garrison</div>
-                <div className="bg-[#0b0d12] p-2 rounded border border-[#222838]">R — Cast Equipped Spell</div>
-              </div>
-              <p className="text-[11px] text-[#9fa4b5] leading-relaxed">
-                Pixel appearance is bound to real stations: use a <span className="text-amber-300">Standing Mirror</span> for your hero, an <span className="text-amber-300">Anvil</span> for equipped gear, a <span className="text-amber-300">Bastion Forge</span> for template &amp; custom arms, a <span className="text-amber-300">Beast Groomer</span> for mounts, and an <span className="text-amber-300">Arcane Lectern</span> for spells. Dispatch ravens from physical <span className="text-amber-300">Raven Coops</span> in settlements, build <span className="text-amber-300">Doors &amp; Stairs</span> for multi-floor homes, and descend into <span className="text-purple-300">Crypt Portals</span>!
-              </p>
             </div>
-          )}
-        </div>
-      </div>
 
-      {/* Footer */}
-      <footer className="relative z-10 px-8 md:px-14 lg:px-20 py-4 flex items-center justify-between text-xs text-[#9fa4b5]">
-        <span>WASD Move · Left-Click Attack/Tool · Right-Click/F Block · E Interact · I Character · B Bags · J Factions · V Mount</span>
-        <span className="hidden sm:inline font-mono-tabular">Web · Linux · Windows</span>
+            <div className="mt-4 pt-3 border-t border-[#4a3622]/70 text-xs text-[#cbb896] font-serif">
+              Preferences are saved locally and can also be changed anytime from the in-game Journal / Pause menu (Esc).
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Quiet Footer Status Line */}
+      <footer className="relative z-10 px-6 md:px-10 py-3 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular text-[#8f7d60]">
+        <span>Cinderbound · Local Saves · Co-op Ready</span>
+        <span>Heartlands · Frostfang · Thornmire · Suncrest · Ashen Marches</span>
       </footer>
     </div>
   );

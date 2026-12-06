@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Send,
@@ -14,10 +14,13 @@ import {
   HeartPulse,
   Lock,
   Feather,
+  MessageCircle,
+  Shuffle,
 } from 'lucide-react';
 import {
   BackpackId,
   CharacterSave,
+  DialoguePromptCategory,
   DMDialogueResponse,
   FactionId,
   Quest,
@@ -33,6 +36,7 @@ import {
   FACTION_META,
   getFactionDiscount,
   getFactionStanding,
+  getSeasonForDay,
   isArmorEquipped,
   isWeaponEquipped,
   ITEM_CATALOG,
@@ -42,14 +46,21 @@ import {
   BLUEPRINT_DEFS,
   getBackpackAccessGate,
   getQualityLabel,
+  getTownShortages,
+  getTownSurpluses,
   MARKET_ITEM_META,
   quoteItemInSettlement,
   quoteSaleBatch,
 } from '../engine/economy';
 import { ITEM_SPRITES } from '../engine/pixelArt';
-import { generateDialogue, getProfessionTradeCatalog, getTeachableRecipesForNpc } from '../engine/offlineDM';
+import {
+  generateDialogue,
+  generateNpcGreeting,
+  getProfessionTradeCatalog,
+  getQuestionDeckForNpc,
+  getTeachableRecipesForNpc,
+} from '../engine/offlineDM';
 import { formatCurrency } from '../engine/currency';
-import { pickTavernGreeting } from '../engine/tavernSocial';
 import { PaperDollPortrait, PixelCanvasIcon } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
 import { PixelCornerRivets } from './MedievalChrome';
@@ -159,64 +170,157 @@ export function DialogueModal({
   );
 
   const isAtTavern = npc.schedulePhase === 'tavern' && !discount.hostile && npc.faction !== 'patron';
+  const rawSeason = getSeasonForDay(worldContext.day);
+  const seasonLabel = rawSeason.charAt(0).toUpperCase() + rawSeason.slice(1);
+  const shortageNames = useMemo(
+    () =>
+      economyContext
+        ? getTownShortages(economyContext.settlement, 2).map((s) => ITEM_CATALOG[s.itemId]?.name ?? s.itemId)
+        : [],
+    [economyContext]
+  );
+  const surplusNames = useMemo(
+    () =>
+      economyContext
+        ? getTownSurpluses(economyContext.settlement, 2).map((s) => ITEM_CATALOG[s.itemId]?.name ?? s.itemId)
+        : [],
+    [economyContext]
+  );
+  const resolvedTownName = npc.townName ?? economyContext?.town.name;
+
+  const baseChatMeta = useMemo(
+    () => ({
+      npcId: npc.id,
+      npcName: npc.name,
+      npcRole: npc.roleTitle,
+      npcPersona: npc.persona,
+      occupation: npc.occupation,
+      race: npc.race,
+      townName: resolvedTownName,
+      isAtTavern,
+      isElder: npc.isElder,
+      faction: npc.faction,
+      factionName: factionMeta.name,
+      factionStanding: standing,
+      factionRep,
+      allegianceFaction: character.allegianceFaction,
+      canTrade: npc.canTrade && !discount.hostile && professionCatalog.length > 0,
+      canRecruit: npc.canRecruit && !npc.recruited && !discount.hostile,
+      playerName,
+      playerLevel,
+      season: seasonLabel,
+      shortages: shortageNames,
+      surpluses: surplusNames,
+      worldContext,
+    }),
+    [
+      npc.id,
+      npc.name,
+      npc.roleTitle,
+      npc.persona,
+      npc.occupation,
+      npc.race,
+      npc.isElder,
+      npc.faction,
+      npc.canTrade,
+      npc.canRecruit,
+      npc.recruited,
+      resolvedTownName,
+      isAtTavern,
+      factionMeta.name,
+      standing,
+      factionRep,
+      character.allegianceFaction,
+      discount.hostile,
+      professionCatalog.length,
+      playerName,
+      playerLevel,
+      seasonLabel,
+      shortageNames,
+      surplusNames,
+      worldContext,
+    ]
+  );
+
+  const [initialGreeting] = useState(() => generateNpcGreeting(baseChatMeta));
   const [turns, setTurns] = useState<ChatTurn[]>([
     {
       speaker: npc.name,
-      text: discount.hostile
-        ? `Keep your distance, outsider. Your standing with ${factionMeta.name} is poor—earn our trust or offer tribute before asking favors.`
-        : npc.faction === 'patron'
-          ? 'The ember flickers, child of another world. What burdens your spirit before the dark closes in?'
-          : isAtTavern
-            ? pickTavernGreeting(npc.name)
-            : professionCatalog.length > 0
-              ? `Well met under ${factionMeta.shortName} banners. My ${npc.occupation ?? 'trade'} wares are open to you, or we can speak of the frontier.`
-              : 'Keep your lantern low. What brings you out past the palisades?',
-      mood: discount.hostile ? 'Guarded' : isAtTavern ? 'Merry' : 'Watchful',
+      text: initialGreeting.text,
+      mood: initialGreeting.mood,
     },
   ]);
+  const [lastTopic, setLastTopic] = useState<string>(initialGreeting.topicId);
+  const [recentReplyIds, setRecentReplyIds] = useState<string[]>([initialGreeting.replyId]);
+  const [askedTopics, setAskedTopics] = useState<string[]>([]);
+  const [turnCount, setTurnCount] = useState(0);
+  const [promptCategory, setPromptCategory] = useState<DialoguePromptCategory>('suggested');
+  const [promptShuffle, setPromptShuffle] = useState(0);
   const [input, setInput] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [tradeFeedback, setTradeFeedback] = useState<string | null>(null);
   const [shopMode, setShopMode] = useState<'buy' | 'sell'>('buy');
   const [pendingQuest, setPendingQuest] = useState<DMDialogueResponse['questOffer']>(null);
   const [pendingTrade, setPendingTrade] = useState<DMDialogueResponse['tradeOffer']>(null);
   const [canJoinNow, setCanJoinNow] = useState(npc.canRecruit && !npc.recruited);
+  const logRef = useRef<HTMLDivElement | null>(null);
 
-  const sendMessage = async (textToSend: string) => {
-    if (!textToSend.trim() || loading) return;
-    setErrorMsg(null);
-    setTurns((prev) => [...prev, { speaker: playerName, text: textToSend }]);
+  useEffect(() => {
+    if (logRef.current) {
+      logRef.current.scrollTop = logRef.current.scrollHeight;
+    }
+  }, [turns]);
+
+  const activeRiddle = lastTopic.startsWith('riddle:');
+  const questionDeck = useMemo(
+    () =>
+      getQuestionDeckForNpc(
+        {
+          ...baseChatMeta,
+          lastTopic,
+          recentReplyIds,
+          askedTopics,
+          turnCount,
+        },
+        activeRiddle ? 'suggested' : promptCategory,
+        promptShuffle
+      ),
+    [baseChatMeta, lastTopic, recentReplyIds, askedTopics, turnCount, activeRiddle, promptCategory, promptShuffle]
+  );
+
+  const sendMessage = (textToSend: string) => {
+    const clean = textToSend.trim();
+    if (!clean) return;
     setInput('');
-    setLoading(true);
 
-    try {
-      const dm = generateDialogue({
-        npcName: npc.name,
-        npcRole: npc.roleTitle,
-        npcPersona: npc.persona,
-        occupation: npc.occupation,
-        faction: npc.faction,
-        factionName: factionMeta.name,
-        factionStanding: standing,
-        factionRep,
-        canTrade: npc.canTrade && !discount.hostile && professionCatalog.length > 0,
-        canRecruit: npc.canRecruit && !npc.recruited && !discount.hostile,
-        playerName,
-        playerLevel,
-        playerMessage: textToSend,
-        worldContext,
-      });
-      setTurns((prev) => [...prev, { speaker: npc.name, text: dm.reply, mood: dm.mood }]);
-      if (dm.questOffer) setPendingQuest(dm.questOffer);
-      if (dm.tradeOffer && !discount.hostile) setPendingTrade(dm.tradeOffer);
-      if (dm.willingToJoin && npc.canRecruit && !npc.recruited && !discount.hostile) {
-        setCanJoinNow(true);
+    const dm = generateDialogue({
+      ...baseChatMeta,
+      playerMessage: clean,
+      lastTopic,
+      recentReplyIds,
+      askedTopics,
+      turnCount,
+    });
+
+    setTurns((prev) => [
+      ...prev,
+      { speaker: playerName, text: clean },
+      { speaker: npc.name, text: dm.reply, mood: dm.mood },
+    ]);
+    if (dm.topicId) {
+      setLastTopic(dm.topicId);
+      setAskedTopics((prev) => (prev.includes(dm.topicId!) ? prev : [...prev.slice(-18), dm.topicId!]));
+      if (dm.topicId.startsWith('riddle:')) {
+        setPromptCategory('suggested');
       }
-    } catch {
-      setErrorMsg('The Dungeon Master could not respond.');
-    } finally {
-      setLoading(false);
+    }
+    if (dm.replyId) {
+      setRecentReplyIds((prev) => [...prev.slice(-28), dm.replyId!]);
+    }
+    setTurnCount((c) => c + 1);
+    if (dm.questOffer) setPendingQuest(dm.questOffer);
+    if (dm.tradeOffer && !discount.hostile) setPendingTrade(dm.tradeOffer);
+    if (dm.willingToJoin && npc.canRecruit && !npc.recruited && !discount.hostile) {
+      setCanJoinNow(true);
     }
   };
 
@@ -237,6 +341,7 @@ export function DialogueModal({
                 spriteKey={npc.spriteKey}
                 occupation={npc.occupation}
                 race={npc.race}
+                gender={npc.gender}
                 guardKind={npc.guardKind}
                 isElder={npc.isElder}
                 size={40}
@@ -281,7 +386,7 @@ export function DialogueModal({
         </div>
 
         {/* Conversation Log */}
-        <div className="rpg-inset p-3.5 max-h-48 overflow-y-auto space-y-2.5">
+        <div ref={logRef} className="rpg-inset p-3.5 max-h-56 overflow-y-auto space-y-2.5">
           {turns.map((t, i) => (
             <div key={i} className="space-y-0.5">
               <div className="flex items-center gap-2 text-xs">
@@ -293,14 +398,7 @@ export function DialogueModal({
               <p className="text-sm text-[#e5d8bf] leading-relaxed">{t.text}</p>
             </div>
           ))}
-          {loading && <div className="text-xs text-[#f0cf7b]">Consulting the Dungeon Master...</div>}
         </div>
-
-        {errorMsg && (
-          <div className="p-3 bg-[#2a1211] border border-[#82332c] text-xs text-[#f2b3ac]">
-            {errorMsg}
-          </div>
-        )}
 
         {tradeFeedback && (
           <div className="p-2.5 bg-[#16291c] border border-[#437851] text-xs text-[#96e3ab]">
@@ -1012,6 +1110,68 @@ export function DialogueModal({
           )}
         </div>
 
+        {/* Offline Conversation Topics & Rotating Question Deck */}
+        <div className="rpg-inset p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-[#bfa989] inline-flex items-center gap-1 mr-1">
+                <MessageCircle className="w-3.5 h-3.5 text-[#f0cf7b]" />
+                {activeRiddle ? 'Answer Riddle:' : 'Ask:'}
+              </span>
+              {!activeRiddle &&
+                !discount.hostile &&
+                (
+                  [
+                    ['suggested', 'Suggested'],
+                    ['world', 'World & Beasts'],
+                    ['craft', 'Craft & Trade'],
+                    ['personal', 'Tales & Personal'],
+                  ] as const
+                ).map(([catKey, catLabel]) => (
+                  <button
+                    key={catKey}
+                    type="button"
+                    onClick={() => setPromptCategory(catKey)}
+                    className={`px-2 py-0.5 text-[11px] font-semibold cursor-pointer border ${
+                      promptCategory === catKey
+                        ? 'bg-[#2a1f12] border-[#a88246] text-[#f0cf7b]'
+                        : 'bg-transparent border-transparent text-[#9e8969] hover:text-[#efe5d1]'
+                    }`}
+                  >
+                    {catLabel}
+                  </button>
+                ))}
+            </div>
+            {!activeRiddle && !discount.hostile && (
+              <button
+                type="button"
+                onClick={() => setPromptShuffle((s) => s + 1)}
+                className="rpg-btn px-2 py-0.5 text-[11px] text-[#f0cf7b] inline-flex items-center gap-1 cursor-pointer"
+                title="Show more questions"
+              >
+                <Shuffle className="w-3 h-3" />
+                More Questions
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {questionDeck.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => sendMessage(opt.text)}
+                className={`px-2.5 py-1 text-xs cursor-pointer transition-colors ${
+                  activeRiddle
+                    ? 'rpg-btn border-[#a88246] text-[#f6ecd7] hover:text-[#f0cf7b]'
+                    : 'rpg-btn text-[#e5d8bf] hover:text-[#f6ecd7]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Custom Message Input */}
         <form
           onSubmit={(e) => {
@@ -1024,12 +1184,16 @@ export function DialogueModal({
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder={`Speak to ${npc.name.split(' ')[0]}...`}
+            placeholder={
+              activeRiddle
+                ? 'Type your riddle guess or click an answer above...'
+                : `Ask ${npc.name.split(' ')[0]} about rumors, beasts, provinces, crafting, riddles...`
+            }
             className="flex-1 bg-[#17120e] border border-[#4a3925] px-3 py-2 text-sm text-[#f6ecd7] placeholder-[#826f55] focus:outline-none focus:border-[#c49a58]"
           />
           <button
             type="submit"
-            disabled={loading || !input.trim()}
+            disabled={!input.trim()}
             className="rpg-btn-gold px-4 py-2 text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
           >
             <Send className="w-4 h-4" />

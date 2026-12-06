@@ -1,0 +1,2010 @@
+import {
+  DialoguePromptCategory,
+  DialoguePromptOption,
+  DMDialogueResponse,
+  FactionId,
+  RaceId,
+  WorldNPC,
+} from '../types/game';
+
+export type StandingTier = 'hostile' | 'neutral' | 'friendly' | 'honored' | 'exalted';
+
+export type ChatIntentId =
+  | 'riddle_answer'
+  | 'quest'
+  | 'trade'
+  | 'recruit'
+  | 'greeting'
+  | 'farewell'
+  | 'identity'
+  | 'craft_work'
+  | 'rumors'
+  | 'town_local'
+  | 'regions_travel'
+  | 'mythical'
+  | 'undead_combat'
+  | 'isekai_origin'
+  | 'factions'
+  | 'crafting_forge'
+  | 'cooking_brew'
+  | 'farming_seasons'
+  | 'fishing_hunting'
+  | 'mining_logging'
+  | 'building_home'
+  | 'weather_time'
+  | 'tavern_social'
+  | 'riddle'
+  | 'joke_story'
+  | 'mounts_caravans'
+  | 'magic_alchemy'
+  | 'personal_life'
+  | 'player_progress'
+  | 'apology_standing'
+  | 'compliment_thanks'
+  | 'insult_threat'
+  | 'advice_survival'
+  | 'followup_more'
+  | 'followup_agree'
+  | 'followup_decline'
+  | 'generic';
+
+export interface OfflineChatContext {
+  npcId?: string;
+  npcName: string;
+  npcRole: string;
+  npcPersona: string;
+  occupation?: WorldNPC['occupation'];
+  race?: RaceId;
+  townName?: string;
+  isAtTavern?: boolean;
+  isElder?: boolean;
+  faction: string;
+  factionName: string;
+  factionStanding: string;
+  factionRep: number;
+  allegianceFaction?: FactionId | null;
+  canTrade: boolean;
+  canRecruit: boolean;
+  playerName: string;
+  playerLevel: number;
+  playerMessage: string;
+  season?: string;
+  regionName?: string;
+  shortages?: string[];
+  surpluses?: string[];
+  lastTopic?: string;
+  recentReplyIds?: string[];
+  askedTopics?: string[];
+  turnCount?: number;
+  rng?: () => number;
+  worldContext: {
+    day: number;
+    phase: string;
+    weather: string;
+    biome: string;
+    structures: number;
+    colonists: number;
+    kills: number;
+  };
+}
+
+export interface ChatOfferGenerators {
+  createQuest: () => NonNullable<DMDialogueResponse['questOffer']>;
+  createTrade: () => DMDialogueResponse['tradeOffer'];
+}
+
+export interface TaggedLine {
+  id: string;
+  text: string;
+  mood?: string;
+  asksQuestion?: boolean;
+  followUpReplies?: DialoguePromptOption[];
+}
+
+export function getStandingTier(rep: number): StandingTier {
+  if (rep < 0) return 'hostile';
+  if (rep >= 150) return 'exalted';
+  if (rep >= 80) return 'honored';
+  if (rep >= 30) return 'friendly';
+  return 'neutral';
+}
+
+function hashSeed(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+function pickFrom<T>(arr: T[], rng: () => number): T {
+  return arr[Math.floor(rng() * arr.length) % arr.length];
+}
+
+function pickFresh(
+  poolKey: string,
+  lines: string[],
+  recentIds: Set<string>,
+  rng: () => number
+): { id: string; text: string } {
+  const candidates = lines.map((text, idx) => ({ id: `${poolKey}:${idx}`, text }));
+  const unseen = candidates.filter((c) => !recentIds.has(c.id));
+  if (unseen.length > 0) return pickFrom(unseen, rng);
+  // All seen: avoid the single most recent match if possible
+  const recentArr = Array.from(recentIds);
+  const veryLast = recentArr[recentArr.length - 1];
+  const notLast = candidates.filter((c) => c.id !== veryLast);
+  return pickFrom(notLast.length > 0 ? notLast : candidates, rng);
+}
+
+function isCovenNpc(ctx: OfflineChatContext): boolean {
+  const role = ctx.npcRole.toLowerCase();
+  return (
+    ctx.factionName.toLowerCase().includes('coven') ||
+    role.includes('emissary') ||
+    role.includes('coven') ||
+    role.includes('necromancer')
+  );
+}
+
+function getEffectiveRoleKey(ctx: OfflineChatContext): string {
+  if (ctx.faction === 'patron') return 'patron';
+  if (isCovenNpc(ctx)) return 'coven';
+  if (ctx.occupation) return ctx.occupation;
+  const r = ctx.npcRole.toLowerCase();
+  if (r.includes('smith')) return 'blacksmith';
+  if (r.includes('tavern') || r.includes('innkeep')) return 'tavernkeeper';
+  if (r.includes('brew')) return 'brewer';
+  if (r.includes('bake')) return 'baker';
+  if (r.includes('bee') || r.includes('apiar')) return 'beekeeper';
+  if (r.includes('doctor') || r.includes('chirurg') || r.includes('apothecar')) return 'doctor';
+  if (r.includes('butcher')) return 'butcher';
+  if (r.includes('hunt') || r.includes('track')) return 'hunter';
+  if (r.includes('fish')) return 'fisherman';
+  if (r.includes('farm')) return 'farmer';
+  if (r.includes('mill')) return 'miller';
+  if (r.includes('carpent') || r.includes('joiner')) return 'carpenter';
+  if (r.includes('tann') || r.includes('weav')) return 'tanner';
+  if (r.includes('lumber') || r.includes('woodcut')) return 'lumberjack';
+  if (r.includes('mine') || r.includes('quarry')) return 'miner';
+  if (r.includes('stable') || r.includes('ostler')) return 'stablemaster';
+  if (r.includes('scholar') || r.includes('hermit') || r.includes('archiv')) return 'scholar';
+  if (r.includes('elder') || r.includes('steward') || ctx.isElder) return 'elder';
+  if (r.includes('guard') || r.includes('knight') || r.includes('militia') || r.includes('commander')) return 'guard';
+  if (r.includes('merchant') || r.includes('quartermaster') || ctx.faction === 'merchant') return 'merchant';
+  return 'villager';
+}
+
+function fillTemplate(template: string, ctx: OfflineChatContext): string {
+  const firstName = ctx.npcName.split(' ')[0] || ctx.npcName;
+  const town = ctx.townName || 'the frontier';
+  const biome = ctx.worldContext.biome.replace(/_/g, ' ');
+  const weather = ctx.worldContext.weather.replace(/_/g, ' ');
+  const season = ctx.season || 'this season';
+  const region = ctx.regionName || 'the Ashen Heartlands';
+  const shortageText =
+    ctx.shortages && ctx.shortages.length > 0
+      ? ctx.shortages.slice(0, 2).join(' and ')
+      : 'iron and fresh rations';
+  const surplusText =
+    ctx.surpluses && ctx.surpluses.length > 0
+      ? ctx.surpluses.slice(0, 2).join(' and ')
+      : 'timber and grain';
+
+  return template
+    .replace(/\{player\}/g, ctx.playerName)
+    .replace(/\{npc\}/g, ctx.npcName)
+    .replace(/\{npcFirst\}/g, firstName)
+    .replace(/\{role\}/g, ctx.npcRole)
+    .replace(/\{faction\}/g, ctx.factionName)
+    .replace(/\{standing\}/g, ctx.factionStanding)
+    .replace(/\{town\}/g, town)
+    .replace(/\{biome\}/g, biome)
+    .replace(/\{region\}/g, region)
+    .replace(/\{weather\}/g, weather)
+    .replace(/\{phase\}/g, ctx.worldContext.phase.toLowerCase())
+    .replace(/\{season\}/g, season)
+    .replace(/\{day\}/g, String(ctx.worldContext.day))
+    .replace(/\{level\}/g, String(ctx.playerLevel))
+    .replace(/\{kills\}/g, String(ctx.worldContext.kills))
+    .replace(/\{structures\}/g, String(ctx.worldContext.structures))
+    .replace(/\{colonists\}/g, String(ctx.worldContext.colonists))
+    .replace(/\{shortage\}/g, shortageText)
+    .replace(/\{surplus\}/g, surplusText);
+}
+
+// ============================================================================
+// RIDDLE MINI-GAME BANK (100% offline branching questions!)
+// ============================================================================
+interface RiddleDef {
+  id: string;
+  question: string;
+  answerPattern: RegExp;
+  correctLabel: string;
+  choices: { label: string; text: string }[];
+  winReply: string;
+  loseReply: string;
+}
+
+const RIDDLES: RiddleDef[] = [
+  {
+    id: 'riddle_fire',
+    question:
+      'Feed me pine logs and coal and I grow tall and fierce; offer me a single bucket of river water and I breathe my last. What am I?',
+    answerPattern: /\b(fire|flame|ember|hearth|brazier)\b/i,
+    correctLabel: 'Fire',
+    choices: [
+      { label: 'Fire or an ember', text: 'Is the answer fire?' },
+      { label: 'A mana slime', text: 'Is it a mana slime?' },
+      { label: 'Iron ore', text: 'Is it iron ore?' },
+      { label: 'I give up', text: 'I give up — tell me the answer.' },
+    ],
+    winReply: 'Sharp as a freshly honed dagger, {player}! Fire it is — the very warmth that keeps Aurelion’s frontier alive.',
+    loseReply: 'Hah, not quite! The answer is fire — timber feeds it, water douses it, and every hearth depends on it.',
+  },
+  {
+    id: 'riddle_map',
+    question:
+      'I hold five provinces, thirteen villages, rivers without water, and forests without a single leaf. Every wanderer checks me, yet none can live inside me. What am I?',
+    answerPattern: /\b(map|atlas|chart|parchment)\b/i,
+    correctLabel: 'A map',
+    choices: [
+      { label: 'A map or atlas', text: 'That has to be a map!' },
+      { label: 'A dream', text: 'Could it be a dream?' },
+      { label: 'A waystone gate', text: 'A waystone gate?' },
+      { label: 'Tell me the answer', text: 'I give up on that riddle.' },
+    ],
+    winReply: 'Well answered, {player}! A world atlas holds every road and gate in ink without spilling a drop of rain.',
+    loseReply: 'Good guess, though wrong — it is a map! Open yours before wandering past the waystone gates.',
+  },
+  {
+    id: 'riddle_shadow',
+    question:
+      'I march beside you in clear daylight, stretch like a giant at dusk, vanish beneath thick cloud, and cannot be cut by runesteel. What am I?',
+    answerPattern: /\b(shadow|shade)\b/i,
+    correctLabel: 'Your shadow',
+    choices: [
+      { label: 'A shadow', text: 'The answer is a shadow.' },
+      { label: 'A fog stalker', text: 'A fog stalker!' },
+      { label: 'The wind', text: 'Is it the wind?' },
+      { label: 'Give up', text: 'Stumped me. What is it?' },
+    ],
+    winReply: 'Spot on! Only your own shadow follows so faithfully — at least in this world, pray it never walks off on its own.',
+    loseReply: 'Hah, I had you thinking of monsters! It is merely your own shadow.',
+  },
+  {
+    id: 'riddle_raven',
+    question:
+      'I wear a cloak of midnight ink, ask no bridge to cross the fen, and carry an elder’s voice tied lightly to my leg. What am I?',
+    answerPattern: /\b(raven|bird|pigeon|crow|messenger|courier)\b/i,
+    correctLabel: 'A messenger raven',
+    choices: [
+      { label: 'A messenger raven', text: 'A messenger raven!' },
+      { label: 'A sun griffin', text: 'A sun griffin?' },
+      { label: 'A caravan wagon', text: 'A guild caravan?' },
+      { label: 'Give up', text: 'I give up — tell me.' },
+    ],
+    winReply: 'Right you are! A courier raven flies faster than any horse across {region}.',
+    loseReply: 'Close in spirit — a messenger raven (or carrier pigeon, if you favor gentler feathers)!',
+  },
+  {
+    id: 'riddle_anvil',
+    question:
+      'I never strike first, yet I suffer a thousand hammers every week without complaint, and blades leave my back sharper than they came. What am I?',
+    answerPattern: /\b(anvil|forge|whetstone)\b/i,
+    correctLabel: 'An anvil',
+    choices: [
+      { label: 'An anvil', text: 'An anvil!' },
+      { label: 'A tower shield', text: 'A heavy shield?' },
+      { label: 'A bone golem', text: 'A bone golem?' },
+      { label: 'Give up', text: 'I surrender — what is the answer?' },
+    ],
+    winReply: 'A smith would buy you a mug for that answer, {player}! The humble iron anvil endures all.',
+    loseReply: 'Not quite — it is an anvil! Every breastplate and runesteel sword is born across its back.',
+  },
+  {
+    id: 'riddle_phoenix',
+    question:
+      'I am born in my own ashes, dress in gold and cinder, and roost where snow can never settle. What beast am I?',
+    answerPattern: /\b(phoenix|firebird|ember)\b/i,
+    correctLabel: 'An Ashen Phoenix',
+    choices: [
+      { label: 'An Ashen Phoenix', text: 'An Ashen Phoenix!' },
+      { label: 'A Frost Wyvern', text: 'A Frost Wyvern?' },
+      { label: 'A Sun Griffin', text: 'A Sun Griffin?' },
+      { label: 'Give up', text: 'No clue — tell me!' },
+    ],
+    winReply: 'Aye, the Ashen Phoenix! Even hunters from Cinderkeep speak its name in a hush.',
+    loseReply: 'The Ashen Phoenix of the volcanic marches! Pray you carry frost steel if you ever meet one.',
+  },
+];
+
+// ============================================================================
+// OCCUPATION GREETINGS & VOICE BANKS (ALL 21 OCCUPATIONS + PATRON + COVEN)
+// ============================================================================
+const ROLE_GREETINGS: Record<string, string[]> = {
+  patron: [
+    'The ember flickers brightly at your step, {player}. Reborn from afar, what weighs on your mind before dusk returns?',
+    'Another day endures in {region}, child of another world. Ask what you will of the pact, the beasts, or the road ahead.',
+    'The flame remembers the road that ended your old life, {player}. How fares the soul I pulled from the dark?',
+  ],
+  coven: [
+    'Speak low, living one. Few dare trade words with {faction} in open daylight — what do you seek?',
+    'Bone endures longer than oath or flesh, {player}. Have you come to bargain, inquire, or pledge yourself to the ash?',
+    'Our lanterns burn pale violet for a reason. Ask quickly before the local watch grows nosy.',
+  ],
+  blacksmith: [
+    'Mind the sparks off the quench barrel, {player}! Looking for fresh steel, forge tips, or just warming your hands?',
+    'Clang of the hammer keeps the gloom away. Need iron hardware, modular armor advice, or work around {town}?',
+    'Good timing — the coal bed is glowing white-hot. What brings you into the smithy on Day {day}?',
+  ],
+  tavernkeeper: [
+    'Pull up an oak stool near the hearth, {player}! Ale is cold, pottage is steaming, and rumors are free.',
+    'Welcome in out of the {weather}! Care for a hot bowl, a room until dawn, or the latest gossip along the roads?',
+    'Set your blade beside the bench and breathe easy. What can I pour or tell you today?',
+  ],
+  brewer: [
+    'Mind the steam off the copper kettles — fresh barley malt and wild hops are mashing! Seeking casks or brewing talk?',
+    'Smell that sweet amber vapor? Nothing warms {town} like a good batch of honey mead. What brings you by?',
+    'Between hops cuttings, glazed crocks, and spiced ales, a brewer never sits idle. Fancy a chat or a drink, {player}?',
+  ],
+  baker: [
+    'Just pulled crusty barley loaves from the brick oven! Care for warm pastry, baking tips, or a bit of village chatter?',
+    'Flour on my apron and honey on the cooling rack — best job in {town}, if you ask me. What can I do for you, {player}?',
+    'Nothing lifts morale before nightfall like apple tart or mushroom pie fresh from the stone hearth. How fares your road?',
+  ],
+  beekeeper: [
+    'Step softly past the woven skeps and the hive will welcome you too. Need honeycomb, beeswax candles, or quiet counsel?',
+    'The bees hum low whenever {weather} rolls over {region}. What brings you to the apiary today, {player}?',
+    'Sealed honey lasts longer than gold when winter bites. Looking to trade or learn the ways of the skeps?',
+  ],
+  doctor: [
+    'Step into the infirmary and mind the simmering tinctures. Any fresh scrapes, chills, or questions on herbal remedies?',
+    'I keep yarrow, willow-bark, and antivenom close at hand in {town}. Are you hale today, {player}?',
+    'Better to visit a chirurgeon walking upright than carried on a shutter. What brings you to my bench?',
+  ],
+  butcher: [
+    'Hooks are scrubbed and the hickory smoker is rolling! Got game carcasses to shift, or just hungry for a good cut?',
+    'Good steel starts with a clean edge — on the battlefield and at the butcher block alike. What do you need, {player}?',
+    'Fresh venison, smoked boar ham, and tallow for the winter nights. Speak up if you want rations or frontier news.',
+  ],
+  hunter: [
+    'Check the wind before you step beyond {town}’s gate, {player}. Tracks have been busy out in the {biome}.',
+    'Arrows fletched, snares oiled — good day to talk beasts, pelts, or trails. What are you tracking?',
+    'Hush a moment... thought I saw a hare dart past the fence. No matter. What brings you to a tracker?',
+  ],
+  fisherman: [
+    'Lines are wet and the current is gentle enough. Ever tried angling for river pike, or are you after fresh catch?',
+    'Water tells stories faster than town criers, {player}. Sit by the pier a minute — what do you want to know?',
+    'Smells like mire trout and damp reeds down here, just how I like it. Buying bait or swapping tall tales?',
+  ],
+  farmer: [
+    'Wipe the mud from your boots if you like — won’t bother me any! How’s the {season} treating your pack, {player}?',
+    'Crops wait for no king and no undead horde. Need seeds, dairy, or advice on keeping fields green?',
+    'Hens are fed, rails are mended, and the furrow is straight. Got a spare minute to talk, traveler?',
+  ],
+  miller: [
+    'Mind the dust on your cloak — the millstones have been turning since dawn! Need flour, hardtack, or grain news?',
+    'Every loaf in {town} begins right beneath these heavy stones. What brings you to the mill, {player}?',
+    'Wheat, barley, and stout sacks stitched tight. Ask if you want trade, work, or news from the farmsteads.',
+  ],
+  carpenter: [
+    'Sawdust in my beard and fresh oak planks on the trestle. Building a house, furnishing a room, or needing timber?',
+    'A tight roof and a sturdy cupboard turn four bare walls into a real home, {player}. What can I craft or talk about?',
+    'Measure twice, swing the mallet once — saved my thumbs more times than I can count. What’s on your mind?',
+  ],
+  tanner: [
+    'Excuse the smell of pine resin and oak bark — curing leather was never a perfume trade! What brings you in?',
+    'Strong leather straps hold every breastplate together, {player}. Need hides, cloth bolts, or a roomier pack?',
+    'A soft gambeson under cold iron saves your ribs twice over. Care to browse wares or ask about the craft?',
+  ],
+  lumberjack: [
+    'Fresh pine resin sticks to everything, including bad luck! Need seasoned timber, fencing, or news from the woods?',
+    'Just stacked another cord of oak outside {town}. Those ancient trees take a stout axe, don’t they, {player}?',
+    'Watch the falling canopy when you chop in the {biome}. What brings you to the timber yard?',
+  ],
+  miner: [
+    'Coal dust washes off eventually — mostly! Looking for granite, ore veins, or warnings about what lurks underground?',
+    'Tapped a ringing iron seam just yesterday. What brings you near the quarry on Day {day}, {player}?',
+    'Keep a lantern lit and a pickaxe sharp when delving deep. Fancy ore talk, work, or cavern rumors?',
+  ],
+  stablemaster: [
+    'Easy there, lad... ah, welcome, {player}! The mounts are restless with the {weather}. Looking for tack or road reports?',
+    'Good boots wear out, good saddles carry you across five provinces. How do the roads treat you today?',
+    'If you mend a bridge or cobble a lane, every rider in {town} blesses your name. What can I tell you?',
+  ],
+  scholar: [
+    'Ah, forgive the ink on my sleeves! I was cataloging ley-line notes across {region}. What question brings you here?',
+    'Curiosity is a lamp in dark times, {player}. Ask of the provinces, mythical beasts, runes, or the old crown.',
+    'A traveler who asks questions survives twice as long as one who only swings a blade. Speak freely.',
+  ],
+  elder: [
+    'Well met in {town}, {player}. On Day {day}, {faction} needs steady hands and sharp eyes alike. How may I counsel you?',
+    'Caravans, granaries, and palisades — the ledger never truly closes. What matter brings you before the elder?',
+    'Walk freely within our gates, {player}. Would you hear of {town}’s needs, distant provinces, or tasks waiting to be done?',
+  ],
+  guard: [
+    'Eyes on the treeline, {player}. All quiet inside {town} for now — need directions, combat tips, or bounty work?',
+    'Keep your blade clear of townsfolk and aimed at the fog, and we’ll get along fine. What do you need?',
+    'Long shift on the watch, so a friendly word goes a fair way. What’s moving out beyond the walls?',
+  ],
+  merchant: [
+    'Coin clinks sweeter than steel clashing, eh {player}? My ledger is open — buying, selling, or hunting market rumors?',
+    'Just tallied the {town} exchange rates. Between shortages and caravan routes, there’s silver to be made if you know where to look!',
+    'Welcome, savvy traveler! A good backpack and sharper eyes are worth ten knights on the frontier. What interests you?',
+  ],
+  villager: [
+    'Nice to see a fresh face walking {town}’s lanes! How are things holding up out past the gates, {player}?',
+    'Another day upright and under a roof — can’t ask much more in {region}. Want to trade a word or two?',
+    'Between chores, weather, and strange lights in the woods, there’s always plenty to talk about. What’s on your mind?',
+  ],
+};
+
+const TAVERN_GREETINGS: string[] = [
+  'Hah! Grab a stool beside me, {player} — first toast tonight is to everyone still breathing in {town}!',
+  'Work can wait till dawn! Care to share a drink, swap rumors, or try your luck at a tavern riddle?',
+  'Nothing beats the crackle of the taproom fire after a long shift. What brings you into the tavern tonight, {player}?',
+  'Careful, the honey mead here sneaks up faster than a fog stalker! Sit a spell and tell me how the frontier treats you.',
+  'Cheers, {player}! Even in a world of ash and wyverns, a warm flagon and good company still win the evening.',
+];
+
+const ROLE_CRAFT_TIPS: Record<string, string[]> = {
+  blacksmith: [
+    'With modular templates at the forge, mix your materials smartly: heavy iron or runesteel cores raise defense, while lighter leather straps keep weight down and speed nimble.',
+    'If you ever haul back Mythril Ingots or Wyvern Scales, try slotting them into shoulder plates or blade cores — higher Forging skill turns even simple bars into masterwork steel.',
+    'Never march into a Blood Moon without a Field Repair Kit. One cracked shield mid-siege costs ten times the iron it took to hammer it.',
+    'Copper smelts quick, bronze bridges the gap, steel holds a cruel edge, and Fae-Tempered Mythril sings like a bell when quenched.',
+  ],
+  tavernkeeper: [
+    'Folks come to the taproom around late afternoon through dusk to unwind — rain packs the benches fast, while a Blood Moon sends everyone straight behind locked doors.',
+    'A proper supper keeps you swinging longer than raw berries ever will. Pair hearty stews with honey mead or ember-spiced ale before long journeys.',
+    'If your limbs ache or frost chills your marrow, ask me about resting until dawn. A warm bed mends more than pride.',
+  ],
+  brewer: [
+    'Good tavern ale needs kilned barley malt, dried hops cones, and a glazed ceramic crock in an oak brewing vat.',
+    'Heard whispers of rare brews too: Fae Nectar Mead spun from fae crystals and honey, and Ember-Spiced Ale steeped with phoenix ash for fiery warmth!',
+    'Store-bought casks travel well between provinces — northern holds like Frostwatch always pay handsomely for warming mead.',
+  ],
+  baker: [
+    'Mill wheat or barley into fine flour before firing the bakery oven. With wild apples, churned butter, and honey, you can bake golden Apple Tarts!',
+    'Savory Mushroom Pies and crusty barley loaves keep colonists smiling and fill your belly far longer on deep mine runs.',
+    'Never neglect butter and honey — those two humble farm goods double the charm of almost any pastry.',
+  ],
+  beekeeper: [
+    'Woven straw apiary skeps gather honeycomb steadily from Spring through Autumn. In deep winter the bees cluster tight to survive the cold.',
+    'Press honeycomb for sealed honey jars and render the rest into clean beeswax candles — brighter and far less smoky than tallow.',
+    'Plant chamomile and lavender near your hives if you want thriving fields and fragrant herbs for the apothecary.',
+  ],
+  doctor: [
+    'Yarrow and willow-bark make reliable wound dressings, but against a Fen Basilisk you will want proper Basilisk Antivenom brewed at an apothecary bench.',
+    'Mana gel and fae crystals distill into Aether Surge Draughts, while true Phoenix Ash yields the legendary Phoenix Elixir — worth its weight in silver.',
+    'If the frost gale soaks your cloak, rub tallow warmth balm before hypothermia slows your sword arm.',
+  ],
+  butcher: [
+    'Always dress whole stag, boar, or hog carcasses at an oak butcher block — you recover far more prime cuts, hide, and tallow that way.',
+    'Fresh meat spoils fast on the road! Hang cuts on a smoke rack for ham and jerky, or pack them in a salting barrel with brine to last nearly a month.',
+    'You can even smoke cheese wheels on the rack now — travels clean, smells glorious, and fills a hungry pack.',
+  ],
+  hunter: [
+    'Use iron jaw snare traps along meadow edges for hares and fowl, and save your arrows for stags, boars, or circling sky beasts.',
+    'Pluck feathers whenever you dress birds — or hunt Suncrest Griffins if you are bold enough to fletch bundles of high-grade arrows at the carpenter bench.',
+    'Watch an enemy’s windup ring before loosing a shot. Side-step basilisk venom spit, then punish it while it lowers its hood.',
+  ],
+  fisherman: [
+    'Toss worm bait on your hook before casting — widens the strike window cleanly when river pike or silver perch start fighting.',
+    'Fresh fish cooks up sweet over a campfire, or salt it down in barrels before trekking to inland quarry towns where fish fetches a premium.',
+    'Early dawn and soft rain bring the best bites. Just keep half an eye on the marsh bank in case a stalker listens in.',
+  ],
+  farmer: [
+    'Every season shifts your harvest! Spring and Summer bless wheat, berries, and chamomile; hardy winter cabbage and garlic earn their keep when the chill hits.',
+    'Irrigated trenches keep tilled soil moist so your crops mature steadily. Reap with a steel sickle to shake loose extra seeds.',
+    'Keep livestock safely inside split-rail pens with proper paddock gates — cows for milk, sheep for fleece, hens for eggs, and hogs for prime cuts.',
+  ],
+  miller: [
+    'Turning raw grain into stone-milled flour multiplies its culinary value right away. Ship hardtack lasts thirty days when you trek across provinces.',
+    'Keep extra grain sacks beside your granary — settlements running short on flour pay sweet silver to any caravan or traveler who delivers it.',
+    'Barley works twice as hard as wheat: bake crusty barley loaves, or kiln it into malt for the brewer’s vats.',
+  ],
+  carpenter: [
+    'Build walls from whatever timber, brick, or stone suits your stronghold — the indoor rooms now keep the exact same wall masonry as the outside.',
+    'Furniture isn’t just pretty! Cupboards, chests, and bookshelves actually store items inside them, so fit your cottage out properly.',
+    'At the carpenter bench you can also fletch fresh bundles of Griffin-fletched arrows and Basilisk-tipped bolts if you bring the trophies.',
+  ],
+  tanner: [
+    'Soak raw hides with pine resin in the tanning vat for cured leather, and cut leather straps right by hand when you need quick bindings for modular gear.',
+    'Got Frost Wyvern scales? Cure them together with leather in the tanning vat to make Dragonscale Leather — tough enough to rival plate without the heavy clank.',
+    'Woven cloth and wool from a loom bench make quiet gambesons for scouts and soft linings inside iron helms.',
+  ],
+  lumberjack: [
+    'Look at the canopy before you swing: saplings fall quick for modest sticks, while ancient towering trees take patience and reward heavy timber loads.',
+    'Always save pine resin you tap from conifers — tanners need it for curing hide, and scouts burn it in pitch torches.',
+    'Ironwood logs from deeper woods make remarkably sturdy shield faces and weapon hafts at the modular forge.',
+  ],
+  miner: [
+    'Copper and iron start the climb, coal keeps the smelter blazing, and deep veins hide silver ore and humming runestone shards.',
+    'Bring spare torches and a sharp weapon when descending into mine vaults — Cavern Bats, Tunnel Crawlers, and Ossuary Colossi guard the richest chambers.',
+    'Granite blocks and split slate turn a wooden camp into a true stone bastion that laughs at night raids.',
+  ],
+  stablemaster: [
+    'A strong mount shaves hours off long supply runs between provinces, and cobblestone paths boost your travel speed even further.',
+    'Build timber bridges across narrow streams so you never lose momentum dismounting in chilly water.',
+    'Every village paddock keeps its stock penned safe at dusk — give the mares wide berth when a Blood Moon turns the sky red.',
+  ],
+  scholar: [
+    'Ley lines pulse beneath Aurelion’s sanctuaries and waystone gates — that is why blue mana motes drift through the twilight air.',
+    'Check your Bestiary often! Slaying unfamiliar creatures fills out their weaknesses, habitats, and prized alchemy or forging drops.',
+    'Apprenticeship recipes can be learned directly from village masters or studied from trade codices sold by smiths, bakers, brewers, and doctors.',
+  ],
+  elder: [
+    'Check a town’s shortages before you haul goods in — selling scarce items yields top copper and helps the whole settlement prosper.',
+    'Use courier ravens and carrier pigeons from the coop to speak with distant elders and coordinate guild supply wagons across the realm.',
+    'When you claim land with a Stronghold Banner and recruit colonists, assign balanced roles: a vanguard to hold gates, rangers on the line, and farmers to feed them.',
+  ],
+  guard: [
+    'Time your shield block just before a strike lands to blunt heavy damage, and watch colored telegraph rings around mythical beasts.',
+    'Battleaxes cleave right through thick armor on Bone Golems, Crypt Knights, and Frost Wyverns — spears and bows control fast divers like Griffins.',
+    'Light brazier torches along your outer walls! Darkness hides fog stalkers until they are practically chewing your cloak.',
+  ],
+  merchant: [
+    'The secret to a fat coin purse is simple: buy Surplus goods cheap in one town, ride to a town marked Shortage, and watch the treasury pay out.',
+    'Upgrade your backpack as soon as your standing allows — hauling double the ore or smoked ham turns every single road trip into pure profit.',
+    'Unwanted forged weapons or armor can either be sold at a fair appraisal — blacksmiths pay best! — or salvaged back into core materials.',
+  ],
+  patron: [
+    'My pact binds your breath to the Hearth. Should dark steel fell you, the ember pulls you back — though courage is still yours to forge.',
+    'Explore beyond the Heartlands through the stone waystone gates. Each province hides rare herbs, fierce mythical guardians, and forgotten relics.',
+    'Share warmth with mortals. A single hero wins a skirmish, but a fed, walled stronghold survives the winter and the Blood Moon alike.',
+  ],
+  coven: [
+    'The Ashen Coven does not fear the grave — we harness its patience. Bring bone shards, night-moss, and runestones if you wish our favor.',
+    'Pledge allegiance to us and our risen sentries will pass you unharmed... though expect chillier glares from Hearthwarden watchtowers.',
+    'Death magic and fae crystal may seem opposites, yet both drink from the same cracked well beneath Aurelion.',
+  ],
+  villager: [
+    'Even bare-handed on the trail you can mix berries and wild apples into quick Trail Mix, cut leather straps, or pitch a campfire before dark.',
+    'Every building in {town} has its own back rooms and storage shelves — talk to the shopkeepers inside to learn trade recipes!',
+    'Don’t forget to stop by the tavern around dusk. Half the village gathers there to laugh, trade gossip, and share warm ale.',
+  ],
+};
+
+// ============================================================================
+// RACE FLAVOR LINES (human, elf, dwarf, ashborn)
+// ============================================================================
+const RACE_NOTES: Record<RaceId, string[]> = {
+  human: [
+    'Folks say we humans burn quick compared to elves, so I figure we’d better build walls and bake pies worth remembering.',
+    'We may lack dwarven granite bones or ashborn flame, yet stubborn grit has carried human villages through five dark winters.',
+  ],
+  elf: [
+    'My elven ears still hear the old ley-songs whispering under the roots — wilder now since the ember pact stirred the skies.',
+    'Even after decades watching forests shift, the speed at which you newcomers adapt to {region} genuinely surprises me.',
+  ],
+  dwarf: [
+    'Dwarven eye spots bad mortar from forty paces! Give me true stone walls, a roaring smelter, and stout ale after the shift.',
+    'My kin in Kraghammer Hold swear the deepest veins hum louder before a Blood Moon — never ignored a mountain’s warning yet.',
+  ],
+  ashborn: [
+    'Ashborn blood runs warm even when frost gales rattle the shutters — folks here stare at first, then thank us when the braziers hold.',
+    'We carry a spark of the volcanic marches inside our chest. Maybe that is why your reborn ember feels oddly familiar, {player}.',
+  ],
+};
+
+// ============================================================================
+// SPECIFIC MYTHICAL & MONSTER LORE LOOKUP
+// ============================================================================
+const SPECIFIC_CREATURE_LORE: Array<{ pattern: RegExp; key: string; lines: string[] }> = [
+  {
+    key: 'phoenix',
+    pattern: /\b(phoenix|firebird|ashen phoenix|phoenix ash)\b/i,
+    lines: [
+      'The Ashen Phoenix! A mythic boss soaring over the Ashen Marches and Blood Moon skies. Dodge through its blazing fireballs — below half health it looses a triple fan volley! Its Phoenix Ash brews the rarest elixir in the realm.',
+      'Only seasoned hunters dare challenge the Ashen Phoenix. Bring frost steel, plenty of salves, and room to dodge; one pinch of its ash tempers legendary blades and Ember-Spiced Ale alike.',
+    ],
+  },
+  {
+    key: 'wyvern',
+    pattern: /\b(wyvern|frost wyvern|dragon|dragonscale|wyvern scale)\b/i,
+    lines: [
+      'Frostfang Wyverns glide clean over fences across the northern snow peaks, spitting piercing shards of glacial frost. Heavy battleaxes crack their scales best — and those scales tan into Dragonscale Leather or simmer into warming Wyvern Broth!',
+      'Saw a Frostfang Wyvern shadow sweep past the crags once — froze my water skin solid just watching! Bring fire magic or a keen axe if you hunt one.',
+    ],
+  },
+  {
+    key: 'griffin',
+    pattern: /\b(griffin|gryphon|sun griffin|griffin feather)\b/i,
+    lines: [
+      'Suncrest Griffins nest along the limestone ridges of Suncrest Highlands. Half-eagle, half-lion, and fast as a hawk — parry their diving charge with a shield or pepper them with arrows. Carpenters prize their golden feathers for fletching!',
+      'Proud, fierce creatures, those Suncrest Griffins. They swoop straight over walls if provoked, yet a single griffin plume balances four arrow shafts true as a plumb line.',
+    ],
+  },
+  {
+    key: 'basilisk',
+    pattern: /\b(basilisk|serpent|fen basilisk|basilisk fang)\b/i,
+    lines: [
+      'Watch the emerald hood on a Fen Basilisk down in Thornmire Fen! When it flares, side-step fast before its venom bolt hits. Harvest its fangs for Basilisk Antivenom or venomous crossbow bolts.',
+      'Marsh boatmen steer wide of quiet lotus channels for fear of Fen Basilisks. Long spears and bowfire keep you clear of those dripping fangs.',
+    ],
+  },
+  {
+    key: 'dryad',
+    pattern: /\b(dryad|sylvan dryad|fae|fae crystal|spirit)\b/i,
+    lines: [
+      'Sylvan Dryads haunt deep Gloomwood groves and Thornmire border woods, crowned in mossy antlers. They hurl emerald fae-bolts from afar — woodcutter axes and fire sear their bark mantle. They drop radiant Fae Crystals!',
+      'Not evil like the risen dead, just fiercely protective of ancient magic-soaked timber. Smelt their Fae Crystals with silver or iron to forge Mythril Ingots.',
+    ],
+  },
+  {
+    key: 'slime',
+    pattern: /\b(slime|mana slime|mana gel|jelly|blob)\b/i,
+    lines: [
+      'Azure Mana Slimes bubble up near ley springs in the Heartlands and Suncrest meadows. Watch their elastic slam, smash their golden core, and scoop up the Mana Gel — turns into sweet Mana Slime Jelly over a campfire or Aether Surge Draughts!',
+      'Almost cute until one bounces into your shins at full tilt! Still, young adventurers love hunting Azure Mana Slimes for arcane powder and gleaming blue gel.',
+    ],
+  },
+  {
+    key: 'golem',
+    pattern: /\b(golem|ossuary|colossus)\b/i,
+    lines: [
+      'The Ossuary Colossus is a towering furnace of fused skulls and granite deep inside mine vaults. Slow swings, terrible smash — cleave its plating with a battleaxe and never stand still when its ribcage glows!',
+    ],
+  },
+  {
+    key: 'necromancer',
+    pattern: /\b(necromancer|wraith|plague knight|crypt knight)\b/i,
+    lines: [
+      'Necromancers and Crypt Knights lead the darkest night raids. Cut down the caster first before they summon fresh thralls, and meet heavy knights with fire, silver, or axe cleaves.',
+    ],
+  },
+  {
+    key: 'spider_bandit',
+    pattern: /\b(spider|ash spider|bandit|cutthroat|raider|bat)\b/i,
+    lines: [
+      'Bandit cutthroats prowl old road bends and mine shafts looking for heavy purses, while Ash Spiders and Dire Bats ambush careless delvers in the dark. Keep a lantern burning and your guard up.',
+    ],
+  },
+];
+
+// ============================================================================
+// SPECIFIC PROVINCE / REGION LOOKUP
+// ============================================================================
+const SPECIFIC_REGION_LORE: Array<{ pattern: RegExp; key: string; lines: string[] }> = [
+  {
+    key: 'heartlands',
+    pattern: /\b(heartlands|oakhaven|grimford|briarbrook|hearth sanctuary)\b/i,
+    lines: [
+      'The Ashen Heartlands are our cradle — Hearth Sanctuary at the center, Oakhaven Guildhall’s grand wharf, Grimford Crossing along the eastern toll road, and Briarbrook Mill’s fertile orchards to the south.',
+      'Good land to learn your footing in the Heartlands. Four stone waystone gates branch outward from its borders when you are ready for harsher provinces.',
+    ],
+  },
+  {
+    key: 'frostfang',
+    pattern: /\b(frostfang|frostwatch|kraghammer|skald|north gate|snow peak)\b/i,
+    lines: [
+      'North lies Frostfang Reach: glacial crags, Frostwatch Bastion’s shield wall, the dwarven smelters of Kraghammer Hold, and Skald’s Haven by the ice pier. Pack warmth balm, fur cloaks, and steel ready for Frostfang Wyverns!',
+      'Iron and silver flow richly from Wyrmfrost Mine up north, though frost gales bite clean through careless travelers.',
+    ],
+  },
+  {
+    key: 'thornmire',
+    pattern: /\b(thornmire|mirewatch|reedport|fen|bayou|swamp)\b/i,
+    lines: [
+      'Thornmire Fen sprawls south in mist and cypress roots — home to Mirewatch Abbey’s apothecaries and Reedport Landing’s thatch wharf. Rich in lotus petals and medicinal herbs, yet stalked by Fen Basilisks and Sylvan Dryads.',
+      'Bring Basilisk Antivenom and waterproof boots before wading into Thornmire Fen. Duskwatch Coven also keeps quiet altars deep in the reeds.',
+    ],
+  },
+  {
+    key: 'suncrest',
+    pattern: /\b(suncrest|highcrown|ambervale|sunpier|orchard|highland)\b/i,
+    lines: [
+      'Suncrest Highlands shine warm and golden to the east! Visit Highcrown Citadel’s limestone treasury, Ambervale’s cider presses and bakeries, and Sunpier Ferry for saffron trade — just watch the skies for territorial Suncrest Griffins.',
+      'Brick masonry, autumn orchards, and rich goldvein quarries make Suncrest a merchant’s favorite run.',
+    ],
+  },
+  {
+    key: 'ashen_marches',
+    pattern: /\b(ashen marches|cinderkeep|vespera|volcanic|obsidian|marches)\b/i,
+    lines: [
+      'The Ashen Marches to the west are basalt, embers, and peril. Cinderkeep Sanctuary holds the great runesteel foundry, Vespera Redoubt watches the ridge, and overhead wheels the dread Ashen Phoenix.',
+      'Do not march into the western wastes in ragged cloth, {player}. Temper your armor, carry healing elixirs, and respect the Ashcoven Altar.',
+    ],
+  },
+];
+
+// ============================================================================
+// GENERAL TOPIC POOLS (HIGH VARIETY — 5 TO 9 DISTINCT REPLIES EACH!)
+// ============================================================================
+const TOPIC_POOLS: Record<string, { mood: string; lines: string[]; followUp?: string[] }> = {
+  greeting: {
+    mood: 'Cordial',
+    lines: [
+      'Well met, {player}! Day {day} already — how are your boots holding up in this {weather}?',
+      'Good to catch you in {town}, {player}. Stay a spell! Did anything chase you down the road today?',
+      'Hail, traveler! The air smells of woodsmoke and old magic this {phase}. What brings you by?',
+      'Ah, {player}! I was just taking a breather from my duties as {role}. How fares your journey?',
+      'Greetings under the banners of {faction}! Always glad to share a warm word instead of a cold warning.',
+      'Step closer to the lantern, {player}. You look sharper than the last time you passed through — what is the news?',
+    ],
+    followUp: [
+      'If you ever need directions, local trade tips, or just a good tale to pass the {phase}, my ear is open.',
+    ],
+  },
+  farewell: {
+    mood: 'Warm',
+    lines: [
+      'Safe roads and bright lanterns, {player}. Come back in one piece!',
+      'May the Hearth keep your shadow warm till we speak again. Watch the treeline after dusk!',
+      'Off you go then — keep your pouch latched and your blade dry, {player}.',
+      'Until next time! If you bring back a wild trophy or a fresh story, I’ll save you a seat.',
+      'Walk steady out there in the {biome}. The gates of {town} stay open for friends.',
+    ],
+  },
+  identity: {
+    mood: 'Reflective',
+    lines: [
+      'I am {npc}, {role} here in {town}. Folk lean on {faction} to keep the hearths lit, and I do my part day by day.',
+      'Names mean something when everyone depends on their neighbor. Call me {npcFirst} — I serve as {role} under {faction}.',
+      'Born stubborn and trained hard! I’m {npc}, working as {role} in {town}. What about you, {player} — what did you do in the world before the ember brought you here?',
+      'You’re looking at {npc}, proud {role} of {town}. Seen clear harvests, bitter frost gales, and more strange skies than I care to count.',
+    ],
+    followUp: [
+      'I’ve walked these streets since the old palisade was raised. Folks trust me to keep my tools clean and my word kept — that is wealth enough for one life.',
+      'Funny thing is, I once dreamed of sailing past Sunpier Ferry, yet {town} always pulls me home before winter.',
+    ],
+  },
+  rumors: {
+    mood: 'Intrigued',
+    lines: [
+      'Keep this quiet, {player}: a woodcutter swore he saw an Azure Mana Slime swallow a whole brass lantern near the ley spring — bounced off glowing like a festival moon!',
+      'Caravan drivers from Frostwatch say a Frostfang Wyvern knocked the chimney clean off a watchtower two nights past. Silver prices are climbing again because of it.',
+      'Heard at the taproom that smiting a Fae Crystal into hot iron yields Mythril — half the weight of plain steel and twice the luster. No smith here turns that ore away!',
+      'Fishermen down toward Thornmire whisper about golden eyes gliding beneath the lotus pads. If you hear hissing in the reeds, that’s no ordinary frog — it’s a Fen Basilisk.',
+      'A peddler swore that right before you woke at the shrine, Aurelion’s ember burned bright enough to turn night into amber across all five provinces.',
+      'Word from Ambervale is the bakers finally perfected honey-glazed Apple Tarts — guild wagons can barely roll out the gate before the guards buy half the tray!',
+      'Scouts spotted strange footprints circling the old mine head on Day {day}. Either bandit cutthroats moved in, or something older woke beneath the granite.',
+      'They say the Ashen Phoenix drops feathers that never fully cool until submerged in Frostfang snow. Ever plan to test that tale yourself, {player}?',
+      'A traveling scholar insists every waystone gate aligns with an ancient crown star-map. Maybe they weren’t built just to cross provinces, eh?',
+    ],
+    followUp: [
+      'Wait, there’s a second half to that rumor — the witness dropped his hat running home and swore the tavern owed him a free ale for the fright. Take it with a pinch of salt, though strange things keep coming true around here!',
+      'Most tavern gossip is half truth and half honey mead, {player}, yet half-truths have saved more scouts than royal maps.',
+    ],
+  },
+  town_local: {
+    mood: 'Thoughtful',
+    lines: [
+      '{town} stands proud under {faction}. Right now our ledgers are tight on {shortage}, while storehouses have spare {surplus} to move.',
+      'Good neighbors make {town} worth defending. Visit the shopkeepers inside their buildings for specialty wares, and drop by the tavern around dusk when folks gather to unwind.',
+      'Notice how every building here keeps the same honest stone, brick, or timber inside as out? Our masons and carpenters take pride in real craft.',
+      'Between the elder’s courier coop, the livestock pens, and the market stalls, {town} keeps humming even when the {weather} rolls in. What do you make of our village so far, {player}?',
+      'If you’re running low on silver, haul {shortage} into {town} — local buyers pay extra whenever supplies dip.',
+    ],
+    followUp: [
+      'Every lane here was laid to fit the land rather than some stiff royal blueprint. Even the sheep know their own paddock gate before sunset!',
+    ],
+  },
+  regions_travel: {
+    mood: 'Watchful',
+    lines: [
+      'Five bounded provinces make up our realm: the Ashen Heartlands here at the heart, Frostfang Reach to the north, Thornmire Fen to the south, Suncrest Highlands east, and the scorching Ashen Marches west.',
+      'To cross into another province, follow the roads to a glowing stone Waystone Gate. Each border region brings its own climate, masonry, herbs, and mythical guardians!',
+      'Before leaving {region}, check your map, pack preserved food like hardtack or smoked ham, and bring warmth balm if you are riding north toward Frostfang.',
+      'Thirteen distinct settlements dot the five provinces — each laid out differently with its own specialties and trade shortages. Which province catches your eye, {player}?',
+      'If you want gentle orchards and rich limestone citadels, ride east to Suncrest Highlands. Want rare herbs and danger in the mist? Head south to Thornmire Fen.',
+    ],
+    followUp: [
+      'Don’t forget: a good mount and cobbled roads turn a perilous two-day trek between gates into a brisk morning gallop.',
+    ],
+  },
+  mythical: {
+    mood: 'Awed',
+    lines: [
+      'Six true mythical beasts now roam the wilds of Aurelion: Azure Mana Slimes, Sylvan Dryads, Fen Basilisks, Suncrest Griffins, Frostfang Wyverns, and the dread Ashen Phoenix.',
+      'Unlike the hollow undead raised by dark rites, mythical creatures are born straight from the land’s overflowing ley-magic — dangerous, wondrous, and prized for rare crafting trophies.',
+      'Rule of thumb for mythical hunts: watch the colored telegraph ring before an elemental blast, pack the right counter-remedy, and log every sighting in your Bestiary!',
+      'Sky-borne beasts like Griffins, Wyverns, and the Ashen Phoenix glide straight across palisades and fences, so never assume a low wall keeps you safe.',
+      'Every mythical drop has a true craft purpose — Mana Gel, Fae Crystals, Basilisk Fangs, Griffin Feathers, Wyvern Scales, and Phoenix Ash all unlock masterwork gear or potent elixirs. Which beast do you want to ask about?',
+    ],
+    followUp: [
+      'Name a specific creature — like phoenix, wyvern, griffin, basilisk, dryad, or mana slime — and I’ll share what hunters whisper about its weakness!',
+    ],
+  },
+  undead_combat: {
+    mood: 'Resolved',
+    lines: [
+      'The risen dead test every mistake. Shambling corpses crowd you in tight lanes, bone archers punish standing still, and fog stalkers love hitting an unlit flank.',
+      'Carry a shield or keep stamina handy to dodge — a clean timed block breaks an attacker’s momentum and lets your counter strike bite deep.',
+      'Match weapon to foe, {player}! Battleaxes cleave heavy plating on Crypt Knights and Bone Golems; bows and crossbows drop fleeing necromancers before they raise fresh thralls.',
+      'You’ve already notched {kills} foes on your tally — keep watching enemy attack winds and carry both bandages and a repair kit before entering any crypt.',
+      'Never fight inside your blind spot at night. Drop a brazier torch or equip a wrought-iron lantern so nothing slips out of the mist unseen.',
+    ],
+    followUp: [
+      'One last trick from old militia captains: kite slow brutes around corners to split fast hounds from heavy knights, then pick them off one at a time.',
+    ],
+  },
+  isekai_origin: {
+    mood: 'Solemn',
+    lines: [
+      'So the rumors are true — you are the soul pulled from another world on a flash of iron headlights and golden flame! Aurelion rarely opens the ember pact without grave reason.',
+      'Hard to picture your old world... carriages without horses, towers of glass, roads bright as noon at midnight. Do you miss it, {player}, or does this frontier feel like home yet?',
+      'The Patron of Embers doesn’t explain everything at once. Some say the veil thinned because the ancient ley lines needed a fresh hand unburdened by old grudges.',
+      'Folks born in {region} see the glowing awakening shrine as a blessing — whenever an ember-touched soul arrives, broken towns find the nerve to rebuild.',
+      'A strange second life you’ve been handed: no quiet desk, only steel, timber, honey mead, and dragons on the horizon! What surprised you most when you woke up here?',
+    ],
+    followUp: [
+      'Whatever carried you out of your first life, {player}, the deeds you carve into this one belong wholly to you.',
+    ],
+  },
+  factions: {
+    mood: 'Serious',
+    lines: [
+      'Three great powers balance the realm: the Hearthwardens who guard villages and hearths, the Merchants’ Guild who rule caravans and trade ledgers, and the secretive Ashen Coven of the western keeps.',
+      'With {faction}, your standing is currently {standing} ({player}, remember quests and thoughtful gifts raise your name here and unlock fair trade discounts!).',
+      'The Merchants’ Guild links settlements together with one stout caravan wagon per town. Earn their respect if you want bigger backpacks and sharp coin deals.',
+      'The Hearthwardens care most for fortified walls, lit braziers, and defended villagers. Honest labor wins their trust quicker than lofty speeches.',
+      'Some bold souls actually pledge allegiance to the Ashen Coven so risen sentries leave them in peace — though righteous townsfolk rarely cheer that choice.',
+    ],
+    followUp: [
+      'Check the Factions page in your journal anytime to review your standing and see where each banner holds sway.',
+    ],
+  },
+  crafting_forge: {
+    mood: 'Enthusiastic',
+    lines: [
+      'Bare-handed you can assemble honest fieldcraft — campfires, starter benches, rush floor mats, leather straps, and quick trail mix. Real masterpieces wait at proper village or stronghold workstations!',
+      'Try the modular forge template system: pick a weapon, shield, or armor pattern, then drop specific materials into each slot — like iron for a breastplate core, bronze or wyvern scale for shoulders, and leather straps to bind it.',
+      'Your armor class (cloth, leather, heavy, or plate) shifts naturally based on the weight and density of the materials you slot in — plus your Forging skill boosts quality all the way to Masterwork!',
+      'If you refine Fae Crystals into Mythril Ingots at the smelter, or cure Wyvern Scales into Dragonscale Leather at the tanning vat, you can forge gear worthy of an elder ballad.',
+      'Unwanted crafted gear never goes to waste — salvage it for part of its metal and straps back, or sell it to a blacksmith for strong appraisal coin.',
+    ],
+    followUp: [
+      'Don’t forget apprenticeships! Many village craftsmen can teach you hidden recipes directly, or sell codices and guild blueprints once your reputation rises.',
+    ],
+  },
+  cooking_brew: {
+    mood: 'Cheerful',
+    lines: [
+      'A warrior marches on their stomach, {player}! Mix berries and wild apples by hand into Trail Mix, simmer Mana Slime Jelly or Wyvern Broth over the campfire, or bake Apple Tarts and Mushroom Pies in a brick oven.',
+      'Nothing beats a hot bowl of Shepherd’s Stew when rain drums on the roof — mutton, winter cabbage, and barley grain fill you right to the brim.',
+      'Preserve extras before they spoil! Smoking hams, jerky, and cheese wheels on a rack — or brining rations in a salting barrel — lets provisions last weeks.',
+      'In a brewing vat you can ferment humble barley into Tavern Ale, sweet honey into Golden Mead, or steep rare Fae Crystals and Phoenix Ash into legendary mythical drinks!',
+      'What’s your favorite meal on the road — a warm meat pie, sweet berry jam, or a cold flagon of orchard cider?',
+    ],
+    followUp: [
+      'Tip from the kitchen: fresh high-quality ingredients give better cooked dishes, so watch that freshness percentage before tossing rations in the pot.',
+    ],
+  },
+  farming_seasons: {
+    mood: 'Content',
+    lines: [
+      'Seasons turn right across the calendar, and crops feel every shift! Spring and Summer swell your wheat, hops, and blossoms; Autumn begs for harvests; Winter rewards cellared cabbage, garlic, and smoked stocks.',
+      'Every settlement keeps its cows, sheep, pigs, and hens tucked into fenced livestock pens, with mounts in the stables paddock.',
+      'Use a hoe to till soil, dig irrigated trenches beside water, plant seeds suited to {season}, and reap ripe rows with a steel sickle for bonus seed drops.',
+      'Honeybee apiaries hum hardest in warm seasons — plant chamomile nearby and you’ll stay swimming in honey jars and beeswax.',
+    ],
+    followUp: [
+      'Even a small garden patch behind your cottage saves a small fortune in tavern rations over a long winter.',
+    ],
+  },
+  fishing_hunting: {
+    mood: 'Keen',
+    lines: [
+      'Rivers and shorelines hold mire trout, river pike, silver perch, and marsh carp — cast an ashwood rod with worm bait for the cleanest catch.',
+      'In the woods, track stags, wild boars, and meadow hares. Bring whole carcasses back to a butcher block to dress prime cuts, hides, horns, and tallow.',
+      'Snare traps save arrows on small game, while bows and crossbows drop wary deer before they bolt past the pines.',
+      'Notice the arrow flights? True fletched shafts turn clean along all eight directions — lead fast targets slightly when shooting across open glades.',
+    ],
+    followUp: [
+      'Smoke or salt what you don’t eat right away; raw fish and venison won’t wait long in warm weather.',
+    ],
+  },
+  mining_logging: {
+    mood: 'Sturdy',
+    lines: [
+      'Every quarry seam tells a story: granite and river clay near the banks, coal and copper up shallow ridges, iron deeper in, and gleaming silver or runestones down in the crags.',
+      'Descend into dark mine vaults only with torches, rations, and room in your pack — rich veins hide beside cavern bats and grumpy golems.',
+      'Trees grow from saplings up to ancient giants. Leave a few saplings standing if you like green views, and hoard pine resin for leather curing and torches!',
+    ],
+    followUp: [
+      'Keep a spare pickaxe or repair kit on long mining runs — nothing worse than cracking your haft right in front of a silver vein.',
+    ],
+  },
+  building_home: {
+    mood: 'Proud',
+    lines: [
+      'You’ve raised {structures} structures across the realm so far! Place a Stronghold Banner to claim your home turf, enclose walls with a roof and door, and furnish the rooms inside.',
+      'Pick your exterior wall material carefully — wood planks, fired brick, bastion stone, or sharpened palisade — because the inside rooms match those exact walls for proper masonry!',
+      'Cupboards, chests, and bookshelves all work as real storage containers, so keep herbs in one, ores in another, and spare weapons neatly stowed.',
+      'You can even put up a Property Deed Sign to rent or sell extra houses you build for steady frontier coin!',
+    ],
+    followUp: [
+      'Don’t forget lighting indoors and out — brass candelabras inside and brazier torches outside turn a bleak outpost into a welcoming haven.',
+    ],
+  },
+  weather_time: {
+    mood: 'Observant',
+    lines: [
+      'Right now it is {phase} under {weather} skies in {region}. Read the clouds early and you’ll rarely be caught flat-footed.',
+      'Clear daylight is prime for woodcutting, mining, and caravan runs. Dusk is your cue to light braziers — or duck into the tavern for a friendly mug.',
+      'Rain slows sparks and hides stalkers’ footsteps, fog swallows sightlines, frost gales chew through body warmth, and a Blood Moon summons the fiercest night waves.',
+      'Wait till deep snow blankets the lanes in winter — torches and campfires melt cozy rings right around your hearth!',
+    ],
+    followUp: [
+      'Always pack tallow warmth balm or spiced mead before crossing exposed high ridges during a gale.',
+    ],
+  },
+  tavern_social: {
+    mood: 'Merry',
+    lines: [
+      'Raise your cup, {player}! To sturdy roofs, dull enemy blades, and mornings where nobody has to patch the palisade!',
+      'Ah, the taproom at dusk is the true heart of {town}. Smiths argue with farmers, scouts double the size of every boar they shot, and even guards crack a smile!',
+      'If the rain keeps tapping the shutters tonight, we’ll have the whole village singing “Three Copper for a Turnip” before curfew!',
+      'Here’s a tavern rule worth remembering: never challenge a Kraghammer dwarf to a mead race unless you fancy sleeping beside the pigpen.',
+      'Nothing knits a frontier together like shared bread and laughter. Would you rather hear a riddle, a quick joke, or a fireside rumor?',
+    ],
+    followUp: [
+      'Another round for the table! Well... once I finish paying off last week’s honey cake tab.',
+    ],
+  },
+  joke_story: {
+    mood: 'Amused',
+    lines: [
+      'Alright, quick one: Why did the skeleton refuse to cross Grimford Bridge at night? He didn’t have the guts! ...Hah, tough crowd in the {biome}!',
+      'True story — well, mostly true: an apprentice once tried to smelt honey with iron ore hoping to make a “sweet blade.” Ended up gluing his tongs to the anvil for three days and attracting every bee in {town}!',
+      'What do you call a knight who forgets his lantern in a mine vault? A shiny surprise for a Cavern Bat!',
+      'Once saw a bard try to charm an Azure Mana Slime with a lute ballad. The slime clapped along... by bouncing flat onto his hat and sliding downhill with his tip jar.',
+      'Why do tavernkeepers love adventurers from another world? Because nobody else walks in carrying twelve stag antlers, three buckets of clay, and asks for a single apple tart!',
+      'Short fireside tale: Old King Aldric once built a tower with three doors and no windows so the fog couldn’t peek inside. Come winter he forgot which door faced the bakery and ate candle wax till spring!',
+    ],
+    followUp: [
+      'Glad that cracked a smile, {player}! Even on dark nights, laughter keeps the shadow out of your bones. Want a riddle next?',
+    ],
+  },
+  mounts_caravans: {
+    mood: 'Practical',
+    lines: [
+      'Each settlement runs a stout Merchants’ Guild caravan wagon. Once its crates fill up, it rolls out along the trade road to deliver surplus stock and balance treasuries.',
+      'Visit a bird coop or speak to a village elder to send courier ravens or carrier pigeons to distant towns — great for checking shortages or ordering supply runs without riding ten miles!',
+      'Check the stablemaster if you want a swift mount. Riding turns hauling heavy ore and crossing provinces from a slog into a breeze.',
+    ],
+    followUp: [
+      'Ravens carry bold frontier grit; pigeons fly tidy and gentle — either bird delivers your sealed scroll cleanly to the elder’s roost.',
+    ],
+  },
+  magic_alchemy: {
+    mood: 'Mystical',
+    lines: [
+      'Raw magic drifts thick through Aurelion’s ley lines. Gather glowcap mushrooms, lotus petals, night-moss, and mandrake root to brew powerful tonics at the apothecary bench.',
+      'Mix Mana Gel with Fae Crystals and lotus petals for an Aether Surge Draught, or combine Phoenix Ash with sunleaf and honey for a restorative Phoenix Elixir.',
+      'Even a practical fighter benefits from alchemy: Basilisk Antivenom saves lives in Thornmire Fen, and Willow-Bark Draught keeps your lungs steady in a siege.',
+      'Runestones channel arcane power directly — scholars and apothecaries can bind Fae Crystals and Mana Gel into fresh runestones when quarry veins run dry.',
+    ],
+    followUp: [
+      'Watch your mana reserve in long fights; keeping one Aether Vial on the quickbar turns hopeless ambushes around.',
+    ],
+  },
+  personal_life: {
+    mood: 'Warm',
+    lines: [
+      'Oh, you’re actually asking about me? Honestly, a quiet evening by the hearth with warm barley bread and no wolves howling is all the heaven I ask for.',
+      'When I’m off shift, I like strolling past the paddocks to count the lambs and listen to the evening wind — reminds me why we bother fixing the walls.',
+      'My biggest fear? Losing a dry winter harvest to rot or a sudden Blood Moon. My biggest hope? Seeing caravans roll between all five provinces without needing armed escorts.',
+      'People talk about gold and glory, {player}, yet the sound of neighbors laughing inside the tavern after dusk beats every crown ever hammered.',
+      'My old mentor used to say, “Tend your boots, mend your fences, and never turn away a polite traveler.” Served me well so far. What keeps you going out here?',
+    ],
+    followUp: [
+      'Thank you for listening — folks usually only ask about prices or bounties. Feels good to simply talk like neighbors.',
+    ],
+  },
+  player_progress: {
+    mood: 'Impressed',
+    lines: [
+      'Let’s tally your name as folk tell it: Level {level}, {kills} threats felled, {structures} structures raised, and {colonists} colonists gathered under your banner by Day {day}!',
+      'Your reputation with {faction} sits at {standing}. Keep aiding settlements and clearing the roads and bards will be arguing over rhymes for “{player}”!',
+      'For someone awakened fresh from another world only {day} days ago, walking in at Level {level} with {kills} victories is nothing short of remarkable.',
+      'With {structures} structures built and {colonists} souls counting on your hearth, you’re no mere drifter anymore, {player} — you’re shaping {region}.',
+    ],
+    followUp: [
+      'Keep pushing your crafting and forging skills alongside combat levels — sharp steel multiplies raw courage.',
+    ],
+  },
+  apology_standing: {
+    mood: 'Measured',
+    lines: [
+      'Words are a start, {player}. Complete honest quests for {faction}, trade fairly in our towns, or leave a tribute gift for the storehouse — actions mend trust fast.',
+      'No grudges last forever if a traveler pulls their weight. Help clear our outskirts or deliver needed supplies and folks here will soon warm to you.',
+    ],
+  },
+  compliment_thanks: {
+    mood: 'Pleased',
+    lines: [
+      'Hah, steady on — you’ll make me blush behind my work apron! Glad to be of help, {player}.',
+      'Always welcome, friend. Folk who remember courtesy survive the dark with their soul intact.',
+      'Kind words weigh nothing in a pack and spend better than copper on a dreary {phase}. Thank you, {player}!',
+      'Happy to oblige! Swing back through {town} anytime you need supplies or a good chat.',
+    ],
+  },
+  insult_threat: {
+    mood: 'Prickly',
+    lines: [
+      'Easy with that sharp tongue, {player}. There’s enough venom out in Thornmire without spilling it inside {town}.',
+      'Speak like that to the watch captain and you’ll be counting cobbles outside the gate. Cool your temper before we talk further.',
+      'Rough day in the fog, I’ll wager. Take a breath, have some water, and try asking like a neighbor instead.',
+      'Save your steel and your bluster for the undead and the wyverns — neither of us gains from quarreling indoors.',
+    ],
+  },
+  advice_survival: {
+    mood: 'Helpful',
+    lines: [
+      'Three golden rules for Day {day}: stay fed with cooked or preserved rations, keep warm when cold rain or frost gales blow, and be near torchlight before dusk turns to night.',
+      'Start simple: craft a campfire and starter benches, mix berries and wild apples into Trail Mix, sell surplus goods where towns have a Shortage, and upgrade your backpack early.',
+      'Don’t overlook village masters! Talk to smiths, bakers, brewers, carpenters, and doctors to unlock specialty recipes — and peek inside your Bestiary to learn monster weaknesses.',
+      'When ready for a bigger challenge, gather modular materials and forge custom armor at the anvil before stepping through a province Waystone Gate.',
+    ],
+    followUp: [
+      'Want specific advice on forging, farming, mythical beasts, or making coin? Just pick a question below or ask me straight!',
+    ],
+  },
+  generic: {
+    mood: 'Watchful',
+    lines: [
+      'Interesting thought, {player}. Out here in {town} on Day {day}, folks mostly think about sturdy roofs, full larders, and what might creep out of the {biome} after sunset.',
+      'Hmm — can’t say I’ve heard it phrased quite like that! Still, between {weather} skies and mythical beasts stirring across {region}, little surprises me anymore.',
+      'You speak like someone from beyond the veil, {player}! Ask me about local rumors, my craft as {role}, distant provinces, or even a riddle if you want a proper chat.',
+      'Fair point. Tell me, are you passing through {town} on a trade run, hunting trophies for the forge, or looking to settle a stronghold nearby?',
+      'That reminds me of a debate down at the taproom last night — nobody settled it, though everyone ordered a second mug of mead trying!',
+      'I’ll chew on that while I work. In the meantime, {town} could always use help with {shortage} if you’ve spare room in your pack.',
+    ],
+  },
+};
+
+const HOSTILE_LINES = {
+  trade: [
+    'Save your coin, outsider. {faction} does not open its storerooms to those it distrusts.',
+    'Not a nail, loaf, or arrow for you until your standing with {faction} improves.',
+    'Bring tribute to mend your name, or take your purse to another province.',
+  ],
+  recruit: [
+    'Follow you into the dark? Not a chance while {faction} holds a grudge against your name.',
+    'Earn back our trust first, {player}. I do not swear myself to a stranger in bad standing.',
+  ],
+  apology: [
+    'Fine — at least you have the sense to ask. Offer tribute to {faction} or run honest contracts elsewhere until the elders soften.',
+    'Apologies don’t patch bruised trust overnight, but a coin gift to the guild chest is a start.',
+  ],
+  insult: [
+    'One more word like that and I call the gate guards. Move along!',
+    'Bold bark for someone standing outside our favor. Walk away before you regret it.',
+  ],
+  general: [
+    'Keep it brief, {player}. Your standing with {faction} is poor — offer tribute or mend your name before expecting warm talk.',
+    'I have work to tend and little patience for someone marked hostile in our ledger. Speak quick or step outside.',
+    'Watch your hands in {town}. Folk remember slights far longer than favors.',
+  ],
+};
+
+// ============================================================================
+// WEIGHTED INTENT CLASSIFIER (handles natural sentences, synonyms & questions)
+// ============================================================================
+interface IntentRule {
+  intent: ChatIntentId;
+  weight: number;
+  patterns: RegExp[];
+}
+
+const INTENT_RULES: IntentRule[] = [
+  {
+    intent: 'quest',
+    weight: 10,
+    patterns: [/\b(quest|quests|task|tasks|bounty|bounties|contract|mission|errand|favor|assignment|need done|anything to do|help you out)\b/i],
+  },
+  {
+    intent: 'trade',
+    weight: 9,
+    patterns: [/\b(trade|buy|sell|shop|store|wares|goods|special stock|supplies|merchant|price|prices|shortage|shortages|surplus|barter|discount|coin|money|make gold)\b/i],
+  },
+  {
+    intent: 'recruit',
+    weight: 10,
+    patterns: [/\b(join me|join my|recruit|follow me|come with me|move to my|my stronghold|garrison|hire you|serve my)\b/i],
+  },
+  {
+    intent: 'riddle',
+    weight: 10,
+    patterns: [/\b(riddle|riddles|puzzle|quiz|brain teaser|test my wit)\b/i],
+  },
+  {
+    intent: 'joke_story',
+    weight: 9,
+    patterns: [/\b(joke|jokes|funny|laugh|story|stories|tale|tales|ballad|sing|song|entertain)\b/i],
+  },
+  {
+    intent: 'mythical',
+    weight: 9,
+    patterns: [
+      /\b(mythic|mythical|legendary beast|slime|mana slime|mana gel|dryad|sylvan|fae|fae crystal|basilisk|griffin|gryphon|wyvern|dragon|dragonscale|phoenix|firebird|phoenix ash)\b/i,
+    ],
+  },
+  {
+    intent: 'regions_travel',
+    weight: 8,
+    patterns: [
+      /\b(region|regions|province|provinces|world map|atlas|travel|waystone|border gate|directions|where is|heartlands|oakhaven|grimford|briarbrook|frostfang|frostwatch|kraghammer|skald|thornmire|mirewatch|reedport|suncrest|highcrown|ambervale|sunpier|ashen marches|cinderkeep|vespera)\b/i,
+    ],
+  },
+  {
+    intent: 'isekai_origin',
+    weight: 8,
+    patterns: [
+      /\b(isekai|other world|another world|old world|how did i get|why am i here|reborn|reincarnat|aurelion|ember god|ember pact|patron|truck|headlight|awakening|shrine|veil|died|my death)\b/i,
+    ],
+  },
+  {
+    intent: 'factions',
+    weight: 8,
+    patterns: [/\b(faction|factions|guild|hearthwarden|hearthwardens|coven|ashen order|ashen coven|allegiance|pledge|reputation|standing|banner|politics|king|crown)\b/i],
+  },
+  {
+    intent: 'crafting_forge',
+    weight: 8,
+    patterns: [
+      /\b(craft|crafting|recipe|recipes|forge|forging|anvil|smelt|smelter|modular|template|blueprint|mythril|runesteel|bronze|steel|breastplate|armor class|salvage|repair kit|codex|apprentice|rush mat|floor mat|leather strap)\b/i,
+    ],
+  },
+  {
+    intent: 'cooking_brew',
+    weight: 8,
+    patterns: [
+      /\b(cook|cooking|food|eat|hungry|meal|bake|bakery|oven|bread|loaf|tart|apple tart|pie|mushroom pie|stew|shepherd|broth|jam|berry jam|jelly|cheese|trail mix|brew|brewing|ale|mead|cider|honey cake|sausage|pottage|ham|jerky|salt barrel|smoke rack|drink)\b/i,
+    ],
+  },
+  {
+    intent: 'farming_seasons',
+    weight: 8,
+    patterns: [
+      /\b(farm|farming|crop|crops|seed|seeds|wheat|barley|hops|cabbage|garlic|flax|harvest|season|seasons|spring|summer|autumn|fall|winter|livestock|animal|animals|cow|sheep|pig|hog|chicken|hen|egg|milk|butter|wool|bee|bees|apiary|honey|hive|pen|paddock|sickle|hoe)\b/i,
+    ],
+  },
+  {
+    intent: 'fishing_hunting',
+    weight: 8,
+    patterns: [
+      /\b(fish|fishing|angler|rod|bait|trout|pike|perch|carp|pier|wharf|hunt|hunting|hunter|track|deer|stag|boar|hare|wolf|pelt|carcass|antler|fang|snare|trap|butcher|feather|fletch)\b/i,
+    ],
+  },
+  {
+    intent: 'mining_logging',
+    weight: 8,
+    patterns: [
+      /\b(mine|mining|miner|ore|iron|copper|silver|coal|stone|granite|slate|clay|quarry|cavern|cave|shaft|pickaxe|tree|trees|chop|wood|lumber|timber|pine|resin|ironwood|sapling|logging|axe)\b/i,
+    ],
+  },
+  {
+    intent: 'building_home',
+    weight: 8,
+    patterns: [
+      /\b(build|building|wall|walls|house|home|cottage|interior|indoor|room|rooms|roof|door|floor|stairs|deed|rent|furniture|storage|cupboard|bookshelf|chest|table|bed|rug|palisade|brick|watchtower|bridge|cobble|fortif|barricade|stronghold)\b/i,
+    ],
+  },
+  {
+    intent: 'mounts_caravans',
+    weight: 8,
+    patterns: [/\b(mount|mounts|horse|steed|ride|riding|saddle|stable|caravan|caravans|wagon|raven|ravens|pigeon|pigeons|bird|coop|missive|messenger|courier|dispatch)\b/i],
+  },
+  {
+    intent: 'magic_alchemy',
+    weight: 8,
+    patterns: [
+      /\b(magic|magical|spell|spells|mana|arcana|arcane|alchemy|apothecary|potion|elixir|draught|aether|antivenom|salve|poultice|bandage|herb|herbs|yarrow|chamomile|lavender|poppy|sunleaf|mandrake|lotus|glowcap|runestone|ley line|heal|healing|wound|sick|doctor|chirurgeon)\b/i,
+    ],
+  },
+  {
+    intent: 'undead_combat',
+    weight: 7,
+    patterns: [
+      /\b(undead|corpse|skeleton|bone archer|fog stalker|blight hound|crypt|crypt knight|plague knight|necromancer|wraith|golem|colossus|spider|bandit|raider|bat|monster|beast|enemy|danger|threat|combat|fight|battle|weapon|sword|spear|bow|arrow|crossbow|bolt|shield|parry|block|boss|raid|siege)\b/i,
+    ],
+  },
+  {
+    intent: 'rumors',
+    weight: 8,
+    patterns: [/\b(rumor|rumors|rumour|gossip|news|heard anything|whisper|secret|secrets|strange|weird|lately|happening|chatter)\b/i],
+  },
+  {
+    intent: 'town_local',
+    weight: 7,
+    patterns: [/\b(this town|this village|your town|around here|local|locals|settlement|village|neighborhood|elder|inn|sleep|rest here|population|treasury)\b/i],
+  },
+  {
+    intent: 'tavern_social',
+    weight: 8,
+    patterns: [/\b(tavern|taproom|pub|toast|cheers|have a drink|drink with|merry|party|unwind|relax|music|hang out|good time|curfew)\b/i],
+  },
+  {
+    intent: 'weather_time',
+    weight: 7,
+    patterns: [/\b(weather|rain|raining|fog|foggy|mist|storm|frost|gale|blizzard|snow|blood moon|moon|sky|sun|cloud|cold|warmth|freeze|dawn|dusk|night|daytime|time of day)\b/i],
+  },
+  {
+    intent: 'craft_work',
+    weight: 8,
+    patterns: [/\b(what do you do|your job|your work|your craft|your trade|your workshop|teach me|tips for your|mastery|specialty|daily routine|busy)\b/i],
+  },
+  {
+    intent: 'identity',
+    weight: 8,
+    patterns: [/\b(who are you|your name|tell me about yourself|about you|your background|where are you from|what race|human|elf|dwarf|ashborn|your kin|your people)\b/i],
+  },
+  {
+    intent: 'personal_life',
+    weight: 7,
+    patterns: [/\b(family|dream|dreams|fear|fears|afraid|scared|memory|favorite|favourite|hobby|hobbies|free time|off shift|tired|happy|sad|lonely|hope|love|friend|friends|like it here)\b/i],
+  },
+  {
+    intent: 'player_progress',
+    weight: 8,
+    patterns: [/\b(about me|my deeds|my level|my progress|how am i doing|my fame|my reputation|what do people say about me|my kills|my stats|am i strong)\b/i],
+  },
+  {
+    intent: 'apology_standing',
+    weight: 8,
+    patterns: [/\b(sorry|apologize|apology|forgive|make amends|improve standing|earn trust|tribute|truce|peace)\b/i],
+  },
+  {
+    intent: 'advice_survival',
+    weight: 6,
+    patterns: [/\b(advice|tip|tips|guide|beginner|survive|survival|what should i do|where should i go|im lost|i'm lost|help me|how do i play|any suggestions)\b/i],
+  },
+  {
+    intent: 'insult_threat',
+    weight: 9,
+    patterns: [/\b(idiot|fool|stupid|shut up|ugly|coward|useless|boring|hate you|rob you|kill you|attack you|fight me|bastard|scum|loser)\b/i],
+  },
+  {
+    intent: 'compliment_thanks',
+    weight: 7,
+    patterns: [/\b(thank|thanks|thank you|appreciate|grateful|cheers mate|you're kind|you are kind|well done|great work|awesome|nice place|respect|good friend|lovely)\b/i],
+  },
+  {
+    intent: 'farewell',
+    weight: 9,
+    patterns: [/\b(bye|goodbye|farewell|see you|see ya|take care|must go|got to go|gotta go|leaving|later|goodnight|safe travels)\b/i],
+  },
+  {
+    intent: 'greeting',
+    weight: 5,
+    patterns: [/\b(hello|hi|hey|hail|greetings|good morning|good afternoon|good evening|howdy|how are you|how's it going|how do you do|well met|yo|sup)\b/i],
+  },
+  {
+    intent: 'followup_more',
+    weight: 6,
+    patterns: [/^(tell me more|more|go on|continue|keep going|really\??|why\??|how so\??|explain|elaborate|and then\??|what else\??|anything else\??|interesting)$/i],
+  },
+  {
+    intent: 'followup_agree',
+    weight: 5,
+    patterns: [/^(yes|yeah|yep|aye|sure|okay|ok|of course|definitely|sounds good|i do|i have|indeed|gladly|please)[.!]?$/i],
+  },
+  {
+    intent: 'followup_decline',
+    weight: 5,
+    patterns: [/^(no|nope|nah|nay|not really|nevermind|never mind|maybe later|not now|pass)[.!]?$/i],
+  },
+];
+
+export function classifyChatIntent(message: string, lastTopic?: string): ChatIntentId {
+  const clean = message.trim().toLowerCase();
+  if (!clean) return 'greeting';
+
+  // Active riddle answer check!
+  if (lastTopic && lastTopic.startsWith('riddle:')) {
+    const idx = Number(lastTopic.split(':')[1]);
+    const riddle = RIDDLES[idx];
+    if (riddle) {
+      if (
+        riddle.answerPattern.test(clean) ||
+        /\b(give up|surrender|stumped|no clue|tell me the answer|what is it|is the answer|is it|could it be|that has to be)\b/i.test(clean) ||
+        clean.split(/\s+/).length <= 4
+      ) {
+        // Don't hijack explicit farewells, quests, or trades
+        if (!/\b(quest|trade|buy|sell|bye|goodbye|farewell|recruit|join)\b/i.test(clean)) {
+          return 'riddle_answer';
+        }
+      }
+    }
+  }
+
+  let bestIntent: ChatIntentId = 'generic';
+  let bestScore = 0;
+
+  for (const rule of INTENT_RULES) {
+    let score = 0;
+    for (const pat of rule.patterns) {
+      if (pat.test(clean)) {
+        score += rule.weight;
+      }
+    }
+    // Slight bonus if message explicitly starts with a matching action
+    if (score > bestScore) {
+      bestScore = score;
+      bestIntent = rule.intent;
+    }
+  }
+
+  return bestIntent;
+}
+
+// ============================================================================
+// DYNAMIC QUESTION DECK BUILDER (HUGE VARIETY OF CLICKABLE QUESTIONS!)
+// ============================================================================
+const ROLE_SPECIFIC_QUESTIONS: Record<string, DialoguePromptOption[]> = {
+  blacksmith: [
+    { id: 'rq_smith_mod', label: 'Modular forging tips?', text: 'How should I combine materials in the modular forge?', category: 'craft', topicHint: 'crafting_forge' },
+    { id: 'rq_smith_mythril', label: 'Tell me about Mythril', text: 'How do you forge Mythril and rare mythical alloys?', category: 'craft', topicHint: 'crafting_forge' },
+  ],
+  tavernkeeper: [
+    { id: 'rq_tav_toast', label: 'Raise a toast!', text: 'Cheers! Let us raise a toast to the town!', category: 'personal', topicHint: 'tavern_social' },
+    { id: 'rq_tav_gossip', label: 'Best taproom gossip?', text: 'What rumors have travelers spilled at the bar lately?', category: 'world', topicHint: 'rumors' },
+  ],
+  brewer: [
+    { id: 'rq_brew_myth', label: 'Rare mythical brews?', text: 'What rare meads and spiced ales can I brew?', category: 'craft', topicHint: 'cooking_brew' },
+    { id: 'rq_brew_hops', label: 'How do you brew ale?', text: 'Tell me your secrets for brewing good tavern ale.', category: 'craft', topicHint: 'craft_work' },
+  ],
+  baker: [
+    { id: 'rq_bake_tart', label: 'Baking tarts & pies?', text: 'What ingredients make the best apple tarts and mushroom pies?', category: 'craft', topicHint: 'cooking_brew' },
+  ],
+  beekeeper: [
+    { id: 'rq_bee_season', label: 'How do hives work?', text: 'How do your bees handle the changing seasons?', category: 'craft', topicHint: 'craft_work' },
+  ],
+  doctor: [
+    { id: 'rq_doc_venom', label: 'Basilisk antivenom?', text: 'How do I brew remedies and basilisk antivenom?', category: 'craft', topicHint: 'magic_alchemy' },
+    { id: 'rq_doc_phoenix', label: 'Phoenix elixir lore?', text: 'What can you tell me about the Phoenix Elixir?', category: 'craft', topicHint: 'craft_work' },
+  ],
+  butcher: [
+    { id: 'rq_but_smoke', label: 'Preserving meat & cheese?', text: 'How do I keep meat and cheese from spoiling on trips?', category: 'craft', topicHint: 'craft_work' },
+  ],
+  hunter: [
+    { id: 'rq_hunt_tracks', label: 'Fresh tracks nearby?', text: 'What wild game or mythical beasts have you tracked lately?', category: 'world', topicHint: 'mythical' },
+    { id: 'rq_hunt_plume', label: 'Griffin feather arrows?', text: 'Are griffin feathers really worth hunting for arrows?', category: 'world', topicHint: 'mythical' },
+  ],
+  fisherman: [
+    { id: 'rq_fish_bite', label: 'What is biting today?', text: 'Any fishing tips for catching pike and silver perch?', category: 'craft', topicHint: 'fishing_hunting' },
+  ],
+  farmer: [
+    { id: 'rq_farm_season', label: 'Crops for this season?', text: 'What crops and livestock tips do you have for this season?', category: 'craft', topicHint: 'farming_seasons' },
+  ],
+  miller: [
+    { id: 'rq_mill_grain', label: 'Best grain for travel?', text: 'Should I mill wheat into flour or barley for malt?', category: 'craft', topicHint: 'craft_work' },
+  ],
+  carpenter: [
+    { id: 'rq_carp_walls', label: 'Building a proper home?', text: 'Tips on walls, indoor rooms, and storage furniture?', category: 'craft', topicHint: 'building_home' },
+  ],
+  tanner: [
+    { id: 'rq_tan_scale', label: 'Dragonscale leather?', text: 'How do I cure Wyvern Scales into Dragonscale Leather?', category: 'craft', topicHint: 'craft_work' },
+  ],
+  lumberjack: [
+    { id: 'rq_lum_wood', label: 'Finding ancient timber?', text: 'What advice do you have for chopping trees and pine resin?', category: 'craft', topicHint: 'mining_logging' },
+  ],
+  miner: [
+    { id: 'rq_min_vein', label: 'Where are silver veins?', text: 'What ores and dangers should I expect down in the mines?', category: 'craft', topicHint: 'mining_logging' },
+  ],
+  stablemaster: [
+    { id: 'rq_stab_roads', label: 'Road & mount advice?', text: 'How are the trade roads and bridges holding up for riding?', category: 'world', topicHint: 'mounts_caravans' },
+  ],
+  scholar: [
+    { id: 'rq_sch_ley', label: 'Why do I see mana motes?', text: 'What is the magic drifting around shrines and gates?', category: 'world', topicHint: 'magic_alchemy' },
+    { id: 'rq_sch_isekai', label: 'How did I arrive here?', text: 'What do old texts say about souls pulled from another world?', category: 'world', topicHint: 'isekai_origin' },
+  ],
+  elder: [
+    { id: 'rq_eld_town', label: 'How is town faring?', text: 'Tell me about this town, its shortages, and our standing.', category: 'world', topicHint: 'town_local' },
+    { id: 'rq_eld_caravan', label: 'Caravans & ravens?', text: 'How do the guild caravans and courier ravens work?', category: 'craft', topicHint: 'mounts_caravans' },
+  ],
+  guard: [
+    { id: 'rq_grd_fight', label: 'Combat weaknesses?', text: 'What weapons work best against undead and armored beasts?', category: 'world', topicHint: 'undead_combat' },
+  ],
+  merchant: [
+    { id: 'rq_mer_profit', label: 'Best way to earn coin?', text: 'How do shortages, surpluses, and caravans affect prices?', category: 'craft', topicHint: 'craft_work' },
+  ],
+  patron: [
+    { id: 'rq_pat_pact', label: 'Why choose me?', text: 'Why did Aurelion pull my soul from another world?', category: 'world', topicHint: 'isekai_origin' },
+    { id: 'rq_pat_phoenix', label: 'The Ashen Phoenix?', text: 'Tell me about the Ashen Phoenix born of your flame.', category: 'world', topicHint: 'mythical' },
+  ],
+  coven: [
+    { id: 'rq_cov_oath', label: 'Why join the Coven?', text: 'What does the Ashen Coven offer those who pledge allegiance?', category: 'world', topicHint: 'factions' },
+  ],
+};
+
+const WORLD_QUESTION_POOL: DialoguePromptOption[] = [
+  { id: 'w_rumors', label: 'Any fresh rumors?', text: 'Heard any rumors or strange news lately?', category: 'world', topicHint: 'rumors' },
+  { id: 'w_town', label: 'About this village', text: 'Tell me about this town and what folks need here.', category: 'world', topicHint: 'town_local' },
+  { id: 'w_regions', label: 'The five provinces', text: 'Tell me about the five provinces and waystone gates.', category: 'world', topicHint: 'regions_travel' },
+  { id: 'w_frostfang', label: 'Frostfang Reach?', text: 'What awaits north in Frostfang Reach?', category: 'world', topicHint: 'regions_travel' },
+  { id: 'w_thornmire', label: 'Thornmire Fen?', text: 'What is waiting south in Thornmire Fen?', category: 'world', topicHint: 'regions_travel' },
+  { id: 'w_suncrest', label: 'Suncrest Highlands?', text: 'Tell me about Suncrest Highlands to the east.', category: 'world', topicHint: 'regions_travel' },
+  { id: 'w_marches', label: 'The Ashen Marches?', text: 'How dangerous are the Ashen Marches to the west?', category: 'world', topicHint: 'regions_travel' },
+  { id: 'w_mythical', label: 'Mythical creatures', text: 'What mythical creatures roam these lands?', category: 'world', topicHint: 'mythical' },
+  { id: 'w_phoenix', label: 'Ashen Phoenix?', text: 'Tell me about the Ashen Phoenix!', category: 'world', topicHint: 'mythical' },
+  { id: 'w_wyvern', label: 'Frost Wyverns?', text: 'How do you survive a Frostfang Wyvern?', category: 'world', topicHint: 'mythical' },
+  { id: 'w_griffin', label: 'Suncrest Griffins?', text: 'What do you know about Suncrest Griffins?', category: 'world', topicHint: 'mythical' },
+  { id: 'w_basilisk', label: 'Fen Basilisks?', text: 'How dangerous is a Fen Basilisk?', category: 'world', topicHint: 'mythical' },
+  { id: 'w_dryad', label: 'Sylvan Dryads?', text: 'Where do Sylvan Dryads appear?', category: 'world', topicHint: 'mythical' },
+  { id: 'w_slime', label: 'Azure Mana Slimes?', text: 'What are Azure Mana Slimes good for?', category: 'world', topicHint: 'mythical' },
+  { id: 'w_undead', label: 'Fighting the undead', text: 'What advice do you have for fighting undead and raids?', category: 'world', topicHint: 'undead_combat' },
+  { id: 'w_factions', label: 'Realm factions', text: 'Tell me about the factions and my standing.', category: 'world', topicHint: 'factions' },
+  { id: 'w_isekai', label: 'My arrival here', text: 'What do locals think of me coming from another world?', category: 'world', topicHint: 'isekai_origin' },
+  { id: 'w_weather', label: 'Weather & night', text: 'How should I read the weather and night cycle?', category: 'world', topicHint: 'weather_time' },
+];
+
+const CRAFT_QUESTION_POOL: DialoguePromptOption[] = [
+  { id: 'c_work', label: 'Your craft tips', text: 'Tell me about your work and any craft tips.', category: 'craft', topicHint: 'craft_work' },
+  { id: 'c_forge', label: 'Modular forging', text: 'How does modular weapon and armor forging work?', category: 'craft', topicHint: 'crafting_forge' },
+  { id: 'c_cook', label: 'Cooking & recipes', text: 'What new meals, tarts, or brews should I make?', category: 'craft', topicHint: 'cooking_brew' },
+  { id: 'c_alchemy', label: 'Alchemy & elixirs', text: 'What potions and elixirs can be brewed with magic drops?', category: 'craft', topicHint: 'magic_alchemy' },
+  { id: 'c_build', label: 'Building & rooms', text: 'Any tips for building a house, walls, and storage?', category: 'craft', topicHint: 'building_home' },
+  { id: 'c_farm', label: 'Farming & seasons', text: 'How do seasons affect crops and livestock?', category: 'craft', topicHint: 'farming_seasons' },
+  { id: 'c_fish', label: 'Fishing & hunting', text: 'Got any tips for fishing and hunting game?', category: 'craft', topicHint: 'fishing_hunting' },
+  { id: 'c_mine', label: 'Mining & logging', text: 'Where should I look for rare ores and good timber?', category: 'craft', topicHint: 'mining_logging' },
+  { id: 'c_caravan', label: 'Mounts & caravans', text: 'How do mounts, caravans, and messenger birds work?', category: 'craft', topicHint: 'mounts_caravans' },
+  { id: 'c_survive', label: 'Survival advice', text: 'What should a traveler focus on to survive?', category: 'craft', topicHint: 'advice_survival' },
+];
+
+const PERSONAL_QUESTION_POOL: DialoguePromptOption[] = [
+  { id: 'p_who', label: 'Who are you?', text: 'Who are you, and what is your story here?', category: 'personal', topicHint: 'identity' },
+  { id: 'p_life', label: 'Life off shift?', text: 'What do you enjoy doing in your free time?', category: 'personal', topicHint: 'personal_life' },
+  { id: 'p_me', label: 'How am I doing?', text: 'What do folks around here say about my deeds so far?', category: 'personal', topicHint: 'player_progress' },
+  { id: 'p_riddle', label: 'Ask me a riddle!', text: 'Test my wits — ask me a riddle!', category: 'personal', topicHint: 'riddle' },
+  { id: 'p_joke', label: 'Tell a joke or tale', text: 'Tell me a funny story or tavern joke!', category: 'personal', topicHint: 'joke_story' },
+  { id: 'p_tavern', label: 'Tavern life?', text: 'Do folks gather at the tavern for a good time?', category: 'personal', topicHint: 'tavern_social' },
+  { id: 'p_thanks', label: 'Thank them warmly', text: 'Thank you for your time and kindness today!', category: 'personal', topicHint: 'compliment_thanks' },
+  { id: 'p_bye', label: 'Bid farewell', text: 'Farewell for now — stay safe!', category: 'personal', topicHint: 'farewell' },
+];
+
+const FOLLOWUP_CONTEXT_QUESTIONS: Record<string, DialoguePromptOption[]> = {
+  rumors: [
+    { id: 'fu_rum_1', label: 'Another rumor?', text: 'Got any other strange rumors floating around?', category: 'suggested', topicHint: 'rumors' },
+    { id: 'fu_rum_2', label: 'Tell me more', text: 'Tell me more about that.', category: 'suggested', topicHint: 'followup_more' },
+  ],
+  mythical: [
+    { id: 'fu_my_phx', label: 'Ashen Phoenix?', text: 'Tell me about the Ashen Phoenix!', category: 'suggested', topicHint: 'mythical' },
+    { id: 'fu_my_wyv', label: 'Frost Wyvern?', text: 'How do I fight a Frostfang Wyvern?', category: 'suggested', topicHint: 'mythical' },
+    { id: 'fu_my_bas', label: 'Fen Basilisk?', text: 'How do I counter a Fen Basilisk?', category: 'suggested', topicHint: 'mythical' },
+    { id: 'fu_my_grf', label: 'Suncrest Griffin?', text: 'Tell me about Suncrest Griffins.', category: 'suggested', topicHint: 'mythical' },
+  ],
+  regions_travel: [
+    { id: 'fu_rg_fr', label: 'North: Frostfang', text: 'What is in Frostfang Reach?', category: 'suggested', topicHint: 'regions_travel' },
+    { id: 'fu_rg_th', label: 'South: Thornmire', text: 'What awaits in Thornmire Fen?', category: 'suggested', topicHint: 'regions_travel' },
+    { id: 'fu_rg_su', label: 'East: Suncrest', text: 'Tell me about Suncrest Highlands.', category: 'suggested', topicHint: 'regions_travel' },
+    { id: 'fu_rg_as', label: 'West: Ashen Marches', text: 'What lies in the Ashen Marches?', category: 'suggested', topicHint: 'regions_travel' },
+  ],
+  isekai_origin: [
+    { id: 'fu_is_1', label: 'Feels like home now', text: 'This world is harsh, yet it is starting to feel like home.', category: 'suggested', topicHint: 'personal_life' },
+    { id: 'fu_is_2', label: 'I still miss home', text: 'I miss my old world sometimes, honestly.', category: 'suggested', topicHint: 'followup_more' },
+  ],
+  identity: [
+    { id: 'fu_id_1', label: 'Tell me more', text: 'Tell me more about your story.', category: 'suggested', topicHint: 'followup_more' },
+    { id: 'fu_id_2', label: 'Your daily craft?', text: 'What tips can you share about your craft?', category: 'suggested', topicHint: 'craft_work' },
+  ],
+  tavern_social: [
+    { id: 'fu_tv_1', label: 'Give me a riddle!', text: 'Ask me a riddle!', category: 'suggested', topicHint: 'riddle' },
+    { id: 'fu_tv_2', label: 'Tell a tavern joke', text: 'Tell me a funny tavern joke or story!', category: 'suggested', topicHint: 'joke_story' },
+    { id: 'fu_tv_3', label: 'Any gossip tonight?', text: 'Heard any rumors around the taproom?', category: 'suggested', topicHint: 'rumors' },
+  ],
+  joke_story: [
+    { id: 'fu_jk_1', label: 'Another joke or tale!', text: 'Got another funny story or joke?', category: 'suggested', topicHint: 'joke_story' },
+    { id: 'fu_jk_2', label: 'Try a riddle next', text: 'Try me with a riddle next!', category: 'suggested', topicHint: 'riddle' },
+  ],
+  crafting_forge: [
+    { id: 'fu_cf_1', label: 'Alchemy & elixirs?', text: 'What mythical elixirs can be brewed?', category: 'suggested', topicHint: 'magic_alchemy' },
+    { id: 'fu_cf_2', label: 'Tell me more', text: 'Tell me more about recipes and apprenticeships.', category: 'suggested', topicHint: 'followup_more' },
+  ],
+  cooking_brew: [
+    { id: 'fu_ck_1', label: 'Best travel food?', text: 'Tell me more about preserving food for travel.', category: 'suggested', topicHint: 'followup_more' },
+    { id: 'fu_ck_2', label: 'Warm pie every time!', text: 'A warm pie and good mead every time!', category: 'suggested', topicHint: 'tavern_social' },
+  ],
+  town_local: [
+    { id: 'fu_tn_1', label: 'Any task for me?', text: 'What task or quest do you have for me?', category: 'suggested', topicHint: 'quest' },
+    { id: 'fu_tn_2', label: 'Caravans & trade?', text: 'How do trade caravans and shortages work?', category: 'suggested', topicHint: 'mounts_caravans' },
+  ],
+};
+
+function rotateSlice<T>(items: T[], count: number, offset: number): T[] {
+  if (items.length <= count) return [...items];
+  const out: T[] = [];
+  const start = ((offset % items.length) + items.length) % items.length;
+  for (let i = 0; i < count; i++) {
+    out.push(items[(start + i) % items.length]);
+  }
+  return out;
+}
+
+export function getQuestionDeckForNpc(
+  ctx: Omit<OfflineChatContext, 'playerMessage'> & { playerMessage?: string },
+  category: DialoguePromptCategory = 'suggested',
+  seedOffset = 0
+): DialoguePromptOption[] {
+  const tier = getStandingTier(ctx.factionRep);
+  const fullCtx = { ...ctx, playerMessage: ctx.playerMessage ?? '' };
+  const roleKey = getEffectiveRoleKey(fullCtx);
+  const roleQs = ROLE_SPECIFIC_QUESTIONS[roleKey] ?? [];
+  const asked = new Set(ctx.askedTopics ?? []);
+  const baseSeed = hashSeed(`${ctx.npcName}|${ctx.worldContext.day}|${ctx.turnCount ?? 0}`) + seedOffset * 3;
+
+  // Active riddle overrides 'suggested' deck with live multiple-choice answers!
+  if (category === 'suggested' && ctx.lastTopic && ctx.lastTopic.startsWith('riddle:')) {
+    const idx = Number(ctx.lastTopic.split(':')[1]);
+    const riddle = RIDDLES[idx];
+    if (riddle) {
+      return riddle.choices.map((ch, i) => ({
+        id: `ra_${idx}_${i}`,
+        label: ch.label,
+        text: ch.text,
+        category: 'suggested' as const,
+        topicHint: 'riddle_answer',
+      }));
+    }
+  }
+
+  if (tier === 'hostile') {
+    return [
+      { id: 'h_amends', label: 'How do I make amends?', text: 'How can I make amends and improve my standing?', category: 'suggested', topicHint: 'apology_standing' },
+      { id: 'h_factions', label: 'About your faction', text: 'Tell me about your faction.', category: 'suggested', topicHint: 'factions' },
+      { id: 'h_bye', label: 'Leave quietly', text: 'Farewell — I will leave you in peace.', category: 'suggested', topicHint: 'farewell' },
+    ];
+  }
+
+  if (category === 'world') {
+    const combined = [...roleQs.filter((q) => q.category === 'world'), ...WORLD_QUESTION_POOL];
+    return rotateSlice(combined, 6, baseSeed);
+  }
+  if (category === 'craft') {
+    const combined = [...roleQs.filter((q) => q.category === 'craft'), ...CRAFT_QUESTION_POOL];
+    return rotateSlice(combined, 6, baseSeed);
+  }
+  if (category === 'personal') {
+    const combined = [...roleQs.filter((q) => q.category === 'personal'), ...PERSONAL_QUESTION_POOL];
+    return rotateSlice(combined, 6, baseSeed);
+  }
+
+  // 'suggested' — dynamic context-aware mix reacting to lastTopic, tavern state, role, & unasked topics!
+  const picked: DialoguePromptOption[] = [];
+  const seenLabels = new Set<string>();
+  const addUnique = (opt: DialoguePromptOption) => {
+    if (seenLabels.has(opt.label) || picked.length >= 5) return;
+    seenLabels.add(opt.label);
+    picked.push(opt);
+  };
+
+  if (ctx.lastTopic && FOLLOWUP_CONTEXT_QUESTIONS[ctx.lastTopic]) {
+    const fuPool = rotateSlice(FOLLOWUP_CONTEXT_QUESTIONS[ctx.lastTopic], 2, seedOffset);
+    for (const q of fuPool) addUnique(q);
+  }
+
+  if (ctx.isAtTavern && !asked.has('tavern_social')) {
+    addUnique({
+      id: 'sug_tav_toast',
+      label: 'Raise a toast!',
+      text: 'Cheers! Let us raise a toast to surviving another day!',
+      category: 'suggested',
+      topicHint: 'tavern_social',
+    });
+  }
+
+  // Include 1 unasked role-specific question
+  const unaskedRole = roleQs.filter((q) => !q.topicHint || !asked.has(q.topicHint));
+  if (unaskedRole.length > 0) {
+    addUnique(unaskedRole[baseSeed % unaskedRole.length]);
+  }
+
+  // Fill remaining slots with fresh unasked mix across World, Craft, Personal
+  const sortUnasked = (arr: DialoguePromptOption[]) => [
+    ...arr.filter((q) => !q.topicHint || !asked.has(q.topicHint)),
+    ...arr.filter((q) => q.topicHint && asked.has(q.topicHint)),
+  ];
+
+  const worldRot = rotateSlice(sortUnasked(WORLD_QUESTION_POOL), 3, baseSeed);
+  const craftRot = rotateSlice(sortUnasked(CRAFT_QUESTION_POOL), 2, baseSeed + 1);
+  const persRot = rotateSlice(sortUnasked(PERSONAL_QUESTION_POOL.filter((q) => q.topicHint !== 'farewell')), 2, baseSeed + 2);
+
+  for (const q of [worldRot[0], craftRot[0], persRot[0], worldRot[1], craftRot[1], persRot[1], worldRot[2]]) {
+    if (q) addUnique(q);
+  }
+
+  return picked;
+}
+
+// ============================================================================
+// GREETING GENERATOR
+// ============================================================================
+export function buildOfflineNpcGreeting(
+  ctx: Omit<OfflineChatContext, 'playerMessage'> & { playerMessage?: string }
+): {
+  text: string;
+  mood: string;
+  replyId: string;
+  topicId: string;
+  npcAskedQuestion: boolean;
+  suggestedQuestions: DialoguePromptOption[];
+} {
+  const rng = ctx.rng ?? Math.random;
+  const fullCtx: OfflineChatContext = { ...ctx, playerMessage: ctx.playerMessage ?? '' };
+  const tier = getStandingTier(fullCtx.factionRep);
+  const recent = new Set(fullCtx.recentReplyIds ?? []);
+
+  if (tier === 'hostile') {
+    const picked = pickFresh('greet_hostile', HOSTILE_LINES.general, recent, rng);
+    const text = fillTemplate(picked.text, fullCtx);
+    return {
+      text,
+      mood: 'Guarded',
+      replyId: picked.id,
+      topicId: 'greeting',
+      npcAskedQuestion: text.includes('?'),
+      suggestedQuestions: getQuestionDeckForNpc(fullCtx, 'suggested', 0),
+    };
+  }
+
+  if (fullCtx.isAtTavern && fullCtx.faction !== 'patron') {
+    const picked = pickFresh('greet_tavern', TAVERN_GREETINGS, recent, rng);
+    const text = fillTemplate(picked.text, fullCtx);
+    return {
+      text,
+      mood: 'Merry',
+      replyId: picked.id,
+      topicId: 'tavern_social',
+      npcAskedQuestion: text.includes('?'),
+      suggestedQuestions: getQuestionDeckForNpc({ ...fullCtx, lastTopic: 'tavern_social' }, 'suggested', 0),
+    };
+  }
+
+  const roleKey = getEffectiveRoleKey(fullCtx);
+  const rolePool = ROLE_GREETINGS[roleKey] ?? ROLE_GREETINGS.villager;
+  const picked = pickFresh(`greet_${roleKey}`, rolePool, recent, rng);
+  let text = fillTemplate(picked.text, fullCtx);
+
+  // Subtle standing spice for high-standing heroes or Blood Moon tension
+  if (fullCtx.worldContext.weather === 'blood_moon' && fullCtx.faction !== 'patron') {
+    text = `Red skies above, {player}! ${text}`;
+    text = fillTemplate(text, fullCtx);
+  } else if (tier === 'exalted' && fullCtx.faction !== 'patron' && !isCovenNpc(fullCtx)) {
+    text = fillTemplate(`Honor to speak with you, champion! ${picked.text}`, fullCtx);
+  } else if (tier === 'honored' && fullCtx.faction !== 'patron' && !isCovenNpc(fullCtx)) {
+    text = fillTemplate(`Always a friend of {faction}. ${picked.text}`, fullCtx);
+  }
+
+  const mood =
+    fullCtx.worldContext.weather === 'blood_moon'
+      ? 'Anxious'
+      : tier === 'exalted' || tier === 'honored'
+        ? 'Warm'
+        : roleKey === 'tavernkeeper' || roleKey === 'brewer' || roleKey === 'baker'
+          ? 'Cordial'
+          : roleKey === 'patron' || roleKey === 'coven'
+            ? 'Solemn'
+            : 'Watchful';
+
+  return {
+    text,
+    mood,
+    replyId: picked.id,
+    topicId: 'greeting',
+    npcAskedQuestion: text.includes('?'),
+    suggestedQuestions: getQuestionDeckForNpc({ ...fullCtx, lastTopic: 'greeting' }, 'suggested', 0),
+  };
+}
+
+// ============================================================================
+// MAIN OFFLINE CHAT ENGINE
+// ============================================================================
+const STANDING_PREFIX: Record<StandingTier, string[]> = {
+  hostile: [''],
+  neutral: ['', '', 'Hm. ', 'Listen well — ', 'If you ask me, '],
+  friendly: ['', '', 'Glad you asked, {player}. ', 'Between friends, ', 'Aye, '],
+  honored: ['', 'For a trusted champion like you — ', 'You’ve earned plain truth, {player}. ', 'Gladly! '],
+  exalted: ['', 'An honor to answer you, {player}. ', 'For the legend of {faction}: ', 'Gladly, champion! '],
+};
+
+const QUEST_INTROS: string[] = [
+  'As it happens, there is pressing work waiting for a steady hand. Here is the contract — coin and standing upon completion.',
+  'Good timing, {player}! I’ve a real task piling up on my ledger if you have the nerve and pack space for it.',
+  'If you’re looking to earn honest silver and favor with {faction}, take a look at this job I just posted.',
+  'We could truly use your help on this matter, {player}. Finish it and {town} won’t forget it.',
+  'I was hoping someone capable would walk through that door. Have a look at what needs doing.',
+];
+
+const TRADE_INTROS: string[] = [
+  'I set aside a special bundle behind the counter just in case a prepared traveler dropped by — take a look!',
+  'Browse my full stall stock anytime, {player}, and here is a hand-picked batch I can part with right now.',
+  'Fresh off the ledger! Check the special offer below, or trade straight from my shelves.',
+  'Between {shortage} running low and caravans on the move, here’s a fair side-deal for you, {player}.',
+];
+
+const RECRUIT_INTROS: string[] = [
+  'A real stronghold with sturdy walls, a warm hearth, and a leader like you? Say the word and I’ll pack my kit, {player}!',
+  'I’ve watched how you hold yourself on Day {day}. Click recruit when you’re ready and I’ll lend my hands to your garrison.',
+  'Truth be told, I’d gladly trade waiting behind fences for building something lasting with you. Invite me whenever you have room!',
+];
+
+const CANNOT_RECRUIT_LINES: string[] = [
+  'Flattered you’d ask, {player}, truly — but {town} relies on me as {role} right here. Look for free survivors and wanderers along the roads if your stronghold needs new hands!',
+  'My roots and workshop stay anchored in {town}, though I’ll gladly trade and back your banner from here!',
+  'If I packed up my bench, half the village would grumble before breakfast! Recruit willing wanderers like Kael, Lyra, or camp refugees instead.',
+];
+
+const CANNOT_TRADE_LINES: string[] = [
+  'I don’t keep a merchant’s stall of my own, {player} — try the blacksmith, baker, tavernkeeper, butcher, apothecary, or market trader for proper stock!',
+  'My pockets only hold tools and lint today. Visit {town}’s guild shopkeepers if you’re looking to buy or sell.',
+];
+
+export function generateOfflineChatReply(
+  ctx: OfflineChatContext,
+  offers: ChatOfferGenerators
+): DMDialogueResponse {
+  const rng = ctx.rng ?? Math.random;
+  const tier = getStandingTier(ctx.factionRep);
+  const recent = new Set(ctx.recentReplyIds ?? []);
+  const intent = classifyChatIntent(ctx.playerMessage, ctx.lastTopic);
+  const roleKey = getEffectiveRoleKey(ctx);
+  const cleanMsg = ctx.playerMessage.trim().toLowerCase();
+
+  const buildResult = (
+    reply: string,
+    mood: string,
+    topicId: string,
+    replyId: string,
+    opts?: {
+      questOffer?: DMDialogueResponse['questOffer'];
+      tradeOffer?: DMDialogueResponse['tradeOffer'];
+      willingToJoin?: boolean;
+    }
+  ): DMDialogueResponse => {
+    const finalText = fillTemplate(reply, ctx).replace(/\s{2,}/g, ' ').trim();
+    const nextAsked = Array.from(new Set([...(ctx.askedTopics ?? []), topicId]));
+    const nextCtx: OfflineChatContext = {
+      ...ctx,
+      lastTopic: topicId,
+      askedTopics: nextAsked,
+      turnCount: (ctx.turnCount ?? 0) + 1,
+    };
+    return {
+      reply: finalText,
+      mood,
+      topicId,
+      replyId,
+      npcAskedQuestion: finalText.includes('?'),
+      suggestedQuestions: getQuestionDeckForNpc(nextCtx, 'suggested', (ctx.turnCount ?? 0) + 1),
+      questOffer: opts?.questOffer ?? null,
+      tradeOffer: opts?.tradeOffer ?? null,
+      willingToJoin: opts?.willingToJoin ?? false,
+    };
+  };
+
+  // Hostile standing flow
+  if (tier === 'hostile') {
+    if (intent === 'trade') {
+      const p = pickFresh('host_trade', HOSTILE_LINES.trade, recent, rng);
+      return buildResult(p.text, 'Cold', 'trade', p.id);
+    }
+    if (intent === 'recruit') {
+      const p = pickFresh('host_recruit', HOSTILE_LINES.recruit, recent, rng);
+      return buildResult(p.text, 'Cold', 'recruit', p.id);
+    }
+    if (intent === 'apology_standing') {
+      const p = pickFresh('host_apology', HOSTILE_LINES.apology, recent, rng);
+      return buildResult(p.text, 'Guarded', 'apology_standing', p.id);
+    }
+    if (intent === 'insult_threat') {
+      const p = pickFresh('host_insult', HOSTILE_LINES.insult, recent, rng);
+      return buildResult(p.text, 'Hostile', 'insult_threat', p.id);
+    }
+    if (intent === 'farewell') {
+      return buildResult('See that you keep walking until you’ve mended your name with {faction}.', 'Cold', 'farewell', 'host_bye:0');
+    }
+    const p = pickFresh('host_gen', HOSTILE_LINES.general, recent, rng);
+    return buildResult(p.text, 'Cold', 'greeting', p.id);
+  }
+
+  // 1. Active riddle resolution
+  if (intent === 'riddle_answer' && ctx.lastTopic?.startsWith('riddle:')) {
+    const idx = Number(ctx.lastTopic.split(':')[1]);
+    const riddle = RIDDLES[idx];
+    if (riddle) {
+      const gaveUp = /\b(give up|surrender|stumped|no clue|tell me)\b/i.test(cleanMsg);
+      const correct = !gaveUp && riddle.answerPattern.test(cleanMsg);
+      const reply = correct
+        ? `${riddle.winReply} Care for another riddle, or a fresh rumor?`
+        : `${riddle.loseReply} Want another go with a different riddle?`;
+      return buildResult(reply, correct ? 'Delighted' : 'Amused', 'joke_story', `riddle_res:${idx}:${correct ? 'w' : 'l'}`);
+    }
+  }
+
+  // 2. New riddle request
+  if (intent === 'riddle') {
+    const unseenIdx = RIDDLES.map((_, i) => i).filter((i) => !recent.has(`riddle_q:${i}`));
+    const chosenIdx = pickFrom(unseenIdx.length > 0 ? unseenIdx : RIDDLES.map((_, i) => i), rng);
+    const riddle = RIDDLES[chosenIdx];
+    const intro = ctx.isAtTavern
+      ? 'Hah, love a taproom riddle! Listen close: '
+      : 'Let’s test those sharp eyes with a riddle then: ';
+    return buildResult(`${intro}“${riddle.question}”`, 'Playful', `riddle:${chosenIdx}`, `riddle_q:${chosenIdx}`);
+  }
+
+  // 3. Explicit Quest offer
+  if (intent === 'quest') {
+    const qOffer = offers.createQuest();
+    qOffer.rewardGold = Math.max(1200, Math.round(qOffer.rewardGold * 0.72));
+    const p = pickFresh('quest_intro', QUEST_INTROS, recent, rng);
+    return buildResult(p.text, 'Resolved', 'quest', p.id, { questOffer: qOffer });
+  }
+
+  // 4. Explicit Trade offer
+  if (intent === 'trade') {
+    if (!ctx.canTrade) {
+      const p = pickFresh('no_trade', CANNOT_TRADE_LINES, recent, rng);
+      return buildResult(p.text, 'Helpful', 'trade', p.id);
+    }
+    const tOffer = offers.createTrade();
+    const p = pickFresh('trade_intro', TRADE_INTROS, recent, rng);
+    const marketTip =
+      ctx.shortages && ctx.shortages.length > 0
+        ? ` Right now {town} pays extra for ${ctx.shortages.slice(0, 2).join(' and ')}.`
+        : '';
+    return buildResult(`${p.text}${marketTip}`, 'Cordial', 'trade', p.id, { tradeOffer: tOffer });
+  }
+
+  // 5. Recruitment
+  if (intent === 'recruit') {
+    if (ctx.canRecruit) {
+      const p = pickFresh('recruit_yes', RECRUIT_INTROS, recent, rng);
+      return buildResult(p.text, 'Hopeful', 'recruit', p.id, { willingToJoin: true });
+    }
+    const p = pickFresh('recruit_no', CANNOT_RECRUIT_LINES, recent, rng);
+    return buildResult(p.text, 'Cordial', 'recruit', p.id);
+  }
+
+  // 6. Specific creature mention check (takes priority inside mythical / undead_combat!)
+  if (intent === 'mythical' || intent === 'undead_combat') {
+    const spec = SPECIFIC_CREATURE_LORE.find((c) => c.pattern.test(cleanMsg));
+    if (spec) {
+      const p = pickFresh(`creature_${spec.key}`, spec.lines, recent, rng);
+      const prefix = pickFrom(STANDING_PREFIX[tier], rng);
+      return buildResult(`${prefix}${p.text}`, intent === 'mythical' ? 'Awed' : 'Watchful', intent, p.id);
+    }
+  }
+
+  // 7. Specific province mention check
+  if (intent === 'regions_travel') {
+    const spec = SPECIFIC_REGION_LORE.find((r) => r.pattern.test(cleanMsg));
+    if (spec) {
+      const p = pickFresh(`region_${spec.key}`, spec.lines, recent, rng);
+      const prefix = pickFrom(STANDING_PREFIX[tier], rng);
+      return buildResult(`${prefix}${p.text}`, 'Thoughtful', 'regions_travel', p.id);
+    }
+  }
+
+  // 8. Occupation-tailored craft tips
+  if (intent === 'craft_work') {
+    const roleTips = ROLE_CRAFT_TIPS[roleKey] ?? ROLE_CRAFT_TIPS.villager;
+    const p = pickFresh(`craft_${roleKey}`, roleTips, recent, rng);
+    const prefix = pickFrom(STANDING_PREFIX[tier], rng);
+    return buildResult(`${prefix}${p.text}`, 'Proud', 'craft_work', p.id);
+  }
+
+  // 9. Identity enriched with persona + race flavor
+  if (intent === 'identity') {
+    const p = pickFresh('topic_identity', TOPIC_POOLS.identity.lines, recent, rng);
+    let extra = '';
+    if (ctx.race && RACE_NOTES[ctx.race] && rng() < 0.75) {
+      const rn = pickFresh(`race_${ctx.race}`, RACE_NOTES[ctx.race], recent, rng);
+      extra = ` ${rn.text}`;
+    } else if (ctx.npcPersona && ctx.npcPersona.length > 10 && rng() < 0.5) {
+      extra = ` Folks describe me plainly: ${ctx.npcPersona.replace(/\.$/, '')}.`;
+    }
+    return buildResult(`${p.text}${extra}`, 'Reflective', 'identity', p.id);
+  }
+
+  // 10. Follow-up memory ("tell me more", "why?", "yes", "no")
+  if (intent === 'followup_more' || intent === 'followup_agree') {
+    const prev = ctx.lastTopic && TOPIC_POOLS[ctx.lastTopic] ? ctx.lastTopic : null;
+    if (prev && TOPIC_POOLS[prev].followUp && TOPIC_POOLS[prev].followUp!.length > 0) {
+      const fu = pickFresh(`fu_${prev}`, TOPIC_POOLS[prev].followUp!, recent, rng);
+      return buildResult(fu.text, TOPIC_POOLS[prev].mood, prev, fu.id);
+    }
+    if (prev) {
+      const another = pickFresh(`topic_${prev}`, TOPIC_POOLS[prev].lines, recent, rng);
+      return buildResult(another.text, TOPIC_POOLS[prev].mood, prev, another.id);
+    }
+    const rum = pickFresh('topic_rumors', TOPIC_POOLS.rumors.lines, recent, rng);
+    return buildResult(`Alright then, here’s something worth knowing: ${rum.text}`, 'Cordial', 'rumors', rum.id);
+  }
+
+  if (intent === 'followup_decline') {
+    const declineLines = [
+      'Fair enough, {player}! Something else on your mind instead?',
+      'No harm done. Ask about another topic whenever the mood strikes.',
+      'Suit yourself! Plenty else to talk about — rumors, provinces, craft tips, or a quick riddle.',
+    ];
+    const p = pickFresh('decline', declineLines, recent, rng);
+    return buildResult(p.text, 'Cordial', 'greeting', p.id);
+  }
+
+  // 11. Standard rich topic pool with standing prefix, weather awareness & occasional natural side-offers
+  const pool = TOPIC_POOLS[intent] ?? TOPIC_POOLS.generic;
+  const p = pickFresh(`topic_${intent}`, pool.lines, recent, rng);
+  let body = p.text;
+
+  // Add role-specific weather spice on weather queries
+  if (intent === 'weather_time') {
+    if (ctx.worldContext.weather === 'blood_moon') {
+      body = `The Blood Moon hangs low right now! Bar your gates, keep silver and healing salves ready, and watch the sky — even the Ashen Phoenix stirs under crimson clouds.`;
+    } else if (ctx.worldContext.weather === 'frost_gale') {
+      body = `That frost gale howling across {region} cuts straight through wet cloth! Keep campfires roaring, sip warming broth or spiced mead, and carry tallow warmth balm.`;
+    } else if (ctx.worldContext.weather === 'rain') {
+      body = `Rain is falling over {town} right now — fine weather for crops, river fishing, and crowding into a warm tavern, though stalkers slip quieter through wet grass.`;
+    } else if (ctx.worldContext.weather === 'fog') {
+      body = `Thick mist drapes the {biome} today. Keep a lantern or torch close; fog stalkers love striking right at the edge of torchlight.`;
+    }
+  }
+
+  // Tavern cheer flavor overlay
+  let mood = ctx.isAtTavern && intent !== 'insult_threat' && intent !== 'undead_combat' ? 'Merry' : pool.mood;
+  if (ctx.faction === 'patron' && intent === 'generic') {
+    const patronLines = [
+      'Even silent questions flicker before the Hearth, {player}. Speak of the provinces, mythical guardians, your rebirth, or the task before you.',
+      'Your mortal strength grows steady at Level {level}. Ask what counsel you need, and let the ember guide your road.',
+    ];
+    const pp = pickFresh('patron_gen', patronLines, recent, rng);
+    body = pp.text;
+    mood = 'Solemn';
+  }
+
+  // Occasionally surface a natural quest/trade nudge on town/rumor/combat chats (without spamming)
+  let bonusQuest: DMDialogueResponse['questOffer'] = null;
+  let bonusTrade: DMDialogueResponse['tradeOffer'] = null;
+  let bonusRecruit = false;
+  if ((intent === 'rumors' || intent === 'town_local' || intent === 'undead_combat') && rng() < 0.14) {
+    bonusQuest = offers.createQuest();
+    bonusQuest.rewardGold = Math.max(1200, Math.round(bonusQuest.rewardGold * 0.72));
+    body += ' Speaking of which, I pinned a task below if you’re willing to look into it.';
+  } else if (ctx.canTrade && (intent === 'crafting_forge' || intent === 'cooking_brew') && rng() < 0.12) {
+    bonusTrade = offers.createTrade();
+    if (bonusTrade) body += ' I even put a small supply offer on the counter below if you need it.';
+  } else if (ctx.canRecruit && (tier === 'friendly' || tier === 'honored' || tier === 'exalted') && intent === 'personal_life' && rng() < 0.25) {
+    bonusRecruit = true;
+    body += ' Honestly, if your stronghold ever needs another reliable pair of hands, I’d be glad to join you.';
+  }
+
+  const skipPrefix =
+    intent === 'greeting' ||
+    intent === 'farewell' ||
+    intent === 'compliment_thanks' ||
+    intent === 'insult_threat' ||
+    intent === 'joke_story' ||
+    intent === 'tavern_social';
+  const prefix = skipPrefix ? '' : pickFrom(STANDING_PREFIX[tier], rng);
+
+  return buildResult(`${prefix}${body}`, mood, intent, p.id, {
+    questOffer: bonusQuest,
+    tradeOffer: bonusTrade,
+    willingToJoin: bonusRecruit,
+  });
+}
+
+// ============================================================================
+// ELDER COURIER RAVEN / PIGEON QUICK PROMPTS
+// ============================================================================
+const ELDER_RAVEN_PROMPT_POOL: string[] = [
+  'Report town shortages and caravan status.',
+  'Are roads safe from undead and raiders today?',
+  'Any sightings of mythical creatures nearby?',
+  'Heard any rumors from neighboring provinces?',
+  'How are the harvests and weather holding up?',
+  'Prepare trade surplus for our stronghold.',
+  'What quests or threats need attention around town?',
+  'Send word on guild standing and market prices.',
+  'Are folks staying warm and well-fed at the tavern?',
+];
+
+export function getElderRavenPrompts(townName: string, seedOffset = 0): string[] {
+  const start = hashSeed(townName) + seedOffset * 3;
+  return rotateSlice(ELDER_RAVEN_PROMPT_POOL, 4, start);
+}

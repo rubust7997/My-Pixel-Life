@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { AnimalKind, CharacterSave, Enemy, EnemyKind, PaperDollView, PixelGrid16, RaceId, WeaponKind, WorldAnimal } from '../types/game';
+import { AnimalKind, CharacterGender, CharacterSave, Enemy, EnemyKind, PaperDollView, PixelGrid16, RaceId, WeaponKind, WorldAnimal } from '../types/game';
 import {
   DEFAULT_HERO_SPRITE,
   isValidSpriteGrid,
@@ -74,6 +74,7 @@ interface LayeredHeroIconProps {
     belt?: PixelGrid16 | null;
   };
   overridePaperDollViews?: CharacterSave['paperDollViews'];
+  overrideGender?: CharacterGender;
   hideArmorOverlays?: boolean;
   view?: PaperDollView;
   pose?: PaperDollPose;
@@ -93,6 +94,7 @@ export function LayeredHeroIcon({
   overrideShieldSprite,
   overrideArmorSprites,
   overridePaperDollViews,
+  overrideGender,
   hideArmorOverlays = false,
   view = 'center',
   pose = 'idle',
@@ -177,6 +179,7 @@ export function LayeredHeroIcon({
     const spec = buildHeroPaperDollSpec({
       heroGrid: base,
       race: character.race,
+      gender: overrideGender ?? character.gender ?? 'male',
       armorSprites: armorSpritesObj,
       armorDefs: armorDefsObj,
     });
@@ -210,6 +213,8 @@ export function LayeredHeroIcon({
   }, [
     base,
     character.race,
+    character.gender,
+    overrideGender,
     character.paperDollViews,
     overridePaperDollViews,
     hideArmorOverlays,
@@ -251,6 +256,7 @@ interface PaperDollPortraitProps {
   spriteKey: string;
   occupation?: string;
   race?: RaceId;
+  gender?: CharacterGender;
   guardKind?: 'spearman' | 'archer';
   isElder?: boolean;
   size?: number;
@@ -263,6 +269,7 @@ export function PaperDollPortrait({
   spriteKey,
   occupation,
   race,
+  gender,
   guardKind,
   isElder,
   size = 38,
@@ -283,6 +290,7 @@ export function PaperDollPortrait({
       spriteKey,
       occupation,
       race,
+      gender,
       guardKind,
       isElder,
     });
@@ -290,7 +298,7 @@ export function PaperDollPortrait({
     ctx.translate(17, 30);
     drawPaperDoll(ctx, spec, {});
     ctx.restore();
-  }, [id, name, spriteKey, occupation, race, guardKind, isElder]);
+  }, [id, name, spriteKey, occupation, race, gender, guardKind, isElder]);
 
   const width = Math.round((size * 34) / 44);
   return (
@@ -306,12 +314,19 @@ export function PaperDollPortrait({
 
 interface RacePaperDollPreviewProps {
   race: RaceId;
+  gender?: CharacterGender;
   view?: PaperDollView;
   size?: number;
   className?: string;
 }
 
-export function RacePaperDollPreview({ race, view = 'center', size = 44, className = '' }: RacePaperDollPreviewProps) {
+export function RacePaperDollPreview({
+  race,
+  gender = 'male',
+  view = 'center',
+  size = 44,
+  className = '',
+}: RacePaperDollPreviewProps) {
   const ref = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -332,12 +347,13 @@ export function RacePaperDollPreview({ race, view = 'center', size = 44, classNa
     const spec = buildHeroPaperDollSpec({
       heroGrid,
       race,
+      gender,
     });
     ctx.save();
     ctx.translate(18, 31);
     drawPaperDoll(ctx, spec, { view });
     ctx.restore();
-  }, [race, view]);
+  }, [race, gender, view]);
 
   const width = Math.round((size * 36) / 46);
   return (

@@ -22,6 +22,12 @@ interface JournalPauseModalProps {
   heroLevel?: number;
   heroClass?: string;
   killsTotal?: number;
+  showHillStairIndicators?: boolean;
+  onToggleHillStairIndicators?: () => void;
+  muted?: boolean;
+  onToggleMute?: () => void;
+  musicEnabled?: boolean;
+  onToggleMusic?: () => void;
   onClaimQuest: (questId: string) => void;
   onGenerateOfflineQuest: () => void;
   onSaveGame: () => void;
@@ -30,7 +36,7 @@ interface JournalPauseModalProps {
   onClose: () => void;
 }
 
-type TomeTab = 'active' | 'claimed' | 'chronicle';
+type TomeTab = 'active' | 'claimed' | 'chronicle' | 'options';
 
 export function JournalPauseModal({
   mode,
@@ -45,6 +51,12 @@ export function JournalPauseModal({
   heroLevel,
   heroClass,
   killsTotal,
+  showHillStairIndicators = true,
+  onToggleHillStairIndicators,
+  muted = false,
+  onToggleMute,
+  musicEnabled = true,
+  onToggleMusic,
   onClaimQuest,
   onGenerateOfflineQuest,
   onSaveGame,
@@ -186,12 +198,13 @@ export function JournalPauseModal({
             <PixelFiligreeRule tone="parchment" className="my-2.5" />
 
             {/* Interactive Inked Ledger Tabs */}
-            <div className="flex items-center gap-1 border-b border-[#8c6b3f]/55 pb-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-1 border-b border-[#8c6b3f]/55 pb-2 shrink-0">
               {(
                 [
                   { id: 'active', label: `Active (${activeQuests.length})` },
                   { id: 'claimed', label: `Claimed (${claimedQuests.length})` },
                   { id: 'chronicle', label: `Chronicle (${chronicles.length})` },
+                  { id: 'options', label: 'Options' },
                 ] as const
               ).map((t) => {
                 const isSelected = tab === t.id;
@@ -214,7 +227,85 @@ export function JournalPauseModal({
 
             {/* Scrollable Parchment Index List */}
             <div className="flex-1 min-h-0 overflow-y-auto rpg-parchment-scroll pr-1.5 mt-2 divide-y divide-[#8c6b3f]/35">
-              {tab === 'chronicle' ? (
+              {tab === 'options' ? (
+                <div className="py-2 space-y-3 text-[#2d1e12]">
+                  {onToggleHillStairIndicators && (
+                    <div className="flex items-start justify-between gap-3 py-2 border-b border-[#8c6b3f]/35">
+                      <div className="min-w-0">
+                        <div className="font-display text-xs font-bold text-[#3b2214]">
+                          Hill Stair Indicators
+                        </div>
+                        <p className="text-[11px] leading-snug text-[#5c4329] mt-0.5">
+                          Show ridge chevrons on back and side stairs, nearest-stair arrows when bumping cliffs, and gold minimap stair markers.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={showHillStairIndicators}
+                        onClick={onToggleHillStairIndicators}
+                        className={`px-3 py-1.5 text-[11px] font-display font-bold tracking-wider uppercase border shrink-0 cursor-pointer transition-colors ${
+                          showHillStairIndicators
+                            ? 'bg-[#2c5c34] text-[#f5eed4] border-[#1b3a20]'
+                            : 'bg-[#5c4935] text-[#e6d5b5] border-[#3a2d20]'
+                        }`}
+                      >
+                        {showHillStairIndicators ? 'On' : 'Off'}
+                      </button>
+                    </div>
+                  )}
+                  {onToggleMute && (
+                    <div className="flex items-start justify-between gap-3 py-2 border-b border-[#8c6b3f]/35">
+                      <div className="min-w-0">
+                        <div className="font-display text-xs font-bold text-[#3b2214]">
+                          Sound Effects &amp; Master Audio
+                        </div>
+                        <p className="text-[11px] leading-snug text-[#5c4329] mt-0.5">
+                          Mute or restore all combat, crafting, and ambient audio.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={!muted}
+                        onClick={onToggleMute}
+                        className={`px-3 py-1.5 text-[11px] font-display font-bold tracking-wider uppercase border shrink-0 cursor-pointer transition-colors ${
+                          !muted
+                            ? 'bg-[#2c5c34] text-[#f5eed4] border-[#1b3a20]'
+                            : 'bg-[#6e1a17] text-[#fcf1d4] border-[#3d0e0c]'
+                        }`}
+                      >
+                        {muted ? 'Muted' : 'On'}
+                      </button>
+                    </div>
+                  )}
+                  {onToggleMusic && (
+                    <div className="flex items-start justify-between gap-3 py-2">
+                      <div className="min-w-0">
+                        <div className="font-display text-xs font-bold text-[#3b2214]">
+                          Realm Music
+                        </div>
+                        <p className="text-[11px] leading-snug text-[#5c4329] mt-0.5">
+                          Toggle medieval tavern, village, and wilderness music.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={musicEnabled}
+                        onClick={onToggleMusic}
+                        className={`px-3 py-1.5 text-[11px] font-display font-bold tracking-wider uppercase border shrink-0 cursor-pointer transition-colors ${
+                          musicEnabled
+                            ? 'bg-[#2c5c34] text-[#f5eed4] border-[#1b3a20]'
+                            : 'bg-[#5c4935] text-[#e6d5b5] border-[#3a2d20]'
+                        }`}
+                      >
+                        {musicEnabled ? 'On' : 'Off'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : tab === 'chronicle' ? (
                 chronicles.length === 0 ? (
                   <p className="py-8 text-center text-xs italic text-[#5c4329]">
                     No chronicle entries inked yet. Explore the realm to begin your tale.

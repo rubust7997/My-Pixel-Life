@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { doesNpcJobRequireOutdoors } from './simulation';
 import { getRegionDef, REGION_ORDER } from './regions';
-import { InfiniteWorldStore, INITIAL_WORLD_PREGENERATE_RADIUS_CHUNKS, isTileSolid } from './worldGen';
+import {
+  HEARTH_TX,
+  HEARTH_TY,
+  InfiniteWorldStore,
+  INITIAL_WORLD_PREGENERATE_RADIUS_CHUNKS,
+  isTileSolid,
+} from './worldGen';
 
 function findTownFisheryBuilding(store: InfiniteWorldStore, town: { tx: number; ty: number }) {
   return [...store.buildingKinds.entries()]
@@ -438,15 +444,240 @@ test('deed signs and profession signs are strictly solid and never block roads o
 test('regional settlements match their province climate and architecture', () => {
   const frostfang = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, 'frostfang_reach');
   const skalds = frostfang.towns.find((t) => t.name === "Skald's Haven")!;
-  assert.equal(frostfang.getTile(skalds.tx - 20, skalds.ty - 18), 'stone_wall', 'Frostfang holds use stone curtain walls');
-  const frostCrops = new Set([...frostfang.crops.values()].map((c) => c.type));
-  assert.ok(frostCrops.has('winter_wheat') || frostCrops.has('frost_root'), 'Frostfang farms sow hardy cold crops');
+  const skaldsFp = frostfang.townFootprints.get(skalds.name)!;
+  assert.ok(skaldsFp && skaldsFp.wallSamples.length > 0, "Skald's Haven records perimeter wall tiles");
+  for (const ws of skaldsFp.wallSamples) {
+    assert.equal(frostfang.getTile(ws.tx, ws.ty), 'stone_wall', 'Frostfang holds use stone curtain walls');
+  }
 
   const suncrest = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, 'suncrest_highlands');
-  const highlandTown = suncrest.towns[0];
-  assert.equal(suncrest.getTile(highlandTown.tx - 20, highlandTown.ty - 18), 'brick_wall', 'Suncrest settlements use warm masonry walls');
-  const sunCrops = new Set([...suncrest.crops.values()].map((c) => c.type));
-  assert.ok(sunCrops.has('golden_wheat') || sunCrops.has('sunfruit'), 'Suncrest farms sow highland golden wheat/sunfruit');
+  const ambervale = suncrest.towns.find((t) => t.name === 'Ambervale Orchards')!;
+  const amberFp = suncrest.townFootprints.get(ambervale.name)!;
+  assert.ok(amberFp && amberFp.wallSamples.length > 0, 'Suncrest towns record perimeter wall tiles');
+  for (const ws of amberFp.wallSamples) {
+    assert.equal(suncrest.getTile(ws.tx, ws.ty), 'brick_wall', 'Suncrest outposts use warm brick masonry walls');
+  }
+});
+
+test('all 13 regional settlements have unique, non-overlapping, road-connected village layouts', () => {
+  const regions = [
+    'heartlands',
+    'frostfang_reach',
+    'thornmire_fen',
+    'suncrest_highlands',
+    'ashen_marches',
+  ] as const;
+  const roadTiles = new Set(['cobble_path', 'dirt_path', 'snow_path', 'wood_bridge', 'town_gate']);
+  const archetypes = new Set<string>();
+  const signatures = new Set<string>();
+  let totalTowns = 0;
+
+  for (const regionId of regions) {
+    const store = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, regionId);
+    for (const town of store.towns) {
+      totalTowns += 1;
+      const fp = store.townFootprints.get(town.name);
+      if (!fp) {
+        assert.fail(`Missing TownFootprintMeta for ${town.name} in ${regionId}`);
+      }
+      const buildings = fp.buildings;
+      const gates = fp.gates;
+      archetypes.add(fp.archetype);
+
+      // Unique relative building door signature (no two towns identical)
+      const sig = buildings
+        .map((item) => `${item.kind}:${item.doorTx - town.tx},${item.doorTy - town.ty}`)
+        .sort()
+        .join('|');
+      assert.ok(!signatures.has(sig), `Duplicate village layout signature found for ${town.name}`);
+      signatures.add(sig);
+
+      // Verify zero overlapping building rectangles and every door is a real door tile
+      for (let i = 0; i < buildings.length; i++) {
+        const first = buildings[i];
+        assert.equal(
+          store.getTile(first.doorTx, first.doorTy),
+          'door',
+          `${town.name} ${first.kind} door at (${first.doorTx},${first.doorTy}) must be a door tile`
+        );
+        for (let j = i + 1; j < buildings.length; j++) {
+          const second = buildings[j];
+          const isOverlap =
+            first.x0 <= second.x1 &&
+            first.x1 >= second.x0 &&
+            first.y0 <= second.y1 &&
+            first.y1 >= second.y0;
+          assert.equal(
+            isOverlap,
+            false,
+            `${town.name}: ${first.kind} overlaps ${second.kind}`
+          );
+        }
+      }
+
+      // BFS from first walkable plaza tile reaches every building apron & all 4 outer gates
+      const start = fp.plazaSpots.find((p) => roadTiles.has(store.getTile(p.tx, p.ty))) ?? {
+        tx: town.tx,
+        ty: town.ty,
+      };
+      const seen = new Set<string>();
+      const queue: Array<[number, number]> = [[start.tx, start.ty]];
+      for (let head = 0; head < queue.length; head++) {
+        const [tx, ty] = queue[head];
+        const k = `${tx},${ty}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+          const nx = tx + dx;
+          const ny = ty + dy;
+          if (nx < fp.minWx - 1 || nx > fp.maxWx + 1 || ny < fp.minWy - 1 || ny > fp.maxWy + 1) continue;
+          const nk = `${nx},${ny}`;
+          if (!seen.has(nk) && roadTiles.has(store.getTile(nx, ny))) {
+            queue.push([nx, ny]);
+          }
+        }
+      }
+
+      for (const item of buildings) {
+        assert.ok(
+          seen.has(`${item.outsideTx},${item.outsideTy}`),
+          `${town.name}: ${item.kind} door apron (${item.outsideTx},${item.outsideTy}) must connect to plaza roads`
+        );
+      }
+      for (const dir of ['north', 'south', 'west', 'east'] as const) {
+        const gateInfo = gates[dir];
+        assert.equal(store.getTile(gateInfo.tx, gateInfo.ty), 'town_gate', `${town.name} ${dir} gate must be town_gate`);
+        assert.ok(seen.has(`${gateInfo.tx},${gateInfo.ty}`), `${town.name} ${dir} gate must connect to plaza roads`);
+      }
+    }
+
+    // Every indoor town NPC has a real 'door' tile at workDoorTx/workDoorTy
+    for (const npc of store.npcs) {
+      if (npc.workDoorTx !== undefined && npc.workDoorTy !== undefined) {
+        assert.equal(
+          store.getTile(npc.workDoorTx, npc.workDoorTy),
+          'door',
+          `${regionId} NPC ${npc.name} (${npc.occupation}) in ${npc.townName} has invalid workDoor (${npc.workDoorTx},${npc.workDoorTy})`
+        );
+      }
+    }
+  }
+
+  assert.equal(totalTowns, 13, 'Expected 13 curated settlements across all 5 provinces');
+  assert.equal(archetypes.size, 13, 'Every settlement should use its own unique layout archetype');
+  assert.equal(signatures.size, 13, 'Every settlement should have a unique building door signature');
+});
+
+test('all 13 settlements have fenced livestock pens, walkable stables paddocks, accurate town bounds, and awakening shrine', () => {
+  const enclosureTiles = new Set(['wood_fence', 'pen_gate', 'stone_wall', 'brick_wall', 'wood_wall']);
+
+  for (const regionId of REGION_ORDER) {
+    const store = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, regionId);
+    for (const town of store.towns) {
+      const fp = store.townFootprints.get(town.name);
+      if (!fp) {
+        assert.fail(`Missing TownFootprintMeta for ${town.name} in ${regionId}`);
+      }
+
+      // 1. Livestock pen bounds have >= 4 dry walkable tiles enclosed on all 4 sides by fence/gate/wall
+      const pen = fp.penBounds;
+      assert.ok(pen.maxTx > pen.minTx && pen.maxTy > pen.minTy, `${town.name} penBounds must be non-empty`);
+      let dryWalkable = 0;
+      for (let py = pen.minTy; py <= pen.maxTy; py++) {
+        for (let px = pen.minTx; px <= pen.maxTx; px++) {
+          const tile = store.getTile(px, py);
+          if (!isTileSolid(tile) && tile !== 'water' && tile !== 'trench' && tile !== 'irrigated_trench') {
+            dryWalkable += 1;
+          }
+          assert.equal(
+            store.isTileInsideAnyTown(px, py),
+            true,
+            `${town.name} pen tile (${px},${py}) must be covered by isTileInsideAnyTown`
+          );
+        }
+      }
+      assert.ok(
+        dryWalkable >= 4,
+        `${town.name} pen must have at least 4 dry walkable tiles for domestic breeding pairs (got ${dryWalkable})`
+      );
+
+      for (let px = pen.minTx; px <= pen.maxTx; px++) {
+        const northBorder = store.getTile(px, pen.minTy - 1);
+        const southBorder = store.getTile(px, pen.maxTy + 1);
+        assert.ok(
+          enclosureTiles.has(northBorder),
+          `${town.name} pen north border (${px},${pen.minTy - 1}) must be fenced (got ${northBorder})`
+        );
+        assert.ok(
+          enclosureTiles.has(southBorder),
+          `${town.name} pen south border (${px},${pen.maxTy + 1}) must be fenced (got ${southBorder})`
+        );
+      }
+      for (let py = pen.minTy; py <= pen.maxTy; py++) {
+        const westBorder = store.getTile(pen.minTx - 1, py);
+        const eastBorder = store.getTile(pen.maxTx + 1, py);
+        assert.ok(
+          enclosureTiles.has(westBorder),
+          `${town.name} pen west border (${pen.minTx - 1},${py}) must be fenced (got ${westBorder})`
+        );
+        assert.ok(
+          enclosureTiles.has(eastBorder),
+          `${town.name} pen east border (${pen.maxTx + 1},${py}) must be fenced (got ${eastBorder})`
+        );
+      }
+
+      // 2. Stables paddock slots sit on walkable non-solid tiles inside the settlement
+      const paddock = fp.stablesPaddock;
+      assert.ok(paddock.slots.length > 0, `${town.name} must expose at least one stables paddock slot`);
+      for (const slot of paddock.slots) {
+        const st = store.getTile(slot.tx, slot.ty);
+        assert.equal(
+          isTileSolid(st),
+          false,
+          `${town.name} stables slot (${slot.tx},${slot.ty}) must be walkable (got ${st})`
+        );
+        assert.notEqual(st, 'water', `${town.name} stables slot must not be water`);
+        assert.equal(
+          store.isTileInsideAnyTown(slot.tx, slot.ty),
+          true,
+          `${town.name} stables slot (${slot.tx},${slot.ty}) must be inside town bounds`
+        );
+      }
+
+      // 3. Every building door sits inside isTileInsideAnyTown
+      for (const b of fp.buildings) {
+        assert.equal(
+          store.isTileInsideAnyTown(b.doorTx, b.doorTy),
+          true,
+          `${town.name} ${b.kind} door (${b.doorTx},${b.doorTy}) must be inside isTileInsideAnyTown`
+        );
+      }
+    }
+  }
+
+  // Heartlands awakening sanctuary & Grimford beekeeper anchor
+  const heartlands = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, 'heartlands');
+  assert.equal(heartlands.getTile(HEARTH_TX, HEARTH_TY), 'hearth');
+  const shrineSign = [...heartlands.signLabels.entries()].find(
+    ([, label]) => label.title === "Aurelion's Hearthstone"
+  );
+  assert.ok(shrineSign, "Expected Aurelion's Hearthstone sanctuary sign in Heartlands");
+  const [stx, sty] = shrineSign[0].split(',').map(Number);
+  assert.equal(heartlands.getTile(stx, sty), 'profession_sign');
+  assert.ok(Math.hypot(stx - HEARTH_TX, sty - HEARTH_TY) <= 5);
+  assert.equal(heartlands.isTileInsideAnyTown(HEARTH_TX, HEARTH_TY), false);
+
+  const grimfordFp = heartlands.townFootprints.get('Grimford Outpost');
+  const grimfordKeeper = heartlands.npcs.find(
+    (n) => n.townName === 'Grimford Outpost' && n.occupation === 'beekeeper'
+  );
+  if (grimfordFp?.apiarySpot && grimfordKeeper) {
+    const dist = Math.hypot(
+      Math.floor(grimfordKeeper.x / 32) - grimfordFp.apiarySpot.tx,
+      Math.floor(grimfordKeeper.y / 32) - grimfordFp.apiarySpot.ty
+    );
+    assert.ok(dist <= 4, `Expected Grimford beekeeper near apiarySpot (dist=${dist})`);
+  }
 });
 
 

@@ -11,6 +11,17 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 
+type ValidRace = 'human' | 'elf' | 'dwarf' | 'ashborn';
+type ValidGender = 'male' | 'female';
+
+function normalizeRace(raw: unknown): ValidRace {
+  return raw === 'elf' || raw === 'dwarf' || raw === 'ashborn' ? raw : 'human';
+}
+
+function normalizeGender(raw: unknown): ValidGender {
+  return raw === 'female' ? 'female' : 'male';
+}
+
 interface RoomPlayer {
   id: string;
   name: string;
@@ -22,6 +33,8 @@ interface RoomPlayer {
   stealthing: boolean;
   blocking: boolean;
   sprite: string[];
+  race: ValidRace;
+  gender: ValidGender;
   swingTimer: number;
   ws: WebSocket;
 }
@@ -161,6 +174,8 @@ async function startServer() {
             stealthing: false,
             blocking: false,
             sprite: Array.isArray(msg.sprite) ? msg.sprite : [],
+            race: normalizeRace(msg.race),
+            gender: normalizeGender(msg.gender),
             swingTimer: 0,
             ws,
           };
@@ -210,6 +225,8 @@ async function startServer() {
           p.blocking = Boolean(msg.blocking);
           p.swingTimer = Number(msg.swingTimer) || 0;
           if (Array.isArray(msg.sprite)) p.sprite = msg.sprite;
+          if (msg.race !== undefined) p.race = normalizeRace(msg.race);
+          if (msg.gender !== undefined) p.gender = normalizeGender(msg.gender);
 
           broadcastRoom(
             currentRoom,
@@ -225,6 +242,8 @@ async function startServer() {
               blocking: p.blocking,
               swingTimer: p.swingTimer,
               sprite: p.sprite,
+              race: p.race,
+              gender: p.gender,
               name: p.name,
             },
             currentPlayerId

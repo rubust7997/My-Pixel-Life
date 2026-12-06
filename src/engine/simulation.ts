@@ -121,10 +121,12 @@ import {
 import { formatCurrency } from './currency';
 import { findNearestWalkableAdjacentTile } from './floorNavigation';
 import {
+  detectExteriorBuildingWall,
   generateBuildingFloorLayout,
   getBuildingInteriorSpec,
   INTERIOR_LAYOUT_VERSION,
   InteriorBuildingKind,
+  syncInteriorFloorWalls,
 } from './interiorLayouts';
 import {
   computeOffMapBearings,
@@ -134,7 +136,7 @@ import {
 } from './minimap';
 import { generateDialogue } from './offlineDM';
 import { NAMED_SPRITES } from './pixelArt';
-import { getRegionDef, REGION_DEFS } from './regions';
+import { getRegionDef, isInsideRegionBounds, REGION_DEFS } from './regions';
 import { renderGameWorld, RenderState } from './renderer';
 import {
   canNpcVisitTavern,
@@ -169,6 +171,11 @@ import {
   isTileSolid,
   TILE_SIZE,
 } from './worldGen';
+import {
+  findNearestCliffStair,
+  isCliffMoveBlocked,
+  NearestCliffStair,
+} from './terrainLandscape';
 
 export function doesNpcJobRequireOutdoors(occupation?: WorldNPC['occupation']): boolean {
   return (
@@ -507,6 +514,10 @@ export class GameSimulation {
   private syncedVillageCropKeys = new Set<string>();
   private doorCooldown = 0;
   private doorBumpTimer = 0;
+  public showHillStairIndicators = true;
+  private cliffBumpTimer = 0;
+  private cliffBumpStair: NearestCliffStair | null = null;
+  private cliffBumpRequeryTimer = 0;
   private packFullWarnTimer = 0;
   private encumberedWarnTimer = 0;
   private nodeRespawnTimer = 0;
@@ -727,7 +738,13 @@ export class GameSimulation {
     const savedCrops = savedRegion ? savedRegion.crops : useTopLevelFallback ? this.worldSave.crops : [];
     this.crops.clear();
     this.syncedVillageCropKeys.clear();
+    let prunedLegacyCrop = false;
     for (const c of savedCrops) {
+      // Ignore stale crops from older village layouts whose tiles are no longer tilled soil
+      if (this.worldStore.getTile(c.tx, c.ty) !== 'tilled_soil') {
+        prunedLegacyCrop = true;
+        continue;
+      }
       const k = `${c.tx},${c.ty}`;
       this.crops.set(k, { ...c });
       this.syncedVillageCropKeys.add(k);
@@ -739,7 +756,7 @@ export class GameSimulation {
         : false;
     for (const [k, vc] of this.worldStore.villageCrops.entries()) {
       this.syncedVillageCropKeys.add(k);
-      if (!farmsSeeded && !this.crops.has(k)) {
+      if ((!farmsSeeded || prunedLegacyCrop) && !this.crops.has(k) && this.worldStore.getTile(vc.tx, vc.ty) === 'tilled_soil') {
         this.crops.set(k, { ...vc });
       }
     }
@@ -747,33 +764,57 @@ export class GameSimulation {
 
     const rawMounts = savedRegion ? savedRegion.mounts ?? [] : useTopLevelFallback ? this.worldSave.mounts ?? [] : [];
     this.mounts = Array.isArray(rawMounts) ? rawMounts.map((m) => ({ ...m })) : [];
-    if (regionId === 'heartlands' && !this.mounts.some((m) => m.ownerId === null)) {
-      this.mounts.push(
-        {
-          id: 'stable_oak_1',
-          mountId: 'ashwood_steed',
-          name: 'Ashwood Steed',
-          x: 42 * TILE_SIZE + 16,
-          y: 39 * TILE_SIZE + 16,
-          facing: -1,
-          hp: 160,
-          maxHp: 160,
-          ownerId: null,
-          hitched: true,
-        },
-        {
-          id: 'stable_oak_2',
-          mountId: 'warhorse',
-          name: 'Armored Warhorse',
-          x: 43 * TILE_SIZE + 16,
-          y: 40 * TILE_SIZE + 16,
-          facing: -1,
-          hp: 260,
-          maxHp: 260,
-          ownerId: null,
-          hitched: true,
+    if (regionId === 'heartlands') {
+      const oakFp = this.worldStore.townFootprints.get('Oakhaven Guildhall');
+      const slot0 = oakFp?.stablesPaddock.slots[0] ?? { tx: 17, ty: 22 };
+      const slot1 = oakFp?.stablesPaddock.slots[1] ?? { tx: 19, ty: 22 };
+      const hasUnownedOak = this.mounts.some((m) => m.ownerId === null && (m.id === 'stable_oak_1' || m.id === 'stable_oak_2'));
+      if (!this.mounts.some((m) => m.ownerId === null) && !hasUnownedOak) {
+        this.mounts.push(
+          {
+            id: 'stable_oak_1',
+            mountId: 'ashwood_steed',
+            name: 'Ashwood Steed',
+            x: slot0.tx * TILE_SIZE + 16,
+            y: slot0.ty * TILE_SIZE + 16,
+            facing: -1,
+            hp: 160,
+            maxHp: 160,
+            ownerId: null,
+            hitched: true,
+          },
+          {
+            id: 'stable_oak_2',
+            mountId: 'warhorse',
+            name: 'Armored Warhorse',
+            x: slot1.tx * TILE_SIZE + 16,
+            y: slot1.ty * TILE_SIZE + 16,
+            facing: -1,
+            hp: 260,
+            maxHp: 260,
+            ownerId: null,
+            hitched: true,
+          }
+        );
+      } else if (oakFp) {
+        // Relocate legacy starter display horses that were saved at the old Oakhaven (42,39) map coordinates
+        const pb = oakFp.stablesPaddock;
+        const legacyIds: Array<{ id: string; slot: { tx: number; ty: number } }> = [
+          { id: 'stable_oak_1', slot: slot0 },
+          { id: 'stable_oak_2', slot: slot1 },
+        ];
+        for (const item of legacyIds) {
+          const m = this.mounts.find((cand) => cand.ownerId === null && cand.id === item.id);
+          if (!m) continue;
+          const mtx = Math.floor(m.x / TILE_SIZE);
+          const mty = Math.floor(m.y / TILE_SIZE);
+          if (mtx < pb.minTx || mtx > pb.maxTx || mty < pb.minTy || mty > pb.maxTy) {
+            m.x = item.slot.tx * TILE_SIZE + 16;
+            m.y = item.slot.ty * TILE_SIZE + 16;
+            m.hitched = true;
+          }
         }
-      );
+      }
     }
     for (const m of this.mounts) {
       this.ensureNotStuck(m, 9, (tx, ty) => this.worldStore.getTile(tx, ty));
@@ -799,7 +840,15 @@ export class GameSimulation {
     const savedSigns = savedRegion ? savedRegion.signLabels : useTopLevelFallback ? this.worldSave.signLabels : undefined;
     if (savedSigns) {
       for (const [k, v] of Object.entries(savedSigns)) {
-        this.signLabels.set(k, { ...v });
+        const comma = k.indexOf(',');
+        if (comma < 0) continue;
+        const stx = Number(k.slice(0, comma));
+        const sty = Number(k.slice(comma + 1));
+        const tile = this.worldStore.getTile(stx, sty);
+        // Only carry over saved sign labels that still match a real sign tile (prevents ghost tooltips from old layouts)
+        if (tile === 'profession_sign' || tile === 'deed_sign') {
+          this.signLabels.set(k, { ...v });
+        }
       }
     }
 
@@ -1511,10 +1560,34 @@ export class GameSimulation {
         const ty = pty + dy;
         const tile = this.getTile(tx, ty);
         const biome = this.getBiome(tx, ty);
+        let elev = 0;
+        let isSouthCliff = false;
+        let isRamp = false;
+        if (this.currentZone.kind === 'overworld') {
+          elev = this.worldStore.getElevation(tx, ty);
+          if (elev > 0) {
+            const southElev = this.worldStore.getElevation(tx, ty + 1);
+            if (southElev < elev) {
+              const hasSouthStair = this.worldStore.hasCliffStair(tx, ty, 'S');
+              isRamp = this.showHillStairIndicators && hasSouthStair;
+              isSouthCliff = !hasSouthStair;
+            } else if (
+              this.showHillStairIndicators &&
+              (this.worldStore.hasCliffStair(tx, ty, 'N') ||
+                this.worldStore.hasCliffStair(tx, ty, 'W') ||
+                this.worldStore.hasCliffStair(tx, ty, 'E'))
+            ) {
+              isRamp = true;
+            }
+          }
+        }
         colors[(dy + tileRadius) * gridSize + (dx + tileRadius)] = getMinimapTileColor(
           tile,
           biome,
-          this.currentZone.kind
+          this.currentZone.kind,
+          elev,
+          isSouthCliff,
+          isRamp
         );
         if (tile === 'dungeon_entrance') {
           markers.push({ tx, ty, kind: 'crypt', label: 'Crypt' });
@@ -3262,7 +3335,14 @@ export class GameSimulation {
           } else {
             this.character.combatStyle.bladeHits += 1;
           }
-          const armorBreaker = isAxeCleave && (en.kind === 'crypt_knight' || en.kind === 'bone_golem') ? 1.25 : 1;
+          const armorBreaker =
+            isAxeCleave &&
+            (en.kind === 'crypt_knight' ||
+              en.kind === 'bone_golem' ||
+              en.kind === 'frost_wyvern' ||
+              en.kind === 'forest_dryad')
+              ? 1.25
+              : 1;
           const flankBonus = !isBackstab && isFlankStrike ? 1.2 : 1;
           const critMult = isBackstab
             ? weapon.critMultiplier + (isDual && offhand?.kind === 'dagger' ? 0.25 : 0)
@@ -3702,7 +3782,12 @@ export class GameSimulation {
         }
       }
     }
-    const isPhasingOrFlying = en.kind === 'wraith' || en.kind === 'dire_bat';
+    const isPhasingOrFlying =
+      en.kind === 'wraith' ||
+      en.kind === 'dire_bat' ||
+      en.kind === 'frost_wyvern' ||
+      en.kind === 'sun_griffin' ||
+      en.kind === 'ember_phoenix';
     if (isPhasingOrFlying) {
       en.x += finalKnockX * 0.08;
       en.y += finalKnockY * 0.08;
@@ -3777,28 +3862,51 @@ export class GameSimulation {
 
       // Physical ground drops (copper-standardized economy: 100c = 1s, 100s = 1g)
       const baseGold =
-        en.kind === 'necromancer'
-          ? 150
-          : en.kind === 'bone_golem'
-            ? 145
-            : en.kind === 'plague_rider'
-              ? 120
-              : en.kind === 'crypt_knight'
-                ? 65
-                : en.kind === 'bandit_raider'
-                  ? 48
-                  : en.kind === 'fog_stalker'
-                    ? 30
-                    : en.kind === 'ash_spider'
-                      ? 16
-                      : Math.random() < 0.45
-                        ? 4 + Math.floor(Math.random() * 8)
-                        : 0;
+        en.kind === 'ember_phoenix'
+          ? 210
+          : en.kind === 'necromancer'
+            ? 150
+            : en.kind === 'bone_golem'
+              ? 145
+              : en.kind === 'plague_rider'
+                ? 120
+                : en.kind === 'frost_wyvern'
+                  ? 98
+                  : en.kind === 'sun_griffin'
+                    ? 92
+                    : en.kind === 'mire_basilisk'
+                      ? 88
+                      : en.kind === 'crypt_knight'
+                        ? 65
+                        : en.kind === 'forest_dryad'
+                          ? 54
+                          : en.kind === 'bandit_raider'
+                            ? 48
+                            : en.kind === 'mana_slime'
+                              ? 34
+                              : en.kind === 'fog_stalker'
+                                ? 30
+                                : en.kind === 'ash_spider'
+                                  ? 16
+                                  : Math.random() < 0.45
+                                    ? 4 + Math.floor(Math.random() * 8)
+                                    : 0;
       const eliteBonusMult = en.isElite ? 1.55 : 1;
       const goldDrop = baseGold > 0 ? Math.max(1, Math.round(baseGold * (1 + (en.level - 1) * 0.18) * eliteBonusMult)) : 0;
       if (goldDrop > 0) this.spawnDrop(en.x, en.y, 'gold_coin', goldDrop);
-      if (en.kind !== 'bandit_raider' && en.kind !== 'ash_spider') {
-        this.spawnDrop(en.x, en.y, 'bone_shard', en.kind === 'bone_golem' ? 3 : en.kind === 'crypt_knight' ? 2 : 1);
+      const isMythical =
+        en.kind === 'mana_slime' ||
+        en.kind === 'forest_dryad' ||
+        en.kind === 'mire_basilisk' ||
+        en.kind === 'sun_griffin' ||
+        en.kind === 'frost_wyvern' ||
+        en.kind === 'ember_phoenix';
+      if (
+        en.kind !== 'bandit_raider' &&
+        en.kind !== 'ash_spider' &&
+        (!isMythical || en.kind === 'frost_wyvern')
+      ) {
+        this.spawnDrop(en.x, en.y, 'bone_shard', en.kind === 'bone_golem' ? 3 : en.kind === 'crypt_knight' || en.kind === 'frost_wyvern' ? 2 : 1);
       }
       if (en.kind === 'bone_archer') this.spawnDrop(en.x, en.y, 'arrow_bundle', en.isElite ? 3 : 2);
       else if (en.kind === 'fog_stalker') this.spawnDrop(en.x, en.y, 'shadow_herb', 1);
@@ -3820,9 +3928,31 @@ export class GameSimulation {
         this.spawnDrop(en.x, en.y, 'stone', 2);
         this.spawnDrop(en.x, en.y, 'iron_ore', 2);
         if (Math.random() < 0.65) this.spawnDrop(en.x, en.y, 'runestone', 1);
+      } else if (en.kind === 'mana_slime') {
+        this.spawnDrop(en.x, en.y, 'mana_gel', en.isElite ? 3 : 2);
+        if (Math.random() < 0.45) this.spawnDrop(en.x, en.y, 'arcane_powder', 1);
+      } else if (en.kind === 'forest_dryad') {
+        this.spawnDrop(en.x, en.y, 'fae_crystal', en.isElite ? 2 : 1);
+        this.spawnDrop(en.x, en.y, 'sunleaf_herb', 1);
+        if (Math.random() < 0.4) this.spawnDrop(en.x, en.y, 'shadow_herb', 1);
+      } else if (en.kind === 'mire_basilisk') {
+        this.spawnDrop(en.x, en.y, 'basilisk_fang', en.isElite ? 2 : 1);
+        this.spawnDrop(en.x, en.y, 'raw_hide', 1);
+        if (Math.random() < 0.55) this.spawnDrop(en.x, en.y, 'lotus_petal', 1);
+      } else if (en.kind === 'sun_griffin') {
+        this.spawnDrop(en.x, en.y, 'griffin_feather', en.isElite ? 3 : 2);
+        this.spawnDrop(en.x, en.y, 'raw_meat', 2);
+        if (Math.random() < 0.5) this.spawnDrop(en.x, en.y, 'saffron_threads', 1);
+      } else if (en.kind === 'frost_wyvern') {
+        this.spawnDrop(en.x, en.y, 'wyvern_scale', en.isElite ? 3 : 2);
+        if (Math.random() < 0.6) this.spawnDrop(en.x, en.y, 'frostbloom_herb', 1);
+      } else if (en.kind === 'ember_phoenix') {
+        this.spawnDrop(en.x, en.y, 'phoenix_ash', en.isElite ? 3 : 2);
+        this.spawnDrop(en.x, en.y, 'ember_frond', 2);
+        this.spawnDrop(en.x, en.y, 'runestone', 1);
       }
-      if (en.kind === 'necromancer' || en.kind === 'bone_golem' || en.isElite || this.worldSave.weather === 'blood_moon') {
-        if (en.kind === 'necromancer' || en.kind === 'bone_golem' || Math.random() < 0.5) {
+      if (en.kind === 'necromancer' || en.kind === 'bone_golem' || en.kind === 'ember_phoenix' || en.isElite || this.worldSave.weather === 'blood_moon') {
+        if (en.kind === 'necromancer' || en.kind === 'bone_golem' || en.kind === 'ember_phoenix' || Math.random() < 0.5) {
           this.spawnDrop(en.x, en.y, 'soul_shard', 1);
         }
         if (en.kind === 'necromancer') this.spawnDrop(en.x, en.y, 'runestone', 1);
@@ -3830,7 +3960,7 @@ export class GameSimulation {
 
       // Player progression belongs to player-attributed kills, not autonomous kills.
       if (isPlayerKillSource(source)) {
-        const isCovenForce = en.kind !== 'bandit_raider' && en.kind !== 'ash_spider';
+        const isCovenForce = en.kind !== 'bandit_raider' && en.kind !== 'ash_spider' && !isMythical;
         if (this.character.allegianceFaction === 'ashen_order' && isCovenForce) {
           this.character.factions.ashen_order = (this.character.factions.ashen_order ?? 0) - 8;
           this.callbacks.onChronicle('Ashen Coven', 'Slaying Coven forces angered your allies (-8 Ashen Order Rep).', 'omen');
@@ -3851,17 +3981,23 @@ export class GameSimulation {
         }
 
         const baseXp =
-          en.kind === 'necromancer' || en.kind === 'bone_golem'
-            ? 48
-            : en.kind === 'plague_rider'
-              ? 42
-              : en.kind === 'crypt_knight'
-                ? 32
-                : en.kind === 'bandit_raider'
-                  ? 26
-                  : en.kind === 'ash_spider'
-                    ? 22
-                    : 18;
+          en.kind === 'ember_phoenix'
+            ? 64
+            : en.kind === 'necromancer' || en.kind === 'bone_golem'
+              ? 48
+              : en.kind === 'plague_rider'
+                ? 42
+                : en.kind === 'frost_wyvern' || en.kind === 'sun_griffin' || en.kind === 'mire_basilisk'
+                  ? 38
+                  : en.kind === 'crypt_knight'
+                    ? 32
+                    : en.kind === 'forest_dryad'
+                      ? 28
+                      : en.kind === 'bandit_raider'
+                        ? 26
+                        : en.kind === 'mana_slime' || en.kind === 'ash_spider'
+                          ? 22
+                          : 18;
         this.addXp(Math.round(baseXp * (1 + (en.level - 1) * 0.14) * (en.isElite ? 1.45 : 1)));
         this.advanceQuestProgress('kill', en.kind, 1);
       }
@@ -4331,8 +4467,53 @@ export class GameSimulation {
       const len = Math.hypot(dx, dy);
       const stepX = (dx / len) * speed * dt;
       const stepY = (dy / len) * speed * dt;
+      const prevPx = p.x;
+      const prevPy = p.y;
       this.tryMoveEntity(p, stepX, stepY, 10);
       p.walkPhase += dt * (p.stealthing ? 0.6 : enc.overEncumbered ? 0.65 : 1);
+
+      // Briefly point toward the nearest staircase when player bumps against an un-staired cliff
+      if (this.currentZone.kind === 'overworld' && this.showHillStairIndicators) {
+        const blockedX =
+          Math.abs(stepX) > 0.05 &&
+          Math.abs(p.x - prevPx) < Math.abs(stepX) * 0.25 &&
+          !this.collidesAt(prevPx + Math.sign(stepX) * 6, prevPy, 10) &&
+          this.isCliffBlockedBetween(prevPx, prevPy, prevPx + Math.sign(stepX) * 6, prevPy, 10);
+        const blockedY =
+          Math.abs(stepY) > 0.05 &&
+          Math.abs(p.y - prevPy) < Math.abs(stepY) * 0.25 &&
+          !this.collidesAt(prevPx, prevPy + Math.sign(stepY) * 6, 10) &&
+          this.isCliffBlockedBetween(prevPx, prevPy, prevPx, prevPy + Math.sign(stepY) * 6, 10);
+        const hitCliff = blockedX || blockedY;
+        if (hitCliff) {
+          this.cliffBumpTimer = 2.2;
+          this.cliffBumpRequeryTimer -= dt;
+          if (!this.cliffBumpStair || this.cliffBumpRequeryTimer <= 0) {
+            const ptx = Math.floor(p.x / TILE_SIZE);
+            const pty = Math.floor(p.y / TILE_SIZE);
+            const aheadTx = Math.floor((p.x + (dx / len) * 18) / TILE_SIZE);
+            const aheadTy = Math.floor((p.y + (dy / len) * 18) / TILE_SIZE);
+            const curElev = this.worldStore.getElevation(ptx, pty);
+            const aheadElev = this.worldStore.getElevation(aheadTx, aheadTy);
+            const preferred = aheadElev !== curElev ? aheadElev : null;
+            this.cliffBumpStair = findNearestCliffStair(
+              ptx,
+              pty,
+              (tx, ty) => this.worldStore.getElevation(tx, ty),
+              (tx, ty, dir) => this.worldStore.hasCliffStair(tx, ty, dir),
+              preferred,
+              22
+            );
+            this.cliffBumpRequeryTimer = 0.25;
+          }
+        } else if (this.cliffBumpTimer > 0) {
+          this.cliffBumpTimer = Math.max(0, this.cliffBumpTimer - dt);
+          if (this.cliffBumpTimer === 0) this.cliffBumpStair = null;
+        }
+      } else {
+        this.cliffBumpTimer = 0;
+        this.cliffBumpStair = null;
+      }
 
       // Walk-into-door transition (prevents walking over doors; smoothly enters/exits)
       if (this.doorCooldown <= 0 && (this.currentZone.kind === 'overworld' || this.currentZone.kind === 'interior')) {
@@ -4364,6 +4545,10 @@ export class GameSimulation {
             ? 'left'
             : 'right';
       this.doorBumpTimer = 0;
+      if (this.cliffBumpTimer > 0) {
+        this.cliffBumpTimer = Math.max(0, this.cliffBumpTimer - dt * 0.85);
+        if (this.cliffBumpTimer === 0) this.cliffBumpStair = null;
+      }
     }
 
     // Hold left click for continuous attack/gather
@@ -4547,15 +4732,36 @@ export class GameSimulation {
     return false;
   }
 
+  private isCliffBlockedBetween(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    radius: number
+  ): boolean {
+    return isCliffMoveBlocked(
+      fromX,
+      fromY,
+      toX,
+      toY,
+      radius,
+      (tx, ty) => this.worldStore.getElevation(tx, ty),
+      (tx, ty) => this.worldStore.getTile(tx, ty),
+      this.worldStore.seed,
+      TILE_SIZE
+    );
+  }
+
   private tryMoveEntity(
     ent: { x: number; y: number },
     mx: number,
     my: number,
     radius: number,
     tileLookup?: (tx: number, ty: number) => TileType,
-    blockGates = false
+    blockGates = false,
+    checkCliffs = !tileLookup && this.currentZone.kind === 'overworld'
   ) {
-    // Sub-step large impulses (dashes/knockback) so entities cannot tunnel across 32px signs, fences, or walls
+    // Sub-step large impulses (dashes/knockback) so entities cannot tunnel across 32px signs, fences, walls, or cliff edges
     const dist = Math.hypot(mx, my);
     const steps = Math.max(1, Math.ceil(dist / 8));
     const sx = mx / steps;
@@ -4563,12 +4769,18 @@ export class GameSimulation {
     for (let i = 0; i < steps; i++) {
       let moved = false;
       const nx = ent.x + sx;
-      if (!this.collidesAt(nx, ent.y, radius, tileLookup, blockGates)) {
+      if (
+        !this.collidesAt(nx, ent.y, radius, tileLookup, blockGates) &&
+        (!checkCliffs || !this.isCliffBlockedBetween(ent.x, ent.y, nx, ent.y, radius))
+      ) {
         ent.x = nx;
         moved = true;
       }
       const ny = ent.y + sy;
-      if (!this.collidesAt(ent.x, ny, radius, tileLookup, blockGates)) {
+      if (
+        !this.collidesAt(ent.x, ny, radius, tileLookup, blockGates) &&
+        (!checkCliffs || !this.isCliffBlockedBetween(ent.x, ent.y, ent.x, ny, radius))
+      ) {
         ent.y = ny;
         moved = true;
       }
@@ -4682,6 +4894,14 @@ export class GameSimulation {
     if (knownKind) {
       const townPrefix = nearTown ? `${nearTown.name} ` : 'Frontier ';
       const spec = getBuildingInteriorSpec(knownKind);
+      const recordedWall = this.worldStore.buildingWalls.get(`${tx},${ty}`);
+      const exteriorWall = detectExteriorBuildingWall(
+        tx,
+        ty,
+        (wx, wy) => this.worldStore.getTile(wx, wy),
+        recordedWall,
+        spec.wallTile
+      );
       return {
         kind: knownKind,
         zoneId: `${knownKind}_${tx}_${ty}`,
@@ -4711,7 +4931,7 @@ export class GameSimulation {
                                 : `${townPrefix}Cottage`,
         width: spec.width,
         height: spec.height,
-        wallTile: spec.wallTile,
+        wallTile: exteriorWall,
         floorTile: spec.floorTile,
         isCustom: false,
         enclosed: true,
@@ -4722,18 +4942,27 @@ export class GameSimulation {
     let stoneAdj = 0;
     let brickAdj = 0;
     let woodAdj = 0;
+    let palisadeAdj = 0;
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         if (dx === 0 && dy === 0) continue;
         const nt = this.worldStore.getTile(tx + dx, ty + dy);
         if (nt === 'stone_wall' || nt === 'stone_roof') stoneAdj += 1;
         else if (nt === 'brick_wall') brickAdj += 1;
+        else if (nt === 'wood_palisade') palisadeAdj += 1;
         else if (nt === 'wood_wall' || nt === 'wood_roof') woodAdj += 1;
       }
     }
-    const useBrick = brickAdj > stoneAdj && brickAdj >= woodAdj;
-    const useStone = !useBrick && stoneAdj > woodAdj;
-    const matchWall: TileType = useBrick ? 'brick_wall' : useStone ? 'stone_wall' : 'wood_wall';
+    const useBrick = brickAdj > stoneAdj && brickAdj >= woodAdj && brickAdj >= palisadeAdj;
+    const useStone = !useBrick && stoneAdj > woodAdj && stoneAdj >= palisadeAdj;
+    const usePalisade = !useBrick && !useStone && palisadeAdj > woodAdj;
+    const matchWall: TileType = useBrick
+      ? 'brick_wall'
+      : useStone
+        ? 'stone_wall'
+        : usePalisade
+          ? 'wood_palisade'
+          : 'wood_wall';
     const matchRoof: TileType = useBrick || useStone ? 'stone_roof' : 'wood_roof';
     const matchFloor: TileType = useBrick || useStone ? 'stone_floor' : 'wood_floor';
 
@@ -5244,14 +5473,21 @@ export class GameSimulation {
     const dist = Math.hypot(x2 - x1, y2 - y1);
     if (dist > 320) return false;
     const steps = Math.max(2, Math.ceil(dist / 12));
+    let prevX = x1;
+    let prevY = y1;
     for (let s = 1; s < steps; s++) {
       const t = s / steps;
       const sx = x1 + (x2 - x1) * t;
       const sy = y1 + (y2 - y1) * t;
       if (this.collidesAt(sx, sy, 8, tileLookup)) return false;
+      if (!tileLookup && this.isCliffBlockedBetween(prevX, prevY, sx, sy, 8)) {
+        return false;
+      }
       if (!tileLookup && this.isBlockingNodeAt(Math.floor(sx / TILE_SIZE), Math.floor(sy / TILE_SIZE))) {
         return false;
       }
+      prevX = sx;
+      prevY = sy;
     }
     return true;
   }
@@ -5392,6 +5628,7 @@ export class GameSimulation {
         const nk = `${nx},${ny}`;
         if (closed.has(nk)) continue;
         if (this.isTileBlockedForNpc(nx, ny, cachedTileLookup, checkBlockingNodes)) continue;
+        if (!tileLookup && !this.worldStore.canTraverseElevation(cur.x, cur.y, nx, ny)) continue;
         if (dx !== 0 && dy !== 0) {
           if (
             this.isTileBlockedForNpc(cur.x + dx, cur.y, cachedTileLookup, checkBlockingNodes) ||
@@ -5527,7 +5764,8 @@ export class GameSimulation {
     const prevX = npc.x;
     const prevY = npc.y;
 
-    this.tryMoveEntity(npc, (dx / sDist) * step, (dy / sDist) * step, 9, tileLookup);
+    const checkNpcCliffs = !npc.insideZoneId;
+    this.tryMoveEntity(npc, (dx / sDist) * step, (dy / sDist) * step, 9, tileLookup, false, checkNpcCliffs);
 
     const moved = Math.hypot(npc.x - prevX, npc.y - prevY);
     const cached = this.npcPaths.get(npc.id);
@@ -5539,7 +5777,9 @@ export class GameSimulation {
         (-dy / sDist) * speed * 0.55 * dt * slideSign,
         (dx / sDist) * speed * 0.55 * dt * slideSign,
         9,
-        tileLookup
+        tileLookup,
+        false,
+        checkNpcCliffs
       );
     }
 
@@ -5628,10 +5868,29 @@ export class GameSimulation {
     if (!npc.townName) return null;
     const town = this.towns.find((t) => t.name === npc.townName);
     if (!town) return null;
-    const doorTx = town.tx;
-    const doorTy = town.ty - 4;
-    if (this.worldStore.getTile(doorTx, doorTy) !== 'door') return null;
-    return { tx: doorTx, ty: doorTy };
+    const classicTx = town.tx;
+    const classicTy = town.ty - 4;
+    if (
+      this.worldStore.buildingKinds.get(`${classicTx},${classicTy}`) === 'hall' &&
+      this.worldStore.getTile(classicTx, classicTy) === 'door'
+    ) {
+      return { tx: classicTx, ty: classicTy };
+    }
+    let best: { tx: number; ty: number } | null = null;
+    let bestDist = 34;
+    for (const [doorKey, kind] of this.worldStore.buildingKinds.entries()) {
+      if (kind !== 'hall') continue;
+      const comma = doorKey.indexOf(',');
+      if (comma < 0) continue;
+      const tx = Number(doorKey.slice(0, comma));
+      const ty = Number(doorKey.slice(comma + 1));
+      const dist = Math.hypot(tx - town.tx, ty - town.ty);
+      if (dist < bestDist && this.worldStore.getTile(tx, ty) === 'door') {
+        bestDist = dist;
+        best = { tx, ty };
+      }
+    }
+    return best;
   }
 
   private getTownTavernDoor(npc: WorldNPC): { tx: number; ty: number } | null {
@@ -5946,9 +6205,18 @@ export class GameSimulation {
         desiredBuilding &&
         (this.currentZone.kind !== 'overworld' || Math.hypot(npc.x - this.player.x, npc.y - this.player.y) > 160)
       ) {
+        const existingFm = this.interiorMaps.get(`${desiredBuilding.zoneId}:1`);
         const fm =
-          this.interiorMaps.get(`${desiredBuilding.zoneId}:1`) ??
-          this.buildBuildingFloor(desiredBuilding.zoneId, 1, desiredBuilding.kind);
+          existingFm ??
+          this.buildBuildingFloor(desiredBuilding.zoneId, 1, desiredBuilding.kind, {
+            width: desiredBuilding.width,
+            height: desiredBuilding.height,
+            wallTile: desiredBuilding.wallTile,
+            floorTile: desiredBuilding.floorTile,
+          });
+        if (existingFm && !existingFm.playerModified && existingFm.wallTile !== desiredBuilding.wallTile) {
+          syncInteriorFloorWalls(existingFm, desiredBuilding.wallTile);
+        }
         const spot = this.findWalkableInteriorSpot(
           fm,
           npc,
@@ -6527,9 +6795,18 @@ export class GameSimulation {
         const arrivedDoor = this.moveNpcToward(npc, outX, outY, 46, dt, 18, owTile, 0.7);
         if (arrivedDoor) {
           // Use the door to enter the building interior map instance
+          const existingFm = this.interiorMaps.get(`${desiredBuilding.zoneId}:1`);
           const fm =
-            this.interiorMaps.get(`${desiredBuilding.zoneId}:1`) ??
-            this.buildBuildingFloor(desiredBuilding.zoneId, 1, desiredBuilding.kind);
+            existingFm ??
+            this.buildBuildingFloor(desiredBuilding.zoneId, 1, desiredBuilding.kind, {
+              width: desiredBuilding.width,
+              height: desiredBuilding.height,
+              wallTile: desiredBuilding.wallTile,
+              floorTile: desiredBuilding.floorTile,
+            });
+          if (existingFm && !existingFm.playerModified && existingFm.wallTile !== desiredBuilding.wallTile) {
+            syncInteriorFloorWalls(existingFm, desiredBuilding.wallTile);
+          }
           if (this.currentZone.kind === 'overworld' && Math.hypot(npc.x - this.player.x, npc.y - this.player.y) < 220) {
             this.spawnParticles(desiredDoor.tx * TILE_SIZE + 16, desiredDoor.ty * TILE_SIZE + 16, '#cfa16b', 4, 24);
           }
@@ -6589,7 +6866,7 @@ export class GameSimulation {
 
           if (isArcher) {
             if (dist < 90 && Math.hypot(npc.x - homeX, npc.y - homeY) < 160) {
-              this.tryMoveEntity(npc, (-dx / dist) * 42 * dt, (-dy / dist) * 42 * dt, 9, owTile);
+              this.tryMoveEntity(npc, (-dx / dist) * 42 * dt, (-dy / dist) * 42 * dt, 9, owTile, false, true);
               npc.walkPhase = (npc.walkPhase ?? 0) + dt * 0.6;
             }
             if ((npc.attackCooldown ?? 0) <= 0 && dist <= (isBloodMoon ? 340 : 290)) {
@@ -7228,9 +7505,11 @@ export class GameSimulation {
           }
         } else if (npc.occupation === 'hunter') {
           const town = this.getTownForNpc(npc);
+          const townFp = this.worldStore.townFootprints.get(town.name);
+          const butchery = townFp?.buildings.find((b) => b.kind === 'butchery');
           const dropSpot = this.findClosestWalkableNpcTile(
-            npc.workTx ?? town.tx - 11,
-            npc.workTy ?? town.ty + 14,
+            npc.workTx ?? butchery?.outsideTx ?? town.tx - 11,
+            npc.workTy ?? butchery?.outsideTy ?? town.ty + 14,
             owTile,
             3
           );
@@ -7309,7 +7588,9 @@ export class GameSimulation {
               // Patrol hunting grounds outside the south gate using discrete reachable waypoints
               let hg = this.npcWanderGoals.get(npc.id);
               if (!hg) {
-                const picked = this.pickNpcWanderGoal(npc, town.tx, town.ty + 26, 2.0, 9.0, owTile);
+                const huntX = townFp ? townFp.gates.south.padTx : town.tx;
+                const huntY = townFp ? townFp.gates.south.padTy + 5 : town.ty + 26;
+                const picked = this.pickNpcWanderGoal(npc, huntX, huntY, 2.0, 9.0, owTile);
                 hg = { tx: picked.tx, ty: picked.ty, pauseTimer: 0 };
                 this.npcWanderGoals.set(npc.id, hg);
               }
@@ -7467,9 +7748,14 @@ export class GameSimulation {
 
     if (this.currentZone.kind === 'overworld') {
       for (const tw of this.towns) {
-        if (Math.hypot(tw.tx - ptx, tw.ty - pty) > 48) continue;
-        for (let ty = tw.ty - 16; ty <= tw.ty + 16; ty++) {
-          for (let tx = tw.tx - 16; tx <= tw.tx + 16; tx++) {
+        if (Math.hypot(tw.tx - ptx, tw.ty - pty) > 52) continue;
+        const fp = this.worldStore.townFootprints.get(tw.name);
+        const minTx = fp ? fp.minWx : tw.tx - 20;
+        const maxTx = fp ? fp.maxWx : tw.tx + 20;
+        const minTy = fp ? fp.minWy : tw.ty - 20;
+        const maxTy = fp ? fp.maxWy : tw.ty + 20;
+        for (let ty = minTy; ty <= maxTy; ty++) {
+          for (let tx = minTx; tx <= maxTx; tx++) {
             pulseTower(tx, ty);
           }
         }
@@ -7540,6 +7826,12 @@ export class GameSimulation {
       bandit_raider: { name: 'Highway Bandit', hp: 62, speed: 86, dmg: 17, range: 36 },
       ash_spider: { name: 'Crypt Weaver', hp: 48, speed: 108, dmg: 15, range: 34 },
       bone_golem: { name: 'Ossuary Colossus', hp: 175, speed: 46, dmg: 28, range: 44 },
+      mana_slime: { name: 'Azure Mana Slime', hp: 54, speed: 74, dmg: 14, range: 34 },
+      forest_dryad: { name: 'Sylvan Dryad', hp: 76, speed: 84, dmg: 18, range: 195 },
+      frost_wyvern: { name: 'Frostfang Wyvern', hp: 118, speed: 102, dmg: 22, range: 185 },
+      mire_basilisk: { name: 'Fen Basilisk', hp: 106, speed: 82, dmg: 21, range: 170 },
+      sun_griffin: { name: 'Suncrest Griffin', hp: 112, speed: 114, dmg: 23, range: 40 },
+      ember_phoenix: { name: 'Ashen Phoenix', hp: 192, speed: 98, dmg: 30, range: 220 },
     };
 
     for (let idx = 0; idx < squad.length; idx++) {
@@ -7637,9 +7929,10 @@ export class GameSimulation {
         en.patrolX = en.x;
         en.patrolY = en.y;
         en.patrolTimer = 2 + Math.random() * 4;
-        en.detectRange = en.kind === 'fog_stalker' || en.kind === 'dire_bat' ? 295
-          : en.kind === 'wraith' ? 265
-          : en.kind === 'necromancer' || en.kind === 'bone_archer' ? 275
+        en.detectRange = en.kind === 'fog_stalker' || en.kind === 'dire_bat' || en.kind === 'sun_griffin' ? 295
+          : en.kind === 'frost_wyvern' || en.kind === 'ember_phoenix' ? 320
+          : en.kind === 'wraith' || en.kind === 'mire_basilisk' ? 265
+          : en.kind === 'necromancer' || en.kind === 'bone_archer' || en.kind === 'forest_dryad' ? 275
           : en.kind === 'plague_rider' ? 310
           : 225;
       }
@@ -7650,9 +7943,13 @@ export class GameSimulation {
         en.lookAngle = en.facing >= 0 ? 0 : Math.PI;
       }
 
-      // Wraiths phase through walls; Dire bats fly
+      // Wraiths phase through walls; Bats, Wyverns, Griffins, and Phoenixes fly
       const isPhasing = en.kind === 'wraith';
-      const isFlying = en.kind === 'dire_bat';
+      const isFlying =
+        en.kind === 'dire_bat' ||
+        en.kind === 'frost_wyvern' ||
+        en.kind === 'sun_griffin' ||
+        en.kind === 'ember_phoenix';
       if (!isPhasing && !isFlying) {
         this.ensureNotStuck(en, 9);
       }
@@ -7885,7 +8182,11 @@ export class GameSimulation {
 
       // Retreat / disengage when severely wounded (smart/skittish foes)
       const retreatThreshold =
-        en.kind === 'bone_archer' || en.kind === 'fog_stalker' || en.kind === 'blight_hound' || en.kind === 'dire_bat'
+        en.kind === 'bone_archer' ||
+        en.kind === 'fog_stalker' ||
+        en.kind === 'blight_hound' ||
+        en.kind === 'dire_bat' ||
+        en.kind === 'forest_dryad'
           ? 0.28
           : 0;
       if (retreatThreshold > 0 && en.hp < en.maxHp * retreatThreshold && !en.isBoss) {
@@ -7914,30 +8215,64 @@ export class GameSimulation {
       if (en.windupTimer > 0) {
         en.windupTimer -= dt;
         if (en.windupTimer <= 0) {
-          if (en.kind === 'bone_archer' || en.kind === 'necromancer') {
+          const isMythicCaster =
+            en.kind === 'forest_dryad' ||
+            en.kind === 'mire_basilisk' ||
+            en.kind === 'frost_wyvern' ||
+            en.kind === 'ember_phoenix';
+          if (en.kind === 'bone_archer' || en.kind === 'necromancer' || isMythicCaster) {
             const ang = Math.atan2(dy, dx);
-            const shotSpeed = en.kind === 'necromancer' ? 215 : en.isElite ? 300 : 270;
+            const shotSpeed =
+              en.kind === 'ember_phoenix'
+                ? 245
+                : en.kind === 'frost_wyvern'
+                  ? 255
+                  : en.kind === 'mire_basilisk'
+                    ? 235
+                    : en.kind === 'forest_dryad'
+                      ? 225
+                      : en.kind === 'necromancer'
+                        ? 215
+                        : en.isElite
+                          ? 300
+                          : 270;
+            const shotColor =
+              en.kind === 'ember_phoenix'
+                ? '#ff8b2b'
+                : en.kind === 'frost_wyvern'
+                  ? '#82f4ff'
+                  : en.kind === 'mire_basilisk'
+                    ? '#6be854'
+                    : en.kind === 'forest_dryad'
+                      ? '#6ef0b4'
+                      : en.kind === 'necromancer'
+                        ? '#b678db'
+                        : '#e05545';
             const spawnEnemyShot = (shotAng: number) => {
               this.projectiles.push({
                 id: `ep_${Math.random()}`,
-                kind: en.kind === 'necromancer' ? 'spell' : 'bone_arrow',
+                kind: en.kind === 'bone_archer' ? 'bone_arrow' : 'spell',
                 owner: 'enemy',
                 x: en.x,
                 y: en.y,
                 vx: Math.cos(shotAng) * shotSpeed,
                 vy: Math.sin(shotAng) * shotSpeed,
                 damage: en.damage,
-                radius: en.kind === 'necromancer' ? 7 : 4,
+                radius: en.kind === 'ember_phoenix' ? 8 : en.kind === 'bone_archer' ? 4 : 6.5,
                 life: 1.5,
                 maxLife: 1.5,
-                color: en.kind === 'necromancer' ? '#b678db' : '#e05545',
+                color: shotColor,
                 piercedIds: [],
                 bouncesLeft: 0,
               });
             };
             spawnEnemyShot(ang);
-            if (en.isElite && en.kind === 'bone_archer') {
+            if (en.isElite && (en.kind === 'bone_archer' || en.kind === 'frost_wyvern')) {
               spawnEnemyShot(ang + 0.14);
+            }
+            if (en.kind === 'ember_phoenix' && (en.hp < en.maxHp * 0.55 || en.isElite)) {
+              spawnEnemyShot(ang - 0.22);
+              spawnEnemyShot(ang + 0.22);
             }
             if (en.kind === 'necromancer' && this.enemies.length < 32 && Math.random() < 0.45) {
               const summonLv = Math.max(1, en.level - 1);
@@ -8199,9 +8534,7 @@ export class GameSimulation {
       const cty = Math.floor(cy / TILE_SIZE);
       const t = this.getTile(ctx, cty);
       const biomeCheck = this.getBiome(ctx, cty);
-      const insideWalledTown = this.towns.some(
-        (tw) => ctx >= tw.tx - 18 && ctx <= tw.tx + 18 && cty >= tw.ty - 14 && cty <= tw.ty + 24
-      );
+      const insideWalledTown = this.worldStore.isTileInsideAnyTown(ctx, cty, 2);
       const nearHearth = Math.hypot(ctx - HEARTH_TX, cty - HEARTH_TY) < 22;
       const onRoad = t === 'cobble_path' || t === 'dirt_path' || t === 'snow_path' || t === 'wood_bridge';
       const wildDangerBiome = biomeCheck === 'blighted_ruins' || biomeCheck === 'shattered_crags' || biomeCheck === 'mire_marsh';
@@ -8235,17 +8568,29 @@ export class GameSimulation {
     const scale = 1 + (enemyLevel - 1) * 0.19;
 
     const r = Math.random();
+    const mythRoll = Math.random();
     let kind: EnemyKind = 'corpse';
-    if (biome === 'blighted_ruins' && r > 0.66) {
-      kind = r > 0.91 ? 'bone_golem' : r > 0.84 ? 'necromancer' : r > 0.76 ? 'wraith' : 'crypt_knight';
+    // Province-signature mythical encounters (~18-26% chance away from starter threshold)
+    if (this.activeRegionId === 'ashen_marches' && (this.worldSave.day >= 2 || enemyLevel >= 4) && mythRoll < 0.14) {
+      kind = 'ember_phoenix';
+    } else if (this.activeRegionId === 'frostfang_reach' && mythRoll < 0.22) {
+      kind = mythRoll < 0.16 ? 'frost_wyvern' : 'mana_slime';
+    } else if (this.activeRegionId === 'thornmire_fen' && mythRoll < 0.24) {
+      kind = mythRoll < 0.14 ? 'mire_basilisk' : 'forest_dryad';
+    } else if (this.activeRegionId === 'suncrest_highlands' && mythRoll < 0.24) {
+      kind = mythRoll < 0.16 ? 'sun_griffin' : 'mana_slime';
+    } else if (this.activeRegionId === 'heartlands' && mythRoll < 0.20) {
+      kind = biome === 'gloomwood' ? 'forest_dryad' : biome === 'mire_marsh' ? 'mire_basilisk' : 'mana_slime';
+    } else if (biome === 'blighted_ruins' && r > 0.66) {
+      kind = r > 0.94 ? 'ember_phoenix' : r > 0.88 ? 'bone_golem' : r > 0.81 ? 'necromancer' : r > 0.74 ? 'wraith' : 'crypt_knight';
     } else if (biome === 'shattered_crags' && r > 0.60) {
-      kind = r > 0.86 ? 'crypt_knight' : r > 0.72 ? 'bandit_raider' : 'dire_bat';
+      kind = r > 0.90 ? 'frost_wyvern' : r > 0.80 ? 'crypt_knight' : r > 0.70 ? 'bandit_raider' : 'dire_bat';
     } else if (biome === 'mire_marsh' && r > 0.60) {
-      kind = r > 0.86 ? 'wraith' : r > 0.70 ? 'ash_spider' : 'fog_stalker';
+      kind = r > 0.89 ? 'mire_basilisk' : r > 0.80 ? 'wraith' : r > 0.68 ? 'ash_spider' : 'fog_stalker';
     } else if (!isNight && r > 0.78) {
-      kind = biome === 'gloomwood' ? 'ash_spider' : 'bandit_raider';
+      kind = biome === 'gloomwood' ? (r > 0.89 ? 'forest_dryad' : 'ash_spider') : r > 0.90 ? 'mana_slime' : 'bandit_raider';
     } else if (isNight && (this.worldSave.day >= 4 || enemyLevel >= 5) && r > 0.92) {
-      kind = 'bone_golem';
+      kind = isBloodMoon && r > 0.96 ? 'ember_phoenix' : 'bone_golem';
     } else if (isNight && (this.worldSave.day >= 2 || enemyLevel >= 4) && r > 0.86) {
       kind = 'necromancer';
     } else if (isNight && this.worldSave.day >= 3 && r > 0.82 && r <= 0.86) {
@@ -8285,6 +8630,12 @@ export class GameSimulation {
       bandit_raider: { name: 'Highway Bandit', hp: 62, speed: 86, dmg: 17, range: 36 },
       ash_spider: { name: 'Crypt Weaver', hp: 48, speed: 108, dmg: 15, range: 34 },
       bone_golem: { name: 'Ossuary Colossus', hp: 175, speed: 46, dmg: 28, range: 44 },
+      mana_slime: { name: 'Azure Mana Slime', hp: 54, speed: 74, dmg: 14, range: 34 },
+      forest_dryad: { name: 'Sylvan Dryad', hp: 76, speed: 84, dmg: 18, range: 195 },
+      frost_wyvern: { name: 'Frostfang Wyvern', hp: 118, speed: 102, dmg: 22, range: 185 },
+      mire_basilisk: { name: 'Fen Basilisk', hp: 106, speed: 82, dmg: 21, range: 170 },
+      sun_griffin: { name: 'Suncrest Griffin', hp: 112, speed: 114, dmg: 23, range: 40 },
+      ember_phoenix: { name: 'Ashen Phoenix', hp: 192, speed: 98, dmg: 30, range: 220 },
     };
     const st = statsByKind[kind];
     const hpMult = isElite ? 1.38 : 1;
@@ -8308,7 +8659,7 @@ export class GameSimulation {
       windupTimer: 0,
       staggerTimer: 0,
       hitFlash: 0,
-      isBoss: kind === 'necromancer' || kind === 'bone_golem' || kind === 'plague_rider',
+      isBoss: kind === 'necromancer' || kind === 'bone_golem' || kind === 'plague_rider' || kind === 'ember_phoenix',
       isElite,
       flankSign: Math.random() < 0.5 ? 1 : -1,
     });
@@ -8993,14 +9344,18 @@ export class GameSimulation {
     this.stashOverworldIfLeaving();
     const { kind, zoneId, label: name } = info;
     const key = `${zoneId}:1`;
+    const existingFm = this.interiorMaps.get(key);
     const fm =
-      this.interiorMaps.get(key) ??
+      existingFm ??
       this.buildBuildingFloor(zoneId, 1, kind, {
         width: info.width,
         height: info.height,
         wallTile: info.wallTile,
         floorTile: info.floorTile,
       });
+    if (existingFm && !existingFm.playerModified && existingFm.wallTile !== info.wallTile) {
+      syncInteriorFloorWalls(existingFm, info.wallTile);
+    }
 
     this.currentInteriorBuildingKind = kind;
     this.currentZone = {
@@ -9184,6 +9539,8 @@ export class GameSimulation {
         const downTx = Math.max(1, Math.min(fm.width - 2, tx));
         const downTy = Math.max(1, Math.min(fm.height - 2, ty));
         fm.tiles[downTy * fm.width + downTx] = 'stairs_down';
+      } else if (baseFm?.wallTile && !fm.playerModified && fm.wallTile !== baseFm.wallTile) {
+        syncInteriorFloorWalls(fm, baseFm.wallTile);
       }
       this.currentZone = { ...this.currentZone, floor: nextFloor };
       const lookFor: TileType = dir === 'up' ? 'stairs_down' : 'stairs_up';
@@ -10431,7 +10788,7 @@ export class GameSimulation {
   }
 
   private triggerVillageTrial(victim: WorldNPC) {
-    let town: TownInfo = this.towns[0] ?? { name: 'Oakhaven Guildhall', tx: 37, ty: 38, kind: 'guild_citadel' };
+    let town: TownInfo = this.towns[0] ?? { name: 'Oakhaven Guildhall', tx: 12, ty: 20, kind: 'guild_citadel' };
     const namedTown = victim.townName ? this.towns.find((t) => t.name === victim.townName) : undefined;
     if (namedTown) {
       town = namedTown;
@@ -10764,6 +11121,14 @@ export class GameSimulation {
       weather: this.worldSave.weather,
       regionId: this.activeRegionId,
       getTile: (tx, ty) => this.getTile(tx, ty),
+      getElevation: isOverworld ? (tx, ty) => this.worldStore.getElevation(tx, ty) : undefined,
+      isHillRamp: isOverworld ? (tx, ty) => this.worldStore.isHillRamp(tx, ty) : undefined,
+      hasCliffStair: isOverworld ? (tx, ty, dir) => this.worldStore.hasCliffStair(tx, ty, dir) : undefined,
+      showHillStairIndicators: this.showHillStairIndicators,
+      cliffStairHint:
+        isOverworld && this.showHillStairIndicators && this.cliffBumpTimer > 0 && this.cliffBumpStair
+          ? { stair: this.cliffBumpStair, alpha: Math.min(1, this.cliffBumpTimer * 1.4) }
+          : null,
       tileHp: isOverworld ? this.tileHp : undefined,
       crops: isOverworld ? this.crops : new Map(),
       nodes: this.currentZone.kind === 'dungeon' ? this.getActiveNodes() : undefined,
@@ -10800,6 +11165,7 @@ export class GameSimulation {
         sprite: this.character.sprite,
         paperDollViews: this.character.paperDollViews,
         race: this.character.race,
+        gender: this.character.gender ?? 'male',
         armorSprites: {
           helm: helmArmor?.sprite,
           chest: chestArmor?.sprite,
@@ -10854,47 +11220,79 @@ export class GameSimulation {
   }
 
   private reconcileVillageBreedingPairs() {
-    const domesticKinds: Array<{ kind: AnimalKind; dx: number; dy: number }> = [
-      { kind: 'cow', dx: -11, dy: 8 },
-      { kind: 'pig', dx: -9, dy: 8 },
-      { kind: 'sheep', dx: -10, dy: 9 },
-      { kind: 'chicken', dx: -11, dy: 9 },
-    ];
+    const domesticKinds: AnimalKind[] = ['cow', 'pig', 'sheep', 'chicken'];
 
     for (const town of this.towns) {
-      const penBounds = {
-        minTx: town.tx - 12,
-        maxTx: town.tx - 9,
-        minTy: town.ty + 8,
-        maxTy: town.ty + 9,
-      };
-      for (const dk of domesticKinds) {
+      const fp = this.worldStore.townFootprints.get(town.name);
+      const penBounds = fp
+        ? { ...fp.penBounds }
+        : {
+            minTx: town.tx - 12,
+            maxTx: town.tx - 9,
+            minTy: town.ty + 8,
+            maxTy: town.ty + 10,
+          };
+
+      // Collect verified dry, walkable pasture tiles strictly inside this settlement's fenced pen
+      const dryPenTiles: Array<{ tx: number; ty: number }> = [];
+      for (let py = penBounds.minTy; py <= penBounds.maxTy; py++) {
+        for (let px = penBounds.minTx; px <= penBounds.maxTx; px++) {
+          const tile = this.worldStore.getTile(px, py);
+          if (!isTileSolid(tile) && tile !== 'water' && tile !== 'irrigated_trench' && tile !== 'trench') {
+            dryPenTiles.push({ tx: px, ty: py });
+          }
+        }
+      }
+      if (dryPenTiles.length === 0) {
+        dryPenTiles.push({ tx: penBounds.minTx, ty: penBounds.minTy });
+      }
+      const pickPenTile = (slotIdx: number) => dryPenTiles[slotIdx % dryPenTiles.length];
+
+      domesticKinds.forEach((kind, kindIdx) => {
         const herd = this.animals.filter(
-          (a) => !a.dead && a.townOwned && a.townName === town.name && a.kind === dk.kind
+          (a) => !a.dead && a.townOwned && a.townName === town.name && a.kind === kind
         );
-        // Backfill missing sex/ageStage from legacy saves cleanly (one male, one female)
+        // Always sync penBounds to the active village layout & gently re-home animals displaced from older map layouts
         herd.forEach((a, idx) => {
           if (!a.sex) a.sex = idx % 2 === 0 ? 'female' : 'male';
           if (!a.ageStage) a.ageStage = 'adult';
-          if (!a.penBounds) a.penBounds = penBounds;
+          a.penBounds = { ...penBounds };
+          const atx = Math.floor(a.x / TILE_SIZE);
+          const aty = Math.floor(a.y / TILE_SIZE);
+          const curTile = this.worldStore.getTile(atx, aty);
+          const outsidePen =
+            atx < penBounds.minTx ||
+            atx > penBounds.maxTx ||
+            aty < penBounds.minTy ||
+            aty > penBounds.maxTy;
+          const badTile =
+            isTileSolid(curTile) || curTile === 'water' || curTile === 'irrigated_trench' || curTile === 'trench';
+          if (outsidePen || badTile) {
+            const spot = pickPenTile(kindIdx * 2 + idx);
+            a.x = spot.tx * TILE_SIZE + 16;
+            a.y = spot.ty * TILE_SIZE + 16;
+            a.homeTx = spot.tx;
+            a.homeTy = spot.ty;
+            a.vx = 0;
+            a.vy = 0;
+          }
         });
 
         const hasMale = herd.some((a) => a.sex === 'male');
         const hasFemale = herd.some((a) => a.sex === 'female');
 
         if (!hasMale) {
-          const info = this.getDomesticDisplayInfo(dk.kind, 'male', 'adult');
-          const htx = town.tx + dk.dx;
-          const hty = town.ty + dk.dy;
+          const info = this.getDomesticDisplayInfo(kind, 'male', 'adult');
+          const spot = pickPenTile(kindIdx * 2);
           this.animals.push({
-            id: `an_${town.name.replace(/\W+/g, '_')}_${dk.kind}_m_${Date.now().toString(36).slice(-4)}`,
-            kind: dk.kind,
+            id: `an_${town.name.replace(/\W+/g, '_')}_${kind}_m_${Date.now().toString(36).slice(-4)}`,
+            kind,
             name: info.name,
             sex: 'male',
             ageStage: 'adult',
             breedCooldown: 12 + Math.random() * 14,
-            x: htx * TILE_SIZE + 16,
-            y: hty * TILE_SIZE + 16,
+            x: spot.tx * TILE_SIZE + 16,
+            y: spot.ty * TILE_SIZE + 16,
             z: 0,
             vx: 0,
             vy: 0,
@@ -10902,9 +11300,9 @@ export class GameSimulation {
             hp: info.hp,
             maxHp: info.hp,
             hitFlash: 0,
-            homeTx: htx,
-            homeTy: hty,
-            penBounds,
+            homeTx: spot.tx,
+            homeTy: spot.ty,
+            penBounds: { ...penBounds },
             townName: town.name,
             townOwned: true,
             produceCooldown: 0,
@@ -10913,18 +11311,17 @@ export class GameSimulation {
           });
         }
         if (!hasFemale) {
-          const info = this.getDomesticDisplayInfo(dk.kind, 'female', 'adult');
-          const htx = Math.min(penBounds.maxTx, town.tx + dk.dx + 1);
-          const hty = town.ty + dk.dy;
+          const info = this.getDomesticDisplayInfo(kind, 'female', 'adult');
+          const spot = pickPenTile(kindIdx * 2 + 1);
           this.animals.push({
-            id: `an_${town.name.replace(/\W+/g, '_')}_${dk.kind}_f_${Date.now().toString(36).slice(-4)}`,
-            kind: dk.kind,
+            id: `an_${town.name.replace(/\W+/g, '_')}_${kind}_f_${Date.now().toString(36).slice(-4)}`,
+            kind,
             name: info.name,
             sex: 'female',
             ageStage: 'adult',
             breedCooldown: 12 + Math.random() * 14,
-            x: htx * TILE_SIZE + 16,
-            y: hty * TILE_SIZE + 16,
+            x: spot.tx * TILE_SIZE + 16,
+            y: spot.ty * TILE_SIZE + 16,
             z: 0,
             vx: 0,
             vy: 0,
@@ -10932,9 +11329,9 @@ export class GameSimulation {
             hp: info.hp,
             maxHp: info.hp,
             hitFlash: 0,
-            homeTx: htx,
-            homeTy: hty,
-            penBounds,
+            homeTx: spot.tx,
+            homeTy: spot.ty,
+            penBounds: { ...penBounds },
             townName: town.name,
             townOwned: true,
             produceCooldown: 0,
@@ -10942,7 +11339,7 @@ export class GameSimulation {
             flying: false,
           });
         }
-      }
+      });
     }
   }
 
@@ -11027,32 +11424,77 @@ export class GameSimulation {
       this.animals.filter((a) => !a.dead && a.townName).map((a) => a.townName!)
     );
     for (const town of this.towns) {
-      // Ensure procedural stable villages also have a display mount inside their roofed paddock
+      const fp = this.worldStore.townFootprints.get(town.name);
+      const paddock = fp?.stablesPaddock;
+      const mountSlot = paddock?.slots[0] ?? { tx: town.tx + 6, ty: town.ty + 2 };
+
+      // Ensure every settlement with a stablemaster displays its hitched mount INSIDE its real roofed paddock
       const hasTownStableNpc = this.npcs.some(
-        (n) => !n.dead && n.occupation === 'stablemaster' && Math.hypot(n.x - town.tx * TILE_SIZE, n.y - town.ty * TILE_SIZE) < TILE_SIZE * 10
+        (n) => !n.dead && n.occupation === 'stablemaster' && n.townName === town.name
       );
-      if (
-        hasTownStableNpc &&
-        !this.mounts.some((m) => m.ownerId === null && Math.hypot(m.x - (town.tx + 6) * TILE_SIZE, m.y - (town.ty + 2) * TILE_SIZE) < TILE_SIZE * 5)
-      ) {
-        this.mounts.push({
-          id: `stable_proc_${town.tx}_${town.ty}`,
-          mountId: 'ashwood_steed',
-          name: 'Ashwood Steed',
-          x: (town.tx + 6) * TILE_SIZE + 16,
-          y: (town.ty + 2) * TILE_SIZE + 16,
-          facing: -1,
-          hp: 160,
-          maxHp: 160,
-          ownerId: null,
-          hitched: true,
+      if (hasTownStableNpc) {
+        const legacyProcMount = this.mounts.find(
+          (m) => m.ownerId === null && m.id === `stable_proc_${town.tx}_${town.ty}`
+        );
+        if (legacyProcMount && paddock) {
+          const mtx = Math.floor(legacyProcMount.x / TILE_SIZE);
+          const mty = Math.floor(legacyProcMount.y / TILE_SIZE);
+          if (mtx < paddock.minTx || mtx > paddock.maxTx || mty < paddock.minTy || mty > paddock.maxTy) {
+            legacyProcMount.x = mountSlot.tx * TILE_SIZE + 16;
+            legacyProcMount.y = mountSlot.ty * TILE_SIZE + 16;
+            legacyProcMount.hitched = true;
+          }
+        }
+        const hasMountInPaddock = this.mounts.some((m) => {
+          if (m.ownerId !== null) return false;
+          const mtx = Math.floor(m.x / TILE_SIZE);
+          const mty = Math.floor(m.y / TILE_SIZE);
+          if (paddock) {
+            return mtx >= paddock.minTx && mtx <= paddock.maxTx && mty >= paddock.minTy && mty <= paddock.maxTy;
+          }
+          return Math.hypot(m.x - mountSlot.tx * TILE_SIZE, m.y - mountSlot.ty * TILE_SIZE) < TILE_SIZE * 4;
         });
+        if (!hasMountInPaddock) {
+          this.mounts.push({
+            id: `stable_proc_${town.tx}_${town.ty}`,
+            mountId: town.kind === 'guild_citadel' ? 'warhorse' : 'ashwood_steed',
+            name: town.kind === 'guild_citadel' ? 'Armored Warhorse' : 'Ashwood Steed',
+            x: mountSlot.tx * TILE_SIZE + 16,
+            y: mountSlot.ty * TILE_SIZE + 16,
+            facing: -1,
+            hp: town.kind === 'guild_citadel' ? 260 : 160,
+            maxHp: town.kind === 'guild_citadel' ? 260 : 160,
+            ownerId: null,
+            hitched: true,
+          });
+        }
+      }
+
+      // Gently rescue any saved town-owned barn cat stuck on a solid tile from an older layout
+      const existingCat = this.animals.find(
+        (a) => !a.dead && a.townName === town.name && a.kind === 'cat'
+      );
+      if (existingCat) {
+        const ctx = Math.floor(existingCat.x / TILE_SIZE);
+        const cty = Math.floor(existingCat.y / TILE_SIZE);
+        if (isTileSolid(this.worldStore.getTile(ctx, cty))) {
+          const anchor = fp?.plazaSpots[0] ?? { tx: town.tx, ty: town.ty };
+          const safe = this.worldStore.findNearestWalkableTile(anchor.tx, anchor.ty, 4, true);
+          existingCat.x = safe.tx * TILE_SIZE + 16;
+          existingCat.y = safe.ty * TILE_SIZE + 16;
+          existingCat.homeTx = safe.tx;
+          existingCat.homeTy = safe.ty;
+        }
       }
 
       if (townsRepresented.has(town.name)) continue;
       townsRepresented.add(town.name);
 
-      const catSpot = this.worldStore.findNearestWalkableTile(town.tx - 1, town.ty + 2, 3, true);
+      const tavernB = fp?.buildings.find((b) => b.kind === 'tavern');
+      const storeB = fp?.buildings.find((b) => b.kind === 'storehouse');
+      const plazaAnchor = fp?.plazaSpots[0] ?? { tx: town.tx - 1, ty: town.ty + 2 };
+      const catAnchor = tavernB ? { tx: tavernB.outsideTx, ty: tavernB.outsideTy } : plazaAnchor;
+      const catSpot = this.worldStore.findNearestWalkableTile(catAnchor.tx, catAnchor.ty, 4, true);
       this.animals.push({
         id: `an_${town.name.replace(/\W+/g, '_')}_cat`,
         kind: 'cat',
@@ -11075,14 +11517,18 @@ export class GameSimulation {
         wanderTimer: 2,
       });
 
+      const birdAnchor = fp?.plazaSpots[Math.min(1, (fp?.plazaSpots.length ?? 1) - 1)] ?? {
+        tx: town.tx + 2,
+        ty: town.ty - 2,
+      };
       this.animals.push({
         id: `an_${town.name.replace(/\W+/g, '_')}_bird`,
         kind: 'bird',
         name: 'Songbird',
         sex: Math.random() < 0.5 ? 'female' : 'male',
         ageStage: 'adult',
-        x: (town.tx + 2) * TILE_SIZE + 16,
-        y: (town.ty - 2) * TILE_SIZE + 16,
+        x: birdAnchor.tx * TILE_SIZE + 16,
+        y: birdAnchor.ty * TILE_SIZE + 16,
         z: 6,
         vx: 0,
         vy: 0,
@@ -11090,15 +11536,18 @@ export class GameSimulation {
         hp: 12,
         maxHp: 12,
         hitFlash: 0,
-        homeTx: town.tx + 2,
-        homeTy: town.ty - 2,
+        homeTx: birdAnchor.tx,
+        homeTy: birdAnchor.ty,
         townName: town.name,
         townOwned: false,
         wanderTimer: 1.5,
         flying: true,
       });
 
-      const ratSpot = this.worldStore.findNearestWalkableTile(town.tx - 4, town.ty + 1, 3, true);
+      const ratAnchor = storeB
+        ? { tx: storeB.outsideTx, ty: storeB.outsideTy }
+        : { tx: town.tx - 4, ty: town.ty + 1 };
+      const ratSpot = this.worldStore.findNearestWalkableTile(ratAnchor.tx, ratAnchor.ty, 4, true);
       this.animals.push({
         id: `an_wild_rat_${town.tx}_${town.ty}`,
         kind: 'rat',
@@ -11250,13 +11699,10 @@ export class GameSimulation {
             const sty = ry * REGION_SIZE + 3 + Math.floor(Math.random() * (REGION_SIZE - 6));
             // Do not pop wild animals right on top of the player
             if (!initialBurst && Math.hypot(stx - ptx, sty - pty) < 12) continue;
-            // Keep wild animals out of Hearth center & settlement walls
-            if (Math.hypot(stx - HEARTH_TX, sty - HEARTH_TY) < 12) continue;
-            if (
-              this.towns.some(
-                (tw) => stx >= tw.tx - 16 && stx <= tw.tx + 13 && sty >= tw.ty - 11 && sty <= tw.ty + 22
-              )
-            ) {
+            // Keep wild animals strictly inside active bounded province and outside Hearth & walled settlements
+            if (!isInsideRegionBounds(stx, sty, this.activeRegionId, 4)) continue;
+            if (this.activeRegionId === 'heartlands' && Math.hypot(stx - HEARTH_TX, sty - HEARTH_TY) < 12) continue;
+            if (this.worldStore.isTileInsideAnyTown(stx, sty, 3)) {
               continue;
             }
 
@@ -11349,16 +11795,29 @@ export class GameSimulation {
             ? 'hermit'
             : 'guild';
 
-      const spearPosts: Array<[number, number, number]> = [
-        [town.tx - 1, town.ty + 20, Math.PI / 2],
-        [town.tx - 14, town.ty, Math.PI],
-        [town.tx + 11, town.ty, 0],
-      ];
-      const archerPosts: Array<[number, number, number]> = [
-        [town.tx, town.ty - 9, -Math.PI / 2],
-        [town.tx - 13, town.ty - 8, -Math.PI * 0.75],
-        [town.tx + 10, town.ty + 19, Math.PI * 0.25],
-      ];
+      const fp = this.worldStore.townFootprints.get(town.name);
+      const spearPosts: Array<[number, number, number]> = fp
+        ? [
+            [fp.gates.south.tx - 1, fp.gates.south.ty - 1, Math.PI / 2],
+            [fp.gates.west.tx + 1, fp.gates.west.ty, Math.PI],
+            [fp.gates.east.tx - 1, fp.gates.east.ty, 0],
+          ]
+        : [
+            [town.tx - 1, town.ty + 20, Math.PI / 2],
+            [town.tx - 14, town.ty, Math.PI],
+            [town.tx + 11, town.ty, 0],
+          ];
+      const archerPosts: Array<[number, number, number]> = fp
+        ? [
+            [fp.gates.north.tx, fp.gates.north.ty + 1, -Math.PI / 2],
+            [fp.gates.west.tx + 2, fp.gates.west.ty + 1, -Math.PI * 0.75],
+            [fp.gates.south.tx, fp.gates.south.ty - 1, Math.PI * 0.25],
+          ]
+        : [
+            [town.tx, town.ty - 9, -Math.PI / 2],
+            [town.tx - 13, town.ty - 8, -Math.PI * 0.75],
+            [town.tx + 10, town.ty + 19, Math.PI * 0.25],
+          ];
 
       const guardRaces: RaceId[] =
         town.kind === 'marsh_haven'
@@ -12148,7 +12607,7 @@ export class GameSimulation {
         } else {
           const prevX = an.x;
           const prevY = an.y;
-          this.tryMoveEntity(an, an.vx * dt, an.vy * dt, 7, owTile, true);
+          this.tryMoveEntity(an, an.vx * dt, an.vy * dt, 7, owTile, true, true);
           const movedDist = Math.hypot(an.x - prevX, an.y - prevY);
           const wantedDist = Math.hypot(an.vx * dt, an.vy * dt);
           if (wantedDist > 0.05 && movedDist < wantedDist * 0.25) {
@@ -12464,7 +12923,7 @@ export class GameSimulation {
       const exact = this.towns.find((t) => t.name === npc.townName);
       if (exact) return exact;
     }
-    let best = this.towns[0] ?? { name: 'Oakhaven Guildhall', tx: 37, ty: 38, kind: 'guild_citadel' as const };
+    let best = this.towns[0] ?? { name: 'Oakhaven Guildhall', tx: 12, ty: 20, kind: 'guild_citadel' as const };
     let bestD = Infinity;
     for (const t of this.towns) {
       let refTx = npc.x / TILE_SIZE;
@@ -12779,7 +13238,7 @@ export class GameSimulation {
     const exactTown = this.getTownForPoint(refTx, refTy, 28);
     let town = exactTown;
     if (!town) {
-      let best: TownInfo = this.towns[0] ?? { name: 'Oakhaven Guildhall', tx: 37, ty: 38, kind: 'guild_citadel' };
+      let best: TownInfo = this.towns[0] ?? { name: 'Oakhaven Guildhall', tx: 12, ty: 20, kind: 'guild_citadel' };
       let bestD = Infinity;
       for (const t of this.towns) {
         const d = Math.hypot(t.tx - refTx, t.ty - refTy);
@@ -13313,6 +13772,7 @@ export class GameSimulation {
         const nk = `${nx},${ny}`;
         if (closed.has(nk)) continue;
         if (getTileInfo(nx, ny).blocked) continue;
+        if (!this.worldStore.canTraverseElevation(cur.x, cur.y, nx, ny)) continue;
         // Prevent diagonal corner clipping through solid tiles/water
         if (dx !== 0 && dy !== 0) {
           if (getTileInfo(cur.x + dx, cur.y).blocked || getTileInfo(cur.x, cur.y + dy).blocked) {
@@ -13404,14 +13864,14 @@ export class GameSimulation {
 
         if (esc.kind === 'archer') {
           if (dist < 85 && distWagon < 160) {
-            this.tryMoveEntity(esc, (-dx / dist) * 44 * dt, (-dy / dist) * 44 * dt, 8, owTile);
+            this.tryMoveEntity(esc, (-dx / dist) * 44 * dt, (-dy / dist) * 44 * dt, 8, owTile, false, true);
           } else {
             const slot = slotForIndex(i);
             const sdx = slot.x - esc.x;
             const sdy = slot.y - esc.y;
             const sdist = Math.hypot(sdx, sdy);
             if (sdist > 14 && caravanMoving) {
-              this.tryMoveEntity(esc, (sdx / sdist) * 58 * dt, (sdy / sdist) * 58 * dt, 8, owTile);
+              this.tryMoveEntity(esc, (sdx / sdist) * 58 * dt, (sdy / sdist) * 58 * dt, 8, owTile, false, true);
             }
           }
           if (esc.attackCooldown <= 0 && dist <= 265) {
@@ -13441,7 +13901,7 @@ export class GameSimulation {
         } else {
           const moveSpd = esc.kind === 'mounted_warden' ? 88 : 70;
           if (dist > 36 && distWagon < 190) {
-            this.tryMoveEntity(esc, (dx / dist) * moveSpd * dt, (dy / dist) * moveSpd * dt, 8, owTile);
+            this.tryMoveEntity(esc, (dx / dist) * moveSpd * dt, (dy / dist) * moveSpd * dt, 8, owTile, false, true);
           }
           if (dist <= 44 && esc.attackCooldown <= 0) {
             esc.attackCooldown = esc.kind === 'mounted_warden' ? 0.95 : 1.05;
@@ -13467,7 +13927,7 @@ export class GameSimulation {
       if (dist > 6) {
         const followSpd = esc.kind === 'mounted_warden' ? 76 : 64;
         const step = Math.min(dist, followSpd * dt);
-        this.tryMoveEntity(esc, (dx / dist) * step, (dy / dist) * step, 8, owTile);
+        this.tryMoveEntity(esc, (dx / dist) * step, (dy / dist) * step, 8, owTile, false, true);
         esc.facing = caravanMoving ? dir : dx >= 0 ? 1 : -1;
       } else {
         esc.facing = dir;
@@ -13976,20 +14436,28 @@ export class GameSimulation {
     const factionId = elderNpc?.factionId ?? this.getTownFaction(town);
     const factionRep = this.character.factions[factionId] ?? 0;
 
+    const shortages = getTownShortages(settlement, 2);
+    const shortageNames = shortages.map((s) => ITEM_CATALOG[s.itemId]?.name ?? s.itemId);
     const dm = generateDialogue({
+      npcId: elderNpc?.id,
       npcName: elderName,
       npcRole: elderNpc?.roleTitle ?? `Elder of ${town.name}`,
       npcPersona: elderNpc?.persona ?? `Steward of ${town.name}, coordinating trade caravans and frontier defense.`,
       occupation: 'elder',
+      race: elderNpc?.race,
+      townName: town.name,
+      isElder: true,
       faction: elderNpc?.faction ?? 'hearthwardens',
       factionName: FACTION_META[factionId].name,
       factionStanding: factionRep >= 80 ? 'Honored' : factionRep >= 30 ? 'Friendly' : factionRep < 0 ? 'Unfriendly' : 'Neutral',
       factionRep,
+      allegianceFaction: this.character.allegianceFaction,
       canTrade: false,
       canRecruit: false,
       playerName: this.character.name,
       playerLevel: this.character.stats.level,
       playerMessage: clean,
+      shortages: shortageNames,
       worldContext: {
         day: this.worldSave.day,
         phase: this.getPhase(),
@@ -14007,10 +14475,9 @@ export class GameSimulation {
         ? `Our Merchants' Guild caravan waits at the gate loading (${cargoTotal}/${caravan.capacity} crates until full).`
         : `Our guild caravan is ${caravan.status === 'traveling_outbound' ? `en route to ${caravan.targetName}` : `returning from ${caravan.targetName}`}.`
       : '';
-    const shortages = getTownShortages(settlement, 2);
     const needNote =
-      shortages.length > 0
-        ? ` We are short on ${shortages.map((s) => ITEM_CATALOG[s.itemId]?.name ?? s.itemId).join(' & ')}.`
+      shortageNames.length > 0
+        ? ` We are short on ${shortageNames.join(' & ')}.`
         : ' Storehouses hold steady.';
 
     const fullReply = `${dm.reply} ${caravanNote}${needNote}`.trim();

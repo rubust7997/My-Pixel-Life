@@ -8,10 +8,12 @@ const CHAR_STORAGE_KEY = 'mypixellife_characters_v1';
 const WORLD_STORAGE_KEY = 'mypixellife_worlds_v1';
 
 function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
-  const base = createDefaultCharacter(raw.name || 'Alden', raw.title || 'Hearthbound', raw.race || 'human');
+  const gender = raw.gender === 'female' ? 'female' : 'male';
+  const base = createDefaultCharacter(raw.name || 'Alden', raw.title || 'Hearthbound', raw.race || 'human', gender);
   return {
     ...base,
     ...raw,
+    gender,
     sprite: isValidSpriteGrid(raw.sprite) ? [...raw.sprite] : [...base.sprite],
     paperDollViews: raw.paperDollViews
       ? {
@@ -324,3 +326,38 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
     updatedAt: Date.now(),
   };
 }
+
+const OPTIONS_STORAGE_KEY = 'my_pixel_life_options_v1';
+
+export interface GameOptions {
+  showHillStairIndicators: boolean;
+}
+
+export const DEFAULT_GAME_OPTIONS: GameOptions = {
+  showHillStairIndicators: true,
+};
+
+export function loadGameOptions(): GameOptions {
+  try {
+    const raw = localStorage.getItem(OPTIONS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_GAME_OPTIONS };
+    const parsed = JSON.parse(raw) as Partial<GameOptions>;
+    return {
+      showHillStairIndicators:
+        typeof parsed.showHillStairIndicators === 'boolean'
+          ? parsed.showHillStairIndicators
+          : DEFAULT_GAME_OPTIONS.showHillStairIndicators,
+    };
+  } catch {
+    return { ...DEFAULT_GAME_OPTIONS };
+  }
+}
+
+export function saveGameOptions(options: GameOptions): void {
+  try {
+    localStorage.setItem(OPTIONS_STORAGE_KEY, JSON.stringify(options));
+  } catch {
+    // ignore storage errors
+  }
+}
+

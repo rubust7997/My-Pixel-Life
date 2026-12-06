@@ -64,6 +64,7 @@ export function MountVendorModal({
                 spriteKey={vendor.spriteKey}
                 occupation={vendor.occupation}
                 race={vendor.race}
+                gender={vendor.gender}
                 guardKind={vendor.guardKind}
                 isElder={vendor.isElder}
                 size={40}

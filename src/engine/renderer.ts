@@ -1,5 +1,6 @@
 import {
   ArmorDef,
+  CharacterGender,
   Colonist,
   CropPlot,
   Enemy,
@@ -40,6 +41,16 @@ import {
   isPointInVisionCone,
 } from './vision';
 import { TILE_SIZE } from './worldGen';
+import {
+  CliffDir,
+  drawAutotiledWaterShoreline,
+  drawBiomeEdgeBlending,
+  drawDriftingCloudShadows,
+  drawHillElevationOverlay,
+  drawHillStairIndicators,
+  ElevationLevel,
+  NearestCliffStair,
+} from './terrainLandscape';
 
 export interface RenderState {
   time: number;
@@ -48,6 +59,11 @@ export interface RenderState {
   weather: WeatherType;
   regionId?: RegionId;
   getTile: (tx: number, ty: number) => TileType;
+  getElevation?: (tx: number, ty: number) => ElevationLevel;
+  isHillRamp?: (tx: number, ty: number) => boolean;
+  hasCliffStair?: (tx: number, ty: number, dir: CliffDir) => boolean;
+  showHillStairIndicators?: boolean;
+  cliffStairHint?: { stair: NearestCliffStair; alpha: number } | null;
   tileHp?: Map<string, { hp: number; maxHp: number }>;
   crops: Map<string, CropPlot>;
   nodes?: ResourceNode[];
@@ -85,6 +101,7 @@ export interface RenderState {
       right?: string[];
     };
     race?: RaceId;
+    gender?: CharacterGender;
     armorSprites?: {
       helm?: string[];
       chest?: string[];
@@ -235,6 +252,7 @@ type NpcPaperDollInputs = Parameters<typeof buildNpcPaperDollSpec>[0];
 let localHeroPaperDollCache: {
   heroGrid: HeroPaperDollInputs['heroGrid'];
   race: HeroPaperDollInputs['race'];
+  gender: HeroPaperDollInputs['gender'];
   armorSprites: NonNullable<HeroPaperDollInputs['armorSprites']>;
   armorDefs: NonNullable<HeroPaperDollInputs['armorDefs']>;
   spec: ReturnType<typeof buildHeroPaperDollSpec>;
@@ -252,6 +270,7 @@ function getLocalHeroPaperDollSpec(inputs: HeroPaperDollInputs) {
     cached &&
     cached.heroGrid === inputs.heroGrid &&
     cached.race === inputs.race &&
+    cached.gender === inputs.gender &&
     cached.armorSprites.helm === sprites.helm &&
     cached.armorSprites.chest === sprites.chest &&
     cached.armorSprites.legs === sprites.legs &&
@@ -270,6 +289,7 @@ function getLocalHeroPaperDollSpec(inputs: HeroPaperDollInputs) {
   localHeroPaperDollCache = {
     heroGrid: inputs.heroGrid,
     race: inputs.race,
+    gender: inputs.gender,
     armorSprites: { ...sprites },
     armorDefs: { ...defs },
     spec,
@@ -286,6 +306,7 @@ function getNpcPaperDollSpec(owner: object, inputs: NpcPaperDollInputs) {
     cached.spriteKey === inputs.spriteKey &&
     cached.occupation === inputs.occupation &&
     cached.race === inputs.race &&
+    cached.gender === inputs.gender &&
     cached.guardKind === inputs.guardKind &&
     cached.isElder === inputs.isElder
   ) {
@@ -3624,6 +3645,9 @@ export function renderGameWorld(
   ctx.save();
   ctx.translate(-camX, -camY);
 
+  const isOverworld = !state.zoneKind || state.zoneKind === 'overworld';
+  const regionId: RegionId = state.regionId ?? 'heartlands';
+
   // 1. Render Terrain & Structures
   for (let ty = startTy; ty <= endTy; ty++) {
     for (let tx = startTx; tx <= endTx; tx++) {
@@ -3638,17 +3662,62 @@ export function renderGameWorld(
       const py = ty * TILE_SIZE;
       drawTile(ctx, tile, tx, ty, px, py, state.time, state.getTile, state.zoneKind);
 
-      if ((!state.zoneKind || state.zoneKind === 'overworld') && state.tileHp) {
+      if (isOverworld && state.tileHp) {
         const hpObj = state.tileHp.get(`${tx},${ty}`);
         if (hpObj && hpObj.hp < hpObj.maxHp) {
           drawStructureDamageOverlay(ctx, tile, px, py, hpObj.hp, hpObj.maxHp, tx, ty);
         }
       }
+    }
+  }
 
-      if (!state.zoneKind || state.zoneKind === 'overworld') {
-        const crop = state.crops.get(`${tx},${ty}`);
-        if (crop) {
-          drawCrop(ctx, crop, px, py);
+  // 1b. Classic 2D JRPG Landscape Pass (Organic biome blending, autotiled shorelines, terraced cliffs, stairs & waterfalls)
+  if (isOverworld) {
+    drawBiomeEdgeBlending(
+      ctx,
+      startTx,
+      endTx,
+      startTy,
+      endTy,
+      state.getTile,
+      state.getElevation
+    );
+    drawAutotiledWaterShoreline(
+      ctx,
+      startTx,
+      endTx,
+      startTy,
+      endTy,
+      state.getTile,
+      regionId,
+      state.time,
+      state.timeOfDay,
+      state.getElevation
+    );
+    if (state.getElevation) {
+      drawHillElevationOverlay(
+        ctx,
+        startTx,
+        endTx,
+        startTy,
+        endTy,
+        state.getTile,
+        state.getElevation,
+        state.isHillRamp ?? (() => false),
+        regionId,
+        state.time,
+        state.hasCliffStair
+      );
+    }
+
+    // Crops drawn after terrain blending so shoots stay crisp above soil
+    if (state.crops.size > 0) {
+      for (let ty = startTy; ty <= endTy; ty++) {
+        for (let tx = startTx; tx <= endTx; tx++) {
+          const crop = state.crops.get(`${tx},${ty}`);
+          if (crop) {
+            drawCrop(ctx, crop, tx * TILE_SIZE, ty * TILE_SIZE);
+          }
         }
       }
     }
@@ -3698,7 +3767,18 @@ export function renderGameWorld(
         if (isTreeNodeType(node.type)) {
           visibleTrees.push(node);
         } else {
-          drawResourceNode(ctx, node, state.time, isNodeSnowy(node), false);
+          const nodeElev = isOverworld && state.getElevation ? state.getElevation(node.tx, node.ty) : 0;
+          const onSouthCliff =
+            nodeElev > 0 && state.getElevation ? state.getElevation(node.tx, node.ty + 1) < nodeElev : false;
+          const lift = onSouthCliff ? 9 : nodeElev * 2;
+          if (lift > 0) {
+            ctx.save();
+            ctx.translate(0, -lift);
+            drawResourceNode(ctx, node, state.time, isNodeSnowy(node), false);
+            ctx.restore();
+          } else {
+            drawResourceNode(ctx, node, state.time, isNodeSnowy(node), false);
+          }
         }
       }
     }
@@ -3835,16 +3915,27 @@ export function renderGameWorld(
 
   for (const tree of visibleTrees) {
     const dims = TREE_SIZE_DIMENSIONS[tree.sizeVariant ?? 'standard'];
+    const treeElev = isOverworld && state.getElevation ? state.getElevation(tree.tx, tree.ty) : 0;
+    const onSouthCliff =
+      treeElev > 0 && state.getElevation ? state.getElevation(tree.tx, tree.ty + 1) < treeElev : false;
+    const treeLift = treeElev * 3 + (onSouthCliff ? 6 : 0);
     const baseCenterX = tree.tx * TILE_SIZE + 16;
     const baseY = tree.ty * TILE_SIZE + 26;
     const playerBehind =
       Math.abs(state.player.x - baseCenterX) <= Math.max(16, dims.rx + 8) &&
       state.player.y < baseY &&
-      state.player.y >= baseY - dims.h + 4;
+      state.player.y >= baseY - dims.h - treeLift + 4;
     actors.push({
       y: baseY,
       draw: () => {
-        drawResourceNode(ctx, tree, state.time, isNodeSnowy(tree), playerBehind);
+        if (treeLift > 0) {
+          ctx.save();
+          ctx.translate(0, -treeLift);
+          drawResourceNode(ctx, tree, state.time, isNodeSnowy(tree), playerBehind);
+          ctx.restore();
+        } else {
+          drawResourceNode(ctx, tree, state.time, isNodeSnowy(tree), playerBehind);
+        }
       },
     });
   }
@@ -3864,6 +3955,7 @@ export function renderGameWorld(
           spriteKey: npc.spriteKey,
           occupation: npc.occupation,
           race: npc.race,
+          gender: npc.gender,
           guardKind: npc.guardKind,
           isElder: npc.isElder,
         });
@@ -4287,6 +4379,7 @@ export function renderGameWorld(
           spriteKey: col.spriteKey,
           occupation: col.role,
           race: col.race,
+          gender: col.gender,
         });
         const moving = Math.hypot(col.vx ?? 0, col.vy ?? 0) > 2;
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
@@ -4320,14 +4413,29 @@ export function renderGameWorld(
     actors.push({
       y: en.y,
       draw: () => {
-        ctx.fillStyle = 'rgba(0,0,0,0.45)';
-        ctx.fillRect(en.x - (en.kind === 'plague_rider' ? 14 : 10), en.y + 10, en.kind === 'plague_rider' ? 28 : 20, 5);
+        const isWideMob =
+          en.kind === 'plague_rider' ||
+          en.kind === 'frost_wyvern' ||
+          en.kind === 'sun_griffin' ||
+          en.kind === 'ember_phoenix' ||
+          en.kind === 'mire_basilisk';
+        ctx.fillStyle = en.kind === 'ember_phoenix' ? 'rgba(255, 110, 28, 0.28)' : 'rgba(0,0,0,0.45)';
+        ctx.fillRect(en.x - (isWideMob ? 14 : 10), en.y + 10, isWideMob ? 28 : 20, 5);
 
         if (en.windupTimer > 0) {
-          ctx.strokeStyle = en.kind === 'necromancer' ? '#b678db' : '#e05545';
+          ctx.strokeStyle =
+            en.kind === 'necromancer'
+              ? '#b678db'
+              : en.kind === 'frost_wyvern' || en.kind === 'mana_slime'
+                ? '#7aeaff'
+                : en.kind === 'forest_dryad' || en.kind === 'mire_basilisk'
+                  ? '#6be87a'
+                  : en.kind === 'ember_phoenix' || en.kind === 'sun_griffin'
+                    ? '#ffae3b'
+                    : '#e05545';
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(en.x, en.y, 16 + Math.sin(state.time * 28) * 2, 0, Math.PI * 2);
+          ctx.arc(en.x, en.y, (isWideMob ? 19 : 16) + Math.sin(state.time * 28) * 2, 0, Math.PI * 2);
           ctx.stroke();
         } else if (en.kind === 'crypt_knight' && en.staggerTimer <= 0 && en.aiState === 'hunt') {
           const guardAng = en.lookAngle ?? (en.facing >= 0 ? 0 : Math.PI);
@@ -4382,6 +4490,8 @@ export function renderGameWorld(
       draw: () => {
         const spec = buildHeroPaperDollSpec({
           heroGrid: isValidSpriteGrid(rp.sprite) ? rp.sprite : NAMED_SPRITES.hero,
+          race: rp.race,
+          gender: rp.gender,
         });
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
         ctx.fillRect(rp.x - 10, rp.y + 10, 20, 5);
@@ -4412,6 +4522,7 @@ export function renderGameWorld(
       const spec = getLocalHeroPaperDollSpec({
         heroGrid: baseGrid,
         race: p.race,
+        gender: p.gender,
         armorSprites: p.armorSprites,
         armorDefs: p.armorDefs,
       });
@@ -4776,6 +4887,70 @@ export function renderGameWorld(
         ctx.fillRect(Math.round(ex), Math.round(ey), 2, 2);
       }
     }
+
+    // 7b. Ambient Isekai Mana Motes / Dusk Fireflies / Province Sparks (zero per-frame allocations)
+    const isTwilightOrNight = state.timeOfDay > 0.48 || state.timeOfDay < 0.1;
+    const regionId = state.regionId ?? 'heartlands';
+    const moteCount =
+      state.weather === 'rain' || state.weather === 'frost_gale'
+        ? 12
+        : isTwilightOrNight
+          ? 28
+          : 20;
+    for (let i = 0; i < moteCount; i++) {
+      const shimmer = 0.5 + 0.5 * Math.sin(state.time * (1.8 + (i % 4) * 0.55) + i * 2.13);
+      if (shimmer < 0.18) continue;
+      let mx: number;
+      let my: number;
+      let color: string;
+      const sz = i % 5 === 0 && shimmer > 0.72 ? 3 : 2;
+      if (regionId === 'ashen_marches') {
+        mx = ((i * 149 + Math.sin(state.time * 1.4 + i) * 26) % width + width) % width;
+        my = height - ((i * 97 + state.time * (26 + (i % 3) * 10)) % height);
+        color =
+          i % 3 === 0
+            ? `rgba(255, 214, 108, ${(0.22 + shimmer * 0.45).toFixed(2)})`
+            : `rgba(255, 106, 36, ${(0.2 + shimmer * 0.42).toFixed(2)})`;
+      } else if (regionId === 'thornmire_fen') {
+        mx = ((i * 163 + Math.sin(state.time * 0.65 + i * 1.7) * 38) % width + width) % width;
+        my = ((i * 113 + Math.cos(state.time * 0.55 + i) * 22 - state.time * 6) % height + height) % height;
+        color =
+          i % 3 === 0
+            ? `rgba(176, 146, 255, ${(0.16 + shimmer * 0.36).toFixed(2)})`
+            : `rgba(98, 242, 198, ${(0.18 + shimmer * 0.4).toFixed(2)})`;
+      } else if (regionId === 'frostfang_reach') {
+        mx = ((i * 157 + state.time * (8 + (i % 3) * 4)) % width + width) % width;
+        my = ((i * 101 + Math.sin(state.time * 0.9 + i * 1.4) * 18) % height + height) % height;
+        color =
+          i % 2 === 0
+            ? `rgba(164, 240, 255, ${(0.16 + shimmer * 0.36).toFixed(2)})`
+            : `rgba(220, 232, 255, ${(0.14 + shimmer * 0.32).toFixed(2)})`;
+      } else if (regionId === 'suncrest_highlands') {
+        mx = ((i * 173 + state.time * (10 + (i % 3) * 3)) % width + width) % width;
+        my = ((i * 107 + Math.sin(state.time * 0.8 + i * 1.9) * 20 - state.time * 5) % height + height) % height;
+        color =
+          i % 3 === 0
+            ? `rgba(255, 246, 184, ${(0.18 + shimmer * 0.38).toFixed(2)})`
+            : `rgba(248, 194, 86, ${(0.16 + shimmer * 0.34).toFixed(2)})`;
+      } else {
+        // Heartlands: warm dawn/day mana spores & glowing golden-lime fireflies after dusk
+        mx = ((i * 167 + Math.sin(state.time * 0.75 + i * 1.6) * 32 + state.time * 4) % width + width) % width;
+        my = ((i * 109 + Math.cos(state.time * 0.7 + i * 1.2) * 20 - state.time * 7) % height + height) % height;
+        if (isTwilightOrNight) {
+          color =
+            i % 4 === 0
+              ? `rgba(148, 236, 255, ${(0.22 + shimmer * 0.44).toFixed(2)})`
+              : `rgba(246, 234, 120, ${(0.24 + shimmer * 0.5).toFixed(2)})`;
+        } else {
+          color =
+            i % 3 === 0
+              ? `rgba(154, 238, 255, ${(0.14 + shimmer * 0.28).toFixed(2)})`
+              : `rgba(255, 224, 126, ${(0.14 + shimmer * 0.28).toFixed(2)})`;
+        }
+      }
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.round(mx), Math.round(my), sz, sz);
+    }
   }
 
   // 8. Stealth Tactical Cone Outlines & Floating Combat Text (above darkness for readability)
@@ -4792,6 +4967,37 @@ export function renderGameWorld(
       ctx.strokeStyle = cone.stroke;
       ctx.lineWidth = 1.3;
       ctx.stroke();
+    }
+  }
+  // 8a. Drifting Overhead Cloud Shadows & Back-of-Hill Stair Indicators (Overworld)
+  if (isOverworld) {
+    drawDriftingCloudShadows(
+      ctx,
+      camX,
+      camY,
+      width,
+      height,
+      state.time,
+      state.timeOfDay,
+      state.weather,
+      regionId
+    );
+    if (state.showHillStairIndicators !== false && state.getElevation && state.hasCliffStair) {
+      drawHillStairIndicators(
+        ctx,
+        startTx,
+        endTx,
+        startTy,
+        endTy,
+        state.getElevation,
+        state.hasCliffStair,
+        state.player.x,
+        state.player.y,
+        state.time,
+        state.timeOfDay,
+        state.cliffStairHint,
+        state.getTile
+      );
     }
   }
   // 8b. Stronghold Banner Nameplates (Overworld)
@@ -4814,11 +5020,45 @@ export function renderGameWorld(
     }
   }
 
-  // 8c. Profession Sign Plaques (Overworld nearby or hovered)
+  // 8c. Sanctuary / Waystone Arcane Rings & Profession Sign Plaques (Overworld)
   if (!state.zoneKind || state.zoneKind === 'overworld') {
     for (let ty = startTy - 1; ty <= endTy + 1; ty++) {
       for (let tx = startTx - 1; tx <= endTx + 1; tx++) {
-        if (state.getTile(tx, ty) !== 'profession_sign') continue;
+        const tileKind = state.getTile(tx, ty);
+        if (tileKind === 'hearth' || tileKind === 'region_gate') {
+          const cx = tx * TILE_SIZE + 16;
+          const cy = ty * TILE_SIZE + 18;
+          const isHearth = tileKind === 'hearth';
+          const pulse = 0.5 + 0.5 * Math.sin(state.time * (isHearth ? 2.4 : 2.9) + tx);
+          const rx = isHearth ? 44 + pulse * 4 : 34 + pulse * 3;
+          const ry = isHearth ? 26 + pulse * 2.5 : 20 + pulse * 2;
+
+          ctx.strokeStyle = isHearth
+            ? `rgba(255, 204, 92, ${(0.18 + pulse * 0.16).toFixed(3)})`
+            : `rgba(126, 226, 255, ${(0.22 + pulse * 0.18).toFixed(3)})`;
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Orbiting pixel embers (Hearth) or arcane rune sparks (Waystone gate)
+          const orbCount = 6;
+          for (let k = 0; k < orbCount; k++) {
+            const ang = state.time * (isHearth ? 0.65 : -0.9) + (k * Math.PI * 2) / orbCount;
+            const ox = cx + Math.cos(ang) * rx;
+            const oy = cy + Math.sin(ang) * ry;
+            ctx.fillStyle = isHearth
+              ? k % 2 === 0
+                ? 'rgba(255, 232, 132, 0.78)'
+                : 'rgba(255, 132, 42, 0.72)'
+              : k % 2 === 0
+                ? 'rgba(164, 244, 255, 0.82)'
+                : 'rgba(186, 146, 255, 0.76)';
+            ctx.fillRect(Math.round(ox) - 1, Math.round(oy) - 1, 2, 2);
+          }
+          continue;
+        }
+        if (tileKind !== 'profession_sign') continue;
         const sx = tx * TILE_SIZE + 16;
         const sy = ty * TILE_SIZE - 6;
         const isHovered = state.hoverTile.tx === tx && state.hoverTile.ty === ty;

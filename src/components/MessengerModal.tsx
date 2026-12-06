@@ -11,10 +11,12 @@ import {
   Radio,
   CheckCircle2,
   Clock,
+  Shuffle,
 } from 'lucide-react';
 import { GameSimulation } from '../engine/simulation';
 import { ITEM_CATALOG } from '../engine/catalog';
 import { CARAVAN_CAPACITY, getCaravanCargoTotal } from '../engine/economy';
+import { getElderRavenPrompts } from '../engine/offlineDM';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
@@ -83,6 +85,7 @@ export function MessengerModal({
   );
   const [birdKind, setBirdKind] = useState<'raven' | 'pigeon'>('raven');
   const [elderMsg, setElderMsg] = useState('');
+  const [promptOffset, setPromptOffset] = useState(0);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Supply request form state
@@ -379,12 +382,8 @@ export function MessengerModal({
                     </div>
 
                     {/* Quick inquiries */}
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        'Report town shortages and caravan status.',
-                        'Are roads safe from raiders today?',
-                        'Prepare trade surplus for our stronghold.',
-                      ].map((prompt) => (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {getElderRavenPrompts(selectedTownEntry.town.name, promptOffset).map((prompt) => (
                         <button
                           key={prompt}
                           type="button"
@@ -394,6 +393,15 @@ export function MessengerModal({
                           {prompt}
                         </button>
                       ))}
+                      <button
+                        type="button"
+                        onClick={() => setPromptOffset((v) => v + 1)}
+                        className="rpg-btn px-2 py-1 text-[11px] text-[#f0cf7b] inline-flex items-center gap-1 cursor-pointer"
+                        title="Show more scroll questions"
+                      >
+                        <Shuffle className="w-3 h-3" />
+                        More
+                      </button>
                     </div>
 
                     <form

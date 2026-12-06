@@ -3,6 +3,7 @@ import { X, Eraser, PaintBucket, FlipHorizontal2, Sparkles, Check, Lock } from '
 import {
   ArmorDef,
   ArmorSlot,
+  CharacterGender,
   CharacterSave,
   MountId,
   PaperDollView,
@@ -86,6 +87,7 @@ interface PixelStudioModalProps {
   canSpendMaterials: boolean;
   onSaveHeroSprite: (sprite: PixelGrid16) => void;
   onSaveHeroViews?: (views: { left: PixelGrid16; center: PixelGrid16; right: PixelGrid16 }) => void;
+  onChangeHeroGender?: (gender: CharacterGender) => void;
   onSaveMountSprite?: (mountId: Exclude<MountId, 'none'>, sprite: PixelGrid16) => void;
   onSaveItemSprite: (kind: 'weapon' | 'shield' | 'armor' | 'spell', id: string, sprite: PixelGrid16) => boolean;
   onForgeWeapon: (weapon: WeaponDef, cost: ForgeCost, equipSlot?: 'main' | 'offhand') => boolean;
@@ -103,6 +105,7 @@ export function PixelStudioModal({
   canSpendMaterials,
   onSaveHeroSprite,
   onSaveHeroViews,
+  onChangeHeroGender,
   onSaveMountSprite,
   onSaveItemSprite,
   onForgeWeapon,
@@ -199,7 +202,13 @@ export function PixelStudioModal({
           ? SPRITE_ASHBORN_HERO
           : DEFAULT_HERO_SPRITE;
 
-  const generateDefaultBaseView = (view: PaperDollView, useRaceOnly = false): PixelGrid16 => {
+  const [draftGender, setDraftGender] = useState<CharacterGender>(character.gender ?? 'male');
+
+  const generateDefaultBaseView = (
+    view: PaperDollView,
+    useRaceOnly = false,
+    genderOverride?: CharacterGender
+  ): PixelGrid16 => {
     const heroGrid =
       !useRaceOnly && isValidSpriteGrid(character.sprite)
         ? character.sprite
@@ -207,6 +216,7 @@ export function PixelStudioModal({
     const baseSpec = buildHeroPaperDollSpec({
       heroGrid,
       race: character.race,
+      gender: genderOverride ?? draftGender,
     });
     return renderPaperDollBaseToGrid(baseSpec, view);
   };
@@ -776,6 +786,7 @@ export function PixelStudioModal({
                   <LayeredHeroIcon
                     character={character}
                     view={activeDollView}
+                    overrideGender={draftGender}
                     overridePaperDollViews={dollViews}
                     hideArmorOverlays={!previewEquippedGear}
                     size={38}
@@ -787,27 +798,64 @@ export function PixelStudioModal({
             </div>
 
             {tab === 'hero' && (
-              <div className="flex items-center gap-1 p-1 bg-[#0b0d12] rounded-lg border border-[#242938]">
-                {(
-                  [
-                    { id: 'left', label: 'Left View' },
-                    { id: 'center', label: 'Center View' },
-                    { id: 'right', label: 'Right View' },
-                  ] as { id: PaperDollView; label: string }[]
-                ).map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => switchDollView(v.id)}
-                    className={`flex-1 py-1.5 px-2 rounded text-xs font-semibold transition-colors cursor-pointer ${
-                      activeDollView === v.id
-                        ? 'bg-amber-500 text-[#0d0f14]'
-                        : 'text-[#9fa4b5] hover:text-[#f5efe4]'
-                    }`}
-                  >
-                    {v.label}
-                  </button>
-                ))}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 px-2 py-1 bg-[#0b0d12] rounded border border-[#242938]">
+                  <span className="text-[11px] font-semibold text-[#9fa4b5]">Gender Sprite</span>
+                  <div className="flex items-center gap-1">
+                    {(['male', 'female'] as const).map((g) => (
+                      <button
+                        key={g}
+                        type="button"
+                        aria-pressed={draftGender === g}
+                        onClick={() => {
+                          if (draftGender === g) return;
+                          setDraftGender(g);
+                          const nextViews = {
+                            left: generateDefaultBaseView('left', false, g),
+                            center: generateDefaultBaseView('center', false, g),
+                            right: generateDefaultBaseView('right', false, g),
+                          };
+                          setDollViews(nextViews);
+                          setGrid([...nextViews[activeDollView]]);
+                          setDirtyHero(false);
+                          onChangeHeroGender?.(g);
+                          setFeedback(
+                            `Switched to ${g === 'female' ? 'Female' : 'Male'} ${character.race} base sprite.`
+                          );
+                        }}
+                        className={`px-2.5 py-1 rounded text-[11px] font-semibold border transition-colors cursor-pointer ${
+                          draftGender === g
+                            ? 'bg-amber-500 border-amber-300 text-[#0d0f14]'
+                            : 'bg-[#121620] border-[#2c3140] text-[#9fa4b5] hover:text-[#f5efe4]'
+                        }`}
+                      >
+                        {g === 'female' ? 'Female' : 'Male'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 p-1 bg-[#0b0d12] rounded-lg border border-[#242938]">
+                  {(
+                    [
+                      { id: 'left', label: 'Left View' },
+                      { id: 'center', label: 'Center View' },
+                      { id: 'right', label: 'Right View' },
+                    ] as { id: PaperDollView; label: string }[]
+                  ).map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => switchDollView(v.id)}
+                      className={`flex-1 py-1.5 px-2 rounded text-xs font-semibold transition-colors cursor-pointer ${
+                        activeDollView === v.id
+                          ? 'bg-amber-500 text-[#0d0f14]'
+                          : 'text-[#9fa4b5] hover:text-[#f5efe4]'
+                      }`}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -1056,6 +1104,7 @@ export function PixelStudioModal({
                               <LayeredHeroIcon
                                 character={character}
                                 view={v.id}
+                                overrideGender={draftGender}
                                 overridePaperDollViews={dollViews}
                                 hideArmorOverlays={!previewEquippedGear}
                                 size={76}
@@ -1108,6 +1157,7 @@ export function PixelStudioModal({
                       <LayeredHeroIcon
                         character={character}
                         view={itemPreviewView}
+                        overrideGender={draftGender}
                         size={88}
                         pose={previewPose}
                         animTime={animTime}
