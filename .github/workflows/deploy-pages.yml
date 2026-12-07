@@ -1,3 +1,4 @@
+
 name: Deploy My Pixel Life Beta
 
 on:
@@ -7,6 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -47,4 +49,3 @@ jobs:
       - name: Publish beta
         id: deployment
         uses: actions/deploy-pages@v4
-                                       
