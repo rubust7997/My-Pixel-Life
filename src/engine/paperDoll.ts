@@ -1035,7 +1035,16 @@ export function buildNpcPaperDollSpec(params: {
     skin,
     skinShadow: shadeColor(skin, -26),
     skinHi: shadeColor(skin, 16),
-    eye: race === 'ashborn' || race === 'elf' || isFemale ? raceEye : spec.eye,
+    eye:
+      race === 'ashborn' ||
+      race === 'elf' ||
+      race === 'goblin' ||
+      race === 'orc' ||
+      race === 'kobold' ||
+      race === 'skeleton' ||
+      isFemale
+        ? raceEye
+        : spec.eye,
     beard: isFemale ? undefined : race === 'dwarf' ? spec.beard ?? hair : race === 'elf' ? undefined : spec.beard,
     beardHi: isFemale ? undefined : race === 'dwarf' ? spec.beardHi ?? hairHi : race === 'elf' ? undefined : spec.beardHi,
   });
@@ -4697,6 +4706,208 @@ const ENEMY_DOLL_SPECS: Partial<Record<EnemyKind, PaperDollSpec>> = {
     pauldrons: { main: '#ebe3d0', hi: '#ffffff' },
     heldTool: 'none',
   },
+  goblin_raider: {
+    skin: '#63963b',
+    skinHi: '#8fc45e',
+    skinShadow: '#395c1e',
+    eye: '#ffd23f',
+    hair: '#22261c',
+    hairHi: '#3d4532',
+    elfEars: true,
+    spriteScaleX: 0.9,
+    spriteScaleY: 0.78,
+    headgear: 'none',
+    headgearMain: '#473423',
+    headgearHi: '#6b4e35',
+    headgearTrim: '#cfa15a',
+    bodyStyle: 'leather',
+    chestMain: '#593e27',
+    chestHi: '#805a39',
+    chestShadow: '#362315',
+    chestTrim: '#cfa15a',
+    sleeveMain: '#4a3320',
+    sleeveHi: '#6e4d30',
+    forearmColor: '#63963b',
+    forearmHi: '#8fc45e',
+    gloveColor: '#362519',
+    pantsMain: '#382c21',
+    pantsHi: '#574534',
+    bootMain: '#261b12',
+    bootHi: '#423021',
+    bootSole: '#120c08',
+    pauldrons: { main: '#69666e', hi: '#a39eab' },
+    heldTool: 'none',
+  },
+  orc_brute: {
+    skin: '#4f7d3a',
+    skinHi: '#74ab57',
+    skinShadow: '#2b4a1e',
+    eye: '#ff4d3b',
+    hair: '#1c1816',
+    hairHi: '#38302c',
+    stocky: true,
+    spriteScaleX: 1.24,
+    spriteScaleY: 1.14,
+    headgear: 'none',
+    headgearMain: '#403c45',
+    headgearHi: '#6e6875',
+    headgearTrim: '#b83227',
+    bodyStyle: 'plate',
+    chestMain: '#473427',
+    chestHi: '#6e503c',
+    chestShadow: '#291c14',
+    chestTrim: '#b83227',
+    sleeveMain: '#4f7d3a',
+    sleeveHi: '#74ab57',
+    forearmColor: '#545059',
+    forearmHi: '#8a8591',
+    gloveColor: '#2e221b',
+    pantsMain: '#332419',
+    pantsHi: '#523b2a',
+    bootMain: '#242229',
+    bootHi: '#494552',
+    bootSole: '#100e12',
+    pauldrons: { main: '#6f6c78', hi: '#b5b1c2' },
+    heldTool: 'none',
+  },
+  kobold_scout: {
+    skin: '#b85c34',
+    skinHi: '#de8054',
+    skinShadow: '#783418',
+    eye: '#ffc93b',
+    hair: '#6e2e16',
+    hairHi: '#9e4726',
+    horns: true,
+    elfEars: true,
+    spriteScaleX: 0.9,
+    spriteScaleY: 0.8,
+    headgear: 'none',
+    headgearMain: '#473626',
+    headgearHi: '#6e543c',
+    headgearTrim: '#d99843',
+    bodyStyle: 'leather',
+    chestMain: '#473626',
+    chestHi: '#6b5139',
+    chestShadow: '#291e14',
+    chestTrim: '#d99843',
+    sleeveMain: '#8f4222',
+    sleeveHi: '#b85c34',
+    forearmColor: '#b85c34',
+    forearmHi: '#de8054',
+    gloveColor: '#36271a',
+    pantsMain: '#382a1e',
+    pantsHi: '#574230',
+    bootMain: '#261b12',
+    bootHi: '#453121',
+    bootSole: '#120d09',
+    heldTool: 'none',
+  },
+  forest_dryad: {
+    skin: '#94bf86',
+    skinHi: '#c5e8b7',
+    skinShadow: '#54784a',
+    eye: '#e2ff85',
+    hair: '#295732',
+    hairHi: '#52a360',
+    gender: 'female',
+    hairStyle: 'long',
+    hairRibbon: '#ff9ec7',
+    skirtHem: true,
+    elfEars: true,
+    headgear: 'none',
+    headgearMain: '#2d5c37',
+    headgearHi: '#58a866',
+    headgearTrim: '#ff9ec7',
+    bodyStyle: 'robe',
+    chestMain: '#32633c',
+    chestHi: '#57a163',
+    chestShadow: '#1b3821',
+    chestTrim: '#8ef09c',
+    sleeveMain: '#5c3f26',
+    sleeveHi: '#855c39',
+    forearmColor: '#94bf86',
+    forearmHi: '#c5e8b7',
+    gloveColor: '#417d4c',
+    pantsMain: '#24472c',
+    pantsHi: '#3d7548',
+    bootMain: '#3d2817',
+    bootHi: '#614126',
+    bootSole: '#171009',
+    cloakColor: '#254d2e',
+    cloakHi: '#4a9459',
+    pauldrons: { main: '#3f8a4c', hi: '#8ef09c' },
+    heldTool: 'none',
+  },
+  demon_general: {
+    skin: '#3a2a42',
+    skinHi: '#5d4569',
+    skinShadow: '#1e1524',
+    eye: '#ff9a36',
+    hair: '#140e1a',
+    hairHi: '#2e223b',
+    horns: true,
+    stocky: true,
+    spriteScaleX: 1.18,
+    spriteScaleY: 1.16,
+    headgear: 'barbute_helm',
+    headgearMain: '#231b2e',
+    headgearHi: '#4a3b5e',
+    headgearTrim: '#f2b84b',
+    bodyStyle: 'plate',
+    chestMain: '#251d30',
+    chestHi: '#463759',
+    chestShadow: '#120d17',
+    chestTrim: '#ff641f',
+    sleeveMain: '#1e1726',
+    sleeveHi: '#3d304d',
+    forearmColor: '#2c2238',
+    forearmHi: '#524166',
+    gloveColor: '#16111c',
+    pantsMain: '#1b1521',
+    pantsHi: '#362b42',
+    bootMain: '#140f1a',
+    bootHi: '#2f243b',
+    bootSole: '#09070c',
+    cloakColor: '#6e1018',
+    cloakHi: '#b8222c',
+    pauldrons: { main: '#3d2f4a', hi: '#f2b84b' },
+    heldTool: 'none',
+  },
+  demon_king: {
+    skin: '#2e2038',
+    skinHi: '#523b63',
+    skinShadow: '#160f1c',
+    eye: '#ffe45e',
+    hair: '#120b17',
+    hairHi: '#291a33',
+    horns: true,
+    stocky: true,
+    spriteScaleX: 1.32,
+    spriteScaleY: 1.28,
+    headgear: 'barbute_helm',
+    headgearMain: '#1b1324',
+    headgearHi: '#423057',
+    headgearTrim: '#f5c542',
+    bodyStyle: 'plate',
+    chestMain: '#20162b',
+    chestHi: '#453259',
+    chestShadow: '#0d0912',
+    chestTrim: '#f5c542',
+    sleeveMain: '#1a1224',
+    sleeveHi: '#3b2b4f',
+    forearmColor: '#2a1e38',
+    forearmHi: '#523d6b',
+    gloveColor: '#140e1a',
+    pantsMain: '#16101f',
+    pantsHi: '#302442',
+    bootMain: '#100b17',
+    bootHi: '#2c203b',
+    bootSole: '#07050a',
+    cloakColor: '#590a17',
+    cloakHi: '#a8182d',
+    pauldrons: { main: '#2a1c38', hi: '#f5c542' },
+    heldTool: 'none',
+  },
 };
 
 function drawEnemyWeaponOverlay(
@@ -4856,115 +5067,227 @@ function drawQuadrupedRig(
   const liftB = opts.moving && !opts.sleeping ? Math.max(0, -Math.cos(opts.walkPhase * 11)) * 2.2 : 0;
   const bob = opts.moving && !opts.sleeping ? Math.abs(Math.cos(opts.walkPhase * 11)) * 1.2 : opts.sleeping ? 3 : 0;
 
-  const bodyCanvas = makePartCanvas(`qbody_${opts.key}`, opts.bodyW + 4, opts.bodyH + 4, (px) => {
+  const bodyShadowDeep = shadeColor(opts.bodyShadow, -12);
+  const bodyMidHi = shadeColor(opts.bodyMain, 12);
+  const headShadow = shadeColor(opts.headMain, -22);
+  const backLegColor = shadeColor(opts.legColor, -24);
+  const backHoofColor = shadeColor(opts.hoofColor, -18);
+
+  const bodyCanvas = makePartCanvas(`qbody_v2_${opts.key}`, opts.bodyW + 4, opts.bodyH + 5, (px) => {
     const ink = '#141013';
     const w = opts.bodyW;
     const h = opts.bodyH;
-    for (let y = 1; y <= h + 1; y++) {
+    // Organic rounded torso silhouette with gentle shoulder & haunch contour
+    const mask: boolean[][] = Array.from({ length: h + 5 }, () => Array(w + 4).fill(false));
+    for (let y = 1; y <= h + 2; y++) {
+      const ny = (y - 1) / Math.max(1, h + 1);
+      const insetL = ny < 0.16 || ny > 0.84 ? 2 : ny < 0.28 || ny > 0.72 ? 1 : 0;
+      const insetR = ny < 0.14 || ny > 0.86 ? 2 : ny < 0.24 || ny > 0.76 ? 1 : 0;
+      for (let x = 1 + insetL; x <= w + 1 - insetR; x++) {
+        // Slight saddle dip along mid-back on larger quadrupeds
+        if (w >= 16 && h >= 7 && y === 1 && x >= Math.floor(w * 0.42) && x <= Math.floor(w * 0.62)) {
+          continue;
+        }
+        mask[y][x] = true;
+      }
+    }
+    const filled = (x: number, y: number) =>
+      y >= 0 && y < h + 5 && x >= 0 && x < w + 4 && mask[y][x];
+    for (let y = 1; y <= h + 2; y++) {
       for (let x = 1; x <= w + 1; x++) {
-        const edge = y === 1 || y === h + 1 || x === 1 || x === w + 1;
-        if ((x === 1 || x === w + 1) && (y === 1 || y === h + 1)) continue;
-        if (edge) px(x, y, ink);
-        else if (y >= h - 1 && opts.belly) px(x, y, opts.belly);
-        else if (y <= 3) px(x, y, opts.bodyHi);
-        else if (x <= 3) px(x, y, opts.bodyShadow);
-        else px(x, y, opts.bodyMain);
+        if (!mask[y][x]) continue;
+        const isEdge = !filled(x - 1, y) || !filled(x + 1, y) || !filled(x, y - 1) || !filled(x, y + 1);
+        if (isEdge) {
+          px(x, y, ink);
+          continue;
+        }
+        const nearTop = !filled(x, y - 2);
+        const nearBot = !filled(x, y + 2);
+        const nearBack = x <= 3;
+        const shoulderBand = x >= w - 3 && y <= Math.ceil(h * 0.6);
+        const dither = (x + y) % 2 === 0;
+        if (nearBot && opts.belly) {
+          px(x, y, opts.belly);
+        } else if (nearBot) {
+          px(x, y, bodyShadowDeep);
+        } else if (y === h && opts.belly && dither) {
+          px(x, y, opts.belly);
+        } else if (nearTop) {
+          px(x, y, opts.bodyHi);
+        } else if (y <= 4 && (dither || shoulderBand)) {
+          px(x, y, bodyMidHi);
+        } else if (nearBack) {
+          px(x, y, y >= h - 1 ? bodyShadowDeep : opts.bodyShadow);
+        } else if (x === 4 && dither) {
+          px(x, y, opts.bodyShadow);
+        } else if (y === h && !dither) {
+          px(x, y, opts.bodyShadow);
+        } else {
+          px(x, y, opts.bodyMain);
+        }
       }
     }
     if (opts.spots) {
-      px(Math.floor(w * 0.35), 3, opts.spots);
-      px(Math.floor(w * 0.35) + 1, 3, opts.spots);
-      px(Math.floor(w * 0.65), 4, opts.spots);
-      px(Math.floor(w * 0.65), 5, opts.spots);
+      const s1x = Math.max(3, Math.floor(w * 0.32));
+      const s2x = Math.min(w - 2, Math.floor(w * 0.66));
+      const drawSpot = (sx: number, sy: number) => {
+        if (filled(sx, sy) && filled(sx + 1, sy) && filled(sx, sy + 1)) {
+          px(sx, sy, opts.spots!);
+          px(sx + 1, sy, opts.spots!);
+          px(sx, sy + 1, shadeColor(opts.spots!, -12));
+          if (filled(sx + 1, sy + 1) && h >= 7) px(sx + 1, sy + 1, opts.spots!);
+        }
+      };
+      drawSpot(s1x, 3);
+      drawSpot(s2x, Math.min(h - 1, 4));
+      if (w >= 18) drawSpot(Math.floor(w * 0.5), 3);
     }
     if (opts.stripe) {
-      for (let x = 3; x <= w - 1; x += 2) px(x, 2, opts.stripe);
+      for (let x = 3; x <= w - 2; x++) {
+        const sy = !filled(x, 1) ? 3 : 2;
+        if (filled(x, sy) && filled(x, sy - 1)) {
+          px(x, sy, x % 2 === 0 ? opts.stripe : shadeColor(opts.stripe, 14));
+        }
+      }
+    }
+    // Subtle front-chest & rump fur tufts on furry beasts
+    if (h >= 7 && opts.horns !== 'snout_croc') {
+      const chestX = w;
+      if (filled(chestX, 4)) px(chestX - 1, 4, opts.bodyHi);
+      if (filled(chestX - 1, 5)) px(chestX - 1, 5, bodyMidHi);
     }
   });
 
-  const headCanvas = makePartCanvas(`qhead_${opts.key}`, 16, 16, (px) => {
+  const headCanvas = makePartCanvas(`qhead_v2_${opts.key}`, 18, 17, (px) => {
     const ink = '#141013';
     if (opts.horns === 'snout_croc') {
-      // Long toothed snout
-      for (let y = 8; y <= 12; y++) {
-        for (let x = 2; x <= 14; x++) {
-          const edge = y === 8 || y === 12 || x === 2 || x === 14;
-          px(x, y, edge ? ink : y === 9 ? opts.headHi : opts.headMain);
+      // Tapered armored croc skull & toothed jaw
+      for (let y = 7; y <= 13; y++) {
+        const xl = y === 7 || y === 13 ? 3 : 2;
+        const xr = y <= 8 ? 11 : y === 9 ? 15 : y <= 12 ? 16 : 14;
+        for (let x = xl; x <= xr; x++) {
+          const edge = y === 7 || y === 13 || x === xl || x === xr || (y === 8 && x > 10);
+          if (edge) px(x, y, ink);
+          else if (y === 8 || (y === 9 && x <= 14)) px(x, y, x % 2 === 0 ? opts.headHi : opts.headMain);
+          else if (y === 12) px(x, y, '#96a874');
+          else px(x, y, y === 11 ? headShadow : opts.headMain);
         }
       }
-      px(5, 8, opts.eye);
-      px(6, 7, ink);
-      px(8, 11, '#f2eee6');
-      px(11, 11, '#f2eee6');
+      // Raised brow ridge & slit eye
+      px(5, 6, ink); px(6, 6, ink); px(7, 6, ink);
+      px(5, 7, opts.headHi); px(6, 7, opts.eye); px(7, 7, ink);
+      // Nostril & interlocking ivory teeth
+      px(14, 9, ink);
+      px(8, 11, '#f2eee6'); px(10, 12, '#e3dcc8'); px(12, 11, '#f2eee6'); px(14, 12, '#e3dcc8');
       return;
     }
 
-    // Standard quadruped head
+    // Contoured quadruped head with rounded crown, cheek shadow & tapered muzzle
+    const hMask: boolean[][] = Array.from({ length: 17 }, () => Array(18).fill(false));
+    const spans: Array<[number, number, number]> = [
+      [5, 6, 11],
+      [6, 5, 12],
+      [7, 4, 12],
+      [8, 4, 14],
+      [9, 4, 15],
+      [10, 4, 15],
+      [11, 5, 14],
+      [12, 6, 13],
+    ];
+    for (const [y, xl, xr] of spans) {
+      for (let x = xl; x <= xr; x++) hMask[y][x] = true;
+    }
+    const hf = (x: number, y: number) => y >= 0 && y < 17 && x >= 0 && x < 18 && hMask[y][x];
     for (let y = 5; y <= 12; y++) {
-      const xl = y === 5 ? 5 : 4;
-      const xr = y >= 9 ? 13 : 11;
-      for (let x = xl; x <= xr; x++) {
-        const edge = y === 5 || y === 12 || x === xl || x === xr;
-        px(x, y, edge ? ink : y <= 7 ? opts.headHi : opts.headMain);
+      for (let x = 4; x <= 15; x++) {
+        if (!hMask[y][x]) continue;
+        const edge = !hf(x - 1, y) || !hf(x + 1, y) || !hf(x, y - 1) || !hf(x, y + 1);
+        if (edge) px(x, y, ink);
+        else if (y <= 7 && x <= 11) px(x, y, opts.headHi);
+        else if (x >= 12 && y === 9) px(x, y, shadeColor(opts.headHi, 8));
+        else if (y === 11 || x === 5) px(x, y, headShadow);
+        else px(x, y, opts.headMain);
       }
     }
-    // Eye & nose
-    px(10, 7, opts.eye);
-    px(12, 10, '#141013');
+    // Expressive eye with subtle dark socket / white glint
+    px(10, 7, ink);
+    px(10, 8, opts.eye);
+    px(11, 8, opts.eye);
+    if (opts.eye !== '#141013') {
+      px(10, 7, shadeColor(opts.eye, 55));
+    } else {
+      px(10, 7, '#f5f2ea');
+    }
+    // Nose & subtle muzzle line
+    px(14, 9, ink);
+    px(14, 10, '#2a2024');
+    px(12, 11, headShadow);
 
     if (opts.horns === 'antlers') {
       const ac = opts.hornColor || '#d9ccb2';
-      px(6, 4, ink);
-      px(6, 3, ac);
-      px(5, 2, ac);
-      px(4, 1, ac);
-      px(7, 2, ac);
-      px(8, 1, ac);
-      px(8, 3, ac);
+      const acHi = shadeColor(ac, 20);
+      const pts: Array<[number, number, string]> = [
+        [6, 4, ac], [6, 3, ac], [5, 2, acHi], [4, 1, acHi],
+        [7, 3, ac], [8, 2, acHi], [9, 1, acHi], [9, 3, ac],
+      ];
+      for (const [ax, ay] of pts) {
+        for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+          if (ay + oy < 5 && !pts.some(([bx, by]) => bx === ax + ox && by === ay + oy)) {
+            px(ax + ox, ay + oy, ink);
+          }
+        }
+      }
+      for (const [ax, ay, c] of pts) px(ax, ay, c);
     } else if (opts.horns === 'curved') {
       const hc = opts.hornColor || '#5c4e43';
-      px(6, 4, hc);
-      px(5, 3, hc);
-      px(4, 3, hc);
-      px(3, 4, ink);
+      const hcHi = shadeColor(hc, 28);
+      px(6, 4, ink); px(7, 4, hcHi); px(8, 4, ink);
+      px(5, 3, ink); px(6, 3, hcHi); px(7, 3, hc);
+      px(4, 2, ink); px(5, 2, hc); px(3, 3, ink); px(4, 3, hc);
+      px(3, 4, ink); px(2, 4, ink);
     } else if (opts.horns === 'tusks') {
-      px(12, 11, '#f2eee6');
-      px(13, 10, '#f2eee6');
-      px(13, 9, ink);
+      px(13, 11, ink); px(14, 11, '#f7f3e6'); px(15, 10, '#ffffff');
+      px(15, 11, ink); px(16, 10, ink); px(15, 9, ink);
+      px(6, 4, ink); px(7, 4, opts.headHi); px(8, 4, ink); px(7, 3, ink);
     } else if (opts.horns === 'ears_long') {
       const ec = opts.earColor || opts.headHi;
       for (let y = 1; y <= 4; y++) {
-        px(5, y, ink);
-        px(6, y, ec);
-        px(8, y, ec);
-        px(9, y, ink);
+        px(5, y, ink); px(6, y, y === 1 ? ink : opts.headMain); px(7, y, y === 1 ? ink : ec); px(8, y, ink);
+        px(9, y, y === 1 ? ink : ec); px(10, y, ink);
       }
+      px(6, 0, ink); px(7, 0, ink); px(9, 0, ink);
     } else if (opts.horns === 'ears_pointed' || opts.horns === 'hound') {
       const ec = opts.earColor || opts.headMain;
-      px(5, 4, ec);
-      px(5, 3, ink);
-      px(7, 4, ec);
-      px(7, 3, ink);
+      const ecIn = opts.horns === 'hound' ? (opts.hornColor || '#6b3e82') : opts.headHi;
+      px(5, 4, ink); px(6, 4, ecIn); px(7, 4, ink); px(6, 3, ec); px(6, 2, ink);
+      px(5, 3, ink); px(7, 3, ink);
+      px(8, 4, ink); px(9, 4, ecIn); px(10, 4, ink); px(9, 3, ec); px(9, 2, ink);
+      px(8, 3, ink); px(10, 3, ink);
       if (opts.horns === 'hound') {
-        px(3, 4, opts.hornColor || '#6b3e82');
+        px(3, 5, ink); px(4, 5, ecIn); px(3, 6, ecIn);
       }
     } else if (opts.horns === 'ears_round') {
-      px(5, 4, opts.headMain);
-      px(6, 4, opts.headHi);
-      px(5, 3, ink);
-      px(6, 3, ink);
+      px(5, 4, ink); px(6, 4, opts.headHi); px(7, 4, opts.headMain); px(8, 4, ink);
+      px(5, 3, ink); px(6, 3, ink); px(7, 3, ink);
     }
   });
 
-  const legCanvas = makePartCanvas(`qleg_${opts.key}`, opts.legW + 2, opts.legH + 2, (px) => {
-    const ink = '#141013';
-    for (let y = 0; y <= opts.legH; y++) {
-      for (let x = 0; x <= opts.legW + 1; x++) {
-        const edge = x === 0 || x === opts.legW + 1 || y === opts.legH;
-        px(x, y, edge ? ink : y >= opts.legH - 2 ? opts.hoofColor : opts.legColor);
+  const makeLeg = (suffix: string, col: string, hoof: string) =>
+    makePartCanvas(`qleg_v2_${opts.key}_${suffix}`, opts.legW + 2, opts.legH + 2, (px) => {
+      const ink = '#141013';
+      const colHi = shadeColor(col, 14);
+      for (let y = 0; y <= opts.legH; y++) {
+        for (let x = 0; x <= opts.legW + 1; x++) {
+          const edge = x === 0 || x === opts.legW + 1 || y === opts.legH;
+          if (edge) px(x, y, ink);
+          else if (y >= opts.legH - 2) px(x, y, hoof);
+          else px(x, y, x === opts.legW && opts.legW >= 2 ? colHi : col);
+        }
       }
-    }
-  });
+    });
+
+  const frontLegCanvas = makeLeg('f', opts.legColor, opts.hoofColor);
+  const backLegCanvas = makeLeg('b', backLegColor, backHoofColor);
 
   ctx.save();
   ctx.scale(s, s);
@@ -4973,57 +5296,83 @@ function drawQuadrupedRig(
   const footY = 9;
   const bodyTop = footY - opts.legH - opts.bodyH + bob;
 
-  // Tail
+  // Outlined animated tail
   const tailWag = Math.sin(opts.walkPhase * 9 + 1.1) * 1.4;
   ctx.save();
-  ctx.translate(-halfW - 1, bodyTop + 3);
+  ctx.translate(-halfW, bodyTop + 3);
   if (opts.tailStyle === 'cotton') {
     ctx.fillStyle = '#141013';
-    ctx.fillRect(-3, -1, 4, 4);
+    ctx.fillRect(-4, -1, 5, 5);
+    ctx.fillStyle = shadeColor(opts.tailColor, -18);
+    ctx.fillRect(-3, 0, 3, 3);
     ctx.fillStyle = opts.tailColor;
-    ctx.fillRect(-2, 0, 2, 2);
+    ctx.fillRect(-3, 0, 2, 2);
   } else if (opts.tailStyle === 'bushy') {
-    ctx.rotate(-0.4 + tailWag * 0.12);
+    ctx.rotate(-0.35 + tailWag * 0.12);
     ctx.fillStyle = '#141013';
-    ctx.fillRect(-6, -1, 7, 4);
+    ctx.fillRect(-7, -1, 8, 5);
+    ctx.fillRect(-8, 0, 2, 3);
     ctx.fillStyle = opts.tailColor;
-    ctx.fillRect(-5, 0, 5, 2);
+    ctx.fillRect(-6, 0, 6, 3);
+    ctx.fillStyle = opts.bodyHi;
+    ctx.fillRect(-6, 0, 5, 1);
+    ctx.fillStyle = opts.belly || '#e8e4dc';
+    ctx.fillRect(-7, 1, 2, 1);
   } else if (opts.tailStyle === 'croc') {
     ctx.rotate(tailWag * 0.08);
     ctx.fillStyle = '#141013';
-    ctx.fillRect(-9, 0, 10, 4);
+    ctx.fillRect(-10, -1, 11, 5);
+    ctx.fillRect(-13, 0, 4, 3);
     ctx.fillStyle = opts.tailColor;
-    ctx.fillRect(-8, 1, 8, 2);
+    ctx.fillRect(-9, 0, 9, 3);
+    ctx.fillRect(-12, 1, 3, 1);
+    ctx.fillStyle = opts.bodyHi;
+    ctx.fillRect(-8, 0, 2, 1);
+    ctx.fillRect(-4, 0, 2, 1);
   } else if (opts.tailStyle === 'curly') {
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-4, -3, 5, 4);
+    ctx.fillRect(-5, -4, 3, 3);
     ctx.fillStyle = opts.tailColor;
     ctx.fillRect(-3, -2, 3, 2);
-    ctx.fillRect(-4, -3, 2, 2);
+    ctx.fillRect(-4, -3, 2, 1);
   } else if (opts.tailStyle === 'long' || opts.tailStyle === 'barbed') {
-    ctx.rotate(0.25 + tailWag * 0.15);
+    ctx.rotate(0.28 + tailWag * 0.14);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-8, -1, 9, 4);
     ctx.fillStyle = opts.tailColor;
     ctx.fillRect(-7, 0, 7, 2);
+    ctx.fillStyle = shadeColor(opts.tailColor, 20);
+    ctx.fillRect(-6, 0, 5, 1);
+    if (opts.tailStyle === 'barbed') {
+      ctx.fillStyle = '#141013';
+      ctx.fillRect(-10, -2, 3, 5);
+      ctx.fillStyle = opts.hornColor || '#b678db';
+      ctx.fillRect(-9, -1, 2, 3);
+    }
   } else {
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-4, -1, 5, 4);
     ctx.fillStyle = opts.tailColor;
     ctx.fillRect(-3, 0, 3, 2);
   }
   ctx.restore();
 
-  // Legs (hidden/tucked if sleeping)
+  // Far-side darkened legs
   if (!opts.sleeping) {
     const legY = bodyTop + opts.bodyH - 1;
-    // Back-side legs
-    ctx.drawImage(legCanvas, -halfW + 2 - stride * 2.2, legY - liftB);
-    ctx.drawImage(legCanvas, halfW - opts.legW - 3 + stride * 2.2, legY - liftA);
+    ctx.drawImage(backLegCanvas, -halfW + 2 - stride * 2.2, legY - liftB);
+    ctx.drawImage(backLegCanvas, halfW - opts.legW - 3 + stride * 2.2, legY - liftA);
   }
 
   // Torso
   ctx.drawImage(bodyCanvas, -halfW - 2, bodyTop - 1);
 
+  // Near-side shaded legs
   if (!opts.sleeping) {
     const legY = bodyTop + opts.bodyH - 1;
-    // Near-side legs
-    ctx.drawImage(legCanvas, -halfW + stride * 2.2, legY - liftA);
-    ctx.drawImage(legCanvas, halfW - opts.legW - 1 - stride * 2.2, legY - liftB);
+    ctx.drawImage(frontLegCanvas, -halfW + stride * 2.2, legY - liftA);
+    ctx.drawImage(frontLegCanvas, halfW - opts.legW - 1 - stride * 2.2, legY - liftB);
   }
 
   // Head
@@ -5060,64 +5409,135 @@ function drawAvianRig(
 ) {
   const s = opts.scale ?? 1;
   const stride = opts.moving && !opts.flying && !opts.sleeping ? Math.sin(opts.walkPhase * 13) : 0;
-  const flap = opts.flying ? Math.sin(opts.time * 20) * 0.75 : 0;
+  const flap = opts.flying ? Math.sin(opts.time * 20) * 0.72 : 0;
   const bob = opts.moving && !opts.flying ? Math.abs(Math.cos(opts.walkPhase * 13)) * 1.1 : 0;
+  const bodyShadow = shadeColor(opts.bodyMain, -24);
+  const wingHi = shadeColor(opts.wingColor, 26);
 
-  const bodyCanvas = makePartCanvas(`abody_${opts.key}`, 14, 12, (px) => {
+  const bodyCanvas = makePartCanvas(`abody_v2_${opts.key}`, 16, 13, (px) => {
     const ink = '#141013';
-    for (let y = 3; y <= 9; y++) {
-      for (let x = 2; x <= 10; x++) {
-        const edge = y === 3 || y === 9 || x === 2 || x === 10;
-        px(x, y, edge ? ink : y <= 5 ? opts.bodyHi : opts.bodyMain);
+    // Tapered tail feather fan
+    const tailRows: Array<[number, number, number]> = [
+      [2, 1, 3],
+      [3, 0, 4],
+      [4, 1, 5],
+      [5, 2, 5],
+    ];
+    for (const [y, xl, xr] of tailRows) {
+      for (let x = xl; x <= xr; x++) {
+        const edge = x === xl || y === 2 || (y === 5 && x < 3);
+        px(x, y, edge ? ink : y === 3 ? wingHi : opts.wingColor);
       }
     }
-    // Tail feathers
-    px(1, 3, ink);
-    px(1, 4, opts.wingColor);
-    px(2, 4, opts.wingColor);
+    // Rounded plump avian body
+    const spans: Array<[number, number, number]> = [
+      [3, 5, 11],
+      [4, 4, 12],
+      [5, 3, 13],
+      [6, 3, 13],
+      [7, 4, 13],
+      [8, 4, 12],
+      [9, 5, 11],
+      [10, 6, 10],
+    ];
+    const bm: boolean[][] = Array.from({ length: 13 }, () => Array(16).fill(false));
+    for (const [y, xl, xr] of spans) for (let x = xl; x <= xr; x++) bm[y][x] = true;
+    const bf = (x: number, y: number) => y >= 0 && y < 13 && x >= 0 && x < 16 && bm[y][x];
+    for (let y = 3; y <= 10; y++) {
+      for (let x = 3; x <= 13; x++) {
+        if (!bm[y][x]) continue;
+        const edge = !bf(x - 1, y) || !bf(x + 1, y) || !bf(x, y - 1) || !bf(x, y + 1);
+        if (edge) px(x, y, ink);
+        else if (y <= 5) px(x, y, opts.bodyHi);
+        else if (y >= 9 || x === 4) px(x, y, bodyShadow);
+        else px(x, y, x >= 11 && y <= 7 ? opts.bodyHi : opts.bodyMain);
+      }
+    }
   });
 
-  const headCanvas = makePartCanvas(`ahead_${opts.key}`, 10, 10, (px) => {
+  const wingCanvas = makePartCanvas(`awing_v2_${opts.key}`, 10, 7, (px) => {
     const ink = '#141013';
-    for (let y = 2; y <= 6; y++) {
-      for (let x = 2; x <= 6; x++) {
-        const edge = y === 2 || y === 6 || x === 2 || x === 6;
-        px(x, y, edge ? ink : opts.headColor);
+    const rows = [
+      '..oooooo..',
+      '.oHHHHHoo.',
+      'oHWWWWWWHo',
+      'oWWWWWWWWo',
+      '.ooWWooWo.',
+      '...oo..oo.',
+    ];
+    for (let y = 0; y < rows.length; y++) {
+      for (let x = 0; x < rows[y].length; x++) {
+        const ch = rows[y][x];
+        if (ch === 'o') px(x, y, ink);
+        else if (ch === 'H') px(x, y, wingHi);
+        else if (ch === 'W') px(x, y, opts.wingColor);
       }
     }
+  });
+
+  const headCanvas = makePartCanvas(`ahead_v2_${opts.key}`, 12, 11, (px) => {
+    const ink = '#141013';
+    const headHi = shadeColor(opts.headColor, 22);
+    const spans: Array<[number, number, number]> = [
+      [2, 3, 6],
+      [3, 2, 7],
+      [4, 2, 7],
+      [5, 2, 7],
+      [6, 2, 7],
+      [7, 3, 6],
+    ];
+    const hm: boolean[][] = Array.from({ length: 11 }, () => Array(12).fill(false));
+    for (const [y, xl, xr] of spans) for (let x = xl; x <= xr; x++) hm[y][x] = true;
+    const hf = (x: number, y: number) => y >= 0 && y < 11 && x >= 0 && x < 12 && hm[y][x];
+    for (let y = 2; y <= 7; y++) {
+      for (let x = 2; x <= 7; x++) {
+        if (!hm[y][x]) continue;
+        const edge = !hf(x - 1, y) || !hf(x + 1, y) || !hf(x, y - 1) || !hf(x, y + 1);
+        px(x, y, edge ? ink : y === 3 ? headHi : opts.headColor);
+      }
+    }
+    // Bright eye with dark pupil/rim
     px(5, 4, opts.eye);
-    // Beak
-    px(7, 4, opts.beakColor);
+    px(6, 4, opts.eye === '#141013' ? '#f5f2ea' : ink);
+    // Outlined pointed beak
+    px(8, 3, ink); px(9, 4, ink); px(10, 5, ink); px(9, 6, ink); px(8, 6, ink);
+    px(8, 4, shadeColor(opts.beakColor, 20));
     px(8, 5, opts.beakColor);
+    px(9, 5, opts.beakColor);
     if (opts.combColor) {
-      px(3, 1, opts.combColor);
-      px(4, 1, opts.combColor);
-      px(4, 7, opts.combColor);
+      const combHi = shadeColor(opts.combColor, 22);
+      px(3, 0, ink); px(4, 0, ink); px(5, 0, ink);
+      px(2, 1, ink); px(3, 1, combHi); px(4, 1, opts.combColor); px(5, 1, combHi); px(6, 1, ink);
+      // Wattle
+      px(6, 8, ink); px(7, 7, opts.combColor); px(7, 8, ink); px(8, 7, ink);
     }
   });
 
   ctx.save();
   ctx.scale(s, s);
   if (!opts.flying && !opts.sleeping) {
+    // Outlined thin bird legs & toes
+    const lx1 = Math.round(-2 + stride * 1.6);
+    const lx2 = Math.round(1 - stride * 1.6);
+    ctx.fillStyle = shadeColor(opts.legColor, -26);
+    ctx.fillRect(lx1, 4, 1, 5);
+    ctx.fillRect(lx1, 8, 3, 1);
     ctx.fillStyle = opts.legColor;
-    ctx.fillRect(-2 + stride * 1.5, 4, 1.5, 5);
-    ctx.fillRect(1 - stride * 1.5, 4, 1.5, 5);
+    ctx.fillRect(lx2, 4, 1, 5);
+    ctx.fillRect(lx2, 8, 3, 1);
   }
-  ctx.drawImage(bodyCanvas, -7, -5 - bob);
-  // Articulated Wing
+  ctx.drawImage(bodyCanvas, -9, -6 - bob);
+  // Scalloped feathered wing
   ctx.save();
   ctx.translate(-1, -1 - bob);
   ctx.rotate(flap);
-  ctx.fillStyle = '#141013';
-  ctx.fillRect(-5, -2, 7, 5);
-  ctx.fillStyle = opts.wingColor;
-  ctx.fillRect(-4, -1, 5, 3);
+  ctx.drawImage(wingCanvas, -7, -2);
   ctx.restore();
 
   // Head
   ctx.save();
-  ctx.translate(1, -9 - bob + (opts.headDip ?? 0));
-  if (opts.headDip && opts.headDip > 0) ctx.rotate(0.35);
+  ctx.translate(1, -10 - bob + (opts.headDip ?? 0));
+  if (opts.headDip && opts.headDip > 0) ctx.rotate(0.32);
   ctx.drawImage(headCanvas, 0, 0);
   ctx.restore();
   ctx.restore();
@@ -5171,43 +5591,87 @@ export function drawEnemyPaperDoll(
   }
 
   if (en.kind === 'wraith') {
-    const hover = Math.sin(opts.time * 4.5 + en.x * 0.04) * 3.5;
-    const armWave = Math.sin(opts.time * 6) * 0.28 + swingAngle;
+    const hover = Math.sin(opts.time * 4.5 + en.x * 0.04) * 3.2;
+    const armWave = Math.sin(opts.time * 6) * 0.25 + swingAngle;
+    const wispFrame = Math.sin(opts.time * 7.5) > 0 ? 0 : 1;
+    const bodyCanvas = makePartCanvas(`wraith_body_v2_${wispFrame}`, 24, 34, (px) => {
+      const pal: Record<string, string> = {
+        o: '#0c131a',
+        D: '#1c3242',
+        M: '#2f5670',
+        H: '#538aa6',
+        L: '#8ec5d6',
+        S: '#b4e4ed',
+        W: '#e8fcff',
+        E: '#72fff5',
+        k: '#13222e',
+      };
+      const rows = [
+        '........oooooooo........',
+        '......ooDDMMMMDDoo......',
+        '.....oDMMHHHHHHMMDo.....',
+        '....oDMHHLSSSSLLHMDo....',
+        '....oDMHLSWWWWWSLHMo....',
+        '...oDMHLSSWWWWWWSHMDo...',
+        '...oDMHSWWkEWWkEWSHMo...',
+        '...oDMHSWWEEWWEEWSHMo...',
+        '...oDMHSSWWWkWWWSSHMo...',
+        '....oDMHSWWkWkWWSHMo....',
+        '....oDDMHSSkWkSSHMDoo...',
+        '.....ooDDMHHHHHMDDoo....',
+        '....oooDDMMMMMMMDDooo...',
+        '...oDDMMHHHHLLHHHMMDD...',
+        '..oDDMMHHLLLLLLHHMMMDo..',
+        '..oDMMHHLLSSSSLLHHMMDo..',
+        '..oDMMHHLLMMMMLLHHMMDo..',
+        '..oDMMHHLMMMMMMLHHMMDo..',
+        '..oDDMMHHMMMMMMHHMMMDo..',
+        '...oDMMHHMMMMMMHHMMDo...',
+        '...oDMMHHMDMMDMHHMMDo...',
+        '...oDDMMHMDMMDMHMMDo....',
+        '...oDDMMMMDMMDMHMMDo....',
+        '....oDMMMMDMMDMHMMo.....',
+        '....oDMMMD.MMD.MMDo.....',
+        '....oDMMD..MMD..MDo.....',
+        wispFrame === 0 ? '...oDMMD...MD...oMo.....' : '....oDMD...oMD...Mo.....',
+        wispFrame === 0 ? '...oDMD....oD....oo.....' : '.....oMo....MD...oo.....',
+        wispFrame === 0 ? '....oo......o...........' : '.....oo.....oo..........',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
     ctx.save();
-    ctx.translate(0, hover - 5);
+    ctx.fillStyle = 'rgba(18, 42, 56, 0.34)';
+    ctx.fillRect(-7, 9, 14, 3);
+    ctx.translate(0, Math.round(hover) - 4);
     ctx.scale(en.facing || 1, 1);
-    // Wispy trailing shroud
-    ctx.globalAlpha = 0.86;
-    ctx.fillStyle = '#141013';
-    ctx.fillRect(-8, -8, 16, 20);
-    ctx.fillStyle = '#2c485e';
-    ctx.fillRect(-7, -7, 14, 17);
-    ctx.fillStyle = '#538aa6';
-    ctx.fillRect(-5, -5, 10, 12);
-    // Wispy bottom tatters
-    const wisp = Math.round(Math.sin(opts.time * 8) * 2);
-    ctx.fillStyle = '#3d6982';
-    ctx.fillRect(-6, 10 + (wisp > 0 ? 1 : 0), 4, 5);
-    ctx.fillRect(-1, 11, 3, 6);
-    ctx.fillRect(4, 10 - (wisp > 0 ? 1 : 0), 3, 5);
-    // Spectral skull head
-    ctx.fillStyle = '#141013';
-    ctx.fillRect(-6, -21, 12, 12);
-    ctx.fillStyle = '#9dd4e0';
-    ctx.fillRect(-5, -20, 10, 10);
-    ctx.fillStyle = '#e0fbff';
-    ctx.fillRect(-3, -19, 6, 4);
-    ctx.fillStyle = '#72f2eb';
-    ctx.fillRect(-1, -16, 2, 2);
-    ctx.fillRect(3, -16, 2, 2);
-    // Reaching spectral claws
+    ctx.globalAlpha = 0.9;
+    ctx.drawImage(bodyCanvas, -12, -20);
+    // Floating spirit wisps
+    const wa = opts.time * 3.1;
+    ctx.fillStyle = '#72fff5';
+    ctx.fillRect(Math.round(Math.cos(wa) * 11), Math.round(-6 + Math.sin(wa) * 4), 2, 2);
+    ctx.fillStyle = '#e8fcff';
+    ctx.fillRect(Math.round(Math.cos(wa + 3.1) * 9), Math.round(-12 + Math.sin(wa + 3.1) * 3), 1, 1);
+    // Articulated skeletal claw arm
     ctx.save();
     ctx.translate(4, -5);
-    ctx.rotate(-0.4 + armWave);
-    ctx.fillStyle = '#7cb9c9';
-    ctx.fillRect(0, 0, 9, 3);
-    ctx.fillStyle = '#e0fbff';
-    ctx.fillRect(8, -1, 3, 4);
+    ctx.rotate(-0.35 + armWave);
+    ctx.fillStyle = '#0c131a';
+    ctx.fillRect(-1, -1, 10, 5);
+    ctx.fillRect(8, -2, 4, 7);
+    ctx.fillStyle = '#3d6f8a';
+    ctx.fillRect(0, 0, 8, 3);
+    ctx.fillStyle = '#a8e2ed';
+    ctx.fillRect(1, 0, 6, 1);
+    ctx.fillStyle = '#e8fcff';
+    ctx.fillRect(8, -1, 3, 1);
+    ctx.fillRect(9, 1, 3, 1);
+    ctx.fillRect(8, 3, 2, 1);
     ctx.restore();
     ctx.restore();
     ctx.restore();
@@ -5216,51 +5680,74 @@ export function drawEnemyPaperDoll(
 
   if (en.kind === 'dire_bat') {
     const hover = Math.sin(opts.time * 9 + en.x * 0.05) * 3;
-    const wingFlap = Math.sin(opts.time * 18) * 0.65;
+    const wingFlap = Math.sin(opts.time * 18) * 0.58;
+    const batWing = makePartCanvas('dire_bat_wing_v2', 16, 12, (px) => {
+      const pal: Record<string, string> = { o: '#141013', D: '#2c1838', M: '#4c2b61', H: '#7b4b96', B: '#a87bc2' };
+      const rows = [
+        '........oooooo..',
+        '....ooooBBBBHHo.',
+        '..ooBBBHHHHHHMo.',
+        '.oBBHHMMMMMMMDoo',
+        'oBHHMMMMMMMMMDMo',
+        'oHHMMMDMMMMMDMMo',
+        'oHMMMDMMMMMDMMMo',
+        '.oMMDooMMMDooMMo',
+        '.oMD...oMD...oMo',
+        '..o.....o.....o.',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
+    const batBody = makePartCanvas('dire_bat_body_v2', 12, 16, (px) => {
+      const pal: Record<string, string> = { o: '#141013', D: '#23152b', M: '#3a2347', H: '#613c75', I: '#8a5994', E: '#ff4b3e', G: '#ffd285', W: '#f5f0e4' };
+      const rows = [
+        '.oo......oo.',
+        '.oIo....oIo.',
+        '.oMIo..oIMo.',
+        '.oMMooooMMo.',
+        '.oMHHHHHHMo.',
+        'oMMHMMMMHMMo',
+        'oMMEEMMMEEMo',
+        'oMMGEMMMGEMo',
+        'oMMMoWWoMMMo',
+        '.oDMWooWMDoo',
+        '.oDMMMMMMDo.',
+        '.oDMMHHMMDo.',
+        '..oDMMMMDo..',
+        '..oDDMMDD...',
+        '...oo..oo...',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
     ctx.save();
-    ctx.translate(0, -10 + hover);
+    ctx.fillStyle = 'rgba(12, 8, 18, 0.34)';
+    ctx.fillRect(-7, 7, 14, 3);
+    ctx.translate(0, -10 + Math.round(hover));
     ctx.scale(en.facing || 1, 1);
-    // Left Wing
+    // Left scalloped wing
     ctx.save();
     ctx.translate(-3, -2);
-    ctx.rotate(-0.2 + wingFlap);
-    ctx.fillStyle = '#141013';
-    ctx.fillRect(-13, -4, 13, 8);
-    ctx.fillStyle = '#482a59';
-    ctx.fillRect(-12, -3, 11, 6);
-    ctx.fillStyle = '#7a4b94';
-    ctx.fillRect(-11, -3, 10, 2);
+    ctx.rotate(-0.12 + wingFlap);
+    ctx.drawImage(batWing, -15, -5);
     ctx.restore();
-    // Right Wing
+    // Right scalloped wing (mirrored)
     ctx.save();
     ctx.translate(3, -2);
-    ctx.rotate(0.2 - wingFlap);
-    ctx.fillStyle = '#141013';
-    ctx.fillRect(0, -4, 13, 8);
-    ctx.fillStyle = '#482a59';
-    ctx.fillRect(1, -3, 11, 6);
-    ctx.fillStyle = '#7a4b94';
-    ctx.fillRect(1, -3, 10, 2);
+    ctx.scale(-1, 1);
+    ctx.rotate(-0.12 + wingFlap);
+    ctx.drawImage(batWing, -15, -5);
     ctx.restore();
-    // Torso & Fanged Head
-    ctx.fillStyle = '#141013';
-    ctx.fillRect(-5, -6, 10, 11);
-    ctx.fillStyle = '#33203d';
-    ctx.fillRect(-4, -5, 8, 9);
-    // Ears
-    ctx.fillStyle = '#141013';
-    ctx.fillRect(-4, -10, 3, 4);
-    ctx.fillRect(1, -10, 3, 4);
-    ctx.fillStyle = '#633c78';
-    ctx.fillRect(-3, -9, 1, 3);
-    ctx.fillRect(2, -9, 1, 3);
-    // Eyes & fangs
-    ctx.fillStyle = '#e05545';
-    ctx.fillRect(-2, -3, 2, 2);
-    ctx.fillRect(1, -3, 2, 2);
-    ctx.fillStyle = '#f2eee6';
-    ctx.fillRect(-2, 0, 1, 2);
-    ctx.fillRect(1, 0, 1, 2);
+    // Furry horned head & torso
+    ctx.drawImage(batBody, -6, -9);
     ctx.restore();
     ctx.restore();
     return;
@@ -5383,50 +5870,82 @@ export function drawEnemyPaperDoll(
 
   if (en.kind === 'mana_slime') {
     const hop = Math.abs(Math.sin(opts.time * (moving ? 9.5 : 4.2)));
-    const squashX = 1 + (1 - hop) * 0.14;
-    const squashY = 0.86 + hop * 0.24;
-    const jumpY = moving ? -hop * 6.5 : -hop * 2;
+    const squashX = 1 + (1 - hop) * 0.13;
+    const squashY = 0.87 + hop * 0.22;
+    const jumpY = moving ? -hop * 6 : -hop * 1.8;
+    const slimeDome = makePartCanvas('mana_slime_v2', 24, 20, (px) => {
+      const pal: Record<string, string> = {
+        o: '#0c1c30',
+        D: '#13497a',
+        M: '#1e78bf',
+        C: '#3bb5eb',
+        L: '#7ae4ff',
+        W: '#e8fbff',
+        B: '#185e99',
+      };
+      const rows = [
+        '........oooooooo........',
+        '......ooCCLLLLCCoo......',
+        '.....oCLLWWLLLLCCCo.....',
+        '....oCLWWLCCCCCCCMMo....',
+        '...oCLWWCCCCCCCCCMMMo...',
+        '..oCCLWLCCCCCCCCCMMMMo..',
+        '..oCCCLCCCCCCCCCCMMMMo..',
+        '.oMCCCCCCCCCCCCCCMMMMMo.',
+        '.oMMCCCCCCCCCCCCCMMMMMo.',
+        '.oMMCCCCCCCCCCCCMMBMMMo.',
+        'oDMMMCCCCCCCCCCMMBBBMMDo',
+        'oDMMMMCCCCCCCCMMBBBBBMD.',
+        'oDMMMMMCCCCCCMMBBBBBBMDo',
+        'oDDMMMMMMMMMMBBBBBBBBMDo',
+        'oDDMBBBBBBBBBBBBBBBBBMDo',
+        '.oDDDBBBBBBBBBBBBBBBDo..',
+        '..ooDDDDDDDDDDDDDDDoo...',
+        '....ooooooooooooooo.....',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const ch = rows[y][x];
+          if (ch === '.' && x === 23 && y === 11) { px(x, y, pal.o); continue; }
+          const c = pal[ch];
+          if (c) px(x, y, c);
+        }
+      }
+      // Subtle lower translucent bounce highlight & tiny internal bubbles
+      px(6, 13, '#57d4ff');
+      px(7, 13, '#3bb5eb');
+      px(17, 7, '#a8f0ff');
+      px(16, 11, '#7ae4ff');
+    });
     ctx.save();
-    ctx.fillStyle = 'rgba(18, 42, 68, 0.42)';
+    ctx.fillStyle = 'rgba(12, 30, 52, 0.42)';
     ctx.fillRect(-10, 5, 20, 4);
+    ctx.fillStyle = 'rgba(12, 30, 52, 0.24)';
+    ctx.fillRect(-12, 6, 24, 2);
     ctx.translate(0, jumpY + (en.windupTimer > 0 ? -3 : 0));
     ctx.scale(squashX, squashY);
-    // Outer silhouette outline
-    ctx.fillStyle = '#0d2642';
-    ctx.fillRect(-10, -7, 20, 12);
-    ctx.fillRect(-8, -11, 16, 4);
-    ctx.fillRect(-5, -13, 10, 2);
-    // Translucent azure body
-    ctx.fillStyle = '#1f7ec4';
-    ctx.fillRect(-9, -6, 18, 10);
-    ctx.fillRect(-7, -10, 14, 4);
-    ctx.fillRect(-4, -12, 8, 2);
-    // Lower darker depth band
-    ctx.fillStyle = '#155894';
-    ctx.fillRect(-9, 1, 18, 3);
-    // Bright cyan inner glow
-    ctx.fillStyle = '#4ad2ff';
-    ctx.fillRect(-6, -9, 12, 7);
-    // Floating luminous golden-white mana core
+    ctx.drawImage(slimeDome, -12, -13);
+    // Floating luminous golden-white mana core inside gel
     const coreY = Math.round(Math.sin(opts.time * 5.2) * 1.4);
-    ctx.fillStyle = '#ffe680';
-    ctx.fillRect(-2, -6 + coreY, 4, 4);
+    ctx.fillStyle = 'rgba(255, 214, 92, 0.5)';
+    ctx.fillRect(-3, -8 + coreY, 6, 6);
+    ctx.fillStyle = '#ffe173';
+    ctx.fillRect(-2, -7 + coreY, 4, 4);
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(-1, -5 + coreY, 2, 2);
-    // Glossy pixel highlights
-    ctx.fillStyle = '#d4f7ff';
-    ctx.fillRect(-6, -10, 3, 2);
-    ctx.fillRect(-7, -8, 2, 2);
-    // Eyes
-    ctx.fillStyle = '#0b1e36';
+    ctx.fillRect(-1, -6 + coreY, 2, 2);
+    // Expressive glossy eyes with specular dots
     const ex = (en.facing || 1) > 0 ? 1 : -1;
-    ctx.fillRect(-4 + ex, -3, 2, 2);
-    ctx.fillRect(3 + ex, -3, 2, 2);
-    // Floating mana droplets
-    const d1 = ((opts.time * 16) % 10);
-    ctx.fillStyle = 'rgba(130, 238, 255, 0.8)';
-    ctx.fillRect(-11, Math.round(2 - d1), 2, 2);
-    ctx.fillRect(10, Math.round(-1 - ((d1 + 5) % 10)), 2, 2);
+    ctx.fillStyle = '#09182b';
+    ctx.fillRect(-5 + ex, -4, 3, 3);
+    ctx.fillRect(3 + ex, -4, 3, 3);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-5 + ex, -4, 1, 1);
+    ctx.fillRect(3 + ex, -4, 1, 1);
+    // Floating arcane droplets
+    const d1 = (opts.time * 15) % 10;
+    ctx.fillStyle = 'rgba(130, 238, 255, 0.85)';
+    ctx.fillRect(-12, Math.round(2 - d1), 2, 2);
+    ctx.fillRect(11, Math.round(-1 - ((d1 + 5) % 10)), 2, 2);
     ctx.restore();
     ctx.restore();
     return;
@@ -5434,70 +5953,62 @@ export function drawEnemyPaperDoll(
 
   if (en.kind === 'forest_dryad') {
     const floatY = Math.sin(opts.time * 3.6) * 2.2;
-    const sway = moving ? Math.sin(opts.time * 8) * 1.4 : Math.sin(opts.time * 2.2) * 0.6;
+    const view: PaperDollView = en.facing < 0 ? 'left' : 'right';
+    const antlers = makePartCanvas('dryad_antlers_v2', 22, 12, (px) => {
+      const pal: Record<string, string> = { o: '#162417', B: '#4f331d', b: '#7a5232', P: '#ff9ec7', p: '#ffd1e5', Y: '#ffe875', G: '#58c973' };
+      const rows = [
+        '..oPpo..........opPo..',
+        '.oPPPo..........oPPPo.',
+        '..oBo..oo....oo..oBo..',
+        '...oBooBo....oBooBo...',
+        '....oBbo..oo..obBo....',
+        '.....oBo.oYYo.oBo.....',
+        '....oGbo.oGGo.obGo....',
+        '.....oo...oo...oo.....',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
     ctx.save();
-    ctx.fillStyle = 'rgba(12, 28, 18, 0.36)';
-    ctx.fillRect(-9, 7, 18, 4);
-    ctx.scale(en.facing || 1, 1);
-    ctx.translate(0, floatY);
+    ctx.translate(0, Math.round(floatY));
+    drawPaperDoll(ctx, ENEMY_DOLL_SPECS.forest_dryad!, {
+      view,
+      walkPhase,
+      isMoving: moving,
+      swingTimer: swingT,
+      swingDuration: 0.28,
+      scale: 1.0,
+    });
     // Orbiting emerald leaf motes
     for (let i = 0; i < 3; i++) {
       const a = opts.time * 2.4 + i * 2.09;
-      ctx.fillStyle = i === 0 ? '#a8ff9e' : '#58d68d';
-      ctx.fillRect(Math.round(Math.cos(a) * 11), Math.round(-8 + Math.sin(a) * 5), 2, 2);
+      ctx.fillStyle = i === 0 ? '#b8ffad' : '#58d68d';
+      ctx.fillRect(Math.round(Math.cos(a) * 12), Math.round(-10 + Math.sin(a) * 5), 2, 2);
     }
-    // Flowing bark & vine skirt
-    ctx.fillStyle = '#182b1c';
-    ctx.fillRect(-7, -3, 14, 11);
-    ctx.fillStyle = '#2d5c37';
-    ctx.fillRect(-6, -2, 12, 9);
-    ctx.fillStyle = '#4f9959';
-    ctx.fillRect(-4, -2, 8, 7);
-    ctx.fillStyle = '#6b4a2e';
-    ctx.fillRect(-2, 0, 4, 8);
-    // Torso & moss mantle
-    ctx.fillStyle = '#523822';
-    ctx.fillRect(-5, -11, 10, 9);
-    ctx.fillStyle = '#7d5736';
-    ctx.fillRect(-4, -10, 8, 7);
-    ctx.fillStyle = '#3f8a4c';
-    ctx.fillRect(-6, -11, 12, 3);
-    ctx.fillStyle = '#8ef09c';
-    ctx.fillRect(-4, -11, 3, 2);
-    // Head
-    ctx.fillStyle = '#9ac48b';
-    ctx.fillRect(-4, -18, 8, 7);
-    ctx.fillStyle = '#c5e8b7';
-    ctx.fillRect(-3, -17, 6, 4);
-    // Glowing emerald eyes
-    ctx.fillStyle = '#d9ff85';
-    ctx.fillRect(-1, -15, 2, 2);
-    ctx.fillRect(2, -15, 2, 2);
-    // Leafy hair & branched antlers with blossoms
-    ctx.fillStyle = '#295732';
-    ctx.fillRect(-5, -19, 10, 3);
-    ctx.fillRect(-6, -17, 2, 7);
-    ctx.fillStyle = '#5c3c22';
-    ctx.fillRect(-5, -23, 2, 5);
-    ctx.fillRect(-7, -25, 3, 2);
-    ctx.fillRect(3, -23, 2, 5);
-    ctx.fillRect(4, -25, 3, 2);
-    // Glowing blossoms
-    ctx.fillStyle = '#ff9ec7';
-    ctx.fillRect(-7, -26, 2, 2);
-    ctx.fillRect(5, -26, 2, 2);
-    ctx.fillStyle = '#ffe875';
-    ctx.fillRect(-1, -21, 3, 2);
-    // Nature staff
     ctx.save();
-    ctx.translate(6, -6 + sway * 0.4);
-    ctx.rotate(en.windupTimer > 0 ? 0.35 : 0.08);
-    ctx.fillStyle = '#472c16';
+    if (view === 'left') ctx.scale(-1, 1);
+    ctx.drawImage(antlers, -11, -30);
+    // Outlined glowing nature staff
+    ctx.save();
+    ctx.translate(7, -8);
+    ctx.rotate(en.windupTimer > 0 ? 0.35 : 0.08 + swingAngle * 0.4);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-1, -15, 4, 24);
+    ctx.fillStyle = '#5c3c22';
     ctx.fillRect(0, -14, 2, 22);
-    ctx.fillStyle = '#7dffb2';
-    ctx.fillRect(-1, -17, 4, 4);
-    ctx.fillStyle = '#f2ffe6';
-    ctx.fillRect(0, -16, 2, 2);
+    ctx.fillStyle = '#855a36';
+    ctx.fillRect(0, -14, 1, 20);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-2, -19, 6, 6);
+    ctx.fillStyle = '#4ad98b';
+    ctx.fillRect(-1, -18, 4, 4);
+    ctx.fillStyle = '#d4ffe3';
+    ctx.fillRect(0, -17, 2, 2);
+    ctx.restore();
     ctx.restore();
     ctx.restore();
     ctx.restore();
@@ -5506,65 +6017,118 @@ export function drawEnemyPaperDoll(
 
   if (en.kind === 'mire_basilisk') {
     const slither = Math.sin(opts.time * (moving ? 11 : 4.2));
+    const basiliskBody = makePartCanvas('basilisk_body_v2', 26, 16, (px) => {
+      const pal: Record<string, string> = {
+        o: '#0e1a11',
+        D: '#173d23',
+        M: '#246137',
+        H: '#3d9156',
+        L: '#63ba79',
+        B: '#9ac270',
+        Y: '#d9b945',
+        y: '#f7e58b',
+      };
+      const rows = [
+        '.....oo..oo..oo..oo.......',
+        '....oYo.oYo.oYo.oYo.......',
+        '....oYyooYyooYyooYoo......',
+        '...ooLLLLLLLLLLLLHHoo.....',
+        '..oDHHHHHHHHHHHHHHHHMo....',
+        '.oDMHHMMMHMMMHMMMHMMMDo...',
+        'oDDMMMMMMMMMMMMMMMMMMMDo..',
+        'oDDMMMDMMMMDMMMMDMMMMMDo..',
+        '.oDDMMMMMMMMMMMMMMMMMMDo..',
+        '..oDDBBBBBBBBBBBBBBBMDoo..',
+        '...ooDDDDDDDDDDDDDDDoo....',
+        '.....ooooooooooooooo......',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
+    const basiliskHead = makePartCanvas('basilisk_head_v2', 18, 19, (px) => {
+      const pal: Record<string, string> = {
+        o: '#0e1a11',
+        D: '#173d23',
+        M: '#26693a',
+        H: '#44a35f',
+        L: '#78cf8e',
+        G: '#b88f28',
+        Y: '#f0d45c',
+        y: '#fff4a8',
+        E: '#fff04a',
+        W: '#f7f3e4',
+        V: '#6bff4d',
+      };
+      const rows = [
+        '....oo..oo........',
+        '...oYo.oYo........',
+        '...oYyooYo........',
+        '..ooGooHHoooo.....',
+        '.oGGYooLLLLHoo....',
+        'oGGYYoHHMHHHHMo...',
+        'oGYyYoHMMMEEoHMo..',
+        'oGYyYoHMMMMMMHMo..',
+        'oGYyYoDMMMMMMMMo..',
+        'oGGYYoDMMMWMoWMo..',
+        '.oGGYoDDMMWoVWo...',
+        '.oGGoDDDMMooVoo...',
+        '..oooDDDDD..oo....',
+        '....oDDDDDo.......',
+        '.....ooooo........',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
     ctx.save();
-    ctx.fillStyle = 'rgba(10, 20, 14, 0.46)';
-    ctx.fillRect(-16, 5, 32, 5);
+    ctx.fillStyle = 'rgba(10, 20, 14, 0.44)';
+    ctx.fillRect(-16, 6, 32, 4);
     ctx.scale(en.facing || 1, 1);
-    // Undulating spiked tail (left)
-    ctx.fillStyle = '#122417';
-    ctx.fillRect(-17, -1 + Math.round(slither * 2), 9, 5);
-    ctx.fillStyle = '#29613a';
-    ctx.fillRect(-16, 0 + Math.round(slither * 2), 8, 3);
-    ctx.fillStyle = '#c4a83b';
-    ctx.fillRect(-14, -2 + Math.round(slither * 2), 2, 2);
-    // Low scaled reptile body & clawed legs
-    ctx.fillStyle = '#122417';
-    ctx.fillRect(-10, -5, 19, 10);
-    ctx.fillStyle = '#225933';
-    ctx.fillRect(-9, -4, 17, 8);
-    ctx.fillStyle = '#3b8c52';
-    ctx.fillRect(-8, -4, 15, 3);
-    ctx.fillStyle = '#87b863';
-    ctx.fillRect(-7, 2, 13, 2);
-    // Dorsal crest spines
+    // Undulating spiked tail
+    const ty = Math.round(slither * 2);
+    ctx.fillStyle = '#0e1a11';
+    ctx.fillRect(-19, 0 + ty, 11, 5);
+    ctx.fillRect(-22, 1 + ty, 4, 3);
+    ctx.fillStyle = '#246137';
+    ctx.fillRect(-18, 1 + ty, 10, 3);
+    ctx.fillRect(-21, 2 + ty, 3, 1);
     ctx.fillStyle = '#d9b945';
-    for (let sx = -8; sx <= 4; sx += 4) {
-      ctx.fillRect(sx, -7, 2, 3);
-    }
-    // Squat clawed legs
+    ctx.fillRect(-16, -1 + ty, 2, 2);
+    ctx.fillRect(-12, -1 + ty, 2, 2);
+    // Far-side clawed legs
     const legOff = Math.round(slither * 2);
-    ctx.fillStyle = '#1b4728';
-    ctx.fillRect(-7 + legOff, 3, 4, 4);
-    ctx.fillRect(3 - legOff, 3, 4, 4);
-    ctx.fillStyle = '#e8e0c5';
+    ctx.fillStyle = '#0e1a11';
+    ctx.fillRect(-6 - legOff, 3, 5, 5);
+    ctx.fillRect(3 + legOff, 3, 5, 5);
+    ctx.fillStyle = '#14331d';
+    ctx.fillRect(-5 - legOff, 4, 3, 3);
+    ctx.fillRect(4 + legOff, 4, 3, 3);
+    // Scaled torso
+    ctx.drawImage(basiliskBody, -13, -7);
+    // Near-side clawed legs
+    ctx.fillStyle = '#0e1a11';
+    ctx.fillRect(-8 + legOff, 3, 6, 5);
+    ctx.fillRect(2 - legOff, 3, 6, 5);
+    ctx.fillStyle = '#246137';
+    ctx.fillRect(-7 + legOff, 4, 4, 3);
+    ctx.fillRect(3 - legOff, 4, 4, 3);
+    ctx.fillStyle = '#f2ebd4';
     ctx.fillRect(-4 + legOff, 6, 2, 1);
     ctx.fillRect(6 - legOff, 6, 2, 1);
     // Flared golden hood & raised crested head
     const hoodY = en.windupTimer > 0 ? -3 : 0;
-    ctx.fillStyle = '#122417';
-    ctx.fillRect(4, -14 + hoodY, 10, 12);
-    ctx.fillStyle = '#b88f28';
-    ctx.fillRect(5, -13 + hoodY, 4, 10);
-    ctx.fillStyle = '#f0d45c';
-    ctx.fillRect(6, -12 + hoodY, 2, 7);
-    ctx.fillStyle = '#2b7341';
-    ctx.fillRect(7, -12 + hoodY, 10, 8);
-    ctx.fillStyle = '#49ad67';
-    ctx.fillRect(8, -12 + hoodY, 8, 3);
-    // Horn crown
-    ctx.fillStyle = '#f2e4a2';
-    ctx.fillRect(7, -16 + hoodY, 2, 4);
-    ctx.fillRect(10, -15 + hoodY, 2, 3);
-    // Toxic glowing amber-lime eye
-    ctx.fillStyle = '#fff04a';
-    ctx.fillRect(12, -10 + hoodY, 3, 2);
-    ctx.fillStyle = '#14120c';
-    ctx.fillRect(14, -10 + hoodY, 1, 2);
-    // Venom fangs & spit glint
-    ctx.fillStyle = '#f4f0dc';
-    ctx.fillRect(14, -5 + hoodY, 2, 3);
-    ctx.fillStyle = '#6bff4d';
-    ctx.fillRect(15, -3 + hoodY, 2, en.windupTimer > 0 ? 4 : 2);
+    ctx.drawImage(basiliskHead, 3, -17 + hoodY);
+    if (en.windupTimer > 0) {
+      ctx.fillStyle = '#6bff4d';
+      ctx.fillRect(15, -6 + hoodY, 2, 4);
+    }
     ctx.restore();
     ctx.restore();
     return;
@@ -5572,63 +6136,109 @@ export function drawEnemyPaperDoll(
 
   if (en.kind === 'sun_griffin') {
     const flap = Math.sin(opts.time * (moving ? 14 : 7));
-    const hoverY = -5 + Math.sin(opts.time * 5.2) * 2.5;
+    const hoverY = -5 + Math.sin(opts.time * 5.2) * 2.4;
+    const griffinWing = makePartCanvas('griffin_wing_v2', 20, 12, (px) => {
+      const pal: Record<string, string> = { o: '#211309', D: '#8c5319', M: '#c9882c', H: '#f2bd52', L: '#ffe694', W: '#fff8de' };
+      const rows = [
+        '.....ooooooooo......',
+        '...ooLLLLLLLLHoo....',
+        '..oLLHHHHHHHHHHMo...',
+        '.oLHHMMMMMMMMMMMDo..',
+        'oLHMMMMMHHHHMMMMMDo.',
+        'oHMMMMMMMMMMMMMMMDo.',
+        'oWMMMWMMMWMMMWMMDo..',
+        '.oWWooWWooWWooWWo...',
+        '..oo..oo..oo..oo....',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
+    const griffinBody = makePartCanvas('griffin_body_v2', 24, 15, (px) => {
+      const pal: Record<string, string> = { o: '#211309', D: '#784a1c', M: '#b57b36', H: '#e0a753', F: '#e8d29c', L: '#fff4d4', W: '#ffffff' };
+      const rows = [
+        '.............ooooooo....',
+        '...ooooooooooLLWWLLLo...',
+        '..oHHHHHHHHHLLWWWWLLo...',
+        '.oHHMMMMMMMMFLLLLLLFo...',
+        'oDHMMMMMMMMMFFLLLLFFo...',
+        'oDMMMMMMMMMMFFLLLLFFo...',
+        'oDDMMMMMMMMMFFFLLFFFo...',
+        '.oDDMMMMMMMDDFFFFFFo....',
+        '..oDDDDDDDDDDFFFFoo.....',
+        '...ooooooooooooooo......',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
+    const griffinHead = makePartCanvas('griffin_head_v2', 16, 14, (px) => {
+      const pal: Record<string, string> = { o: '#211309', G: '#e0a738', Y: '#ffd559', F: '#e6d09c', L: '#fff6db', W: '#ffffff', B: '#ffba26', b: '#c47b14' };
+      const rows = [
+        '..oo.oo.........',
+        '.oYooGoo........',
+        '..oYYGoooo......',
+        '...ooWWWWLoo....',
+        '..oWWWWWLLLLo...',
+        '..oWWLLoWLLBoo..',
+        '..oWLLLoLLBBBBo.',
+        '..oFLLLLLLBBBbo.',
+        '..oFFLLLLLooBbo.',
+        '...oFFLLFFo.oo..',
+        '....oooooo......',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
     ctx.save();
     ctx.fillStyle = 'rgba(20, 14, 10, 0.34)';
     ctx.fillRect(-13, 8, 26, 4);
     ctx.scale(en.facing || 1, 1);
-    ctx.translate(0, hoverY + (en.windupTimer > 0 ? -3 : 0));
-    // Back sweeping golden wing
-    ctx.fillStyle = '#5c3412';
-    ctx.fillRect(-11, -14 + Math.round(flap * 6), 14, 7);
-    ctx.fillStyle = '#c4832d';
-    ctx.fillRect(-10, -13 + Math.round(flap * 6), 12, 5);
-    // Tawny lion tail with gold tuft
-    ctx.fillStyle = '#8c5a24';
-    ctx.fillRect(-16, -2 + Math.round(-flap * 2), 6, 2);
-    ctx.fillStyle = '#f0be59';
-    ctx.fillRect(-18, -3 + Math.round(-flap * 2), 3, 4);
-    // Lion hindquarters + feathered chest
-    ctx.fillStyle = '#241409';
-    ctx.fillRect(-11, -6, 21, 11);
+    ctx.translate(0, Math.round(hoverY) + (en.windupTimer > 0 ? -3 : 0));
+    // Back feathered wing (rotated & slightly dimmed)
+    ctx.save();
+    ctx.translate(2, -5);
+    ctx.rotate(-0.25 + flap * 0.48);
+    ctx.globalAlpha = 0.85;
+    ctx.drawImage(griffinWing, -15, -9);
+    ctx.restore();
+    // Outlined tufted lion tail
+    const ty = Math.round(-flap * 2);
+    ctx.fillStyle = '#211309';
+    ctx.fillRect(-17, -2 + ty, 8, 4);
+    ctx.fillRect(-20, -4 + ty, 4, 6);
     ctx.fillStyle = '#b57b36';
-    ctx.fillRect(-10, -5, 11, 9);
-    ctx.fillStyle = '#e0a753';
-    ctx.fillRect(-9, -5, 9, 4);
-    ctx.fillStyle = '#f7e5b5';
-    ctx.fillRect(0, -6, 9, 10);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(2, -5, 6, 4);
-    // Front eagle talons & hind paws
-    ctx.fillStyle = '#e6ad32';
-    ctx.fillRect(4, 4, 3, 5);
-    ctx.fillRect(7, 7, 2, 2);
-    ctx.fillStyle = '#8c5a24';
-    ctx.fillRect(-8, 4, 4, 5);
-    // Eagle head, crest & hooked beak
-    ctx.fillStyle = '#241409';
-    ctx.fillRect(5, -15, 10, 10);
-    ctx.fillStyle = '#fff5d6';
-    ctx.fillRect(6, -14, 8, 8);
+    ctx.fillRect(-16, -1 + ty, 7, 2);
     ctx.fillStyle = '#f2c357';
-    ctx.fillRect(4, -17, 5, 3);
-    ctx.fillStyle = '#241409';
-    ctx.fillRect(10, -12, 2, 2);
-    ctx.fillStyle = '#ffbf2b';
-    ctx.fillRect(14, -12, 4, 3);
-    ctx.fillRect(16, -9, 2, 2);
+    ctx.fillRect(-19, -3 + ty, 2, 4);
+    // Legs / talons
+    ctx.fillStyle = '#211309';
+    ctx.fillRect(-9, 2, 5, 7);
+    ctx.fillRect(4, 2, 5, 7);
+    ctx.fillStyle = '#9c6629';
+    ctx.fillRect(-8, 3, 3, 5);
+    ctx.fillStyle = '#f2b830';
+    ctx.fillRect(5, 3, 3, 4);
+    ctx.fillRect(7, 6, 2, 2);
+    // Body & head
+    ctx.drawImage(griffinBody, -12, -7);
+    ctx.drawImage(griffinHead, 3, -17);
     // Front sweeping feathered wing
-    const wy = Math.round(-flap * 7);
-    ctx.fillStyle = '#241409';
-    ctx.fillRect(-13, -10 + wy, 17, 8);
-    ctx.fillStyle = '#d99834';
-    ctx.fillRect(-12, -9 + wy, 15, 6);
-    ctx.fillStyle = '#ffe085';
-    ctx.fillRect(-10, -9 + wy, 12, 3);
-    ctx.fillStyle = '#fff5d6';
-    ctx.fillRect(-12, -4 + wy, 3, 2);
-    ctx.fillRect(-8, -4 + wy, 3, 2);
-    ctx.fillRect(-4, -4 + wy, 3, 2);
+    ctx.save();
+    ctx.translate(0, -4);
+    ctx.rotate(0.1 - flap * 0.56);
+    ctx.drawImage(griffinWing, -16, -6);
+    ctx.restore();
     ctx.restore();
     ctx.restore();
     return;
@@ -5636,73 +6246,120 @@ export function drawEnemyPaperDoll(
 
   if (en.kind === 'frost_wyvern') {
     const flap = Math.sin(opts.time * (moving ? 11.5 : 6));
-    const hoverY = -7 + Math.sin(opts.time * 4.4) * 3;
+    const hoverY = -7 + Math.sin(opts.time * 4.4) * 2.8;
+    const wyvWing = makePartCanvas('frost_wyv_wing_v2', 23, 14, (px) => {
+      const pal: Record<string, string> = { o: '#0c1824', D: '#1d4161', M: '#336b99', H: '#5ea4d4', L: '#a3e2ff', I: '#e8fbff' };
+      const rows = [
+        '.....ooooooooooo.......',
+        '...ooIILLLLLLLLHoo.....',
+        '..oIIHHMMMMMMMHHIIo....',
+        '.oIHHMMMIMMMMMMMIHHo...',
+        'oIHMMMMIMMMMMMMMIMHMo..',
+        'oHMMMMIMMMMMMMMMIMMMDo.',
+        'oMMMMIMMMMMMMMMMIMMMDo.',
+        '.oMMIMMMDoMMMMDIMMMDo..',
+        '.oMIoMMDo.oMMDo.oMDo...',
+        '..oo..oo...oo....oo....',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
+    const wyvBody = makePartCanvas('frost_wyv_body_v2', 24, 15, (px) => {
+      const pal: Record<string, string> = { o: '#0c1824', D: '#1b3b57', M: '#2e628f', H: '#5ea1cf', L: '#a6e0ff', B: '#d4f2ff' };
+      const rows = [
+        '....oo..oo..oo..........',
+        '...oLo.oLo.oLoooo.......',
+        '..ooHHHHHHHHHHHHHoo.....',
+        '.oDHHMMMMMMMMMMMMHMo....',
+        'oDDMMMMMMMMMMMMMMHMDo...',
+        'oDDMMMDMMMMDMMMMMMMDo...',
+        '.oDDMMMMMMMMMMMMMMMDo...',
+        '..oDDBBBBBBBBBBBBBDo....',
+        '...ooDDDDDDDDDDDDoo.....',
+        '.....oooooooooooo.......',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
+    const wyvHead = makePartCanvas('frost_wyv_head_v2', 19, 17, (px) => {
+      const pal: Record<string, string> = { o: '#0c1824', D: '#1b3b57', M: '#336b99', H: '#61a5d4', L: '#abe3ff', I: '#eefaff', E: '#7affff' };
+      const rows = [
+        '.ooo...............',
+        'oIIIoo.............',
+        '.ooIIIoo...........',
+        '...oIIooooooo......',
+        '....oLLLLLLLHoo....',
+        '....oHHHHHHHHHMo...',
+        '....oHMMMEEoHHMMo..',
+        '....oHMMMMMMMMMMo..',
+        '...oDHMMoIoMMoIo...',
+        '...oDHMMooooooo....',
+        '..oDMHMo...........',
+        '..oDMHMo...........',
+        '.oDDMMo............',
+        '.oDDMo.............',
+        '..ooo..............',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
     ctx.save();
     ctx.fillStyle = 'rgba(10, 22, 36, 0.36)';
     ctx.fillRect(-15, 9, 30, 5);
     ctx.scale(en.facing || 1, 1);
-    ctx.translate(0, hoverY + (en.windupTimer > 0 ? -3 : 0));
+    ctx.translate(0, Math.round(hoverY) + (en.windupTimer > 0 ? -3 : 0));
     // Back membrane wing
-    ctx.fillStyle = '#1b3852';
-    ctx.fillRect(-14, -18 + Math.round(flap * 7), 18, 10);
-    ctx.fillStyle = '#3f76a3';
-    ctx.fillRect(-12, -16 + Math.round(flap * 7), 14, 7);
+    ctx.save();
+    ctx.translate(2, -7);
+    ctx.rotate(-0.22 + flap * 0.5);
+    ctx.globalAlpha = 0.8;
+    ctx.drawImage(wyvWing, -18, -9);
+    ctx.restore();
     // Barbed frost whip-tail
-    ctx.fillStyle = '#142638';
-    ctx.fillRect(-20, 0 + Math.round(-flap * 3), 12, 4);
+    const ty = Math.round(-flap * 2.5);
+    ctx.fillStyle = '#0c1824';
+    ctx.fillRect(-20, 0 + ty, 11, 4);
+    ctx.fillRect(-24, -2 + ty, 5, 7);
     ctx.fillStyle = '#4e8ab8';
-    ctx.fillRect(-19, 1 + Math.round(-flap * 3), 10, 2);
+    ctx.fillRect(-19, 1 + ty, 10, 2);
     ctx.fillStyle = '#c4f2ff';
-    ctx.fillRect(-22, -1 + Math.round(-flap * 3), 3, 4);
-    // Armored drake torso
-    ctx.fillStyle = '#101f2e';
-    ctx.fillRect(-10, -7, 20, 12);
-    ctx.fillStyle = '#2d5c85';
-    ctx.fillRect(-9, -6, 18, 10);
-    ctx.fillStyle = '#6db2de';
-    ctx.fillRect(-8, -6, 15, 4);
-    ctx.fillStyle = '#cbeeff';
-    ctx.fillRect(-6, 1, 12, 3);
+    ctx.fillRect(-23, -1 + ty, 3, 5);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-23, 0 + ty, 1, 3);
     // Talons
+    ctx.fillStyle = '#0c1824';
+    ctx.fillRect(-4, 3, 5, 6);
+    ctx.fillRect(3, 3, 5, 6);
     ctx.fillStyle = '#b5e8ff';
-    ctx.fillRect(-3, 5, 3, 5);
-    ctx.fillRect(3, 5, 3, 5);
-    // Long serpentine neck & horned dragon head
-    ctx.fillStyle = '#101f2e';
-    ctx.fillRect(6, -15, 7, 11);
-    ctx.fillStyle = '#3c77a6';
-    ctx.fillRect(7, -14, 5, 9);
-    ctx.fillStyle = '#101f2e';
-    ctx.fillRect(8, -19, 12, 8);
-    ctx.fillStyle = '#5394c4';
-    ctx.fillRect(9, -18, 10, 6);
-    ctx.fillStyle = '#a8e4ff';
-    ctx.fillRect(10, -18, 7, 2);
-    // Swept ivory horns
-    ctx.fillStyle = '#eefaff';
-    ctx.fillRect(5, -22, 5, 2);
-    ctx.fillRect(7, -20, 3, 2);
-    // Glowing frost eye
-    ctx.fillStyle = '#7affff';
-    ctx.fillRect(14, -16, 3, 2);
-    // Frost breath charge glow
+    ctx.fillRect(-3, 4, 3, 4);
+    ctx.fillRect(4, 4, 3, 4);
+    // Body & serpentine horned head
+    ctx.drawImage(wyvBody, -12, -7);
+    ctx.drawImage(wyvHead, 4, -21);
     if (en.windupTimer > 0) {
       ctx.fillStyle = 'rgba(130, 244, 255, 0.85)';
-      ctx.fillRect(19, -15, 4, 4);
+      ctx.fillRect(19, -15, 5, 5);
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(20, -14, 2, 2);
+      ctx.fillRect(20, -14, 3, 3);
     }
     // Front beating drake wing
-    const wy = Math.round(-flap * 8);
-    ctx.fillStyle = '#101f2e';
-    ctx.fillRect(-15, -13 + wy, 20, 10);
-    ctx.fillStyle = '#4a8ec2';
-    ctx.fillRect(-14, -12 + wy, 18, 8);
-    ctx.fillStyle = '#8ad3f5';
-    ctx.fillRect(-13, -12 + wy, 16, 3);
-    ctx.fillStyle = '#d9f7ff';
-    ctx.fillRect(-14, -12 + wy, 2, 8);
-    ctx.fillRect(-7, -12 + wy, 2, 8);
+    ctx.save();
+    ctx.translate(0, -5);
+    ctx.rotate(0.1 - flap * 0.58);
+    ctx.drawImage(wyvWing, -19, -6);
+    ctx.restore();
     ctx.restore();
     ctx.restore();
     return;
@@ -5710,123 +6367,157 @@ export function drawEnemyPaperDoll(
 
   if (en.kind === 'ember_phoenix') {
     const flap = Math.sin(opts.time * 10.5);
-    const hoverY = -10 + Math.sin(opts.time * 4.2) * 3.5;
+    const hoverY = -10 + Math.sin(opts.time * 4.2) * 3.2;
+    const phxWing = makePartCanvas('phoenix_wing_v2', 23, 14, (px) => {
+      const pal: Record<string, string> = { o: '#3d0b05', R: '#a61c0a', O: '#e84a14', A: '#ff9624', Y: '#ffe66e', W: '#fff9cc' };
+      const rows = [
+        '.....oooooooooo........',
+        '...ooWWYYYYYYYYAoo.....',
+        '..oWWYAAAAAAAAAAAOo....',
+        '.oWYAAOOOOOOOOOOOORo...',
+        'oYAAOOOOYYYYOOOOOOORo..',
+        'oAOOOOOAAOAAOOOOOOORo..',
+        'oROOROOOROOOROOORORo...',
+        '.oRRo.oRRo.oRRo.oRRo...',
+        '..oo...oo...oo...oo....',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
+    const phxBody = makePartCanvas('phoenix_body_v2', 22, 14, (px) => {
+      const pal: Record<string, string> = { o: '#3d0b05', R: '#a81f0c', O: '#e03e12', A: '#ff8e24', Y: '#ffe97d', W: '#fffad1' };
+      const rows = [
+        '....oooooooooooo......',
+        '..ooOOAAAAAAAAOOoo....',
+        '.oROAAAYYYYYYAAAOoo...',
+        'oROAAAYWWWWWYYAAAOo...',
+        'oROAAAYYYYYYYYAAAOo...',
+        'oRROOAAAAAAAAAAOORo...',
+        '.oRROOOOOOOOOOOORo....',
+        '..ooRRRRRRRRRRRRo.....',
+        '....oooooooooooo......',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
+    const phxHead = makePartCanvas('phoenix_head_v2', 17, 17, (px) => {
+      const pal: Record<string, string> = { o: '#3d0b05', R: '#b8250e', O: '#e84a14', A: '#ff9d2e', Y: '#fff08a', W: '#ffffff', B: '#ffd54f' };
+      const rows = [
+        '..oo..oo.........',
+        '.oRo.oYo.........',
+        '..oYo.oYo.oo.....',
+        '..oYYoYYooYo.....',
+        '...ooAAAAYYo.....',
+        '...oAAYYYYAAoo...',
+        '...oAAYYWWAAABo..',
+        '...oOOAAAAAAABBo.',
+        '...oOOOAAAAooBo..',
+        '..oROOOAAAoo.o...',
+        '..oROOAAo........',
+        '.oRROAOo.........',
+        '..oooo...........',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
     ctx.save();
-    // Glowing ember shadow underneath
     ctx.fillStyle = 'rgba(255, 118, 28, 0.34)';
     ctx.fillRect(-14, 9, 28, 4);
     ctx.scale(en.facing || 1, 1);
-    ctx.translate(0, hoverY);
-    // Orbiting Aurelion-style fire sparks
+    ctx.translate(0, Math.round(hoverY));
     for (let i = 0; i < 4; i++) {
       const a = opts.time * 3.1 + i * (Math.PI / 2);
       ctx.fillStyle = i % 2 === 0 ? '#fff08a' : '#ff6f1f';
-      ctx.fillRect(Math.round(Math.cos(a) * 16), Math.round(-4 + Math.sin(a) * 10), 3, 3);
+      ctx.fillRect(Math.round(Math.cos(a) * 16), Math.round(-4 + Math.sin(a) * 10), 2, 2);
     }
-    // Streaming solar tail ribbons
-    const tailWave = Math.round(Math.sin(opts.time * 9) * 3);
-    ctx.fillStyle = '#a81f0c';
-    ctx.fillRect(-23, -1 + tailWave, 14, 4);
-    ctx.fillStyle = '#ff6b1a';
-    ctx.fillRect(-21, -2 - tailWave, 13, 3);
-    ctx.fillStyle = '#ffdb58';
-    ctx.fillRect(-19, 0 + tailWave, 10, 2);
-    // Back flame wing
-    ctx.fillStyle = '#b8250e';
-    ctx.fillRect(-14, -20 + Math.round(flap * 8), 20, 10);
+    // Streaming outlined solar tail plumes
+    const tailWave = Math.round(Math.sin(opts.time * 9) * 2.5);
+    ctx.fillStyle = '#3d0b05';
+    ctx.fillRect(-24, -1 + tailWave, 15, 5);
+    ctx.fillRect(-22, -3 - tailWave, 13, 4);
+    ctx.fillStyle = '#d93814';
+    ctx.fillRect(-23, 0 + tailWave, 14, 3);
     ctx.fillStyle = '#ff8c24';
-    ctx.fillRect(-12, -18 + Math.round(flap * 8), 16, 6);
-    // Radiant firebird chest & torso
-    ctx.fillStyle = '#5c1108';
-    ctx.fillRect(-9, -7, 19, 12);
-    ctx.fillStyle = '#d93814';
-    ctx.fillRect(-8, -6, 17, 10);
-    ctx.fillStyle = '#ff8e24';
-    ctx.fillRect(-6, -5, 13, 8);
+    ctx.fillRect(-21, -2 - tailWave, 12, 2);
     ctx.fillStyle = '#ffe97d';
-    ctx.fillRect(-2, -4, 8, 5);
-    // Neck, crowned head & golden beak
-    ctx.fillStyle = '#d93814';
-    ctx.fillRect(6, -15, 7, 10);
-    ctx.fillStyle = '#ff9d2e';
-    ctx.fillRect(7, -18, 9, 8);
-    ctx.fillStyle = '#fff29e';
-    ctx.fillRect(5, -23, 3, 6);
-    ctx.fillRect(9, -22, 3, 5);
-    ctx.fillStyle = '#ff5514';
-    ctx.fillRect(4, -24, 2, 3);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(12, -16, 2, 2);
-    ctx.fillStyle = '#ffd54f';
-    ctx.fillRect(16, -15, 4, 3);
+    ctx.fillRect(-19, 1 + tailWave, 9, 1);
+    // Back flame wing
+    ctx.save();
+    ctx.translate(2, -7);
+    ctx.rotate(-0.25 + flap * 0.52);
+    ctx.globalAlpha = 0.85;
+    ctx.drawImage(phxWing, -18, -9);
+    ctx.restore();
+    // Radiant body & crowned head
+    ctx.drawImage(phxBody, -11, -7);
+    ctx.drawImage(phxHead, 4, -22);
     // Front sweeping flame wing
-    const wy = Math.round(-flap * 9);
-    ctx.fillStyle = '#7a1608';
-    ctx.fillRect(-16, -14 + wy, 22, 11);
-    ctx.fillStyle = '#e64212';
-    ctx.fillRect(-15, -13 + wy, 20, 9);
-    ctx.fillStyle = '#ff9e24';
-    ctx.fillRect(-13, -12 + wy, 17, 5);
-    ctx.fillStyle = '#fff08a';
-    ctx.fillRect(-11, -12 + wy, 13, 2);
+    ctx.save();
+    ctx.translate(0, -5);
+    ctx.rotate(0.1 - flap * 0.6);
+    ctx.drawImage(phxWing, -19, -6);
+    ctx.restore();
     ctx.restore();
     ctx.restore();
     return;
   }
 
-  // ---- CLASSIC ISEKAI MONSTERS & DEMON KING BOSSES ----
+  // ---- CLASSIC ISEKAI MONSTERS & DEMON KING BOSSES (ARTICULATED PAPER DOLLS) ----
   if (en.kind === 'goblin_raider') {
-    const hop = moving ? Math.abs(Math.sin(walkPhase * 13)) * 2.6 : Math.sin(opts.time * 3.5) * 0.4;
+    const view: PaperDollView = en.facing < 0 ? 'left' : 'right';
+    const hop = moving ? Math.abs(Math.sin(walkPhase * 13)) * 1.4 : 0;
     const swing = swingT > 0 ? Math.sin((swingT / 0.28) * Math.PI) : 0;
     ctx.save();
-    ctx.scale(en.facing || 1, 1);
     ctx.translate(0, -Math.round(hop));
-    // Legs
-    ctx.fillStyle = '#3e6122';
-    ctx.fillRect(-4, 4, 3, 6);
-    ctx.fillRect(1, 4, 3, 6);
-    ctx.fillStyle = '#291c12';
-    ctx.fillRect(-5, 9, 4, 2);
-    ctx.fillRect(1, 9, 4, 2);
-    // Ragged leather tunic & belt
-    ctx.fillStyle = '#5c4128';
-    ctx.fillRect(-5, -4, 10, 9);
-    ctx.fillStyle = '#7d5938';
-    ctx.fillRect(-4, -3, 8, 5);
-    ctx.fillStyle = '#2b1d12';
-    ctx.fillRect(-5, 2, 10, 2);
-    ctx.fillStyle = '#cfa15a';
-    ctx.fillRect(0, 2, 2, 2);
-    // Head + long pointed goblin ears
-    ctx.fillStyle = '#477026';
-    ctx.fillRect(-6, -12, 12, 9);
-    ctx.fillStyle = '#6ea343';
-    ctx.fillRect(-5, -11, 10, 7);
-    ctx.fillStyle = '#92c761';
-    ctx.fillRect(-3, -11, 6, 2);
-    // Pointed ears
-    ctx.fillStyle = '#5a8a34';
-    ctx.fillRect(-10, -10, 4, 3);
-    ctx.fillRect(-12, -11, 2, 2);
-    ctx.fillRect(6, -10, 3, 2);
-    // Amber eyes, sharp nose & grin
-    ctx.fillStyle = '#ffcb3d';
-    ctx.fillRect(-1, -9, 2, 2);
-    ctx.fillRect(3, -9, 2, 2);
-    ctx.fillStyle = '#4f7a2c';
-    ctx.fillRect(5, -8, 2, 2);
-    ctx.fillStyle = '#f2eed8';
-    ctx.fillRect(1, -6, 3, 1);
-    // Jagged scrap cleaver
+    drawPaperDoll(ctx, ENEMY_DOLL_SPECS.goblin_raider!, {
+      view,
+      walkPhase,
+      isMoving: moving,
+      swingTimer: swingT,
+      swingDuration: 0.28,
+      scale: 0.96,
+    });
     ctx.save();
-    ctx.translate(5, -1);
-    ctx.rotate(-0.35 + swing * 1.65);
-    ctx.fillStyle = '#472c18';
+    if (view === 'left') ctx.scale(-1, 1);
+    // Signature long pointed goblin ear extending behind head
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-10, -14, 6, 4);
+    ctx.fillRect(-12, -15, 3, 3);
+    ctx.fillStyle = '#63963b';
+    ctx.fillRect(-9, -13, 5, 2);
+    ctx.fillRect(-11, -14, 2, 1);
+    ctx.fillStyle = '#8fc45e';
+    ctx.fillRect(-9, -13, 4, 1);
+    // Outlined jagged scrap cleaver
+    ctx.save();
+    ctx.translate(5, -5);
+    ctx.rotate(-0.4 + swing * 1.65);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-1, -2, 6, 4);
+    ctx.fillRect(3, -6, 10, 8);
+    ctx.fillStyle = '#5c3a1f';
     ctx.fillRect(0, -1, 4, 2);
-    ctx.fillStyle = '#8b929e';
-    ctx.fillRect(3, -4, 8, 5);
-    ctx.fillStyle = '#d3d9e3';
-    ctx.fillRect(4, -4, 7, 1);
+    ctx.fillStyle = '#7c8491';
+    ctx.fillRect(4, -5, 8, 6);
+    ctx.fillStyle = '#d4dce8';
+    ctx.fillRect(4, -5, 8, 1);
+    ctx.fillStyle = '#4e545e';
+    ctx.fillRect(6, -1, 5, 2);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(8, -5, 1, 2); // blade notch
+    ctx.restore();
     ctx.restore();
     ctx.restore();
     ctx.restore();
@@ -5834,57 +6525,51 @@ export function drawEnemyPaperDoll(
   }
 
   if (en.kind === 'orc_brute') {
-    const stomp = moving ? Math.abs(Math.sin(walkPhase * 9)) * 2.2 : Math.sin(opts.time * 2.6) * 0.5;
+    const view: PaperDollView = en.facing < 0 ? 'left' : 'right';
     const swing = swingT > 0 ? Math.sin((swingT / 0.28) * Math.PI) : 0;
     ctx.save();
-    ctx.scale(en.facing || 1, 1);
-    ctx.translate(0, -Math.round(stomp));
-    // Heavy legs & iron boots
-    ctx.fillStyle = '#332419';
-    ctx.fillRect(-7, 4, 6, 8);
-    ctx.fillRect(1, 4, 6, 8);
-    ctx.fillStyle = '#242229';
-    ctx.fillRect(-8, 10, 7, 3);
-    ctx.fillRect(1, 10, 7, 3);
-    // Massive torso & iron-strapped chestplate
-    ctx.fillStyle = '#2d4d1f';
-    ctx.fillRect(-11, -10, 22, 15);
-    ctx.fillStyle = '#4f7d3a';
-    ctx.fillRect(-10, -9, 20, 13);
-    ctx.fillStyle = '#4a3629';
-    ctx.fillRect(-9, -4, 18, 9);
-    ctx.fillStyle = '#a83226';
-    ctx.fillRect(-6, -8, 12, 3);
-    ctx.fillStyle = '#8f8b96';
-    ctx.fillRect(-12, -11, 7, 6);
-    ctx.fillRect(5, -11, 7, 6);
-    ctx.fillStyle = '#d0cbd6';
-    ctx.fillRect(-11, -13, 2, 2);
-    ctx.fillRect(9, -13, 2, 2);
-    // Broad orc head & tusks
-    ctx.fillStyle = '#395e28';
-    ctx.fillRect(-7, -21, 14, 12);
-    ctx.fillStyle = '#5a8c42';
-    ctx.fillRect(-6, -20, 12, 10);
-    ctx.fillStyle = '#1d1917';
-    ctx.fillRect(-7, -22, 12, 4);
-    ctx.fillStyle = '#ff4d3b';
-    ctx.fillRect(-1, -16, 2, 2);
-    ctx.fillRect(3, -16, 2, 2);
-    // Ivory tusks
-    ctx.fillStyle = '#f7f2dc';
-    ctx.fillRect(0, -13, 2, 3);
-    ctx.fillRect(4, -13, 2, 3);
-    // War-cleaver
+    drawPaperDoll(ctx, ENEMY_DOLL_SPECS.orc_brute!, {
+      view,
+      walkPhase,
+      isMoving: moving,
+      swingTimer: swingT,
+      swingDuration: 0.28,
+      scale: 1.06,
+    });
     ctx.save();
-    ctx.translate(9, -4);
-    ctx.rotate(-0.55 + swing * 1.9);
-    ctx.fillStyle = '#3d2515';
-    ctx.fillRect(-1, -14, 3, 18);
-    ctx.fillStyle = '#6d7380';
-    ctx.fillRect(2, -16, 10, 11);
-    ctx.fillStyle = '#c8cfd9';
-    ctx.fillRect(10, -16, 2, 11);
+    if (view === 'left') ctx.scale(-1, 1);
+    // Outlined shoulder spikes
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-11, -19, 4, 4);
+    ctx.fillRect(7, -19, 4, 4);
+    ctx.fillStyle = '#d6d2de';
+    ctx.fillRect(-10, -18, 2, 3);
+    ctx.fillRect(8, -18, 2, 3);
+    // Lower jaw ivory tusks
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(2, -19, 3, 4);
+    ctx.fillRect(5, -19, 3, 4);
+    ctx.fillStyle = '#f7f2dc';
+    ctx.fillRect(3, -18, 1, 2);
+    ctx.fillRect(6, -18, 1, 2);
+    // Heavy outlined orc war-cleaver
+    ctx.save();
+    ctx.translate(9, -7);
+    ctx.rotate(-0.5 + swing * 1.85);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-2, -16, 5, 21);
+    ctx.fillRect(2, -18, 11, 13);
+    ctx.fillStyle = '#4d2f1a';
+    ctx.fillRect(-1, -15, 3, 19);
+    ctx.fillStyle = '#5e6470';
+    ctx.fillRect(3, -17, 9, 11);
+    ctx.fillStyle = '#8b92a1';
+    ctx.fillRect(5, -17, 6, 10);
+    ctx.fillStyle = '#dce3ed';
+    ctx.fillRect(10, -17, 2, 11);
+    ctx.fillStyle = '#a83226';
+    ctx.fillRect(1, -12, 3, 3);
+    ctx.restore();
     ctx.restore();
     ctx.restore();
     ctx.restore();
@@ -5892,85 +6577,148 @@ export function drawEnemyPaperDoll(
   }
 
   if (en.kind === 'kobold_scout') {
-    const dart = moving ? Math.abs(Math.sin(walkPhase * 15)) * 2.2 : 0;
-    const wag = Math.round(Math.sin(opts.time * 7) * 2);
+    const view: PaperDollView = en.facing < 0 ? 'left' : 'right';
+    const wag = Math.round(Math.sin(opts.time * 7) * 1.5);
+    const swing = swingT > 0 ? Math.sin((swingT / 0.28) * Math.PI) : 0;
     ctx.save();
-    ctx.scale(en.facing || 1, 1);
-    ctx.translate(0, -Math.round(dart));
-    // Scaled tail
+    // Outlined scaled tail behind body
+    ctx.save();
+    if (view === 'left') ctx.scale(-1, 1);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-13, 1 + wag, 9, 5);
+    ctx.fillRect(-17, 0 + wag, 5, 4);
     ctx.fillStyle = '#8a3e1f';
     ctx.fillRect(-12, 2 + wag, 8, 3);
-    ctx.fillStyle = '#c9693b';
-    ctx.fillRect(-15, 1 + wag, 4, 2);
-    // Legs
-    ctx.fillStyle = '#8a3e1f';
-    ctx.fillRect(-3, 4, 3, 6);
-    ctx.fillRect(1, 4, 3, 6);
-    // Tunic & copper belt
-    ctx.fillStyle = '#473626';
-    ctx.fillRect(-4, -4, 9, 9);
-    ctx.fillStyle = '#d99843';
-    ctx.fillRect(-4, 2, 9, 2);
-    // Draconic snouted head + little horns
-    ctx.fillStyle = '#b85c34';
-    ctx.fillRect(-5, -11, 10, 7);
     ctx.fillStyle = '#d67849';
-    ctx.fillRect(4, -9, 5, 4);
-    ctx.fillStyle = '#e8dfc5';
-    ctx.fillRect(-4, -14, 2, 3);
-    ctx.fillRect(-1, -14, 2, 3);
-    ctx.fillStyle = '#ffbe33';
-    ctx.fillRect(2, -10, 2, 2);
-    // Copper-tipped spear
-    ctx.fillStyle = '#5c3c22';
-    ctx.fillRect(-4, -1, 18, 2);
-    ctx.fillStyle = '#e0954a';
-    ctx.fillRect(13, -3, 5, 6);
+    ctx.fillRect(-12, 2 + wag, 7, 1);
+    ctx.fillRect(-16, 1 + wag, 4, 2);
+    ctx.restore();
+    drawPaperDoll(ctx, ENEMY_DOLL_SPECS.kobold_scout!, {
+      view,
+      walkPhase,
+      isMoving: moving,
+      swingTimer: swingT,
+      swingDuration: 0.28,
+      scale: 0.96,
+    });
+    ctx.save();
+    if (view === 'left') ctx.scale(-1, 1);
+    // Tapered draconic snout
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(4, -14, 6, 5);
+    ctx.fillStyle = '#d67849';
+    ctx.fillRect(4, -13, 5, 3);
+    ctx.fillStyle = '#f09e70';
+    ctx.fillRect(5, -13, 3, 1);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(8, -13, 1, 1);
+    // Outlined copper-tipped spear
+    ctx.save();
+    ctx.translate(4, -5);
+    ctx.rotate(swing * 0.45);
+    ctx.translate(swing * 5, 0);
+    ctx.fillStyle = '#141013';
+    ctx.fillRect(-9, -2, 22, 4);
+    ctx.fillRect(11, -4, 7, 8);
+    ctx.fillStyle = '#6b4526';
+    ctx.fillRect(-8, -1, 20, 2);
+    ctx.fillStyle = '#d9843b';
+    ctx.fillRect(12, -3, 5, 6);
+    ctx.fillStyle = '#ffd08c';
+    ctx.fillRect(13, -2, 4, 2);
+    ctx.restore();
+    ctx.restore();
     ctx.restore();
     ctx.restore();
     return;
   }
 
   if (en.kind === 'mimic_chest') {
-    const bounce = moving ? Math.abs(Math.sin(walkPhase * 10)) * 5 : Math.abs(Math.sin(opts.time * 3.8)) * 1.5;
+    const bounce = moving ? Math.abs(Math.sin(walkPhase * 10)) * 4.5 : Math.abs(Math.sin(opts.time * 3.8)) * 1.4;
     const jawOpen = moving || swingT > 0 ? 5 + Math.round(Math.sin(opts.time * 14) * 2) : 3;
+    const baseChest = makePartCanvas('mimic_base_v2', 24, 13, (px) => {
+      const pal: Record<string, string> = { o: '#140c07', I: '#4a4d57', i: '#8d92a3', W: '#4a2811', w: '#73421e', H: '#96592c', G: '#e0b44c', g: '#fff0a6' };
+      const rows = [
+        'oooooooooooooooooooooooo',
+        'oiiWWwwwwwwGGwwwwwwWWiio',
+        'oIIWWwwwwwwGgwwwwwwWWIIo',
+        'oiiWWwwwwwwGGwwwwwwWWiio',
+        'oIIWWooooooGGooooooWWIIo',
+        'oiiWWHHHHHHGGHHHHHHWWiio',
+        'oIIWWwwwwwwwwwwwwwwWWIIo',
+        'oiiWWwwwwwwwwwwwwwwWWiio',
+        'oIIWWooooooooooooooWWIIo',
+        'oiiWWwwwwwwwwwwwwwwWWiio',
+        'oIIiiIIIIIIIIIIIIIIiiIIo',
+        '.oooooooooooooooooooooo.',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
+    const lidChest = makePartCanvas('mimic_lid_v2', 24, 10, (px) => {
+      const pal: Record<string, string> = { o: '#140c07', I: '#4a4d57', i: '#9499ab', W: '#522d14', w: '#854d24', H: '#ab6835', G: '#e0b44c', g: '#fff0a6', E: '#ffda3d', e: '#140c07' };
+      const rows = [
+        '..oooooooooooooooooooo..',
+        '.oiGGggggggggggggggGGio.',
+        'oiiHHHHHHHHHHHHHHHHHHiio',
+        'oIIwwwwwEEwwwwEEwwwwwIIo',
+        'oiiwwwwwEewwwwEewwwwwiio',
+        'oIIWWWWWWWWWWWWWWWWWWIIo',
+        'oiiwwwwwwwwGGwwwwwwwwiio',
+        'oIIiiiiiiiiGGiiiiiiiiIIo',
+        'oooooooooooooooooooooooo',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
     ctx.save();
+    ctx.fillStyle = 'rgba(14, 8, 6, 0.44)';
+    ctx.fillRect(-11, 9, 22, 4);
     ctx.scale(en.facing || 1, 1);
     ctx.translate(0, -Math.round(bounce));
-    // Base wooden chest
-    ctx.fillStyle = '#29170b';
-    ctx.fillRect(-11, -1, 22, 12);
-    ctx.fillStyle = '#6e3f1d';
-    ctx.fillRect(-10, 0, 20, 10);
-    ctx.fillStyle = '#8c8f99';
-    ctx.fillRect(-11, 0, 2, 10);
-    ctx.fillRect(9, 0, 2, 10);
-    ctx.fillStyle = '#e0b44c';
-    ctx.fillRect(-2, 1, 4, 4);
-    // Dark maw & dripping crimson tongue
-    ctx.fillStyle = '#1f070c';
-    ctx.fillRect(-9, -jawOpen - 1, 18, jawOpen + 2);
-    ctx.fillStyle = '#d92b4c';
-    ctx.fillRect(-2, -2, 6, 8);
+    // Dark fleshy maw interior
+    ctx.fillStyle = '#140508';
+    ctx.fillRect(-11, -jawOpen - 1, 22, jawOpen + 3);
+    ctx.fillStyle = '#380b15';
+    ctx.fillRect(-9, -jawOpen, 18, jawOpen + 1);
+    // Base iron-banded wooden chest
+    ctx.drawImage(baseChest, -12, -1);
+    // Coiled dripping crimson tongue with outline
+    const tWave = Math.round(Math.sin(opts.time * 10));
+    ctx.fillStyle = '#140508';
+    ctx.fillRect(-3, -2, 8, 9 + tWave);
+    ctx.fillStyle = '#c42341';
+    ctx.fillRect(-2, -1, 6, 7 + tWave);
     ctx.fillStyle = '#ff6b85';
-    ctx.fillRect(0, 0, 2, 5);
-    // Lower teeth
-    ctx.fillStyle = '#f7f2e4';
-    for (let tx = -8; tx <= 6; tx += 4) ctx.fillRect(tx, -2, 2, 3);
+    ctx.fillRect(0, 0, 2, 5 + tWave);
+    // Sharp outlined lower fangs
+    for (let tx = -9; tx <= 7; tx += 4) {
+      ctx.fillStyle = '#140c07';
+      ctx.fillRect(tx - 1, -3, 4, 4);
+      ctx.fillStyle = '#f7f2e4';
+      ctx.fillRect(tx, -2, 2, 3);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(tx, -2, 1, 2);
+    }
     // Hinged upper lid & eyes
-    ctx.fillStyle = '#29170b';
-    ctx.fillRect(-11, -jawOpen - 9, 22, 9);
-    ctx.fillStyle = '#874f26';
-    ctx.fillRect(-10, -jawOpen - 8, 20, 7);
-    ctx.fillStyle = '#e0b44c';
-    ctx.fillRect(-10, -jawOpen - 8, 20, 2);
-    // Upper teeth
-    ctx.fillStyle = '#f7f2e4';
-    for (let tx = -7; tx <= 7; tx += 4) ctx.fillRect(tx, -jawOpen - 1, 2, 3);
-    // Glowing amber eyes under the lid
-    ctx.fillStyle = '#ffda3d';
-    ctx.fillRect(-5, -jawOpen - 5, 3, 2);
-    ctx.fillRect(2, -jawOpen - 5, 3, 2);
+    ctx.drawImage(lidChest, -12, -jawOpen - 9);
+    // Sharp upper fangs
+    for (let tx = -7; tx <= 7; tx += 4) {
+      ctx.fillStyle = '#140c07';
+      ctx.fillRect(tx - 1, -jawOpen - 1, 4, 4);
+      ctx.fillStyle = '#f7f2e4';
+      ctx.fillRect(tx, -jawOpen - 1, 2, 3);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(tx, -jawOpen - 1, 1, 2);
+    }
     ctx.restore();
     ctx.restore();
     return;
@@ -5979,61 +6727,57 @@ export function drawEnemyPaperDoll(
   if (en.kind === 'demon_general') {
     const hover = Math.sin(opts.time * 4.2) * 1.8;
     const swing = swingT > 0 ? Math.sin((swingT / 0.28) * Math.PI) : 0;
+    const view: PaperDollView = en.facing < 0 ? 'left' : 'right';
     ctx.save();
-    // Subtle magma rune shadow
-    ctx.fillStyle = 'rgba(217, 50, 38, 0.35)';
+    // Pulsing magma rune shadow
+    ctx.fillStyle = 'rgba(217, 50, 38, 0.36)';
     ctx.fillRect(-15, 10, 30, 5);
-    ctx.scale(en.facing || 1, 1);
+    ctx.fillStyle = 'rgba(255, 130, 48, 0.28)';
+    ctx.fillRect(-10, 11, 20, 3);
     ctx.translate(0, -Math.round(hover));
-    // Tattered crimson cape
-    ctx.fillStyle = '#6e1018';
-    ctx.fillRect(-13, -15, 9, 25);
-    ctx.fillStyle = '#a31c24';
-    ctx.fillRect(-11, -13, 6, 20);
-    // Obsidian armored legs
-    ctx.fillStyle = '#1b1621';
-    ctx.fillRect(-7, 2, 6, 11);
-    ctx.fillRect(1, 2, 6, 11);
-    ctx.fillStyle = '#e05324';
-    ctx.fillRect(-5, 6, 2, 4);
-    ctx.fillRect(3, 6, 2, 4);
-    // Broad obsidian torso & glowing chest fissure
-    ctx.fillStyle = '#14101a';
-    ctx.fillRect(-11, -14, 22, 18);
-    ctx.fillStyle = '#2d2438';
-    ctx.fillRect(-10, -13, 20, 15);
-    ctx.fillStyle = '#ff5e1a';
-    ctx.fillRect(-2, -10, 4, 8);
-    ctx.fillStyle = '#ffe27a';
-    ctx.fillRect(-1, -8, 2, 4);
-    // Spiked shoulder pauldrons
-    ctx.fillStyle = '#3d2f4a';
-    ctx.fillRect(-14, -15, 7, 7);
-    ctx.fillRect(7, -15, 7, 7);
-    ctx.fillStyle = '#f2b84b';
-    ctx.fillRect(-14, -15, 7, 2);
-    ctx.fillRect(7, -15, 7, 2);
-    // Horned demon helm
-    ctx.fillStyle = '#1c1524';
-    ctx.fillRect(-6, -24, 12, 11);
-    ctx.fillStyle = '#5c141c';
-    ctx.fillRect(-10, -29, 4, 7);
-    ctx.fillRect(6, -29, 4, 7);
-    ctx.fillStyle = '#ff9838';
-    ctx.fillRect(-3, -20, 2, 2);
-    ctx.fillRect(2, -20, 2, 2);
-    // Flaming obsidian greatsword
+    drawPaperDoll(ctx, ENEMY_DOLL_SPECS.demon_general!, {
+      view,
+      walkPhase,
+      isMoving: moving,
+      swingTimer: swingT,
+      swingDuration: 0.28,
+      scale: 1.12,
+    });
     ctx.save();
-    ctx.translate(10, -6);
+    if (view === 'left') ctx.scale(-1, 1);
+    // Glowing molten chest fissure
+    ctx.fillStyle = '#140c1a';
+    ctx.fillRect(-2, -12, 5, 9);
+    ctx.fillStyle = '#ff5e1a';
+    ctx.fillRect(-1, -11, 3, 7);
+    ctx.fillStyle = '#ffe27a';
+    ctx.fillRect(0, -10, 1, 5);
+    // Sweeping outlined obsidian horns
+    ctx.fillStyle = '#140d17';
+    ctx.fillRect(-12, -31, 6, 8);
+    ctx.fillRect(6, -31, 6, 8);
+    ctx.fillStyle = '#6e1620';
+    ctx.fillRect(-11, -30, 4, 6);
+    ctx.fillRect(7, -30, 4, 6);
+    ctx.fillStyle = '#ff7b2e';
+    ctx.fillRect(-11, -30, 2, 2);
+    ctx.fillRect(9, -30, 2, 2);
+    // Flaming obsidian greatsword with crisp outline
+    ctx.save();
+    ctx.translate(10, -8);
     ctx.rotate(-0.45 + swing * 1.9);
+    ctx.fillStyle = '#140c17';
+    ctx.fillRect(-5, -3, 11, 5);
+    ctx.fillRect(-1, -26, 7, 24);
     ctx.fillStyle = '#d49d3a';
-    ctx.fillRect(-3, -2, 8, 3);
-    ctx.fillStyle = '#261e2e';
-    ctx.fillRect(0, -22, 4, 20);
+    ctx.fillRect(-4, -2, 9, 3);
+    ctx.fillStyle = '#2d2238';
+    ctx.fillRect(0, -24, 4, 21);
     ctx.fillStyle = '#ff5b14';
-    ctx.fillRect(3, -23, 2, 20);
+    ctx.fillRect(3, -24, 2, 21);
     ctx.fillStyle = '#ffe57a';
-    ctx.fillRect(1, -24, 2, 5);
+    ctx.fillRect(1, -25, 3, 4);
+    ctx.restore();
     ctx.restore();
     ctx.restore();
     ctx.restore();
@@ -6043,8 +6787,11 @@ export function drawEnemyPaperDoll(
   if (en.kind === 'demon_king') {
     const phase = en.bossPhase ?? (en.hp <= en.maxHp * 0.33 ? 3 : en.hp <= en.maxHp * 0.66 ? 2 : 1);
     const pulse = 0.5 + 0.5 * Math.sin(opts.time * (phase === 3 ? 8 : 4.5));
-    const hover = Math.sin(opts.time * 3.2) * 2.8;
+    const hover = Math.sin(opts.time * 3.2) * 2.5;
     const swing = swingT > 0 ? Math.sin((swingT / 0.28) * Math.PI) : 0;
+    const view: PaperDollView = en.facing < 0 ? 'left' : 'right';
+    const flameMain = phase === 3 ? '#ff3bb8' : '#ff4d14';
+    const flameHi = phase === 3 ? '#ffa8ec' : '#fff08a';
     ctx.save();
     // Pulsing ground Eclipse Rune Circle
     ctx.save();
@@ -6056,105 +6803,105 @@ export function drawEnemyPaperDoll(
           : `rgba(196, 36, 46, ${0.42 + pulse * 0.25})`;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(0, 12, 28 + pulse * 4, 10 + pulse * 1.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 13, 28 + pulse * 4, 10 + pulse * 1.5, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.fillStyle = phase === 3 ? 'rgba(92, 10, 70, 0.38)' : 'rgba(64, 8, 16, 0.42)';
     ctx.fill();
     ctx.restore();
 
-    ctx.scale((en.facing || 1) * 1.28, 1.28);
     ctx.translate(0, -Math.round(hover));
 
-    // Orbiting Hellfire Embers
+    // Orbiting Hellfire Embers behind
     const orbCount = phase === 3 ? 6 : phase === 2 ? 4 : 3;
     for (let i = 0; i < orbCount; i++) {
       const a = opts.time * (2.2 + phase * 0.7) + (i * Math.PI * 2) / orbCount;
-      ctx.fillStyle = phase === 3 && i % 2 === 0 ? '#ff6bd6' : i % 2 === 0 ? '#ffe875' : '#ff4c1a';
-      ctx.fillRect(Math.round(Math.cos(a) * 20), Math.round(-10 + Math.sin(a) * 11), 3, 3);
+      const ox = Math.round(Math.cos(a) * 24);
+      const oy = Math.round(-14 + Math.sin(a) * 12);
+      ctx.fillStyle = '#140912';
+      ctx.fillRect(ox - 1, oy - 1, 5, 5);
+      ctx.fillStyle = i % 2 === 0 ? flameHi : flameMain;
+      ctx.fillRect(ox, oy, 3, 3);
     }
 
-    // Sweeping tattered sovereign cloak
-    const cloakWave = Math.round(Math.sin(opts.time * 6) * 2);
-    ctx.fillStyle = '#470812';
-    ctx.fillRect(-18, -19, 13, 30);
-    ctx.fillStyle = '#8f1224';
-    ctx.fillRect(-16 + cloakWave, -17, 10, 26);
-    ctx.fillStyle = '#e0b34c';
-    ctx.fillRect(-16 + cloakWave, 7, 10, 2);
+    // Articulated Sovereign Paper-Doll body
+    drawPaperDoll(ctx, ENEMY_DOLL_SPECS.demon_king!, {
+      view,
+      walkPhase,
+      isMoving: moving,
+      swingTimer: swingT,
+      swingDuration: 0.28,
+      scale: 1.32,
+    });
 
-    // Towering obsidian-gold greaves
-    ctx.fillStyle = '#120e17';
-    ctx.fillRect(-9, 1, 7, 12);
-    ctx.fillRect(2, 1, 7, 12);
-    ctx.fillStyle = '#d9a43d';
-    ctx.fillRect(-8, 4, 5, 2);
-    ctx.fillRect(3, 4, 5, 2);
-
-    // Sovereign plate armor & molten heart furnace
-    ctx.fillStyle = '#0e0a12';
-    ctx.fillRect(-14, -18, 28, 21);
-    ctx.fillStyle = '#251c30';
-    ctx.fillRect(-13, -17, 26, 19);
-    ctx.fillStyle = '#d9a43d';
-    ctx.fillRect(-13, -17, 26, 2);
-    ctx.fillRect(-13, 0, 26, 2);
-    // Burning heart core
-    ctx.fillStyle = phase === 3 ? '#ff3bb8' : '#ff4d14';
-    ctx.fillRect(-4, -13, 8, 9);
-    ctx.fillStyle = '#fff08a';
-    ctx.fillRect(-2, -11, 4, 5);
-
-    // Massive spiked pauldrons
-    ctx.fillStyle = '#1d1426';
-    ctx.fillRect(-18, -20, 9, 9);
-    ctx.fillRect(9, -20, 9, 9);
-    ctx.fillStyle = '#f2c14e';
-    ctx.fillRect(-18, -20, 9, 2);
-    ctx.fillRect(9, -20, 9, 2);
-    ctx.fillStyle = '#ff6a26';
-    ctx.fillRect(-17, -23, 2, 3);
-    ctx.fillRect(15, -23, 2, 3);
-
-    // Demon King Head, Sweeping Obsidian Horns & Floating Crown of Cinders
-    ctx.fillStyle = '#140f1a';
-    ctx.fillRect(-7, -29, 14, 12);
-    ctx.fillStyle = '#2e2238';
-    ctx.fillRect(-6, -28, 12, 10);
-    // Giant curved horns
-    ctx.fillStyle = '#1f0b12';
-    ctx.fillRect(-13, -34, 6, 7);
-    ctx.fillRect(-16, -39, 4, 6);
-    ctx.fillRect(7, -34, 6, 7);
-    ctx.fillRect(12, -39, 4, 6);
-    ctx.fillStyle = '#ff5a1f';
-    ctx.fillRect(-15, -38, 2, 3);
-    ctx.fillRect(13, -38, 2, 3);
-    // Floating molten crown
-    const crownY = -36 - Math.round(pulse * 2);
-    ctx.fillStyle = '#f5c542';
-    ctx.fillRect(-6, crownY, 12, 3);
-    ctx.fillRect(-6, crownY - 3, 2, 3);
-    ctx.fillRect(-1, crownY - 4, 2, 4);
-    ctx.fillRect(4, crownY - 3, 2, 3);
-    ctx.fillStyle = phase === 3 ? '#ff66d9' : '#ff3b1f';
-    ctx.fillRect(-1, crownY + 1, 2, 1);
-    // Blazing eyes
-    ctx.fillStyle = phase === 3 ? '#ff88e8' : '#ffe45e';
-    ctx.fillRect(-4, -24, 3, 2);
-    ctx.fillRect(2, -24, 3, 2);
-
-    // Colossal Abyssal Greatsword
     ctx.save();
-    ctx.translate(12, -9);
-    ctx.rotate(-0.42 + swing * 2.0);
+    if (view === 'left') ctx.scale(-1, 1);
+    // Molten heart furnace on chestplate
+    ctx.fillStyle = '#0e0a12';
+    ctx.fillRect(-5, -18, 10, 11);
+    ctx.fillStyle = flameMain;
+    ctx.fillRect(-4, -17, 8, 9);
+    ctx.fillStyle = flameHi;
+    ctx.fillRect(-2, -15, 4, 5);
+    // Outlined sweeping curved sovereign horns
+    const hornsCanvas = makePartCanvas(`dk_horns_v2_${phase}`, 38, 16, (px) => {
+      const pal: Record<string, string> = { o: '#0d0710', D: '#240c16', M: '#541422', F: flameMain, H: flameHi };
+      const rows = [
+        '.oo................................oo.',
+        'oHFo..............................oFHo',
+        'oFFMo............................oMFFo',
+        '.oFMMo..........................oMMFo.',
+        '..oMMDo........................oDMMo..',
+        '...oMMDo......................oDMMo...',
+        '....oDMMoo..................ooMMDo....',
+        '.....oDDMMooo............oooMMDDoo....',
+        '......ooDDDMMo..........oMMDDDoo......',
+        '........ooooo............ooooo........',
+      ];
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          const c = pal[rows[y][x]];
+          if (c) px(x, y, c);
+        }
+      }
+    });
+    ctx.drawImage(hornsCanvas, -19, -45);
+    // Floating outlined Crown of Cinders
+    const crownY = -44 - Math.round(pulse * 2.5);
+    ctx.fillStyle = '#140a0e';
+    ctx.fillRect(-8, crownY - 1, 16, 6);
+    ctx.fillRect(-8, crownY - 5, 4, 5);
+    ctx.fillRect(-2, crownY - 6, 4, 6);
+    ctx.fillRect(4, crownY - 5, 4, 5);
+    ctx.fillStyle = '#d9a432';
+    ctx.fillRect(-7, crownY, 14, 4);
+    ctx.fillStyle = '#ffe16e';
+    ctx.fillRect(-7, crownY - 4, 2, 5);
+    ctx.fillRect(-1, crownY - 5, 2, 6);
+    ctx.fillRect(5, crownY - 4, 2, 5);
+    ctx.fillRect(-6, crownY, 12, 1);
+    ctx.fillStyle = flameMain;
+    ctx.fillRect(-1, crownY + 1, 2, 2);
+    // Colossal outlined Abyssal Greatsword
+    ctx.save();
+    ctx.translate(15, -12);
+    ctx.rotate(-0.4 + swing * 1.95);
+    ctx.fillStyle = '#0d0710';
+    ctx.fillRect(-7, -3, 16, 6);
+    ctx.fillRect(-2, -36, 9, 34);
+    ctx.fillRect(0, -39, 5, 4);
     ctx.fillStyle = '#f5c542';
-    ctx.fillRect(-5, -2, 12, 4);
-    ctx.fillStyle = '#18111f';
-    ctx.fillRect(-1, -30, 6, 28);
-    ctx.fillStyle = phase === 3 ? '#ff42c6' : '#ff4c14';
-    ctx.fillRect(1, -29, 2, 26);
-    ctx.fillStyle = '#fff29e';
-    ctx.fillRect(0, -32, 4, 4);
+    ctx.fillRect(-6, -2, 14, 4);
+    ctx.fillStyle = '#ffe994';
+    ctx.fillRect(-5, -2, 12, 1);
+    ctx.fillStyle = '#241830';
+    ctx.fillRect(-1, -34, 7, 31);
+    ctx.fillStyle = '#4e3766';
+    ctx.fillRect(4, -34, 2, 31);
+    ctx.fillStyle = flameMain;
+    ctx.fillRect(1, -34, 3, 30);
+    ctx.fillStyle = flameHi;
+    ctx.fillRect(2, -36, 1, 26);
+    ctx.restore();
     ctx.restore();
 
     ctx.restore();

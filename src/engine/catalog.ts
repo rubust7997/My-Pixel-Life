@@ -63,6 +63,7 @@ import {
 } from './pixelArt';
 import { getDefaultWeaponSprite } from './customDefaults';
 import { getInitialFactionStandings, isAnimalRace, isMonsterRace } from './isekaiSaga';
+export { getOriginKind as getOriginKindForRace, isAnimalRace, isMonsterRace } from './isekaiSaga';
 import { getInitialLanguageProficiencies } from './languages';
 
 export const RACES: Record<RaceId, RaceDef> = {
@@ -990,7 +991,7 @@ export function evaluateFoodForRace(race: RaceId = 'human', itemId: string): Eva
       manaDelta: 0,
       warmthDelta: 0,
       staminaDelta: 0,
-      refuseReason: `A ${RACE_DEFS[race]?.name ?? race} cannot eat a whole raw carcass — butcher it at a Butcher Block first.`,
+      refuseReason: `A ${RACES[race]?.name ?? race} cannot eat a whole raw carcass — butcher it at a Butcher Block first.`,
     };
   }
 

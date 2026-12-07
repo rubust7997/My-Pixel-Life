@@ -10,7 +10,7 @@ import {
   WorldConsequences,
   WorldNPC,
 } from '../types/game';
-import { getRaceDietProfile, RACE_DEFS } from './catalog';
+import { getRaceDietProfile, RACES } from './catalog';
 import { getConsequenceProfile, getPostEndingWorldState } from './isekaiSaga';
 import {
   ARCHETYPE_META,
@@ -298,7 +298,7 @@ function fillTemplate(template: string, ctx: OfflineChatContext): string {
   });
 
   const pRace: RaceId = ctx.playerRace ?? 'human';
-  const playerRaceName = RACE_DEFS[pRace]?.name ?? pRace;
+  const playerRaceName = RACES[pRace]?.name ?? pRace;
   const consequenceProf = getConsequenceProfile(ctx.consequences, undefined, ctx.threefoldEnding);
   const endingState = getPostEndingWorldState(ctx.threefoldEnding, ctx.consequences);
 
@@ -379,17 +379,17 @@ function buildLivingWorldReaction(ctx: OfflineChatContext, rng: () => number): s
         `Word of your ${c.duelsWon} clean honor duel victories still gets raised in tavern toasts around {town}, {pLad}!`
       );
     }
-    if (c.settlementsProtected > 0 && ctx.factionId !== 'monster_horde') {
+    if (c.settlementsProtected > 0 && ctx.faction !== 'monster_horde') {
       candidates.push(
         `Nobody in {town} forgets how you stepped into ${c.settlementsProtected} frontier crisis(es) to shield our homes, {karmaTitle}.`
       );
     }
-    if (c.warrensDefended > 0 && (ctx.factionId === 'monster_horde' || pRace === 'orc' || pRace === 'goblin' || pRace === 'kobold' || pRace === 'slime')) {
+    if (c.warrensDefended > 0 && (ctx.faction === 'monster_horde' || pRace === 'orc' || pRace === 'goblin' || pRace === 'kobold' || pRace === 'slime')) {
       candidates.push(
         `Drums in the free dens still thunder your name for defending ${c.warrensDefended} warren conflict(s), {player}!`
       );
     }
-    if (c.wildsSaved > 0 && (pRace === 'wolf' || pRace === 'bear' || pRace === 'deer' || pRace === 'crow' || ctx.factionId === 'verdant_circle')) {
+    if (c.wildsSaved > 0 && (pRace === 'wolf' || pRace === 'bear' || pRace === 'deer' || pRace === 'crow' || ctx.faction === 'verdant_circle')) {
       candidates.push(
         `The groves remember how you sheltered the Wilds ${c.wildsSaved} time(s) — even the wind smells calmer around your steps.`
       );
@@ -426,6 +426,7 @@ function buildLivingWorldReaction(ctx: OfflineChatContext, rng: () => number): s
   if (ctx.animalDualFavor && (pRace === 'wolf' || pRace === 'bear' || pRace === 'deer' || pRace === 'crow')) {
     const { kingdom, monster } = ctx.animalDualFavor;
     if (kingdom >= 50 && monster >= 50) {
+      const playerRaceName = RACES[pRace]?.name ?? pRace;
       candidates.push(
         `Amazing how both kingdoms (${kingdom}) and warren tribes (${monster}) leave safe passage for an awakened ${playerRaceName}!`
       );

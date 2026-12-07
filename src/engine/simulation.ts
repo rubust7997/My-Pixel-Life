@@ -2228,7 +2228,7 @@ export class GameSimulation {
                 ty: s.ty,
               })),
             ],
-            4
+            5
           )
         : [];
 
@@ -12466,7 +12466,7 @@ export class GameSimulation {
       npc.dead = true;
       const c = this.ensureWorldConsequences();
       c.innocentsSlain += 1;
-      c.crimesCommitted += 1;
+      c.crimesCommitted = (c.crimesCommitted ?? 0) + 1;
       this.callbacks.onChronicle(
         'Dark Deed Recorded',
         `Slaying ${npc.name} stains your reputation across the realm (${c.innocentsSlain} innocent(s) slain).`,
@@ -13829,7 +13829,7 @@ export class GameSimulation {
       if (killer.kind === 'player' && an.townOwned && an.townName) {
         const c = this.ensureWorldConsequences();
         c.livestockPoached += 1;
-        c.crimesCommitted += 1;
+        c.crimesCommitted = (c.crimesCommitted ?? 0) + 1;
       }
       if (!this.isUpdatingAnimals) {
         const idx = this.animals.indexOf(an);

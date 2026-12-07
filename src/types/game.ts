@@ -1370,6 +1370,7 @@ export interface WorldConsequences {
   cropsPlanted: number;
   treesFelled: number;
   demonKingSlain: number;
+  crimesCommitted?: number;
   swornPath?: ThreefoldEndingId | null;
   postEndingDay?: number | null;
 }

@@ -4752,8 +4752,12 @@ export class InfiniteWorldStore {
         const briarAnchor = this.getGateRoadAnchorForTown(briar, HEARTH_TX, HEARTH_TY);
         this.carveWindingRoad(HEARTH_TX, HEARTH_TY + 3, briarAnchor.tx, briarAnchor.ty, 'cobble_path', 2);
       }
-      this.stampMonsterSettlement(getMonsterSettlementForRegion(this.regionId));
+      const heartWarren = getMonsterSettlementForRegion(this.regionId);
       this.stampRegionGates(HEARTH_TX, HEARTH_TY);
+      this.stampMonsterSettlement(heartWarren);
+      // Connect Grotfang Warren south gate down to the Suncrest Way east highway & west gate toward Cinderbarrow
+      this.carveWindingRoad(heartWarren.tx, heartWarren.ty + 9, heartWarren.tx, HEARTH_TY, 'dirt_path', 1);
+      this.carveWindingRoad(heartWarren.tx - 9, heartWarren.ty, 90, 22, 'dirt_path', 1);
       return;
     }
 
@@ -4824,14 +4828,30 @@ export class InfiniteWorldStore {
       }
     }
 
-    this.stampMonsterSettlement(getMonsterSettlementForRegion(this.regionId));
     this.stampRegionGates(hubTx, hubTy);
 
-    // Populate all chunks cleanly inside the region bounds
+    // Populate all chunks cleanly inside the region bounds BEFORE stamping the warren so trees/rocks don't clutter it
     for (let cy = minCy; cy <= maxCy; cy++) {
       for (let cx = minCx; cx <= maxCx; cx++) {
         this.generateChunk(cx, cy);
       }
+    }
+
+    const regionWarren = getMonsterSettlementForRegion(this.regionId);
+    this.stampMonsterSettlement(regionWarren);
+    // Carve a worn dirt trail from the warren's South or West gate to the nearest settlement road anchor
+    const nearestTown = region.settlements.reduce((best, cur) =>
+      Math.hypot(cur.tx - regionWarren.tx, cur.ty - regionWarren.ty) <
+      Math.hypot(best.tx - regionWarren.tx, best.ty - regionWarren.ty)
+        ? cur
+        : best
+    , region.settlements[0]);
+    if (nearestTown) {
+      const townAnchor = this.getGateRoadAnchorForTown(nearestTown, regionWarren.tx, regionWarren.ty);
+      const useWestGate = townAnchor.ty <= regionWarren.ty + 4;
+      const startTx = useWestGate ? regionWarren.tx - 9 : regionWarren.tx;
+      const startTy = useWestGate ? regionWarren.ty : regionWarren.ty + 9;
+      this.carveWindingRoad(startTx, startTy, townAnchor.tx, townAnchor.ty, 'dirt_path', 1);
     }
   }
 

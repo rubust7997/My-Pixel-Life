@@ -134,6 +134,10 @@ export function MinimapPanel({ open, onToggle, getSnapshot, tickKey }: MinimapPa
           Town
         </span>
         <span className="inline-flex items-center gap-1">
+          <span className="inline-block w-1.5 h-1.5 bg-[#a3d95b]" />
+          Warren
+        </span>
+        <span className="inline-flex items-center gap-1">
           <span className="inline-block w-1.5 h-1.5 bg-[#6dd689]" />
           Ally
         </span>

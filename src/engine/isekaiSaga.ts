@@ -1675,6 +1675,7 @@ export function createDefaultWorldConsequences(): WorldConsequences {
     cropsPlanted: 0,
     treesFelled: 0,
     demonKingSlain: 0,
+    crimesCommitted: 0,
     swornPath: null,
     postEndingDay: null,
   };

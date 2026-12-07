@@ -34,13 +34,30 @@ export function PixelCanvasIcon({ grid, size = 32, className = '' }: PixelCanvas
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, dim, dim);
     const len = dim * dim;
+    let minX = dim;
+    let minY = dim;
+    let maxX = -1;
+    let maxY = -1;
+    for (let i = 0; i < len; i++) {
+      if (!grid[i]) continue;
+      const x = i % dim;
+      const y = Math.floor(i / dim);
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    if (maxX < minX) return;
+    const dx = Math.floor((dim - (maxX - minX + 1)) / 2) - minX;
+    const dy = Math.floor((dim - (maxY - minY + 1)) / 2) - minY;
     for (let i = 0; i < len; i++) {
       const col = grid[i];
       if (!col) continue;
       ctx.fillStyle = col;
-      ctx.fillRect(i % dim, Math.floor(i / dim), 1, 1);
+      ctx.fillRect((i % dim) + dx, Math.floor(i / dim) + dy, 1, 1);
     }
   }, [grid, dim]);
 
@@ -700,7 +717,23 @@ export function FaunaCanvasPortrait({
         ctx.beginPath();
         ctx.ellipse(24, 40, 15, 4, 0, 0, Math.PI * 2);
         ctx.fill();
-        drawGrid(sprite, 6, 6 - bob, 36);
+        const dim = sprite.length === 1024 ? 32 : 16;
+        let minX = dim;
+        let maxX = -1;
+        let maxY = -1;
+        for (let i = 0; i < dim * dim; i++) {
+          if (!sprite[i]) continue;
+          const x = i % dim;
+          const y = Math.floor(i / dim);
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+        const scale = 36;
+        const cell = scale / dim;
+        const ox = maxX >= minX ? Math.round(24 - ((minX + maxX + 1) / 2) * cell) : 6;
+        const oy = maxY >= 0 ? Math.round(40 - (maxY + 1) * cell) - bob : 6 - bob;
+        drawGrid(sprite, ox, oy, scale);
         return;
       }
 

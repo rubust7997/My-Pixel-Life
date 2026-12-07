@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Compass, MapPin, Mountain, Snowflake, Sparkles, Trees, Flame, Droplets, Sun, X, Navigation } from 'lucide-react';
 import { RegionId } from '../types/game';
 import { REGION_DEFS, REGION_ORDER } from '../engine/regions';
+import { getMonsterSettlementForRegion } from '../engine/isekaiSaga';
 import { PixelCornerRivets, PixelFiligreeRule } from './MedievalChrome';
 
 interface WorldAtlasModalProps {
@@ -245,14 +246,36 @@ export function WorldAtlasModal({
                     >
                       <div className="font-semibold text-[#f5ead4] flex items-center justify-between gap-1">
                         <span className="truncate">{s.name}</span>
-                        {s.waterfront && (
-                          <span className="text-[9px] font-mono-tabular text-[#89c9e8] shrink-0">Wharf</span>
-                        )}
+                        <span className="text-[9px] font-mono-tabular text-[#bfa47a] shrink-0">
+                          {s.waterfront ? 'Wharf · ' : ''}({s.tx}, {s.ty})
+                        </span>
                       </div>
                       <div className="text-[10px] text-[#9e8969] truncate">{s.subtitle}</div>
                     </div>
                   ))}
                 </div>
+                {(() => {
+                  const warren = getMonsterSettlementForRegion(selected.id);
+                  return (
+                    <div className="px-2.5 py-1.5 bg-[#12170d] border border-[#4c6b2d] text-[11px]">
+                      <div className="font-semibold text-[#cde89b] flex items-center justify-between gap-1">
+                        <span className="truncate inline-flex items-center gap-1.5">
+                          <span className="inline-block w-1.5 h-1.5 bg-[#a3d95b] shrink-0" />
+                          {warren.name}
+                          <span className="text-[9px] font-mono-tabular uppercase text-[#a3d95b]">
+                            Monster Warren
+                          </span>
+                        </span>
+                        <span className="text-[9px] font-mono-tabular text-[#a3d95b] shrink-0">
+                          ({warren.tx}, {warren.ty})
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-[#9bb07a] truncate">
+                        {warren.subtitle} · Chief: {warren.chiefName}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Landmarks & Waystone Gates */}

@@ -206,9 +206,18 @@ export function computeOffMapBearings(
   candidates.sort((a, b) => {
     if (a.kind === 'hearth' && b.kind !== 'hearth') return -1;
     if (b.kind === 'hearth' && a.kind !== 'hearth') return 1;
+    if (a.kind === 'event' && b.kind !== 'event') return -1;
+    if (b.kind === 'event' && a.kind !== 'event') return 1;
     return a.dist - b.dist;
   });
-  return candidates.slice(0, limit);
+  const selected = candidates.slice(0, limit);
+  if (limit >= 2 && !selected.some((b) => b.kind === 'monster_town')) {
+    const warrenBearing = candidates.find((b) => b.kind === 'monster_town');
+    if (warrenBearing) {
+      selected[selected.length - 1] = warrenBearing;
+    }
+  }
+  return selected;
 }
 
 const MARKER_STYLE: Record<MinimapMarkerKind, { color: string; size: number; stroke?: string }> = {
