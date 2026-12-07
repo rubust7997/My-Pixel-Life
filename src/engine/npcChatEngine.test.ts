@@ -6,9 +6,12 @@ import {
   generateDialogue,
   generateNpcGreeting,
   getElderRavenPrompts,
+  getNpcProfileSummary,
   getQuestionDeckForNpc,
 } from './offlineDM';
-import { RaceId, WorldNPC } from '../types/game';
+import { NAMED_NPC_PROFILES } from './npcProfiles';
+import { buildNpcNeighborGossip, performChildCareAction } from './npcRelations';
+import { FamilyChild, RaceId, WorldNPC } from '../types/game';
 
 function makeSeededRng(seed = 42): () => number {
   let s = seed >>> 0;
@@ -219,4 +222,200 @@ test('explicit quest, trade, and recruit prompts trigger their matching offers f
 
   const rRes = generateDialogue(makeCtx({ playerMessage: 'Would you like to join my stronghold?' }));
   assert.equal(rRes.willingToJoin, true);
+});
+
+test('all 36 named NPC profiles produce unique, clean, gender-accurate lines with zero unfilled tokens', () => {
+  const ids = Object.keys(NAMED_NPC_PROFILES);
+  assert.ok(ids.length >= 36, `expected at least 36 handcrafted named NPC profiles, found ${ids.length}`);
+
+  const samplePrompts = [
+    'Who are you?',
+    'What do you enjoy doing in your free time?',
+    'What hobbies help you unwind after work?',
+    'What is your favorite food?',
+    'What is your fondest memory?',
+    'Do any pets or village animals keep you company?',
+    'What kind of music do you like?',
+    'What scares you at night?',
+    'Turn the tables — ask me a question!',
+    'You look wonderful today — I adore you!',
+    'Farewell for now!',
+  ];
+
+  const seenGreetings = new Set<string>();
+  for (const id of ids) {
+    const profile = NAMED_NPC_PROFILES[id];
+    assert.ok(profile.signatureQuestions.length >= 2, `${id} should have at least 2 signature questions`);
+    for (const playerGender of ['male', 'female'] as const) {
+      const ctx = makeCtx({
+        npcId: id,
+        npcName: id.replace(/^npc_/, '').replace(/_/g, ' '),
+        faction: id === 'npc_aurelion' ? 'patron' : 'merchant',
+        playerGender,
+        rng: () => 0,
+      });
+      const g = generateNpcGreeting(ctx);
+      assert.ok(!g.text.includes('{') && !g.text.includes('}'), `unfilled token in greeting for ${id}: ${g.text}`);
+      assert.ok(!g.text.endsWith('...'), `trailing ellipsis in greeting for ${id}: ${g.text}`);
+      if (playerGender === 'male') seenGreetings.add(g.text);
+
+      for (const msg of samplePrompts) {
+        const res = generateDialogue({ ...ctx, playerMessage: msg });
+        assert.ok(!res.reply.includes('{') && !res.reply.includes('}'), `unfilled token in ${id} for "${msg}": ${res.reply}`);
+        assert.ok(!res.reply.endsWith('...'), `trailing ellipsis in ${id} for "${msg}": ${res.reply}`);
+      }
+    }
+  }
+  assert.ok(seenGreetings.size >= 34, `expected distinct greetings across named NPCs, got ${seenGreetings.size}`);
+});
+
+test('gender-specific addressing differentiates male and female players and prevents beards on female/elf NPCs', () => {
+  const spouseBase = {
+    npcId: 'npc_oak_smith',
+    npcName: 'Master Smith Halvar',
+    npcGender: 'male' as const,
+    race: 'dwarf' as RaceId,
+    isSpouse: true,
+    rng: () => 0,
+  };
+  const toMale = generateNpcGreeting(makeCtx({ ...spouseBase, playerGender: 'male' }));
+  const toFemale = generateNpcGreeting(makeCtx({ ...spouseBase, playerGender: 'female' }));
+  assert.match(toMale.text.toLowerCase(), /\bhusband\b/);
+  assert.match(toFemale.text.toLowerCase(), /\bwife\b/);
+
+  // Female dwarf carpenter must never mention having a beard
+  const recent: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const g = generateNpcGreeting(
+      makeCtx({
+        npcId: 'npc_gen_fem_carp',
+        npcName: 'Freya Oakjoiner',
+        npcGender: 'female',
+        occupation: 'carpenter',
+        race: 'dwarf',
+        playerGender: 'female',
+        recentReplyIds: recent,
+        rng: () => 0,
+      })
+    );
+    recent.push(g.replyId);
+    assert.ok(!/\bbeard\b/i.test(g.text), `female carpenter mentioned a beard: ${g.text}`);
+    assert.ok(!/\blad\b/i.test(g.text), `addressed female player as lad: ${g.text}`);
+  }
+
+  // Male elf carpenter must never mention having a beard
+  const elfGreet = generateNpcGreeting(
+    makeCtx({
+      npcId: 'npc_oak_carpenter',
+      npcName: 'Sawyer Fenn',
+      npcGender: 'male',
+      occupation: 'carpenter',
+      race: 'elf',
+      playerGender: 'female',
+      rng: () => 0,
+    })
+  );
+  assert.ok(!/\bbeard\b/i.test(elfGreet.text), `male elf carpenter mentioned a beard: ${elfGreet.text}`);
+
+  // All 4 gender pairings produce clean romantic replies
+  for (const npcGender of ['male', 'female'] as const) {
+    for (const playerGender of ['male', 'female'] as const) {
+      const res = generateDialogue(
+        makeCtx({
+          npcId: `npc_pair_${npcGender}`,
+          npcName: npcGender === 'female' ? 'Elara Brightwood' : 'Cedric Stone',
+          npcGender,
+          playerGender,
+          playerMessage: 'You are so gorgeous, I adore you!',
+          rng: () => 0,
+        })
+      );
+      assert.ok(res.reply.length > 20);
+      assert.ok(!res.reply.includes('{'));
+    }
+  }
+});
+
+test('expanded offline riddles, new living intents, low-HP awareness, and procedural profiles work cleanly', () => {
+  // At least 14 distinct riddles without repeating
+  const seenRiddles = new Set<string>();
+  const recent: string[] = [];
+  for (let i = 0; i < 14; i++) {
+    const r = generateDialogue(
+      makeCtx({
+        playerMessage: 'Test my wits — ask me a riddle!',
+        recentReplyIds: recent,
+        rng: () => 0,
+      })
+    );
+    seenRiddles.add(r.topicId ?? '');
+    if (r.replyId) recent.push(r.replyId);
+  }
+  assert.equal(seenRiddles.size, 14, `expected 14 distinct offline riddles, got ${seenRiddles.size}`);
+
+  // Low-HP greeting triggers Worried mood
+  const lowHp = generateNpcGreeting(
+    makeCtx({
+      npcId: 'npc_oak_merchant',
+      npcName: 'Quartermaster Bera',
+      npcGender: 'female',
+      playerHpPct: 22,
+      playerGender: 'female',
+      rng: () => 0,
+    })
+  );
+  assert.equal(lowHp.mood, 'Worried');
+
+  // Procedural profile summaries are deterministic and distinct
+  const sumA = getNpcProfileSummary({ npcId: 'reg_1', npcName: 'Alden Frost', occupation: 'baker', race: 'human' });
+  const sumA2 = getNpcProfileSummary({ npcId: 'reg_1', npcName: 'Alden Frost', occupation: 'baker', race: 'human' });
+  assert.deepEqual(sumA, sumA2);
+  assert.ok(sumA.traitLabel.length > 3);
+
+  // Neighbor gossip & child care respect genders
+  const gossipF = buildNpcNeighborGossip(
+    { id: 'npc_a', name: 'Bram', townName: 'Oakhaven' },
+    [{ id: 'npc_b', name: 'Hilda Stone', roleTitle: 'Tanner', occupation: 'tanner', gender: 'female' }],
+    {},
+    () => 0
+  );
+  assert.ok(gossipF && /\bshe\b/i.test(gossipF), `expected female pronoun in gossip: ${gossipF}`);
+
+  const gossipM = buildNpcNeighborGossip(
+    { id: 'npc_a', name: 'Bram', townName: 'Oakhaven' },
+    [{ id: 'npc_c', name: 'Garin Oak', roleTitle: 'Butcher', occupation: 'butcher', gender: 'male' }],
+    {},
+    () => 0
+  );
+  assert.ok(gossipM && /\bhe\b/i.test(gossipM), `expected male pronoun in gossip: ${gossipM}`);
+
+  const child: FamilyChild = {
+    id: 'c_1',
+    name: 'Clara',
+    parentNpcId: 'npc_oak_merchant',
+    parentNpcName: 'Quartermaster Bera',
+    race: 'dwarf',
+    gender: 'female',
+    skinColor: '#e5b493',
+    hairColor: '#a34824',
+    eyeColor: '#4d321c',
+    stage: 'child',
+    birthDay: 1,
+    lastCareDay: 1,
+    affection: 70,
+    playfulness: 70,
+    learnedSkill: 'Hearthcraft',
+    personality: 'Bright Apprentice',
+    x: 0,
+    y: 0,
+    facing: 1,
+    walkPhase: 0,
+    homeTx: 0,
+    homeTy: 0,
+    schedulePhase: 'play',
+  };
+  const careMama = performChildCareAction({ ...child }, 'feed', 6, 'Elora', 'female', () => 0);
+  const carePapa = performChildCareAction({ ...child }, 'feed', 6, 'Alden', 'male', () => 0);
+  assert.match(careMama.reply, /Mama/);
+  assert.match(carePapa.reply, /Papa/);
 });

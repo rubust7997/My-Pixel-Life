@@ -60,6 +60,7 @@ import {
   inferArmorPieceClass,
 } from '../engine/modularForge';
 import { ITEM_SPRITES } from '../engine/pixelArt';
+import { isAnimalRace } from '../engine/isekaiSaga';
 import { LayeredHeroIcon, PixelCanvasIcon } from './PixelCanvasIcon';
 import { PixelCornerRivets, PixelFiligreeRule } from './MedievalChrome';
 
@@ -85,6 +86,7 @@ interface CharacterEquipModalProps {
     twoHanded?: boolean;
     dualWielding?: boolean;
   };
+  heroTitle?: string;
   bagsOpen?: boolean;
   onOpenBags?: () => void;
   onAllocateSkill: (
@@ -123,6 +125,7 @@ function getGuildRankTitle(points: number): string {
 export function CharacterEquipModal({
   character,
   effectiveStats,
+  heroTitle,
   bagsOpen = false,
   onOpenBags,
   onAllocateSkill,
@@ -432,6 +435,12 @@ export function CharacterEquipModal({
                 <span>
                   Lv.{character.stats.level} {character.specializedClass || detectedClass}
                 </span>
+                {heroTitle && (
+                  <>
+                    <span className="text-[#634f38]">·</span>
+                    <span className="text-[#e6c478]">{heroTitle}</span>
+                  </>
+                )}
                 <span className="text-[#634f38]">·</span>
                 <span className="text-[#f2cf78]">
                   {armorProfile.overallClass === 'unarmored'
@@ -510,6 +519,15 @@ export function CharacterEquipModal({
                     </span>
                     <span className="text-[10px] text-[#9d8868]">Click slot to inspect</span>
                   </div>
+
+                  {isAnimalRace(character.race) && (
+                    <div className="bg-[#23180e] border border-[#8c622d] px-2.5 py-2 text-[11px] leading-snug text-[#f0c78b]">
+                      <span className="font-display font-bold text-[#ffe0a6]">Wild Beast Form:</span>{' '}
+                      You fight with scaling natural attacks and live off the land using{' '}
+                      <span className="font-mono-tabular font-semibold text-[#a3e072]">Forage (Z)</span>.
+                      Forged humanoid weapons, shields, and armor cannot be equipped.
+                    </div>
+                  )}
 
                   {/* Armored Paper-Doll Silhouette */}
                   <div className="bg-[#0c0907] border border-[#3a2c1d] p-3.5 flex flex-col items-center gap-3">

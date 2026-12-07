@@ -9,6 +9,14 @@ import {
   WorldNPC,
 } from '../types/game';
 import { ITEM_CATALOG } from './catalog';
+import {
+  buildGenderTokens,
+  getGenderPairCamaraderieLines,
+  getGenderPairFlirtPool,
+  getNpcCharacterProfile,
+  resolveNpcGender,
+  resolvePlayerGender,
+} from './npcProfiles';
 
 export type SocialActionId =
   | 'chat_warm'
@@ -179,15 +187,26 @@ export interface GiftReactionResult {
 }
 
 export function getGiftReaction(
-  npc: Pick<WorldNPC, 'name' | 'occupation' | 'faction' | 'factionId' | 'roleTitle'>,
+  npc: Pick<WorldNPC, 'name' | 'occupation' | 'faction' | 'factionId' | 'roleTitle'> &
+    Partial<Pick<WorldNPC, 'id' | 'gender' | 'race'>>,
   itemId: string,
   relation: NpcRelationship,
-  playerName: string
+  playerName: string,
+  playerGender?: CharacterGender,
+  rng: () => number = Math.random
 ): GiftReactionResult {
   const itemDef = ITEM_CATALOG[itemId];
   const itemName = itemDef?.name ?? itemId.replace(/_/g, ' ');
   const occ = npc.occupation || 'villager';
   const lovedList = OCCUPATION_LOVED_GIFTS[occ] ?? OCCUPATION_LOVED_GIFTS.villager;
+  const npcGender = resolveNpcGender(npc.id, npc.name, npc.gender);
+  const pGender = resolvePlayerGender(playerGender);
+  const gt = buildGenderTokens({
+    playerGender: pGender,
+    npcGender,
+    npcRace: npc.race,
+    isSpouse: relation.married,
+  });
 
   // Ashen Coven appreciates dark reagents like bone_shard!
   const isCoven =
@@ -204,41 +223,71 @@ export function getGiftReaction(
   const amendsBoost = relation.affinity < 0 && (isLoved || isRomanticGift) ? 10 : 0;
 
   if (isDisliked) {
+    const dislikedLines = [
+      `Erm... ${itemName}? Thank you for thinking of me, ${playerName}, though I truly have no use for that around my bench.`,
+      `${gt.nEmoteThink} Ah — ${itemName}. Kind thought, ${gt.pLad}, yet I am afraid this belongs in someone else’s crate!`,
+      `Oh... ${itemName}. Not quite my cup of cider, ${playerName}, though I appreciate you stopping by.`,
+    ];
     return {
       tier: 'disliked',
       affinityDelta: -5,
       romanceDelta: -2,
       mood: 'Uncertain',
-      reply: `Erm... ${itemName}? Thank you for thinking of me, ${playerName}, though I truly have no use for that around my bench.`,
+      reply: pick(dislikedLines, rng),
     };
   }
 
   if (isLoved) {
+    const lovedLines = relation.married
+      ? [
+          `By the Hearth — ${itemName}! Nobody knows my heart like my ${gt.pSpouse}, ${playerName}. Come here for a hug!`,
+          `${gt.nEmoteLaugh} You actually remembered my favorite ${itemName}, ${gt.pDear}! Lucky to be wed to you.`,
+        ]
+      : [
+          `By the Hearth — ${itemName}! You actually remembered what I prize most, ${playerName}. That warms my whole day, ${gt.pLad}!`,
+          `${gt.nEmoteLaugh} ${itemName}?! Truly made for a ${occ}’s heart! You are far too generous, ${playerName}!`,
+          `My eyes just lit right up — fine ${itemName}! Never met a more thoughtful ${gt.pMan} in these lanes, ${playerName}!`,
+        ];
     return {
       tier: 'loved',
       affinityDelta: 20 + amendsBoost,
       romanceDelta: isRomanticGift ? 14 : relation.romance > 10 ? 6 : 2,
       mood: 'Delighted',
-      reply: `By the Hearth — ${itemName}! You actually remembered what I prize most, ${playerName}. That warms my whole day!`,
+      reply: pick(lovedLines, rng),
     };
   }
 
   if (isRomanticGift) {
+    const romLines = relation.married
+      ? [
+          `${gt.nEmoteBlush} Still spoiling your ${gt.nSpouse} with ${itemName}, ${playerName}? My heart belongs to you twice over, my ${gt.pSpouse}!`,
+          `Oh, ${gt.pDear} — this ${itemName} is lovely! I will set it right beside our hearth tonight.`,
+        ]
+      : [
+          `${gt.nEmoteBlush} For me? This ${itemName} smells wonderful, ${playerName} — you certainly know how to make a heart skip, ${gt.pPretty} ${gt.pLad}!`,
+          `Oh! A gift of ${itemName} from someone as ${gt.pCharm} as you, ${playerName}? I shall treasure every bit of it.`,
+          `${gt.nEmoteBlush} Careful spoiling me with ${itemName}, ${playerName}, or I will be smiling like a fool all evening!`,
+        ];
     return {
       tier: 'liked',
       affinityDelta: 14 + amendsBoost,
       romanceDelta: 15,
       mood: 'Flattered',
-      reply: `For me? This ${itemName} smells wonderful, ${playerName}... you certainly know how to make a heart skip.`,
+      reply: pick(romLines, rng),
     };
   }
 
+  const neutralLines = [
+    `Why thank you, ${playerName}! Useful ${itemName} never sits idle long in my pack, ${gt.pLad}.`,
+    `${gt.nEmoteNod} Mighty neighborly of you, ${playerName} — I will put this ${itemName} to good use straight away.`,
+    `Always grateful for honest ${itemName}, ${gt.pGuy}. May the road return the favor tenfold!`,
+  ];
   return {
     tier: 'neutral',
     affinityDelta: 9 + Math.floor(amendsBoost / 2),
     romanceDelta: relation.romance > 15 ? 3 : 0,
     mood: 'Grateful',
-    reply: `Why thank you, ${playerName}! Useful ${itemName} never sits idle long in my pack.`,
+    reply: pick(neutralLines, rng),
   };
 }
 
@@ -248,6 +297,7 @@ export interface SocialExecutionParams {
   action: SocialActionId;
   day: number;
   playerName: string;
+  playerGender?: CharacterGender;
   currentSpouseNpcId?: string | null;
   childrenCount?: number;
   hasEnclosedHouse?: boolean;
@@ -290,6 +340,7 @@ export function executeSocialInteraction(
     action,
     day,
     playerName,
+    playerGender,
     currentSpouseNpcId,
     childrenCount = 0,
     hasEnclosedHouse = true,
@@ -298,6 +349,35 @@ export function executeSocialInteraction(
     hasPendingAdoption = false,
     rng = Math.random,
   } = params;
+
+  const npcGender = resolveNpcGender(npc.id, npc.name, npc.gender);
+  const pGender = resolvePlayerGender(playerGender);
+  const gt = buildGenderTokens({
+    playerGender: pGender,
+    npcGender,
+    npcRace: npc.race,
+    isSpouse: relation.married,
+  });
+  const profile = getNpcCharacterProfile({
+    npcId: npc.id,
+    npcName: npc.name,
+    occupation: npc.occupation,
+    race: npc.race,
+    gender: npcGender,
+    townName: npc.townName,
+    faction: npc.faction,
+  });
+  const townLabel = npc.townName || 'town';
+  const expandSocial = (raw: string): string =>
+    raw
+      .replace(/\{player\}/g, playerName)
+      .replace(/\{town\}/g, townLabel)
+      .replace(/\{region\}/g, 'the frontier')
+      .replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k: string) =>
+        Object.prototype.hasOwnProperty.call(gt, k) ? gt[k] : ''
+      )
+      .replace(/\s{2,}/g, ' ')
+      .trim();
 
   if (relation.metDay === undefined) {
     relation.metDay = Math.min(day, relation.lastInteractionDay || day);
@@ -456,10 +536,15 @@ export function executeSocialInteraction(
         reply: `Spend a little more sweet time together first, ${playerName} — let our marriage glow a bit warmer before trying for a baby.`,
       };
     }
+    const intimacyLines = [
+      `Come away from the doorway, my ${gt.pSpouse}... the hearth is warm and our bed is ready.`,
+      `${gt.nEmoteBlush} Bolt the latch, ${gt.pDear} — tonight belongs only to the two of us.`,
+      `Take my hand, ${playerName}. Let the frontier wait beyond our walls tonight.`,
+    ];
     return finalize(
       6,
       8,
-      `Come away from the doorway, ${playerName}... the hearth is warm and our bed is ready.`,
+      pick(intimacyLines, rng),
       'Loving',
       {
         triggerIntimacy: true,
@@ -599,6 +684,10 @@ export function executeSocialInteraction(
     relation.romance = 100;
     relation.status = 'spouse';
     relation.moodTag = 'Overjoyed';
+    const vowLines = [
+      `Before hearthfire and open sky, I take your hand as my ${gt.pSpouse}, ${playerName}! Where your roof and hearth stand, there our home shall be.`,
+      `*${firstName} slips the ring over your finger, eyes shining bright.* Gladly I become your ${gt.nSpouse}, ${playerName} — through every frost, storm, and golden spring!`,
+    ];
     return {
       ok: true,
       affinityDelta: 15,
@@ -607,7 +696,7 @@ export function executeSocialInteraction(
       newStatus: 'spouse',
       mood: 'Overjoyed',
       triggerMarriage: true,
-      reply: `Before hearthfire and open sky, I take your hand, ${playerName}! Where your roof and hearth stand, there our home shall be.`,
+      reply: pick(vowLines, rng),
       chronicleText: `${playerName} and ${npc.name} were wed beneath the Hearth!`,
     };
   }
@@ -648,12 +737,11 @@ export function executeSocialInteraction(
       );
     }
     relation.betrothedDay = day;
-    return finalize(
-      10,
-      18,
-      `Yes — a thousand times yes, ${playerName}! Let us prepare our home and hold the wedding tomorrow!`,
-      'Delighted'
-    );
+    const yesLines = [
+      `${gt.nEmoteBlush} Yes — a thousand times yes, ${playerName}! I would be honored to become your ${gt.nSpouse} — let us hold our wedding tomorrow!`,
+      `*${firstName} catches both your hands, beaming through happy tears.* Yes, my ${gt.pPretty} ${gt.pLad}! Let the whole village toast us tonight and wed us at dawn!`,
+    ];
+    return finalize(10, 18, pick(yesLines, rng), 'Delighted');
   }
 
   if (action === 'break_up') {
@@ -684,9 +772,10 @@ export function executeSocialInteraction(
 
   if (action === 'insult') {
     const lines = [
-      `Watch your mouth, ${playerName}! Talk like that again and we won’t be neighbors much longer.`,
+      `Watch your mouth, ${playerName}! Talk like that again and we won’t be neighbors much longer, ${gt.pLad}.`,
       `Low blow — even goblins keep sharper manners than what just left your lips.`,
-      `Keep walking before my hammer finds better company than your shadow!`,
+      `Keep walking before I lose my patience and fetch the gate watch, ${playerName}!`,
+      `Bold words for a ${gt.pMan} hiding behind shiny boots. Step away from my door!`,
     ];
     return finalize(-14, -12, pick(lines, rng), 'Furious');
   }
@@ -694,19 +783,25 @@ export function executeSocialInteraction(
   if (action === 'mock') {
     const lines = [
       `Laugh all you like, ${playerName}. Folks remember who sneered when trouble rolled in.`,
-      `Clever tongue for someone still stumbling over tree roots out past the gate.`,
-      `Keep grinning — next time you need a favor, remember that smirk.`,
+      `Clever tongue for a ${gt.pLad} still stumbling over tree roots out past the gate.`,
+      `Keep grinning — next time you need a favor around ${townLabel}, remember that smirk.`,
+      `Hmph. Easy to mock folks who keep the walls standing while you stroll by.`,
     ];
     return finalize(-10, -8, pick(lines, rng), 'Annoyed');
   }
 
   if (action === 'apologize') {
     if (relation.affinity >= 0) {
-      return finalize(3, 1, `Nothing to forgive between us, ${playerName}, though I appreciate your gentle heart.`, 'Warm');
+      const okLines = [
+        `Nothing to forgive between us, ${playerName}, though I appreciate your gentle heart, ${gt.pLad}.`,
+        `${gt.nEmoteNod} All clear on my ledger, ${gt.pGuy} — glad we look out for each other.`,
+      ];
+      return finalize(3, 1, pick(okLines, rng), 'Warm');
     }
     const lines = [
-      `Takes backbone to own a sharp word, ${playerName}. I’m still cautious, yet I respect the effort.`,
-      `Alright... grudges rot the soul worse than frostbite. Let us start mending the fence between us.`,
+      `Takes backbone for a ${gt.pMan} to own a sharp word, ${playerName}. I’m still cautious, yet I respect the effort.`,
+      `Alright, ${gt.pLad}... grudges rot the soul worse than frostbite. Let us start mending the fence between us.`,
+      `${gt.nEmoteThink} Fair enough, ${playerName}. Show me patience going forward and we can leave old storms buried.`,
     ];
     return finalize(10, 0, pick(lines, rng), 'Measured');
   }
@@ -722,16 +817,16 @@ export function executeSocialInteraction(
 
   if (action === 'flirt') {
     if (isPatron) {
-      return finalize(2, 0, `Haha, mortal boldness never dims! Keep that spark for living hearts around town.`, 'Amused');
+      return finalize(2, 0, `Haha, mortal boldness never dims! Keep that spark for living hearts around town, ${gt.pLad}.`, 'Amused');
     }
     if (currentSpouseNpcId && currentSpouseNpcId !== npc.id) {
-      return finalize(-6, 0, `Aren’t you married to another? Don’t tease trouble, ${playerName}.`, 'Guarded');
+      return finalize(-6, 0, `Aren’t you already wed to another? Don’t tease trouble, ${playerName}.`, 'Guarded');
     }
     if (relation.affinity < 12) {
       return finalize(
         2,
         0,
-        `Easy now, ${playerName}! We barely know each other yet — spend time talking as friends before trying to sweep me off my feet.`,
+        `Easy now, ${gt.pCharm} ${playerName}! We barely know each other yet — spend time talking as friends before trying to sweep me off my feet, ${gt.pLad}.`,
         'Amused'
       );
     }
@@ -740,19 +835,22 @@ export function executeSocialInteraction(
       return finalize(
         1,
         0,
-        `Haha, you’ll turn my head completely if you keep that up today, ${playerName}! Save a wink for tomorrow.`,
+        `${gt.nEmoteBlush} Haha, you’ll turn my head completely if you keep that up today, ${playerName}! Save a wink for tomorrow, ${gt.pLad}.`,
         'Flattered'
       );
     }
+    const pairPool = getGenderPairFlirtPool(npcGender, pGender, relation.married, relation.romance).map(expandSocial);
+    const sigPool = (relation.married ? profile.spouse : profile.flirt).map(expandSocial);
     const lines = relation.married
       ? [
-          `Still winking at me across the apron after all these days, ${playerName}? Come here then!`,
-          `Careful — one more look like that and chores are waiting till tomorrow, love.`,
+          ...pairPool,
+          ...sigPool,
+          `Still winking at your ${gt.nSpouse} across the apron, ${playerName}? Come here then, my ${gt.pSpouse}!`,
         ]
       : [
-          `Hah, my ears just turned warmer than the forge! You’ve a silver tongue, ${playerName}.`,
-          `Careful talking like that around ${npc.townName ?? 'town'}, ${playerName} — folk might start whispering about us!`,
-          `You always know right when to brighten a dreary shift, don’t you?`,
+          ...pairPool,
+          ...sigPool,
+          `${gt.nEmoteBlush} Careful talking like that around ${townLabel}, ${gt.pPretty} ${playerName} — folk might start whispering about us!`,
         ];
     return finalize(Math.max(1, Math.round(3 * dimFactor)), Math.max(2, Math.round(7 * dimFactor)), pick(lines, rng), 'Flattered');
   }
@@ -761,45 +859,60 @@ export function executeSocialInteraction(
     if (isPatron || relation.romance < 15) {
       return finalize(3, relation.romance >= 15 ? 4 : 1, `Kind words carry far on a hard road, ${playerName}.`, 'Warm');
     }
-    const lines = [
-      `Whenever I hear your boots on the cobbles, the whole day shines a little brighter, ${playerName}.`,
-      `Truthfully? Knowing you’re out there watching over us makes every storm feel smaller.`,
-    ];
+    const lines = relation.married
+      ? [
+          `Whenever I hear your boots on the porch, my ${gt.pSpouse}, every ache in my shoulders melts away.`,
+          `${gt.nEmoteBlush} Truly, ${gt.pDear} — building a life with you is the finest blessing this realm ever gave me.`,
+          `I fell for your courage first, ${playerName}, yet it is your gentle voice that makes me glad to be your ${gt.nSpouse} every morning.`,
+        ]
+      : [
+          `Whenever I hear your boots on the cobbles, the whole day shines a little brighter, ${gt.pPretty} ${playerName}.`,
+          `${gt.nEmoteBlush} Truthfully, ${gt.pLad}? Knowing you’re out there watching over us makes every storm feel smaller.`,
+          `You carry yourself with such warmth, ${playerName} — makes a ${gt.nMan} start imagining a shared hearth after dusk.`,
+          `Nobody else in ${townLabel} makes me smile the way one quiet sentence from you does, ${gt.pCharm} ${playerName}.`,
+        ];
     return finalize(Math.max(1, Math.round(4 * dimFactor)), Math.max(2, Math.round(8 * dimFactor)), pick(lines, rng), 'Affectionate');
   }
 
   if (action === 'embrace') {
     if (isPatron || relation.affinity < 25) {
-      return finalize(2, 0, `Steady now, ${playerName} — a warm handshake will do just fine for today.`, 'Cordial');
+      return finalize(2, 0, `Steady now, ${playerName} — a warm handshake will do just fine for today, ${gt.pLad}.`, 'Cordial');
     }
     const isRomantic = relation.romance >= 30 || relation.married;
+    const romEmbraces = [
+      `*${firstName} leans warmly into your embrace, resting ${gt.nHis} cheek lightly near your shoulder.* Stay safe out beyond the gates, ${relation.married ? `my ${gt.pSpouse}` : playerName}.`,
+      `*${firstName} wraps ${gt.nHis} arms tight around you with a soft sigh.* Never realized how much I needed that until just now, ${relation.married ? gt.pDear : gt.pSweet}.`,
+      `*${firstName} lingers a heartbeat longer before smiling up shyly.* Always come back whole to me, ${playerName}.`,
+    ];
+    const platonicEmbraces = [
+      `*${firstName} clasps your shoulder with a hearty grin.* Good to know we’ve got each other’s backs, ${gt.pShield}!`,
+      `*${firstName} gives you a brief, warm hug.* Always feels safer in ${townLabel} when you’re around, ${gt.pLad}!`,
+    ];
     return finalize(
       Math.max(1, Math.round(5 * dimFactor)),
       isRomantic ? Math.max(2, Math.round(6 * dimFactor)) : 0,
-      isRomantic
-        ? `*${firstName} leans warmly into your embrace.* Stay safe out beyond the gates, ${playerName}.`
-        : `*${firstName} clasps your shoulder with a hearty grin.* Good to know we’ve got each other’s backs!`,
+      pick(isRomantic ? romEmbraces : platonicEmbraces, rng),
       isRomantic ? 'Adoring' : 'Warm'
     );
   }
 
   if (action === 'joke') {
     const jokes = [
-      `Hah! Good one — I’m telling that at the tavern tonight before the brewer beats me to it!`,
-      `*${firstName} laughs outright.* Leave it to you to crack a joke with mud on your boots!`,
-      `Haha, nearly dropped my mug! Come back with two more like that whenever the rain starts.`,
+      `${gt.nEmoteLaugh} Hah! Good one, ${gt.pLad} — I’m telling that at the tavern tonight before the brewer beats me to it!`,
+      `*${firstName} laughs outright, wiping a tear from ${gt.nHis} eye.* Leave it to you to crack a joke with mud on your boots!`,
+      `Haha, nearly dropped my tools! Come back with two more like that whenever the rain starts, ${playerName}.`,
+      `Oh, dreadful pun — and somehow I’m still grinning like an apprentice! You’re dangerous company, ${gt.pLad}!`,
     ];
     return finalize(Math.max(1, Math.round(5 * dimFactor)), relation.romance >= 20 ? 1 : 0, pick(jokes, rng), 'Amused');
   }
 
   if (action === 'compliment') {
+    const camLines = getGenderPairCamaraderieLines(npcGender, pGender).map(expandSocial);
     const lines = [
-      `Well now, ${playerName} — nobody praised my work with half that warmth all week! Thank you.`,
-      `Coming from someone with your grit, that means a great deal. Always glad to see you!`,
-      `You’ve a kind eye, ${playerName}. Makes long hours in {town} feel light as feathers.`.replace(
-        '{town}',
-        npc.townName || 'town'
-      ),
+      `Well now, ${playerName} — nobody praised my work with half that warmth all week! Thank you, ${gt.pLad}.`,
+      `Coming from a ${gt.pBlade} with your grit, that means a great deal. Always glad to see you!`,
+      `${gt.nEmoteBlush} You’ve a kind eye, ${playerName}. Makes long hours in ${townLabel} feel light as feathers.`,
+      ...camLines,
     ];
     return finalize(
       Math.max(1, Math.round(5 * dimFactor)),
@@ -811,9 +924,11 @@ export function executeSocialInteraction(
 
   if (action === 'deep_talk') {
     const lines = [
-      `Honestly, ${playerName}, sometimes I lie awake listening to the wind and wonder how calm the realm could be once the mist clears. Good talking with someone who truly listens.`,
-      `Out here everyone asks for ore or bread — rarely does a friend just sit down and share what weighs on their heart. I trust you more after today.`,
-      `Funny how fate works: you stepped out of another world entirely, yet I feel like I’ve known you half my life.`,
+      `${gt.nEmoteThink} Honestly, ${playerName}, my quiet worry at night is ${profile.nightFear}. Good talking with a ${gt.pMan} who truly listens.`,
+      `Out here everyone asks for ore or bread — rarely does a friend sit down to hear how I unwind ${profile.hobby}. I trust you more after today, ${gt.pLad}.`,
+      `Can I tell you a small memory? I still smile recalling ${profile.treasuredMemory}. Keeps my boots moving when frost hits hard.`,
+      `Funny how fate works, ${playerName}: you stepped out of another world entirely, yet I feel like I’ve known you half my life.`,
+      `Between the two of us, ${gt.pLad}: ${expandSocial(profile.secret)}`,
     ];
     return finalize(
       Math.max(1, Math.round(6 * dimFactor)),
@@ -826,16 +941,18 @@ export function executeSocialInteraction(
   if (action === 'toast_drink') {
     const lines = [
       `Clink! To warm hearths, full bellies, and waking up with all fingers accounted for, ${playerName}!`,
-      `Cheers, friend! May our blades stay sharp and our barrels never run dry!`,
+      `Cheers, ${gt.pLad}! May our blades stay sharp, our ${profile.favoriteDish} stay hot, and our barrels never run dry!`,
+      `${gt.nEmoteLaugh} Here’s to surviving another day in ${townLabel} — and to fine company like you, ${gt.pGuy}!`,
     ];
     return finalize(Math.max(1, Math.round(6 * dimFactor)), relation.romance >= 20 ? 2 : 0, pick(lines, rng), 'Merry');
   }
 
   // Default warm chat
   const warmLines = [
-    `Always good sharing a quiet moment with you, ${playerName}. How are your packs holding up today?`,
-    `Glad you stopped by! Even a five-minute chat beats staring at fence posts all afternoon.`,
-    `You bring good energy wherever you walk, ${playerName}. Mind the woods after dusk!`,
+    `Always good sharing a quiet moment with you, ${playerName}. How are your packs holding up today, ${gt.pLad}?`,
+    `${gt.nEmoteNod} Glad you stopped by! Even a five-minute chat beats staring at fence posts all afternoon.`,
+    `You bring good energy wherever you walk, ${gt.pGuy}. Been daydreaming about ${profile.favoriteDish} all morning myself!`,
+    `If you hear ${profile.musicTaste} drifting near my porch tonight, stop by and pull up a stool, ${playerName}!`,
   ];
   return finalize(Math.max(1, Math.round(4 * dimFactor)), relation.romance >= 25 ? 1 : 0, pick(warmLines, rng), 'Warm');
 }
@@ -871,6 +988,15 @@ const BOY_NAMES_BY_RACE: Record<RaceId, string[]> = {
   elf: ['Sylvar', 'Aelion', 'Theron', 'Lorian', 'Faelar', 'Caelum'],
   dwarf: ['Dain', 'Thorek', 'Bori', 'Krag', 'Brokk', 'Gimli'],
   ashborn: ['Ignis', 'Kaelen', 'Cinder', 'Pyre', 'Solan', 'Vesper'],
+  goblin: ['Skritch', 'Nib', 'Grizzle', 'Snag', 'Pebble', 'Zik'],
+  orc: ['Grokk', 'Thrak', 'Vrag', 'Morg', 'Krusk', 'Durok'],
+  slime: ['Bloop', 'Pip', 'Dewdrop', 'Glim', 'Fizz', 'Plop'],
+  kobold: ['Zikkit', 'Spark', 'Tink', 'Kip', 'Skitter', 'Flint'],
+  skeleton: ['Marrow', 'Clack', 'Rattle', 'Vesper', 'Ossa', 'Grim'],
+  wolf: ['Fang', 'Ashpaw', 'Timber', 'Fenris', 'Shade'],
+  bear: ['Brumble', 'Koda', 'Oakclaw', 'Bramble', 'Boulders'],
+  deer: ['Bramble', 'Hart', 'Fern', 'Gale', 'Willow'],
+  crow: ['Quill', 'Cinderwing', 'Rook', 'Ink', 'Pip'],
 };
 
 const GIRL_NAMES_BY_RACE: Record<RaceId, string[]> = {
@@ -878,6 +1004,15 @@ const GIRL_NAMES_BY_RACE: Record<RaceId, string[]> = {
   elf: ['Lyra', 'Seraphina', 'Elowen', 'Sylva', 'Naeris', 'Lirael'],
   dwarf: ['Hilda', 'Brynja', 'Sigrid', 'Astrid', 'Dagna', 'Runa'],
   ashborn: ['Ember', 'Sera', 'Vesta', 'Calida', 'Aurelia', 'Nyx'],
+  goblin: ['Nixie', 'Bramble', 'Trix', 'Vex', 'Sprout', 'Zella'],
+  orc: ['Ghorza', 'Urzul', 'Borka', 'Shautha', 'Mazoga', 'Kragga'],
+  slime: ['Lumi', 'Bubbles', 'Ripple', 'Misty', 'Pearl', 'Puddle'],
+  kobold: ['Sizz', 'Glimmer', 'Kiri', 'Vexi', 'Tinka', 'Amber'],
+  skeleton: ['Ivory', 'Wisp', 'Rime', 'Sable', 'Noctis', 'Vela'],
+  wolf: ['Luna', 'Silver', 'Frost', 'Briar', 'Frey'],
+  bear: ['Maple', 'Honey', 'Clover', 'Ursa', 'Hazel'],
+  deer: ['Fawn', 'Meadow', 'Daisy', 'Blossom', 'Star'],
+  crow: ['Feather', 'Onyx', 'Echo', 'Nyx', 'Dusk'],
 };
 
 const CHILD_PERSONALITIES = [
@@ -979,18 +1114,45 @@ export function createFamilyChild(params: {
     elf: ['#f2d6c4', '#e8c4b0', '#f7e1d1'],
     dwarf: ['#e5b493', '#d69e78', '#edc2a4'],
     ashborn: ['#c2846e', '#9c6457', '#d89b7e'],
+    goblin: ['#6e9e46', '#5a8739', '#82b554'],
+    orc: ['#4e7838', '#3f632d', '#5f8a47'],
+    slime: ['#5ec4f2', '#44a8e0', '#7fd8ff'],
+    kobold: ['#b85e37', '#9c4a2b', '#cf7446'],
+    skeleton: ['#e3dfd3', '#cfc9b8', '#ede9dd'],
+    wolf: ['#858a94', '#6d727d', '#a6abb5'],
+    bear: ['#6e482b', '#573720', '#855a38'],
+    deer: ['#b07b4a', '#99683c', '#c7925e'],
+    crow: ['#252730', '#1d1f26', '#323542'],
   };
   const hairMap: Record<RaceId, string[]> = {
     human: ['#4d311f', '#8c5b32', '#261d19', '#c99345'],
     elf: ['#e7d288', '#d4d9e2', '#6a4628', '#8eb4d9'],
     dwarf: ['#a34824', '#5c3318', '#332419', '#c76c2a'],
     ashborn: ['#29181b', '#ff7b29', '#7d201c', '#f2b84b'],
+    goblin: ['#262119', '#4a3520', '#1e2b18'],
+    orc: ['#1c1816', '#3b2419', '#57524e'],
+    slime: ['#a8ebff', '#7fd8ff', '#ffe27a'],
+    kobold: ['#632717', '#c46c2b', '#2b1b16'],
+    skeleton: ['#b8b2a2', '#d9d3c3', '#968f80'],
+    wolf: ['#4a4e57', '#cfd4de', '#33363d'],
+    bear: ['#422916', '#5e3c22', '#2e1c0f'],
+    deer: ['#6e4726', '#8a5d34', '#d9c6a3'],
+    crow: ['#14161c', '#2c3247', '#1a1c24'],
   };
   const eyeMap: Record<RaceId, string> = {
     human: '#2b4f78',
     elf: '#2f855a',
     dwarf: '#4d321c',
     ashborn: '#f7d66d',
+    goblin: '#f2b838',
+    orc: '#e0533c',
+    slime: '#fff4a3',
+    kobold: '#ffae33',
+    skeleton: '#96e6ff',
+    wolf: '#f2c14e',
+    bear: '#3b2414',
+    deer: '#2b1d12',
+    crow: '#e8d9a8',
   };
 
   return {
@@ -1024,7 +1186,9 @@ export function performChildCareAction(
   child: FamilyChild,
   action: ChildCareActionId,
   day: number,
-  playerName: string
+  playerName: string,
+  playerGender?: CharacterGender,
+  rng: () => number = Math.random
 ): {
   reply: string;
   affectionDelta: number;
@@ -1034,6 +1198,10 @@ export function performChildCareAction(
 } {
   child.lastCareDay = day;
   const stage: ChildGrowthStage = (child.stage as string) === 'infant' ? 'baby' : child.stage;
+  const parentCall = playerGender === 'female' ? 'Mama' : playerGender === 'male' ? 'Papa' : playerName;
+  const cHis = child.gender === 'female' ? 'her' : 'his';
+  const cHe = child.gender === 'female' ? 'she' : 'he';
+  const otherParentFirst = child.parentNpcName.split(' ')[0] || child.parentNpcName;
   let affectionDelta = 0;
   let playfulnessDelta = 0;
   let reply = '';
@@ -1046,12 +1214,36 @@ export function performChildCareAction(
     mood = 'Content';
     reply =
       stage === 'baby'
-        ? `*${child.name} coos happily from the cradle after a warm spoonful of honey milk.*`
+        ? pick(
+            [
+              `*${child.name} coos happily from the cradle after a warm spoonful of honey milk, kicking ${cHis} tiny feet.*`,
+              `*${child.name} curls ${cHis} little fingers around ${parentCall}’s sleeve and lets out a sleepy sigh.*`,
+            ],
+            rng
+          )
         : stage === 'toddler'
-          ? `"Yum-yum! More honey cake, ${playerName}!" *${child.name} claps sticky hands.*`
+          ? pick(
+              [
+                `"Yum-yum! More honey cake, ${parentCall}!" *${child.name} claps ${cHis} sticky hands.*`,
+                `"Warm soup!" *${child.name} beams with a ring of porridge right across ${cHis} nose.*`,
+              ],
+              rng
+            )
           : stage === 'adult'
-            ? `"Nothing beats a hot hearth meal together, ${playerName}. Let me set bowls for ${child.parentNpcName} too."`
-            : `"Mmm! Thank you, ${playerName}! Can we save a crust of apple tart for ${child.parentNpcName} too?"`;
+            ? pick(
+                [
+                  `"Nothing beats a hot hearth meal together, ${parentCall}. Let me set bowls for ${otherParentFirst} too."`,
+                  `"Still the finest supper in five provinces, ${parentCall} — missed eating by our own fire."`,
+                ],
+                rng
+              )
+            : pick(
+                [
+                  `"Mmm! Thank you, ${parentCall}! Can we save a crust of apple tart for ${otherParentFirst} too?"`,
+                  `"Best berries ever, ${parentCall}!" *${child.name} grins wide and wipes crumbs off ${cHis} tunic.*`,
+                ],
+                rng
+              );
   } else if (action === 'play') {
     affectionDelta = 9;
     playfulnessDelta = 14;
@@ -1059,12 +1251,36 @@ export function performChildCareAction(
     xpBonus = 10;
     reply =
       stage === 'baby'
-        ? `*${child.name} giggles inside the cradle and grabs onto your thumb with both tiny hands!*`
+        ? pick(
+            [
+              `*${child.name} giggles inside the cradle and grabs onto your thumb with both tiny hands!*`,
+              `*${child.name} bursts into bright bubbles of laughter whenever ${parentCall} wiggles ${cHis} wooden rattle!*`,
+            ],
+            rng
+          )
         : stage === 'toddler'
-          ? `"Up! Up!" *${child.name} wobbles excitedly around your boots, laughing nonstop!*`
+          ? pick(
+              [
+                `"Up! Up, ${parentCall}!" *${child.name} wobbles excitedly around your boots, laughing nonstop!*`,
+                `"Peek-a-boo!" *${child.name} hides behind ${cHis} tiny mittens, certain nobody can see ${child.gender === 'female' ? 'her' : 'him'}.*`,
+              ],
+              rng
+            )
           : stage === 'adult'
-            ? `"Haha, still sparring or tossing horseshoes like old times, ${playerName}? Don’t go easy on me!"`
-            : `"Catch me if you can, ${playerName}! Look how fast I can jump around the hearthstones!"`;
+            ? pick(
+                [
+                  `"Haha, still sparring or tossing horseshoes like old times, ${parentCall}? Don’t go easy on me!"`,
+                  `"Careful, ${parentCall} — I grew faster than you remember!" *${child.name} laughs, tossing a pine-cone neatly into the bucket.*`,
+                ],
+                rng
+              )
+            : pick(
+                [
+                  `"Catch me if you can, ${parentCall}! Look how fast I can jump around the hearthstones!"`,
+                  `*${child.name} strikes a heroic wooden-stick stance.* "I am guarding the cottage from three imaginary wyverns!"`,
+                ],
+                rng
+              );
   } else if (action === 'tell_story') {
     affectionDelta = 11;
     playfulnessDelta = 6;
@@ -1072,20 +1288,38 @@ export function performChildCareAction(
     xpBonus = 12;
     reply =
       stage === 'baby'
-        ? `*${child.name} yawns softly in the rocking cradle to the rhythm of your voice, eyes gleaming in the firelight.*`
+        ? `*${child.name} yawns softly in the rocking cradle to the rhythm of ${parentCall}’s voice, ${cHis} eyes gleaming in the firelight.*`
         : stage === 'adult'
-          ? `"Hearing how you walked out of another world never gets old, ${playerName}. Every frontier needs songs like yours."`
-          : `"Tell the part about the Frostfang Wyvern and Aurelion’s ember again! One day I’m gonna explore every gate too!"`;
+          ? pick(
+              [
+                `"Hearing how you walked out of another world never gets old, ${parentCall}. Every frontier needs songs like yours."`,
+                `"One day I want to write down every road you and ${otherParentFirst} walked so nobody forgets."`,
+              ],
+              rng
+            )
+          : pick(
+              [
+                `"Tell the part about the Frostfang Wyvern and Aurelion’s ember again, ${parentCall}! One day I’m gonna explore every gate too!"`,
+                `"Was the sky in your old world really full of glass towers, ${parentCall}?" *${child.name} rests ${cHis} chin on both hands, mesmerized.*`,
+              ],
+              rng
+            );
   } else if (action === 'praise') {
     affectionDelta = 12;
     playfulnessDelta = 5;
     mood = 'Proud';
     reply =
       stage === 'baby'
-        ? `*${child.name} beams proudly from the woven blanket and babbles a cheerful little tune.*`
+        ? `*${child.name} beams proudly from the woven blanket and babbles a cheerful little tune while ${cHe} waves both arms.*`
         : stage === 'adult'
-          ? `"Thank you, ${playerName}. Everything I learned about ${child.learnedSkill} started right beside your hearth."`
-          : `"Really?! ${child.parentNpcName} let me sweep the doorstep all by myself today too!"`;
+          ? `"Thank you, ${parentCall}. Everything I learned about ${child.learnedSkill} started right beside your hearth."`
+          : pick(
+              [
+                `"Really, ${parentCall}?! ${otherParentFirst} let me sweep the doorstep all by myself today too!"`,
+                `*${child.name} stands two inches taller, puffing out ${cHis} chest proudly.* "Just wait till you see what I help with tomorrow!"`,
+              ],
+              rng
+            );
   } else {
     // teach_craft
     affectionDelta = 7;
@@ -1098,10 +1332,10 @@ export function performChildCareAction(
     }
     reply =
       stage === 'baby'
-        ? `*${child.name} watches your hands intently while tapping a tiny wooden rattle on the cradle rail.*`
+        ? `*${child.name} watches ${parentCall}’s hands intently while tapping a tiny wooden rattle on the cradle rail.*`
         : stage === 'adult'
-          ? `"Watch my form with ${child.learnedSkill} now, ${playerName} — ready to pull my weight around the stronghold!"`
-          : `"Look! I’m practicing ${child.learnedSkill} just like you showed me!"`;
+          ? `"Watch my form with ${child.learnedSkill} now, ${parentCall} — ready to pull my weight around the stronghold!"`
+          : `"Look, ${parentCall}! I’m practicing ${child.learnedSkill} just like you showed me — ${cHe === 'she' ? 'am I a real apprentice yet' : 'just wait till I master it'}?"`;
   }
 
   child.affection = Math.min(100, child.affection + affectionDelta);
@@ -1114,7 +1348,7 @@ export function performChildCareAction(
 // ============================================================================
 export function buildNpcNeighborGossip(
   speaker: Pick<WorldNPC, 'id' | 'name' | 'townName'>,
-  townNpcs: Pick<WorldNPC, 'id' | 'name' | 'roleTitle' | 'occupation'>[],
+  townNpcs: Array<Pick<WorldNPC, 'id' | 'name' | 'roleTitle' | 'occupation'> & { gender?: CharacterGender }>,
   relations: Record<string, NpcRelationship>,
   rng: () => number = Math.random
 ): string | null {
@@ -1123,20 +1357,50 @@ export function buildNpcNeighborGossip(
   const peer = pick(peers, rng);
   const peerRel = relations[peer.id];
   const town = speaker.townName || 'town';
+  const pG = resolveNpcGender(peer.id, peer.name, peer.gender);
+  const he = pG === 'female' ? 'she' : 'he';
+  const He = pG === 'female' ? 'She' : 'He';
+  const him = pG === 'female' ? 'her' : 'him';
+  const his = pG === 'female' ? 'her' : 'his';
+  const peerProfile = getNpcCharacterProfile({
+    npcId: peer.id,
+    npcName: peer.name,
+    occupation: peer.occupation,
+    gender: pG,
+    townName: town,
+  });
 
   if (peerRel?.married) {
-    return `Everyone in ${town} still smiles talking about your wedding with ${peer.name}! You two brought real warmth into these walls.`;
+    const wedLines = [
+      `Everyone in ${town} still smiles talking about your wedding with ${peer.name}! ${He} glows brighter every morning since you two shared vows.`,
+      `Saw ${peer.name} whistling down the lane earlier — folks say marriage to you put a real spring in ${his} step!`,
+    ];
+    return pick(wedLines, rng);
   }
   if (peerRel && peerRel.affinity <= -35) {
-    return `Word around ${town} is there’s real tension between you and ${peer.name}. Watch your temper — or challenge them to settle it clean.`;
+    const tenseLines = [
+      `Word around ${town} is there’s real tension between you and ${peer.name}. Watch your temper — or challenge ${him} to settle it clean.`,
+      `${peer.name} grumbled under ${his} breath whenever your name came up at the square. A thoughtful gift or honest apology could mend that fence.`,
+    ];
+    return pick(tenseLines, rng);
   }
   if (peerRel && peerRel.romance >= 45) {
-    return `You didn’t hear it from me, yet ${peer.name} lights up every time someone mentions your name down the lane!`;
+    const crushLines = [
+      `You didn’t hear it from me, yet ${peer.name} turns bright pink every time someone mentions your name down the lane! ${He} clearly adores you.`,
+      `Keep it quiet, alright? I caught ${peer.name} sneaking glances down the road waiting to see if you’d pass ${his} door today!`,
+    ];
+    return pick(crushLines, rng);
+  }
+  if (peerRel && (peerRel.duelsWon > 0 || peerRel.duelsLost > 0)) {
+    return `Folks down at the tavern were still re-enacting your honor duel with ${peer.name} using wooden soup spoons — ${he} says you’ve got real grit!`;
   }
   const flavors = [
-    `I saw ${peer.name} carrying fresh supplies past the square earlier — nobody works harder for ${town}.`,
+    `I saw ${peer.name} carrying fresh supplies past the square earlier — nobody works harder for ${town} than ${he} does.`,
     `Between you and me, ${peer.name} nearly burned supper last evening laughing too hard at a tavern riddle!`,
-    `If you’ve a spare gift in your pack, ${peer.name} never forgets a thoughtful neighbor.`,
+    `If you’ve a spare gift in your pack, ${peer.name} never forgets a thoughtful neighbor — word is ${he} has a huge soft spot for ${peerProfile.favoriteDish}.`,
+    `Walked past ${peer.name}’s porch near dusk and caught ${him} peacefully ${peerProfile.hobby}. Nice seeing folks unwind.`,
+    `${peer.name} told half the plaza ${he} can’t stand ${peerProfile.petPeeve} — honestly, I’m right on ${his} side!`,
+    `Always heard ${peer.name} humming ${peerProfile.musicTaste} while tending ${his} chores as ${peer.roleTitle}.`,
   ];
   return pick(flavors, rng);
 }
@@ -1147,21 +1411,34 @@ export function getNpcSocialAmbientLine(
   rng: () => number = Math.random
 ): string {
   const bFirst = npcB.name.split(' ')[0];
+  const bGender = resolveNpcGender(npcB.id, npcB.name, npcB.gender);
+  const bLad = bGender === 'female' ? 'lass' : 'lad';
+  const aGender = resolveNpcGender(npcA.id, npcA.name, npcA.gender);
+  const sameKin = aGender === bGender ? (aGender === 'female' ? 'sister' : 'brother') : bLad;
+
   if (npcA.schedulePhase === 'tavern' || npcB.schedulePhase === 'tavern') {
     const pub = [
       `Cheers, ${bFirst}!`,
       `Good ale tonight, ${bFirst}!`,
-      `Haha, another round!`,
+      `Haha, another round, ${bLad}!`,
       `Did you hear that tale, ${bFirst}?`,
+      `Save a dumpling for me, ${bFirst}!`,
+      `To dry roofs, ${sameKin}!`,
+      `Sing the chorus again, ${bFirst}!`,
     ];
     return pick(pub, rng);
   }
   const lines = [
     `Morning, ${bFirst}!`,
     `Fair weather today, ${bFirst}.`,
-    `Fine work, ${bFirst}!`,
+    `Fine work there, ${bLad}!`,
     `How fares the shop, ${bFirst}?`,
-    `Stay warm out there, ${bFirst}.`,
+    `Stay warm out there, ${sameKin}.`,
+    `Did the caravan roll in, ${bFirst}?`,
+    `Smells like fresh bread today!`,
+    `Save me a tart later, ${bFirst}!`,
+    `Keep your eyes sharp, ${bLad}.`,
+    `See you at the hearth, ${bFirst}!`,
   ];
   return pick(lines, rng);
 }

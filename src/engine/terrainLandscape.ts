@@ -1,5 +1,6 @@
 import { RegionId, TileType, WeatherType } from '../types/game';
 import { getRegionDef, isInsideRegionBounds } from './regions';
+import { getMonsterSettlementForRegion } from './isekaiSaga';
 
 export type ElevationLevel = 0 | 1 | 2;
 export type CliffDir = 'N' | 'S' | 'E' | 'W';
@@ -206,6 +207,10 @@ export function buildRegionFlattenZones(regionId: RegionId): FlattenZone[] {
   }
   for (const g of region.gates) {
     zones.push({ tx: g.tx, ty: g.ty, flatRadius: 8, falloffRadius: 4 });
+  }
+  const warren = getMonsterSettlementForRegion(regionId);
+  if (warren) {
+    zones.push({ tx: warren.tx, ty: warren.ty, flatRadius: 13, falloffRadius: 5 });
   }
   return zones;
 }

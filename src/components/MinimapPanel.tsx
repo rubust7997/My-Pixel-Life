@@ -106,7 +106,15 @@ export function MinimapPanel({ open, onToggle, getSnapshot, tickKey }: MinimapPa
                   className="inline-block w-1.5 h-1.5 shrink-0"
                   style={{
                     backgroundColor:
-                      b.kind === 'hearth' ? '#ff9842' : b.kind === 'stronghold' ? '#6dd689' : '#f2cf78',
+                      b.kind === 'hearth'
+                        ? '#ff9842'
+                        : b.kind === 'monster_town'
+                        ? '#a3d95b'
+                        : b.kind === 'event'
+                        ? '#ff5c4d'
+                        : b.kind === 'stronghold'
+                        ? '#6dd689'
+                        : '#f2cf78',
                   }}
                 />
                 <span className="truncate">{b.label}</span>

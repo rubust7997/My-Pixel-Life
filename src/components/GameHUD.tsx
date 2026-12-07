@@ -10,10 +10,15 @@ import {
   Droplets,
   Thermometer,
   Compass,
+  Skull,
+  Flame,
+  ScrollText,
+  Leaf,
 } from 'lucide-react';
 import { CharacterSave, ChronicleEntry, HotbarSlot } from '../types/game';
 import { HudSnapshot } from '../engine/simulation';
 import { MOUNTS } from '../engine/catalog';
+import { FACTION_DETAILS } from '../engine/isekaiSaga';
 import { LayeredHeroIcon, PixelCanvasIcon } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
 import { ITEM_SPRITES } from '../engine/pixelArt';
@@ -45,6 +50,7 @@ interface GameHUDProps {
   onToggleMusic: () => void;
   onToggleMount: () => void;
   onQuickProvision: () => void;
+  onForage?: () => void;
   onSelectHotbar: (idx: number) => void;
   onDropHotbar?: (idx: number, slot: HotbarSlot) => void;
   openBagIndices: number[];
@@ -72,6 +78,7 @@ export function GameHUD({
   onToggleMusic,
   onToggleMount,
   onQuickProvision,
+  onForage,
   onSelectHotbar,
   onDropHotbar,
   openBagIndices,
@@ -141,28 +148,113 @@ export function GameHUD({
   const foodPct = Math.max(0, Math.min(100, hud.hunger));
   const warmthPct = Math.max(0, Math.min(100, hud.warmth));
 
-  const allegianceLabel =
-    character.allegianceFaction === 'ashen_order'
-      ? 'Ashen Coven'
-      : character.allegianceFaction === 'guild'
-        ? 'Merchant Guild'
-        : character.allegianceFaction
-          ? 'Hearthwardens'
-          : null;
+  const allegianceDetail = character.allegianceFaction
+    ? FACTION_DETAILS[character.allegianceFaction] ?? null
+    : null;
 
-  const allegianceColor =
-    character.allegianceFaction === 'ashen_order'
-      ? 'text-[#c99df2]'
-      : character.allegianceFaction === 'guild'
-        ? 'text-[#f0cf7b]'
-        : 'text-[#87d699]';
+  const formatCountdown = (sec: number) => {
+    const clamped = Math.max(0, Math.ceil(sec));
+    const m = Math.floor(clamped / 60);
+    const s = clamped % 60;
+    return `${m}:${s.toString().padStart(2, '0')}`;
+  };
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2.5 md:p-3.5">
+      {/* Top-Center Floating World Boss Bar & Active Frontier Event Banner */}
+      {(hud.activeBoss || hud.activeWorldEvent) && (
+        <div className="pointer-events-none fixed top-2.5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 w-[min(460px,calc(100vw-24px))]">
+          {hud.activeBoss && (() => {
+            const b = hud.activeBoss;
+            const hpPct = Math.max(0, Math.min(100, b.maxHp > 0 ? (b.hp / b.maxHp) * 100 : 0));
+            const isDemonKing = b.kind === 'demon_king';
+            return (
+              <div className="rpg-hud-plate border-[#8f2420] w-full px-3.5 py-2 space-y-1 shadow-[0_6px_22px_rgba(0,0,0,0.85)]">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="min-w-0 flex items-center gap-1.5 truncate">
+                    <Skull className="w-3.5 h-3.5 text-[#f06e62] shrink-0" />
+                    <span className="font-display text-xs sm:text-sm font-bold text-[#fbe4c4] truncate">
+                      {b.name}
+                    </span>
+                    <span className="text-[10px] font-mono-tabular text-[#d99d8b] shrink-0">
+                      Lv.{b.level}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono-tabular text-[#f5d482] shrink-0">
+                    {Math.max(0, Math.round(b.hp))} / {Math.round(b.maxHp)}
+                  </span>
+                </div>
+                <div className="h-2.5 bg-[#0a0607] border border-[#6b2620] overflow-hidden relative">
+                  <div
+                    className="h-full transition-[width] duration-100"
+                    style={{
+                      width: `${hpPct}%`,
+                      background:
+                        b.barGradient ??
+                        'linear-gradient(90deg, #6e1419 0%, #c92e2e 65%, #f07b54 100%)',
+                    }}
+                  />
+                  {isDemonKing && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        backgroundImage:
+                          'linear-gradient(90deg, transparent 32.8%, rgba(10,6,7,0.9) 33.1%, rgba(255,220,160,0.5) 33.4%, transparent 33.8%, transparent 65.8%, rgba(10,6,7,0.9) 66.1%, rgba(255,220,160,0.5) 66.4%, transparent 66.8%)',
+                      }}
+                    />
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[10px] font-mono-tabular text-[#cdb59c]">
+                  <span className="truncate italic">{b.title}</span>
+                  {b.phaseLabel && (
+                    <span className="text-[#f59c7f] font-semibold shrink-0">{b.phaseLabel}</span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {hud.activeWorldEvent && (() => {
+            const ev = hud.activeWorldEvent;
+            const toneColor =
+              ev.tone === 'boss'
+                ? 'text-[#f58c7e] border-[#8f2924]'
+                : ev.tone === 'blessing' || ev.tone === 'festival'
+                  ? 'text-[#92e6a8] border-[#3d7a4f]'
+                  : 'text-[#f2cf78] border-[#8a652d]';
+            return (
+              <div
+                className={`rpg-hud-plate px-3 py-1.5 w-full max-w-[390px] flex items-center justify-between gap-2.5 text-[11px] font-mono-tabular ${toneColor}`}
+              >
+                <div className="min-w-0 flex items-center gap-1.5 truncate">
+                  <Flame className="w-3.5 h-3.5 shrink-0" />
+                  <span className="font-display font-bold truncate text-[#f7ebd2]">{ev.title}</span>
+                  <span className="text-[#6e5a42]" aria-hidden="true">·</span>
+                  <span className="shrink-0">
+                    {ev.progress}/{ev.targetCount}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0 text-[10px] text-[#d8c8ad]">
+                  {hud.eventDirection && hud.eventDistanceTiles !== null && (
+                    <span>
+                      {hud.eventDirection} {hud.eventDistanceTiles}m
+                    </span>
+                  )}
+                  <span className="text-[#6e5a42]" aria-hidden="true">·</span>
+                  <span className="text-[#f2d080]">{formatCountdown(ev.remainingSec)}</span>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
       {/* Top Row: Dungeon Siege Hero Medallion & Ornate Astrolabe Realm Plate */}
       <div className="flex items-start justify-between gap-3">
-        {/* Top-Left: Hero Portrait Medallion & Survival Gauges */}
-        <div className="pointer-events-auto rpg-hud-plate px-3 py-2 flex items-center gap-3 max-w-[420px]">
+        {/* Top-Left: Hero Portrait Medallion & Survival Gauges + Main Quest One-Liner */}
+        <div className="flex flex-col items-start gap-1.5 max-w-[420px]">
+        <div className="pointer-events-auto rpg-hud-plate px-3 py-2 flex items-center gap-3 w-full">
           <PixelCornerRivets size={10} tone="gold" />
           <button
             type="button"
@@ -185,10 +277,15 @@ export function GameHUD({
                 <span className="font-display font-bold text-[#f5ead4] tracking-wide">{character.name}</span>
                 <span className="text-[#8d7657] mx-1.5" aria-hidden="true">·</span>
                 <span className="text-[#d6c29d] font-medium">{hud.detectedClass}</span>
-                {allegianceLabel && (
+                {allegianceDetail && (
                   <>
                     <span className="text-[#8d7657] mx-1.5" aria-hidden="true">·</span>
-                    <span className={`text-[11px] font-medium ${allegianceColor}`}>{allegianceLabel}</span>
+                    <span
+                      className="text-[11px] font-medium"
+                      style={{ color: allegianceDetail.accentColor }}
+                    >
+                      {allegianceDetail.shortName}
+                    </span>
                   </>
                 )}
               </div>
@@ -305,6 +402,30 @@ export function GameHUD({
               )}
             </div>
           </div>
+        </div>
+
+        {/* Subtle Clickable One-Line Main Saga Tracker */}
+        {hud.activeMainQuest && (
+          <button
+            type="button"
+            onClick={() => onOpenModal('quests')}
+            title="Open Chronicle & Saga Tome (M)"
+            className="pointer-events-auto rpg-hud-plate px-2.5 py-1 flex items-center gap-2 text-[11px] max-w-full cursor-pointer hover:border-[#cfa15a] transition-colors"
+          >
+            <ScrollText className="w-3 h-3 text-[#e6be6c] shrink-0" />
+            <span className="font-display font-semibold text-[#f3e3be] truncate">
+              {hud.activeMainQuest.title}
+            </span>
+            <span className="text-[#6e5a42] shrink-0" aria-hidden="true">·</span>
+            {hud.activeMainQuest.completed ? (
+              <span className="font-mono-tabular font-bold text-[#f5d472] shrink-0">Ready!</span>
+            ) : (
+              <span className="font-mono-tabular text-[#cbb692] shrink-0">
+                {hud.activeMainQuest.progress}/{hud.activeMainQuest.targetCount}
+              </span>
+            )}
+          </button>
+        )}
         </div>
 
         {/* Top-Right: Astrolabe Medallion Plate + Collapsible Cartographer Minimap */}
@@ -754,6 +875,26 @@ export function GameHUD({
                 >
                   <span>Remedy (Q)</span>
                 </button>
+                {hud.canForageLand && onForage && (
+                  <button
+                    type="button"
+                    onClick={onForage}
+                    disabled={hud.forageCooldown > 0}
+                    title="Forage wild berries, herbs, mushrooms, or small prey from the land (Z)"
+                    className={`rpg-btn inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 ${
+                      hud.forageCooldown > 0
+                        ? 'text-[#7c705e] opacity-65 cursor-not-allowed'
+                        : 'text-[#a3e072] cursor-pointer'
+                    }`}
+                  >
+                    <Leaf className="w-3 h-3" />
+                    <span>
+                      {hud.forageCooldown > 0
+                        ? `Forage (${Math.ceil(hud.forageCooldown)}s)`
+                        : 'Forage (Z)'}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
 

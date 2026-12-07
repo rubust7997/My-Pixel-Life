@@ -3,6 +3,7 @@ import { createDefaultCharacter } from './catalog';
 import { getDefaultWeaponSprite } from './customDefaults';
 import { isValidDollViewGrid, isValidSpriteGrid, SPRITE_KNUCKLES } from './pixelArt';
 import { generateOfflineQuests } from './questGen';
+import { ensureMainQuestActive } from './isekaiSaga';
 
 const CHAR_STORAGE_KEY = 'mypixellife_characters_v1';
 const WORLD_STORAGE_KEY = 'mypixellife_worlds_v1';
@@ -208,7 +209,11 @@ export function loadWorlds(): WorldSave[] {
             harvestedNodeIds: Array.isArray(w.harvestedNodeIds) ? w.harvestedNodeIds : [],
             depletedNodes: w.depletedNodes && typeof w.depletedNodes === 'object' ? w.depletedNodes : {},
             buildings,
-            quests,
+            quests: ensureMainQuestActive(
+              quests,
+              w.mainQuestChapter ?? 1,
+              w.demonKingDefeatedCount ?? 0
+            ),
             signLabels: w.signLabels && typeof w.signLabels === 'object' ? w.signLabels : {},
             interiorMaps: w.interiorMaps ?? {},
             dungeonMaps: w.dungeonMaps ?? {},
@@ -234,6 +239,10 @@ export function loadWorlds(): WorldSave[] {
             pregnancy: w.pregnancy ?? null,
             pendingAdoption: w.pendingAdoption ?? null,
             introSeen: w.introSeen ?? true,
+            mainQuestChapter: w.mainQuestChapter ?? 1,
+            demonKingDefeatedCount: w.demonKingDefeatedCount ?? 0,
+            activeWorldEvent: w.activeWorldEvent ?? null,
+            completedEvents: Array.isArray(w.completedEvents) ? w.completedEvents : [],
           };
         });
       }
@@ -292,39 +301,47 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
     mounts: [],
     animals: [],
     signLabels: {},
-    quests: [
-      {
-        id: 'q_starter_hearth',
-        title: 'Fortify the Last Ember',
-        giverName: 'Aurelion, Ember Patron',
-        description: 'Build 6 Wooden Palisades around the Hearth before nightfall.',
-        objectiveType: 'build',
-        targetKey: 'wood_palisade',
-        targetCount: 6,
-        progress: 0,
-        rewardGold: 1800,
-        rewardXp: 85,
-        rewardRep: { faction: 'hearthwardens', amount: 20 },
-        completed: false,
-        claimed: false,
-      },
-      {
-        id: 'q_starter_purge',
-        title: 'Push Back the Mist',
-        giverName: 'Aurelion, Ember Patron',
-        description: 'Slay 5 undead creatures encroaching during the night.',
-        objectiveType: 'kill',
-        targetKey: 'any_undead',
-        targetCount: 5,
-        progress: 0,
-        rewardGold: 2400,
-        rewardXp: 120,
-        rewardRep: { faction: 'guild', amount: 25 },
-        completed: false,
-        claimed: false,
-      },
-    ],
-    guildContracts: generateOfflineQuests(1, 1, 3),
+    quests: ensureMainQuestActive(
+      [
+        {
+          id: 'q_starter_hearth',
+          title: 'Fortify the Last Ember',
+          giverName: 'Aurelion, Ember Patron',
+          description: 'Build 6 Wooden Palisades around the Hearth before nightfall.',
+          category: 'side',
+          factionId: 'hearthwardens',
+          objectiveType: 'build',
+          targetKey: 'wood_palisade',
+          targetCount: 6,
+          progress: 0,
+          rewardGold: 1800,
+          rewardXp: 85,
+          rewardRep: { faction: 'hearthwardens', amount: 20 },
+          completed: false,
+          claimed: false,
+        },
+        {
+          id: 'q_starter_purge',
+          title: 'Push Back the Mist',
+          giverName: 'Aurelion, Ember Patron',
+          description: 'Slay 5 undead creatures encroaching during the night.',
+          category: 'bounty',
+          factionId: 'guild',
+          objectiveType: 'kill',
+          targetKey: 'any_undead',
+          targetCount: 5,
+          progress: 0,
+          rewardGold: 2400,
+          rewardXp: 120,
+          rewardRep: { faction: 'guild', amount: 25 },
+          completed: false,
+          claimed: false,
+        },
+      ],
+      1,
+      0
+    ),
+    guildContracts: generateOfflineQuests(1, 1, 4),
     buildings: [],
     interiorMaps: {},
     dungeonMaps: {},
@@ -335,6 +352,10 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
     spouseNpcId: null,
     children: [],
     currencyVersion: 3,
+    mainQuestChapter: 1,
+    demonKingDefeatedCount: 0,
+    activeWorldEvent: null,
+    completedEvents: [],
     killsTotal: 0,
     updatedAt: Date.now(),
   };

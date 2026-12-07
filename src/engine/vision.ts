@@ -138,6 +138,14 @@ export function getEnemyVisionParams(en: Enemy): { range: number; halfAngle: num
     case 'necromancer':
     case 'bone_archer':
       return { range: (en.detectRange ?? 275) + eliteRange, halfAngle: 0.54 + eliteArc };
+    case 'demon_king':
+      return { range: (en.detectRange ?? 460) + eliteRange, halfAngle: Math.PI };
+    case 'demon_general':
+      return { range: (en.detectRange ?? 360) + eliteRange, halfAngle: 0.95 };
+    case 'kobold_scout':
+      return { range: (en.detectRange ?? 275) + eliteRange, halfAngle: 0.6 + eliteArc };
+    case 'mimic_chest':
+      return { range: (en.detectRange ?? 165) + eliteRange, halfAngle: Math.PI };
     case 'wraith':
       return { range: (en.detectRange ?? 265) + eliteRange, halfAngle: 0.68 + eliteArc };
     default:

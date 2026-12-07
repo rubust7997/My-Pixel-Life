@@ -83,6 +83,7 @@ export interface PaperDollSpec {
   spriteScale?: number;
   spriteScaleX?: number;
   spriteScaleY?: number;
+  creatureForm?: 'slime' | 'wolf' | 'bear' | 'deer' | 'crow';
   emberAura?: boolean;
   headgear: PaperDollHeadgear;
   headgearMain: string;
@@ -604,6 +605,162 @@ export function buildHeroPaperDollSpec(params: {
       cloakHi: '#6b3e82',
       pauldrons: { main: '#3d3347', hi: '#6b3e82' },
     };
+  } else if (inferredRace === 'goblin') {
+    spec = {
+      skin: '#6ea343',
+      skinShadow: '#466e26',
+      skinHi: '#95c965',
+      eye: '#f5be36',
+      hair: '#24211b',
+      hairHi: '#453e32',
+      elfEars: true,
+      spriteScaleX: 0.86,
+      spriteScaleY: 0.72,
+      headgear: 'none',
+      headgearMain: '#4f3a26',
+      headgearHi: '#785a3d',
+      bodyStyle: 'tunic',
+      chestMain: '#63462c',
+      chestHi: '#8a6442',
+      chestShadow: '#3d2a19',
+      chestTrim: '#cfa15a',
+      sleeveMain: '#523922',
+      sleeveHi: '#755336',
+      forearmColor: '#6ea343',
+      forearmHi: '#95c965',
+      gloveColor: '#3d2a19',
+      pantsMain: '#382a1e',
+      pantsHi: '#594330',
+      bootMain: '#2b1e14',
+      bootHi: '#4a3524',
+      bootSole: '#140f0b',
+    };
+  } else if (inferredRace === 'orc') {
+    spec = {
+      skin: '#4f7d3a',
+      skinShadow: '#305221',
+      skinHi: '#72a358',
+      eye: '#e8513c',
+      hair: '#1c1816',
+      hairHi: '#3d3530',
+      stocky: true,
+      spriteScaleX: 1.18,
+      spriteScaleY: 1.12,
+      headgear: 'none',
+      headgearMain: '#47434d',
+      headgearHi: '#75707d',
+      bodyStyle: 'plate',
+      chestMain: '#42362d',
+      chestHi: '#665447',
+      chestShadow: '#261e19',
+      chestTrim: '#b34334',
+      sleeveMain: '#4f7d3a',
+      sleeveHi: '#72a358',
+      forearmColor: '#4f7d3a',
+      forearmHi: '#72a358',
+      gloveColor: '#2e2520',
+      pantsMain: '#30251c',
+      pantsHi: '#4f3d2f',
+      bootMain: '#241c17',
+      bootHi: '#42352c',
+      bootSole: '#120d0b',
+      pauldrons: { main: '#57525c', hi: '#8c8694' },
+    };
+  } else if (inferredRace === 'kobold') {
+    spec = {
+      skin: '#b85c34',
+      skinShadow: '#7d391c',
+      skinHi: '#de7c4e',
+      eye: '#ffbe3b',
+      hair: '#692a17',
+      hairHi: '#9e4326',
+      horns: true,
+      elfEars: true,
+      spriteScaleX: 0.88,
+      spriteScaleY: 0.78,
+      headgear: 'none',
+      headgearMain: '#5c4128',
+      headgearHi: '#855f3b',
+      bodyStyle: 'tunic',
+      chestMain: '#4a3b2c',
+      chestHi: '#6e5842',
+      chestShadow: '#2e241b',
+      chestTrim: '#e0a94f',
+      sleeveMain: '#b85c34',
+      sleeveHi: '#de7c4e',
+      forearmColor: '#b85c34',
+      forearmHi: '#de7c4e',
+      gloveColor: '#36291e',
+      pantsMain: '#30261d',
+      pantsHi: '#4d3d2f',
+      bootMain: '#261d16',
+      bootHi: '#423327',
+      bootSole: '#120e0b',
+    };
+  } else if (inferredRace === 'skeleton') {
+    spec = {
+      skin: '#e0dcd0',
+      skinShadow: '#9e998b',
+      skinHi: '#f7f4eb',
+      eye: '#6ee2ff',
+      hair: '#cfc9b8',
+      hairHi: '#ebe6d8',
+      headgear: 'none',
+      headgearMain: '#3a3c4a',
+      headgearHi: '#64687d',
+      bodyStyle: 'plate',
+      chestMain: '#2d2d38',
+      chestHi: '#4c4d5e',
+      chestShadow: '#1a1a21',
+      chestTrim: '#9e7bc9',
+      sleeveMain: '#282633',
+      sleeveHi: '#444154',
+      forearmColor: '#e0dcd0',
+      forearmHi: '#f7f4eb',
+      gloveColor: '#cfc9b8',
+      pantsMain: '#212029',
+      pantsHi: '#393747',
+      bootMain: '#1e1d24',
+      bootHi: '#383642',
+      bootSole: '#0f0e12',
+      cloakColor: '#332245',
+      cloakHi: '#5a3c78',
+      pauldrons: { main: '#4c4b59', hi: '#7f7e91' },
+    };
+  } else if (
+    inferredRace === 'slime' ||
+    inferredRace === 'wolf' ||
+    inferredRace === 'bear' ||
+    inferredRace === 'deer' ||
+    inferredRace === 'crow'
+  ) {
+    spec = {
+      creatureForm: inferredRace,
+      skin: inferredRace === 'slime' ? '#5ec4f2' : '#7a7066',
+      skinShadow: '#3a342e',
+      skinHi: '#a6ebff',
+      eye: '#f7d66d',
+      hair: '#3a342e',
+      hairHi: '#5c534a',
+      headgear: 'none',
+      headgearMain: '#3a342e',
+      headgearHi: '#5c534a',
+      bodyStyle: 'tunic',
+      chestMain: '#3a342e',
+      chestHi: '#5c534a',
+      chestShadow: '#1e1b18',
+      chestTrim: '#cfa15a',
+      sleeveMain: '#3a342e',
+      sleeveHi: '#5c534a',
+      forearmColor: '#3a342e',
+      forearmHi: '#5c534a',
+      gloveColor: '#3a342e',
+      pantsMain: '#3a342e',
+      pantsHi: '#5c534a',
+      bootMain: '#3a342e',
+      bootHi: '#5c534a',
+      bootSole: '#1e1b18',
+    };
   } else {
     const skin = sampledFace && luma(sampledFace) > 125 ? sampledFace : '#dfb893';
     const hood = sampledHead || '#5e2828';
@@ -757,7 +914,17 @@ export function buildNpcPaperDollSpec(params: {
         ? dwarfSkinTones[h % dwarfSkinTones.length]
         : race === 'ashborn'
           ? ashbornSkinTones[h % ashbornSkinTones.length]
-          : humanSkinTones[h % humanSkinTones.length];
+          : race === 'goblin'
+            ? ['#6ea343', '#5c8c36', '#7db54f'][h % 3]
+            : race === 'orc'
+              ? ['#4f7d3a', '#40692e', '#5e8c48'][h % 3]
+              : race === 'kobold'
+                ? ['#b85c34', '#9e4b28', '#cc6f43'][h % 3]
+                : race === 'skeleton'
+                  ? '#e0dcd0'
+                  : race === 'slime'
+                    ? '#5ec4f2'
+                    : humanSkinTones[h % humanSkinTones.length];
 
   const hairPalette =
     race === 'elf'
@@ -774,19 +941,21 @@ export function buildNpcPaperDollSpec(params: {
             ['#8f5b2c', '#c78c4c'],
             ['#6c707d', '#aeb4c4'],
           ]
-        : race === 'ashborn'
+        : race === 'ashborn' || race === 'orc' || race === 'goblin'
           ? [
               ['#1c1821', '#383042'],
               ['#423b4a', '#70657d'],
-              ['#9ba0ad', '#dde1eb'],
+              ['#4a3020', '#704930'],
             ]
-          : [
-              ['#3b2316', '#693c21'],
-              ['#1e1a21', '#3d3542'],
-              ['#9c6137', '#cfa16b'],
-              ['#8a3324', '#c25138'],
-              ['#8d919e', '#c9cedb'],
-            ];
+          : race === 'kobold'
+            ? [['#692a17', '#a34527']]
+            : [
+                ['#3b2316', '#693c21'],
+                ['#1e1a21', '#3d3542'],
+                ['#9c6137', '#cfa16b'],
+                ['#8a3324', '#c25138'],
+                ['#8d919e', '#c9cedb'],
+              ];
   const [hair, hairHi] = hairPalette[(h >>> 3) % hairPalette.length];
 
   const femaleHairPool: PaperDollHairStyle[] =
@@ -802,37 +971,63 @@ export function buildNpcPaperDollSpec(params: {
   const femaleRibbon = ribbonColors[(h >>> 11) % ribbonColors.length];
 
   const raceEye =
-    race === 'ashborn'
+    race === 'ashborn' || race === 'goblin' || race === 'kobold'
       ? '#f7d66d'
-      : race === 'elf'
-        ? h % 2 === 0
-          ? '#2f855a'
-          : '#4fa3d1'
-        : isFemale
-          ? (h % 3 === 0 ? '#3b6f9c' : h % 3 === 1 ? '#3c6e4c' : '#2a202c')
-          : '#221c24';
+      : race === 'orc'
+        ? '#e8513c'
+        : race === 'skeleton'
+          ? '#6ee2ff'
+          : race === 'elf'
+            ? h % 2 === 0
+              ? '#2f855a'
+              : '#4fa3d1'
+            : isFemale
+              ? (h % 3 === 0 ? '#3b6f9c' : h % 3 === 1 ? '#3c6e4c' : '#2a202c')
+              : '#221c24';
 
   const hasBeard = isFemale
     ? false
     : race === 'dwarf'
       ? true
-      : race === 'elf'
+      : race === 'elf' || race === 'goblin' || race === 'kobold' || race === 'skeleton' || race === 'slime'
         ? false
-        : race === 'ashborn'
+        : race === 'ashborn' || race === 'orc'
           ? ((h >>> 7) % 5) === 0
           : ((h >>> 7) % 3) === 0;
 
-  const raceTraits: Pick<PaperDollSpec, 'elfEars' | 'horns' | 'stocky'> = {
-    elfEars: race === 'elf',
-    horns: race === 'ashborn',
-    stocky: race === 'dwarf',
+  const raceTraits: Pick<PaperDollSpec, 'elfEars' | 'horns' | 'stocky' | 'creatureForm'> = {
+    elfEars: race === 'elf' || race === 'goblin' || race === 'kobold',
+    horns: race === 'ashborn' || race === 'kobold',
+    stocky: race === 'dwarf' || race === 'orc',
+    creatureForm:
+      race === 'slime' || race === 'wolf' || race === 'bear' || race === 'deer' || race === 'crow'
+        ? race
+        : undefined,
   };
 
   const applyRace = (spec: PaperDollSpec): PaperDollSpec => ({
     ...spec,
     ...raceTraits,
-    spriteScaleX: race === 'dwarf' ? 1.02 : spec.spriteScaleX,
-    spriteScaleY: race === 'dwarf' ? 0.54 : spec.spriteScaleY,
+    spriteScaleX:
+      race === 'dwarf'
+        ? 1.02
+        : race === 'goblin'
+          ? 0.86
+          : race === 'kobold'
+            ? 0.88
+            : race === 'orc'
+              ? 1.18
+              : spec.spriteScaleX,
+    spriteScaleY:
+      race === 'dwarf'
+        ? 0.54
+        : race === 'goblin'
+          ? 0.72
+          : race === 'kobold'
+            ? 0.78
+            : race === 'orc'
+              ? 1.12
+              : spec.spriteScaleY,
     gender,
     hairStyle: isFemale ? femaleHairStyle : 'short',
     hairRibbon: isFemale ? spec.chestTrim || femaleRibbon : undefined,
@@ -3705,6 +3900,73 @@ export function drawPaperDoll(
   spec: PaperDollSpec,
   opts: DrawPaperDollOptions = {}
 ) {
+  if (spec.creatureForm) {
+    const viewFacing = opts.view === 'left' ? -1 : 1;
+    const moving = opts.isMoving ?? (opts.walkPhase ?? 0) > 0.001;
+    const t = opts.time ?? (opts.walkPhase ?? 0) * 1.4;
+    const lunge = opts.swingTimer && opts.swingTimer > 0 ? Math.sin(Math.min(1, opts.swingTimer / (opts.swingDuration ?? 0.25)) * Math.PI) * 5 : 0;
+    const sc = opts.scale ?? 1;
+    ctx.save();
+    ctx.scale(sc, sc);
+    ctx.translate(viewFacing * lunge, 2);
+    if (spec.creatureForm === 'slime') {
+      drawEnemyPaperDoll(
+        ctx,
+        {
+          id: 'hero_slime',
+          kind: 'mana_slime',
+          name: 'Azure Slime',
+          level: 1,
+          x: 0,
+          y: 0,
+          vx: moving ? viewFacing * 40 : 0,
+          vy: 0,
+          facing: viewFacing,
+          hp: 100,
+          maxHp: 100,
+          speed: 80,
+          damage: 15,
+          range: 40,
+          attackCooldown: 0,
+          windupTimer: 0,
+          staggerTimer: 0,
+          hitFlash: 0,
+        },
+        { time: t }
+      );
+    } else {
+      const formScale = spec.creatureForm === 'bear' ? 1.15 : spec.creatureForm === 'crow' ? 1.1 : 1.04;
+      ctx.scale(formScale, formScale);
+      drawAnimalPaperDoll(
+        ctx,
+        {
+          id: `hero_${spec.creatureForm}`,
+          kind: spec.creatureForm,
+          name: spec.creatureForm,
+          x: 0,
+          y: 0,
+          vx: moving ? viewFacing * 50 : 0,
+          vy: 0,
+          facing: viewFacing,
+          hp: 100,
+          maxHp: 100,
+          hitFlash: 0,
+          homeTx: 0,
+          homeTy: 0,
+          sex: spec.gender === 'female' ? 'female' : 'male',
+          ageStage: 'adult',
+          walkPhase: opts.walkPhase ?? 0,
+          behaviorState: opts.timedAction?.kind === 'sleep' ? 'sleep' : opts.timedAction?.kind === 'eat' ? 'graze' : 'roam',
+          wanderTimer: 0,
+          flying: spec.creatureForm === 'crow',
+        },
+        { time: t }
+      );
+    }
+    ctx.restore();
+    return;
+  }
+
   const view: PaperDollView = opts.view ?? 'right';
   const walkPhase = opts.walkPhase ?? 0;
   const moving = opts.isMoving ?? walkPhase > 0.001;
@@ -5507,6 +5769,394 @@ export function drawEnemyPaperDoll(
     ctx.fillRect(-13, -12 + wy, 17, 5);
     ctx.fillStyle = '#fff08a';
     ctx.fillRect(-11, -12 + wy, 13, 2);
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  // ---- CLASSIC ISEKAI MONSTERS & DEMON KING BOSSES ----
+  if (en.kind === 'goblin_raider') {
+    const hop = moving ? Math.abs(Math.sin(walkPhase * 13)) * 2.6 : Math.sin(opts.time * 3.5) * 0.4;
+    const swing = swingT > 0 ? Math.sin((swingT / 0.28) * Math.PI) : 0;
+    ctx.save();
+    ctx.scale(en.facing || 1, 1);
+    ctx.translate(0, -Math.round(hop));
+    // Legs
+    ctx.fillStyle = '#3e6122';
+    ctx.fillRect(-4, 4, 3, 6);
+    ctx.fillRect(1, 4, 3, 6);
+    ctx.fillStyle = '#291c12';
+    ctx.fillRect(-5, 9, 4, 2);
+    ctx.fillRect(1, 9, 4, 2);
+    // Ragged leather tunic & belt
+    ctx.fillStyle = '#5c4128';
+    ctx.fillRect(-5, -4, 10, 9);
+    ctx.fillStyle = '#7d5938';
+    ctx.fillRect(-4, -3, 8, 5);
+    ctx.fillStyle = '#2b1d12';
+    ctx.fillRect(-5, 2, 10, 2);
+    ctx.fillStyle = '#cfa15a';
+    ctx.fillRect(0, 2, 2, 2);
+    // Head + long pointed goblin ears
+    ctx.fillStyle = '#477026';
+    ctx.fillRect(-6, -12, 12, 9);
+    ctx.fillStyle = '#6ea343';
+    ctx.fillRect(-5, -11, 10, 7);
+    ctx.fillStyle = '#92c761';
+    ctx.fillRect(-3, -11, 6, 2);
+    // Pointed ears
+    ctx.fillStyle = '#5a8a34';
+    ctx.fillRect(-10, -10, 4, 3);
+    ctx.fillRect(-12, -11, 2, 2);
+    ctx.fillRect(6, -10, 3, 2);
+    // Amber eyes, sharp nose & grin
+    ctx.fillStyle = '#ffcb3d';
+    ctx.fillRect(-1, -9, 2, 2);
+    ctx.fillRect(3, -9, 2, 2);
+    ctx.fillStyle = '#4f7a2c';
+    ctx.fillRect(5, -8, 2, 2);
+    ctx.fillStyle = '#f2eed8';
+    ctx.fillRect(1, -6, 3, 1);
+    // Jagged scrap cleaver
+    ctx.save();
+    ctx.translate(5, -1);
+    ctx.rotate(-0.35 + swing * 1.65);
+    ctx.fillStyle = '#472c18';
+    ctx.fillRect(0, -1, 4, 2);
+    ctx.fillStyle = '#8b929e';
+    ctx.fillRect(3, -4, 8, 5);
+    ctx.fillStyle = '#d3d9e3';
+    ctx.fillRect(4, -4, 7, 1);
+    ctx.restore();
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (en.kind === 'orc_brute') {
+    const stomp = moving ? Math.abs(Math.sin(walkPhase * 9)) * 2.2 : Math.sin(opts.time * 2.6) * 0.5;
+    const swing = swingT > 0 ? Math.sin((swingT / 0.28) * Math.PI) : 0;
+    ctx.save();
+    ctx.scale(en.facing || 1, 1);
+    ctx.translate(0, -Math.round(stomp));
+    // Heavy legs & iron boots
+    ctx.fillStyle = '#332419';
+    ctx.fillRect(-7, 4, 6, 8);
+    ctx.fillRect(1, 4, 6, 8);
+    ctx.fillStyle = '#242229';
+    ctx.fillRect(-8, 10, 7, 3);
+    ctx.fillRect(1, 10, 7, 3);
+    // Massive torso & iron-strapped chestplate
+    ctx.fillStyle = '#2d4d1f';
+    ctx.fillRect(-11, -10, 22, 15);
+    ctx.fillStyle = '#4f7d3a';
+    ctx.fillRect(-10, -9, 20, 13);
+    ctx.fillStyle = '#4a3629';
+    ctx.fillRect(-9, -4, 18, 9);
+    ctx.fillStyle = '#a83226';
+    ctx.fillRect(-6, -8, 12, 3);
+    ctx.fillStyle = '#8f8b96';
+    ctx.fillRect(-12, -11, 7, 6);
+    ctx.fillRect(5, -11, 7, 6);
+    ctx.fillStyle = '#d0cbd6';
+    ctx.fillRect(-11, -13, 2, 2);
+    ctx.fillRect(9, -13, 2, 2);
+    // Broad orc head & tusks
+    ctx.fillStyle = '#395e28';
+    ctx.fillRect(-7, -21, 14, 12);
+    ctx.fillStyle = '#5a8c42';
+    ctx.fillRect(-6, -20, 12, 10);
+    ctx.fillStyle = '#1d1917';
+    ctx.fillRect(-7, -22, 12, 4);
+    ctx.fillStyle = '#ff4d3b';
+    ctx.fillRect(-1, -16, 2, 2);
+    ctx.fillRect(3, -16, 2, 2);
+    // Ivory tusks
+    ctx.fillStyle = '#f7f2dc';
+    ctx.fillRect(0, -13, 2, 3);
+    ctx.fillRect(4, -13, 2, 3);
+    // War-cleaver
+    ctx.save();
+    ctx.translate(9, -4);
+    ctx.rotate(-0.55 + swing * 1.9);
+    ctx.fillStyle = '#3d2515';
+    ctx.fillRect(-1, -14, 3, 18);
+    ctx.fillStyle = '#6d7380';
+    ctx.fillRect(2, -16, 10, 11);
+    ctx.fillStyle = '#c8cfd9';
+    ctx.fillRect(10, -16, 2, 11);
+    ctx.restore();
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (en.kind === 'kobold_scout') {
+    const dart = moving ? Math.abs(Math.sin(walkPhase * 15)) * 2.2 : 0;
+    const wag = Math.round(Math.sin(opts.time * 7) * 2);
+    ctx.save();
+    ctx.scale(en.facing || 1, 1);
+    ctx.translate(0, -Math.round(dart));
+    // Scaled tail
+    ctx.fillStyle = '#8a3e1f';
+    ctx.fillRect(-12, 2 + wag, 8, 3);
+    ctx.fillStyle = '#c9693b';
+    ctx.fillRect(-15, 1 + wag, 4, 2);
+    // Legs
+    ctx.fillStyle = '#8a3e1f';
+    ctx.fillRect(-3, 4, 3, 6);
+    ctx.fillRect(1, 4, 3, 6);
+    // Tunic & copper belt
+    ctx.fillStyle = '#473626';
+    ctx.fillRect(-4, -4, 9, 9);
+    ctx.fillStyle = '#d99843';
+    ctx.fillRect(-4, 2, 9, 2);
+    // Draconic snouted head + little horns
+    ctx.fillStyle = '#b85c34';
+    ctx.fillRect(-5, -11, 10, 7);
+    ctx.fillStyle = '#d67849';
+    ctx.fillRect(4, -9, 5, 4);
+    ctx.fillStyle = '#e8dfc5';
+    ctx.fillRect(-4, -14, 2, 3);
+    ctx.fillRect(-1, -14, 2, 3);
+    ctx.fillStyle = '#ffbe33';
+    ctx.fillRect(2, -10, 2, 2);
+    // Copper-tipped spear
+    ctx.fillStyle = '#5c3c22';
+    ctx.fillRect(-4, -1, 18, 2);
+    ctx.fillStyle = '#e0954a';
+    ctx.fillRect(13, -3, 5, 6);
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (en.kind === 'mimic_chest') {
+    const bounce = moving ? Math.abs(Math.sin(walkPhase * 10)) * 5 : Math.abs(Math.sin(opts.time * 3.8)) * 1.5;
+    const jawOpen = moving || swingT > 0 ? 5 + Math.round(Math.sin(opts.time * 14) * 2) : 3;
+    ctx.save();
+    ctx.scale(en.facing || 1, 1);
+    ctx.translate(0, -Math.round(bounce));
+    // Base wooden chest
+    ctx.fillStyle = '#29170b';
+    ctx.fillRect(-11, -1, 22, 12);
+    ctx.fillStyle = '#6e3f1d';
+    ctx.fillRect(-10, 0, 20, 10);
+    ctx.fillStyle = '#8c8f99';
+    ctx.fillRect(-11, 0, 2, 10);
+    ctx.fillRect(9, 0, 2, 10);
+    ctx.fillStyle = '#e0b44c';
+    ctx.fillRect(-2, 1, 4, 4);
+    // Dark maw & dripping crimson tongue
+    ctx.fillStyle = '#1f070c';
+    ctx.fillRect(-9, -jawOpen - 1, 18, jawOpen + 2);
+    ctx.fillStyle = '#d92b4c';
+    ctx.fillRect(-2, -2, 6, 8);
+    ctx.fillStyle = '#ff6b85';
+    ctx.fillRect(0, 0, 2, 5);
+    // Lower teeth
+    ctx.fillStyle = '#f7f2e4';
+    for (let tx = -8; tx <= 6; tx += 4) ctx.fillRect(tx, -2, 2, 3);
+    // Hinged upper lid & eyes
+    ctx.fillStyle = '#29170b';
+    ctx.fillRect(-11, -jawOpen - 9, 22, 9);
+    ctx.fillStyle = '#874f26';
+    ctx.fillRect(-10, -jawOpen - 8, 20, 7);
+    ctx.fillStyle = '#e0b44c';
+    ctx.fillRect(-10, -jawOpen - 8, 20, 2);
+    // Upper teeth
+    ctx.fillStyle = '#f7f2e4';
+    for (let tx = -7; tx <= 7; tx += 4) ctx.fillRect(tx, -jawOpen - 1, 2, 3);
+    // Glowing amber eyes under the lid
+    ctx.fillStyle = '#ffda3d';
+    ctx.fillRect(-5, -jawOpen - 5, 3, 2);
+    ctx.fillRect(2, -jawOpen - 5, 3, 2);
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (en.kind === 'demon_general') {
+    const hover = Math.sin(opts.time * 4.2) * 1.8;
+    const swing = swingT > 0 ? Math.sin((swingT / 0.28) * Math.PI) : 0;
+    ctx.save();
+    // Subtle magma rune shadow
+    ctx.fillStyle = 'rgba(217, 50, 38, 0.35)';
+    ctx.fillRect(-15, 10, 30, 5);
+    ctx.scale(en.facing || 1, 1);
+    ctx.translate(0, -Math.round(hover));
+    // Tattered crimson cape
+    ctx.fillStyle = '#6e1018';
+    ctx.fillRect(-13, -15, 9, 25);
+    ctx.fillStyle = '#a31c24';
+    ctx.fillRect(-11, -13, 6, 20);
+    // Obsidian armored legs
+    ctx.fillStyle = '#1b1621';
+    ctx.fillRect(-7, 2, 6, 11);
+    ctx.fillRect(1, 2, 6, 11);
+    ctx.fillStyle = '#e05324';
+    ctx.fillRect(-5, 6, 2, 4);
+    ctx.fillRect(3, 6, 2, 4);
+    // Broad obsidian torso & glowing chest fissure
+    ctx.fillStyle = '#14101a';
+    ctx.fillRect(-11, -14, 22, 18);
+    ctx.fillStyle = '#2d2438';
+    ctx.fillRect(-10, -13, 20, 15);
+    ctx.fillStyle = '#ff5e1a';
+    ctx.fillRect(-2, -10, 4, 8);
+    ctx.fillStyle = '#ffe27a';
+    ctx.fillRect(-1, -8, 2, 4);
+    // Spiked shoulder pauldrons
+    ctx.fillStyle = '#3d2f4a';
+    ctx.fillRect(-14, -15, 7, 7);
+    ctx.fillRect(7, -15, 7, 7);
+    ctx.fillStyle = '#f2b84b';
+    ctx.fillRect(-14, -15, 7, 2);
+    ctx.fillRect(7, -15, 7, 2);
+    // Horned demon helm
+    ctx.fillStyle = '#1c1524';
+    ctx.fillRect(-6, -24, 12, 11);
+    ctx.fillStyle = '#5c141c';
+    ctx.fillRect(-10, -29, 4, 7);
+    ctx.fillRect(6, -29, 4, 7);
+    ctx.fillStyle = '#ff9838';
+    ctx.fillRect(-3, -20, 2, 2);
+    ctx.fillRect(2, -20, 2, 2);
+    // Flaming obsidian greatsword
+    ctx.save();
+    ctx.translate(10, -6);
+    ctx.rotate(-0.45 + swing * 1.9);
+    ctx.fillStyle = '#d49d3a';
+    ctx.fillRect(-3, -2, 8, 3);
+    ctx.fillStyle = '#261e2e';
+    ctx.fillRect(0, -22, 4, 20);
+    ctx.fillStyle = '#ff5b14';
+    ctx.fillRect(3, -23, 2, 20);
+    ctx.fillStyle = '#ffe57a';
+    ctx.fillRect(1, -24, 2, 5);
+    ctx.restore();
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (en.kind === 'demon_king') {
+    const phase = en.bossPhase ?? (en.hp <= en.maxHp * 0.33 ? 3 : en.hp <= en.maxHp * 0.66 ? 2 : 1);
+    const pulse = 0.5 + 0.5 * Math.sin(opts.time * (phase === 3 ? 8 : 4.5));
+    const hover = Math.sin(opts.time * 3.2) * 2.8;
+    const swing = swingT > 0 ? Math.sin((swingT / 0.28) * Math.PI) : 0;
+    ctx.save();
+    // Pulsing ground Eclipse Rune Circle
+    ctx.save();
+    ctx.strokeStyle =
+      phase === 3
+        ? `rgba(235, 64, 140, ${0.55 + pulse * 0.35})`
+        : phase === 2
+          ? `rgba(255, 112, 36, ${0.48 + pulse * 0.3})`
+          : `rgba(196, 36, 46, ${0.42 + pulse * 0.25})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 12, 28 + pulse * 4, 10 + pulse * 1.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = phase === 3 ? 'rgba(92, 10, 70, 0.38)' : 'rgba(64, 8, 16, 0.42)';
+    ctx.fill();
+    ctx.restore();
+
+    ctx.scale((en.facing || 1) * 1.28, 1.28);
+    ctx.translate(0, -Math.round(hover));
+
+    // Orbiting Hellfire Embers
+    const orbCount = phase === 3 ? 6 : phase === 2 ? 4 : 3;
+    for (let i = 0; i < orbCount; i++) {
+      const a = opts.time * (2.2 + phase * 0.7) + (i * Math.PI * 2) / orbCount;
+      ctx.fillStyle = phase === 3 && i % 2 === 0 ? '#ff6bd6' : i % 2 === 0 ? '#ffe875' : '#ff4c1a';
+      ctx.fillRect(Math.round(Math.cos(a) * 20), Math.round(-10 + Math.sin(a) * 11), 3, 3);
+    }
+
+    // Sweeping tattered sovereign cloak
+    const cloakWave = Math.round(Math.sin(opts.time * 6) * 2);
+    ctx.fillStyle = '#470812';
+    ctx.fillRect(-18, -19, 13, 30);
+    ctx.fillStyle = '#8f1224';
+    ctx.fillRect(-16 + cloakWave, -17, 10, 26);
+    ctx.fillStyle = '#e0b34c';
+    ctx.fillRect(-16 + cloakWave, 7, 10, 2);
+
+    // Towering obsidian-gold greaves
+    ctx.fillStyle = '#120e17';
+    ctx.fillRect(-9, 1, 7, 12);
+    ctx.fillRect(2, 1, 7, 12);
+    ctx.fillStyle = '#d9a43d';
+    ctx.fillRect(-8, 4, 5, 2);
+    ctx.fillRect(3, 4, 5, 2);
+
+    // Sovereign plate armor & molten heart furnace
+    ctx.fillStyle = '#0e0a12';
+    ctx.fillRect(-14, -18, 28, 21);
+    ctx.fillStyle = '#251c30';
+    ctx.fillRect(-13, -17, 26, 19);
+    ctx.fillStyle = '#d9a43d';
+    ctx.fillRect(-13, -17, 26, 2);
+    ctx.fillRect(-13, 0, 26, 2);
+    // Burning heart core
+    ctx.fillStyle = phase === 3 ? '#ff3bb8' : '#ff4d14';
+    ctx.fillRect(-4, -13, 8, 9);
+    ctx.fillStyle = '#fff08a';
+    ctx.fillRect(-2, -11, 4, 5);
+
+    // Massive spiked pauldrons
+    ctx.fillStyle = '#1d1426';
+    ctx.fillRect(-18, -20, 9, 9);
+    ctx.fillRect(9, -20, 9, 9);
+    ctx.fillStyle = '#f2c14e';
+    ctx.fillRect(-18, -20, 9, 2);
+    ctx.fillRect(9, -20, 9, 2);
+    ctx.fillStyle = '#ff6a26';
+    ctx.fillRect(-17, -23, 2, 3);
+    ctx.fillRect(15, -23, 2, 3);
+
+    // Demon King Head, Sweeping Obsidian Horns & Floating Crown of Cinders
+    ctx.fillStyle = '#140f1a';
+    ctx.fillRect(-7, -29, 14, 12);
+    ctx.fillStyle = '#2e2238';
+    ctx.fillRect(-6, -28, 12, 10);
+    // Giant curved horns
+    ctx.fillStyle = '#1f0b12';
+    ctx.fillRect(-13, -34, 6, 7);
+    ctx.fillRect(-16, -39, 4, 6);
+    ctx.fillRect(7, -34, 6, 7);
+    ctx.fillRect(12, -39, 4, 6);
+    ctx.fillStyle = '#ff5a1f';
+    ctx.fillRect(-15, -38, 2, 3);
+    ctx.fillRect(13, -38, 2, 3);
+    // Floating molten crown
+    const crownY = -36 - Math.round(pulse * 2);
+    ctx.fillStyle = '#f5c542';
+    ctx.fillRect(-6, crownY, 12, 3);
+    ctx.fillRect(-6, crownY - 3, 2, 3);
+    ctx.fillRect(-1, crownY - 4, 2, 4);
+    ctx.fillRect(4, crownY - 3, 2, 3);
+    ctx.fillStyle = phase === 3 ? '#ff66d9' : '#ff3b1f';
+    ctx.fillRect(-1, crownY + 1, 2, 1);
+    // Blazing eyes
+    ctx.fillStyle = phase === 3 ? '#ff88e8' : '#ffe45e';
+    ctx.fillRect(-4, -24, 3, 2);
+    ctx.fillRect(2, -24, 3, 2);
+
+    // Colossal Abyssal Greatsword
+    ctx.save();
+    ctx.translate(12, -9);
+    ctx.rotate(-0.42 + swing * 2.0);
+    ctx.fillStyle = '#f5c542';
+    ctx.fillRect(-5, -2, 12, 4);
+    ctx.fillStyle = '#18111f';
+    ctx.fillRect(-1, -30, 6, 28);
+    ctx.fillStyle = phase === 3 ? '#ff42c6' : '#ff4c14';
+    ctx.fillRect(1, -29, 2, 26);
+    ctx.fillStyle = '#fff29e';
+    ctx.fillRect(0, -32, 4, 4);
+    ctx.restore();
+
     ctx.restore();
     ctx.restore();
     return;

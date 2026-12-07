@@ -1,14 +1,15 @@
-import { BackpackId, CharacterSave, DialoguePromptOption, DMDialogueResponse, FactionId, NpcRelationship, Quest, RaceId, WorldNPC } from '../types/game';
+import { BackpackId, CharacterGender, CharacterSave, DialoguePromptOption, DMDialogueResponse, FactionId, NpcRelationship, Quest, RaceId, WorldNPC } from '../types/game';
 import { BACKPACK_DEFS, CRAFTING_RECIPES, CraftingRecipe, DISCOVERABLE_RECIPE_HINTS, isRecipeDiscovered } from './catalog';
 import {
   buildOfflineNpcGreeting,
   classifyChatIntent,
   generateOfflineChatReply,
   getElderRavenPrompts,
+  getNpcProfileSummary,
   getQuestionDeckForNpc,
 } from './npcChatEngine';
 
-export { classifyChatIntent, getElderRavenPrompts, getQuestionDeckForNpc };
+export { classifyChatIntent, getElderRavenPrompts, getNpcProfileSummary, getQuestionDeckForNpc };
 
 function pick<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
@@ -23,11 +24,13 @@ export interface DialogueContext {
   npcName: string;
   npcRole: string;
   npcPersona: string;
+  npcGender?: CharacterGender;
   occupation?: WorldNPC['occupation'];
   race?: RaceId;
   townName?: string;
   isAtTavern?: boolean;
   isElder?: boolean;
+  npcSchedulePhase?: WorldNPC['schedulePhase'];
   faction: string;
   factionName: string;
   factionStanding: string;
@@ -36,6 +39,10 @@ export interface DialogueContext {
   canTrade: boolean;
   canRecruit: boolean;
   playerName: string;
+  playerGender?: CharacterGender;
+  playerRace?: RaceId;
+  playerClass?: string;
+  playerHpPct?: number;
   playerLevel: number;
   playerMessage: string;
   season?: string;
@@ -45,7 +52,13 @@ export interface DialogueContext {
   relation?: NpcRelationship;
   isSpouse?: boolean;
   childrenNames?: string[];
-  townPeerNames?: Array<{ id: string; name: string; roleTitle: string; occupation?: WorldNPC['occupation'] }>;
+  townPeerNames?: Array<{
+    id: string;
+    name: string;
+    roleTitle: string;
+    occupation?: WorldNPC['occupation'];
+    gender?: CharacterGender;
+  }>;
   relationsMap?: Record<string, NpcRelationship>;
   lastTopic?: string;
   recentReplyIds?: string[];
@@ -78,6 +91,12 @@ const KILL_LABELS: Record<string, string> = {
   sun_griffin: 'Suncrest Griffins',
   frost_wyvern: 'Frostfang Wyverns',
   ember_phoenix: 'Ashen Phoenixes',
+  goblin_raider: 'Goblin Raiders',
+  orc_brute: 'Orc Brutes',
+  kobold_scout: 'Kobold Scouts',
+  mimic_chest: 'Treasure Mimics',
+  demon_general: 'Abyssal Lieutenants',
+  demon_king: 'Demon King Malgorth',
 };
 const GATHER_TARGETS: Record<string, string> = {
   wood: 'Timber Logs',

@@ -206,13 +206,31 @@ export interface CropPlot {
 
 export type PixelGrid16 = string[];
 
-export type RaceId = 'human' | 'elf' | 'dwarf' | 'ashborn';
+export type PlayableOriginKind = 'humanoid' | 'monster' | 'animal';
+
+export type RaceId =
+  | 'human'
+  | 'elf'
+  | 'dwarf'
+  | 'ashborn'
+  | 'goblin'
+  | 'orc'
+  | 'slime'
+  | 'kobold'
+  | 'skeleton'
+  | 'wolf'
+  | 'bear'
+  | 'deer'
+  | 'crow';
 
 export interface RaceDef {
   id: RaceId;
   name: string;
+  originKind: PlayableOriginKind;
   lore: string;
   bonuses: string;
+  traitSummary?: string;
+  limitations?: string;
   mightBonus: number;
   agilityBonus: number;
   arcanaBonus: number;
@@ -220,6 +238,15 @@ export interface RaceDef {
   defenseBonus: number;
   forgingBonus: number;
   hpBonus: number;
+  manaBonus?: number;
+  speedBonus?: number;
+  coldResistBonus?: number;
+  canEquipHumanGear: boolean;
+  canTradeHumanTowns: boolean;
+  canForageLand: boolean;
+  naturalAttackName?: string;
+  naturalAttackDamage?: number;
+  naturalAttackRange?: number;
 }
 
 export type MountId = 'none' | 'ashwood_steed' | 'warhorse' | 'shadow_worg';
@@ -435,7 +462,16 @@ export type DetectedClass =
   | 'Spellweaver'
   | 'Bastion Sentinel';
 
-export type FactionId = 'guild' | 'hearthwardens' | 'ashen_order';
+export type FactionId =
+  | 'guild'
+  | 'hearthwardens'
+  | 'ashen_order'
+  | 'dawnblade'
+  | 'verdant_circle'
+  | 'iron_syndicate'
+  | 'arcane_collegium'
+  | 'shadow_veil'
+  | 'monster_horde';
 
 export interface BestiaryEntry {
   kills: number;
@@ -560,7 +596,13 @@ export type EnemyKind =
   | 'frost_wyvern'
   | 'mire_basilisk'
   | 'sun_griffin'
-  | 'ember_phoenix';
+  | 'ember_phoenix'
+  | 'goblin_raider'
+  | 'orc_brute'
+  | 'kobold_scout'
+  | 'mimic_chest'
+  | 'demon_general'
+  | 'demon_king';
 
 export type EnemyAIState = 'patrol' | 'stalk' | 'hunt' | 'flee' | 'bash';
 
@@ -586,6 +628,11 @@ export interface Enemy {
   hitFlash: number;
   isBoss?: boolean;
   isElite?: boolean;
+  bossPhase?: 1 | 2 | 3;
+  bossTitle?: string;
+  eventId?: string;
+  specialCooldown?: number;
+  summonedPhase2?: boolean;
   aiState?: EnemyAIState;
   patrolX?: number;
   patrolY?: number;
@@ -800,21 +847,94 @@ export interface WorldNPC {
   repairCooldown?: number;
 }
 
+export type QuestCategory = 'main' | 'faction' | 'bounty' | 'side' | 'event';
+
 export interface Quest {
   id: string;
   title: string;
   giverName: string;
   description: string;
-  objectiveType: 'kill' | 'gather' | 'build' | 'survive_night' | 'craft';
+  category?: QuestCategory;
+  actLabel?: string;
+  chapterNum?: number;
+  factionId?: FactionId;
+  hintText?: string;
+  unlocksBoss?: boolean;
+  objectiveType:
+    | 'kill'
+    | 'gather'
+    | 'build'
+    | 'survive_night'
+    | 'craft'
+    | 'explore'
+    | 'talk'
+    | 'event'
+    | 'slay_boss';
   targetKey: string;
   targetCount: number;
   progress: number;
   rewardGold: number;
   rewardXp: number;
+  rewardSoulShards?: number;
   rewardRep?: { faction: FactionId; amount: number };
   rewardItem?: { id: string; count: number };
   completed: boolean;
   claimed: boolean;
+}
+
+export type WorldEventKind =
+  | 'goblin_ambush'
+  | 'orc_warparty'
+  | 'crimson_rift'
+  | 'merchant_distress'
+  | 'meteor_blessing'
+  | 'blood_eclipse'
+  | 'fae_bloom'
+  | 'mimic_cache'
+  | 'harvest_festival'
+  | 'demon_king_awakening';
+
+export interface ActiveWorldEvent {
+  id: string;
+  kind: WorldEventKind;
+  title: string;
+  subtitle: string;
+  description: string;
+  tone: 'danger' | 'blessing' | 'boss' | 'festival';
+  regionId: RegionId;
+  centerTx: number;
+  centerTy: number;
+  startedDay: number;
+  remainingSec: number;
+  durationSec: number;
+  objectiveLabel: string;
+  progress: number;
+  targetCount: number;
+  rewardGold: number;
+  rewardXp: number;
+  rewardSoulShards?: number;
+  rewardRep?: { faction: FactionId; amount: number };
+  isCombat: boolean;
+}
+
+export interface CompletedWorldEventRecord {
+  id: string;
+  kind: WorldEventKind;
+  title: string;
+  day: number;
+  outcome: 'cleared' | 'expired' | 'blessed';
+}
+
+export interface MonsterSettlementInfo {
+  name: string;
+  regionId: RegionId;
+  tx: number;
+  ty: number;
+  kind: 'goblin_warren' | 'orc_hold' | 'slime_den' | 'kobold_roost' | 'kraal';
+  chiefName: string;
+  subtitle: string;
+  factionId: FactionId;
+  radius: number;
 }
 
 export interface FloatingText {
@@ -1236,6 +1356,10 @@ export interface WorldSave {
   pendingAdoption?: AdoptionPendingState | null;
   currencyVersion?: number;
   introSeen?: boolean;
+  mainQuestChapter?: number;
+  demonKingDefeatedCount?: number;
+  activeWorldEvent?: ActiveWorldEvent | null;
+  completedEvents?: CompletedWorldEventRecord[];
   killsTotal: number;
   updatedAt: number;
 }

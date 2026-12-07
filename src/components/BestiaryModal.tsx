@@ -64,9 +64,16 @@ const ENEMY_ORDER: EnemyKind[] = [
   'plague_rider',
   'bone_golem',
   'ember_phoenix',
+  'goblin_raider',
+  'orc_brute',
+  'kobold_scout',
+  'mimic_chest',
+  'demon_general',
+  'demon_king',
 ];
 
 const CHAMPION_ORDER: ChampionBestiaryId[] = [
+  'demon_king_malgorth',
   'crypt_warden_malakor',
   'ossuary_overseer',
   'trial_warden',
@@ -105,7 +112,7 @@ const FISH_ORDER: FishSpeciesId[] = [...FISH_SPECIES];
 
 type BestiaryTab = 'threats' | 'champions' | 'wildlife' | 'fauna' | 'fish';
 type ThreatFilter = 'all' | 'Low' | 'Moderate' | 'High' | 'Boss';
-type ChampFilter = 'all' | 'Dungeon Boss' | 'Trial Boss' | 'Elite Variant' | 'Summoned';
+type ChampFilter = 'all' | 'World Boss' | 'Dungeon Boss' | 'Trial Boss' | 'Elite Variant' | 'Summoned';
 type WildFilter = 'all' | 'Passive' | 'Skittish' | 'Territorial' | 'Predator';
 type FaunaFilter = 'all' | 'Mount' | 'Courier Bird' | 'Apiary Fauna';
 
@@ -234,13 +241,15 @@ export function BestiaryModal({ character, onClose }: BestiaryModalProps) {
           : 'text-[#bfa989]';
 
   const rankColor = (r: string) =>
-    r === 'Dungeon Boss'
-      ? 'text-[#d4a5ff]'
-      : r === 'Trial Boss'
-        ? 'text-[#f5cf76]'
-        : r === 'Elite Variant'
-          ? 'text-[#f07668]'
-          : 'text-[#7fe0be]';
+    r === 'World Boss'
+      ? 'text-[#ff7b6b]'
+      : r === 'Dungeon Boss'
+        ? 'text-[#d4a5ff]'
+        : r === 'Trial Boss'
+          ? 'text-[#f5cf76]'
+          : r === 'Elite Variant'
+            ? 'text-[#f07668]'
+            : 'text-[#7fe0be]';
 
   const tempColor = (t: string) =>
     t === 'Predator'
@@ -420,7 +429,7 @@ export function BestiaryModal({ character, onClose }: BestiaryModalProps) {
               ))}
 
             {tab === 'champions' &&
-              (['all', 'Dungeon Boss', 'Trial Boss', 'Elite Variant', 'Summoned'] as const).map((rank) => (
+              (['all', 'World Boss', 'Dungeon Boss', 'Trial Boss', 'Elite Variant', 'Summoned'] as const).map((rank) => (
                 <button
                   key={rank}
                   type="button"

@@ -5,6 +5,7 @@ import {
   CropPlot,
   CropType,
   FactionId,
+  MonsterSettlementInfo,
   RaceId,
   RegionId,
   ResourceNode,
@@ -19,6 +20,7 @@ import {
   WorldNPC,
 } from '../types/game';
 import { inferNpcGender } from './paperDoll';
+import { getMonsterSettlementForRegion } from './isekaiSaga';
 import {
   getRegionDef,
   isInsideRegionBounds,
@@ -306,6 +308,7 @@ export class InfiniteWorldStore {
   public townFootprints = new Map<string, TownFootprintMeta>();
   private stampedQuarryCenters = new Set<string>();
   private stampedKeepCenters = new Set<string>();
+  private stampedMonsterCenters = new Set<string>();
   public quarryZones: Array<{
     tx: number;
     ty: number;
@@ -315,6 +318,7 @@ export class InfiniteWorldStore {
     entranceTy: number;
   }> = [];
   public necroKeeps: Array<{ tx: number; ty: number; name: string }> = [];
+  public monsterSettlements: MonsterSettlementInfo[] = [];
 
   constructor(
     seed: number,
@@ -1661,6 +1665,211 @@ export class InfiniteWorldStore {
       this.ensureNpcWalkable(acolyte);
       this.npcs.push(acolyte);
       spawned.push(acolyte);
+    }
+
+    return spawned;
+  }
+
+  private stampMonsterSettlement(spec: MonsterSettlementInfo): WorldNPC[] {
+    const mx = spec.tx;
+    const my = spec.ty;
+    const mKey = `${mx},${my}`;
+    if (this.stampedMonsterCenters.has(mKey)) return [];
+    this.stampedMonsterCenters.add(mKey);
+    this.monsterSettlements.push({ ...spec });
+
+    // Ensure all chunks covering the 15x15 warren + exterior torches exist before stamping
+    for (let dy = -9; dy <= 9; dy += 6) {
+      for (let dx = -9; dx <= 9; dx += 6) {
+        this.ensureChunkExistsBare(Math.floor((mx + dx) / CHUNK_SIZE), Math.floor((my + dy) / CHUNK_SIZE));
+      }
+    }
+    this.removeNodesInRadius(mx, my, 10.5);
+
+    const floorTile: TileType =
+      spec.kind === 'kraal'
+        ? 'basalt_ground'
+        : spec.kind === 'slime_den'
+        ? 'ruin_floor'
+        : 'dirt_path';
+    const centerTile: TileType = spec.kind === 'kobold_roost' ? 'stone_floor' : 'ruin_floor';
+
+    // Fill flat plaza (including any river overlap so the warren is always dry & reachable)
+    for (let dy = -7; dy <= 7; dy++) {
+      for (let dx = -7; dx <= 7; dx++) {
+        const isInner = Math.abs(dx) <= 2 && Math.abs(dy) <= 2;
+        this.safeWriteTownTile(mx + dx, my + dy, isInner ? centerTile : floorTile, true);
+      }
+    }
+
+    // Wooden palisade perimeter with 2-tile South and West openings
+    for (let dy = -7; dy <= 7; dy++) {
+      for (let dx = -7; dx <= 7; dx++) {
+        const isPerimeter = Math.abs(dx) === 7 || Math.abs(dy) === 7;
+        if (!isPerimeter) continue;
+        const isSouthGate = dy === 7 && (dx === 0 || dx === -1);
+        const isWestGate = dx === -7 && (dy === 0 || dy === -1);
+        if (isSouthGate || isWestGate) continue;
+        this.safeWriteTownTile(mx + dx, my + dy, 'wood_palisade', false, 180, 180);
+      }
+    }
+
+    // Clear landing paths directly outside South and West gates
+    for (const step of [8, 9]) {
+      this.safeWriteTownTile(mx, my + step, floorTile, true);
+      this.safeWriteTownTile(mx - 1, my + step, floorTile, true);
+      this.safeWriteTownTile(mx - step, my, floorTile, true);
+      this.safeWriteTownTile(mx - step, my - 1, floorTile, true);
+    }
+
+    // Central bonfire, workstations, stalls, bedrolls, warren chest, and torches
+    this.safeWriteTownTile(mx, my, 'campfire', false, 120, 120);
+    this.safeWriteTownTile(mx - 2, my + 7, 'profession_sign', false, 75, 75);
+    this.signLabels.set(`${mx - 2},${my + 7}`, { title: spec.name, profession: 'Ironfang Horde' });
+
+    this.safeWriteTownTile(mx + 1, my + 8, 'torch_post', false, 55, 55);
+    this.safeWriteTownTile(mx - 2, my + 8, 'torch_post', false, 55, 55);
+    this.safeWriteTownTile(mx - 8, my + 1, 'torch_post', false, 55, 55);
+    this.safeWriteTownTile(mx - 8, my - 2, 'torch_post', false, 55, 55);
+
+    // Smithing corner (NW)
+    this.safeWriteTownTile(mx - 4, my - 4, 'forge', false, 150, 150);
+    this.safeWriteTownTile(mx - 2, my - 4, 'smelter', false, 140, 140);
+    // Trading stall (NE)
+    this.safeWriteTownTile(mx + 4, my - 4, 'market_stall', false, 120, 120);
+    this.safeWriteTownTile(mx + 5, my - 2, 'chest', false, 120, 120);
+    // Shaman altar (SE)
+    this.safeWriteTownTile(mx + 4, my + 3, 'alchemy_altar', false, 130, 130);
+    this.safeWriteTownTile(mx + 2, my + 4, 'wood_table', false, 80, 80);
+    // Rest bedrolls (SW)
+    this.safeWriteTownTile(mx - 4, my + 4, 'bedroll', true);
+    this.safeWriteTownTile(mx - 5, my + 3, 'bedroll', true);
+
+    const raceRoster: Record<MonsterSettlementInfo['kind'], [RaceId, RaceId, RaceId, RaceId, RaceId]> = {
+      goblin_warren: ['goblin', 'goblin', 'kobold', 'slime', 'orc'],
+      orc_hold: ['orc', 'goblin', 'orc', 'kobold', 'orc'],
+      slime_den: ['slime', 'goblin', 'kobold', 'slime', 'orc'],
+      kobold_roost: ['kobold', 'kobold', 'goblin', 'slime', 'orc'],
+      kraal: ['orc', 'kobold', 'orc', 'skeleton', 'orc'],
+    };
+    const races = raceRoster[spec.kind] ?? raceRoster.goblin_warren;
+    const idPrefix = `npc_horde_${spec.regionId}`;
+
+    const defs: Array<{
+      suffix: string;
+      name: string;
+      roleTitle: string;
+      dx: number;
+      dy: number;
+      spriteKey: WorldNPC['spriteKey'];
+      occupation: WorldNPC['occupation'];
+      race: RaceId;
+      isElder?: boolean;
+      canTrade: boolean;
+      canRecruit: boolean;
+      guardKind?: WorldNPC['guardKind'];
+      persona: string;
+    }> = [
+      {
+        suffix: 'chief',
+        name: spec.chiefName,
+        roleTitle: `${spec.name} Chief`,
+        dx: 0,
+        dy: -2,
+        spriteKey: 'guildmaster',
+        occupation: 'elder',
+        race: races[0],
+        isElder: true,
+        canTrade: true,
+        canRecruit: false,
+        persona: `Ruler of ${spec.name} (${spec.subtitle}). Welcomes monster kin and Ironfang Horde allies, and scorns Demon King Malgorth's tyranny.`,
+      },
+      {
+        suffix: 'peddler',
+        name: spec.kind === 'slime_den' ? 'Gloop-Pouch Miri' : 'Snaggletooth Rix',
+        roleTitle: 'Warren Peddler',
+        dx: 3,
+        dy: -3,
+        spriteKey: 'merchant',
+        occupation: 'merchant',
+        race: races[1],
+        canTrade: true,
+        canRecruit: false,
+        persona: `Bartering salvaged rations, arrows, potions, and shiny curios inside ${spec.name}. No questions asked about claws or fangs.`,
+      },
+      {
+        suffix: 'smith',
+        name: spec.kind === 'orc_hold' ? 'Grimjaw Boruk' : 'Clink-Spark Krez',
+        roleTitle: 'Scrap-Smith',
+        dx: -3,
+        dy: -3,
+        spriteKey: 'artisan',
+        occupation: 'blacksmith',
+        race: races[2],
+        canTrade: true,
+        canRecruit: false,
+        persona: `Hammering jagged blades, salvaged iron ingots, and rugged armor for free warren fighters at ${spec.name}.`,
+      },
+      {
+        suffix: 'shaman',
+        name: spec.kind === 'kraal' ? 'Bone-Mender Sael' : 'Moss-Brew Vexi',
+        roleTitle: 'Warren Shaman',
+        dx: 3,
+        dy: 3,
+        spriteKey: 'acolyte',
+        occupation: 'doctor',
+        race: races[3],
+        canTrade: true,
+        canRecruit: false,
+        persona: `Brewing bog salves, glowcap tonics, and mana poultices to patch up wounded monsters and outcasts.`,
+      },
+      {
+        suffix: 'guard',
+        name: spec.kind === 'orc_hold' ? 'Tusk-Guard Drok' : 'Iron-Fang Krag',
+        roleTitle: 'Horde Gate-Guard',
+        dx: -2,
+        dy: 5,
+        spriteKey: 'guard',
+        occupation: 'guard',
+        race: races[4],
+        canTrade: false,
+        canRecruit: true,
+        guardKind: 'spearman',
+        persona: `Sworn sentinel of ${spec.name}. Will gladly march alongside monster kin or pledged Ironfang Horde champions.`,
+      },
+    ];
+
+    const spawned: WorldNPC[] = [];
+    for (const d of defs) {
+      const npcId = `${idPrefix}_${d.suffix}`;
+      if (this.npcs.some((n) => n.id === npcId)) continue;
+      const npc: WorldNPC = {
+        id: npcId,
+        name: d.name,
+        roleTitle: d.roleTitle,
+        x: (mx + d.dx) * TILE_SIZE + 16,
+        y: (my + d.dy) * TILE_SIZE + 16,
+        spriteKey: d.spriteKey,
+        persona: d.persona,
+        canTrade: d.canTrade,
+        canRecruit: d.canRecruit,
+        recruited: this.recruitedIds.has(npcId),
+        faction: d.isElder ? 'guild' : d.canTrade ? 'merchant' : 'refugee',
+        factionId: 'monster_horde',
+        occupation: d.occupation,
+        guardKind: d.guardKind,
+        race: d.race,
+        gender: inferNpcGender(npcId, d.name),
+        townName: spec.name,
+        isElder: d.isElder,
+        workTx: mx + d.dx,
+        workTy: my + d.dy,
+        homeTx: mx + d.dx,
+        homeTy: my + d.dy,
+      };
+      this.ensureNpcWalkable(npc);
+      this.npcs.push(npc);
+      spawned.push(npc);
     }
 
     return spawned;
@@ -4543,6 +4752,7 @@ export class InfiniteWorldStore {
         const briarAnchor = this.getGateRoadAnchorForTown(briar, HEARTH_TX, HEARTH_TY);
         this.carveWindingRoad(HEARTH_TX, HEARTH_TY + 3, briarAnchor.tx, briarAnchor.ty, 'cobble_path', 2);
       }
+      this.stampMonsterSettlement(getMonsterSettlementForRegion(this.regionId));
       this.stampRegionGates(HEARTH_TX, HEARTH_TY);
       return;
     }
@@ -4614,6 +4824,7 @@ export class InfiniteWorldStore {
       }
     }
 
+    this.stampMonsterSettlement(getMonsterSettlementForRegion(this.regionId));
     this.stampRegionGates(hubTx, hubTy);
 
     // Populate all chunks cleanly inside the region bounds

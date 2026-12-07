@@ -1,62 +1,33 @@
-import { X, Shield, Crown, Scale, MapPin, ScrollText } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { X, Shield, Crown, Scale, MapPin, ScrollText, FilePlus2 } from 'lucide-react';
 import { CharacterSave, FactionId } from '../types/game';
 import {
   getFactionDiscount,
   getFactionStanding,
   getGuildRankLabel,
 } from '../engine/catalog';
+import {
+  ALL_FACTION_IDS,
+  FACTION_DETAILS,
+  FactionGroup,
+  getFactionRankTitle,
+} from '../engine/isekaiSaga';
 import { PixelCornerRivets, PixelFiligreeRule, PixelHudIcon, PixelWaxSeal } from './MedievalChrome';
 
 interface GuildFactionModalProps {
   character: CharacterSave;
   onPledgeAllegiance: (factionId: FactionId) => void;
+  onAcceptFactionQuest?: (factionId: FactionId) => void;
   onClose: () => void;
 }
 
-const FACTION_LEDGER: Array<{
-  id: FactionId;
-  name: string;
-  motto: string;
-  seat: string;
-  desc: string;
-  oathEffect: string;
-  standingNotes: string;
-  sealVariant: 'gold' | 'emerald' | 'crimson';
-  barColor: string;
-}> = [
-  {
-    id: 'guild',
-    name: "Adventurers' Guild",
-    motto: 'Steel, Coin & Open Roads',
-    seat: 'Oakhaven Guildhall & Frontier Outposts',
-    desc: 'A chartered fellowship of scouts, caravan wardens, and artisans who safeguard trade routes and track threats across the mist.',
-    oathEffect: 'Recognized as a sworn Guildsman. Grants +15 Guild standing on oath and unlocks merchant trust across frontier halls.',
-    standingNotes: 'Improved by aiding Guild-aligned towns, defending roads from bandits and undead, and completing Elder tasks.',
-    sealVariant: 'gold',
-    barColor: 'linear-gradient(90deg, #8a6220 0%, #e6be67 100%)',
-  },
-  {
-    id: 'hearthwardens',
-    name: 'The Hearthwardens',
-    motto: 'Keep the Ember Alight',
-    seat: 'Sanctuary Hearth, Villages & Timber Bastions',
-    desc: 'Stoic builders, millers, smiths, and militia defending surviving farming settlements and lighting watchfires against the night.',
-    oathEffect: 'Sworn protector of the living settlements. Grants +15 Hearthwarden standing and deeper village market discounts.',
-    standingNotes: 'Improved by slaying threats near village gates or your Hearth, supplying local market stalls, and building town homes.',
-    sealVariant: 'emerald',
-    barColor: 'linear-gradient(90deg, #2b663b 0%, #71c986 100%)',
-  },
-  {
-    id: 'ashen_order',
-    name: 'The Ashen Order',
-    motto: 'What Rises Shall Endure',
-    seat: 'The Ashen Keeps & Blighted Ruins',
-    desc: 'Reclusive necromantic covens who bind drifting miasma within ancient barrows and rule the risen host of the frontier.',
-    oathEffect: 'Walk unharmed among risen corpses, bone archers, and Coven necromancers unless you strike them first.',
-    standingNotes: 'Slaying Coven undead while pledged loses standing (-8 Rep). Outlaw bandits and cavern spiders do not count as Coven forces.',
-    sealVariant: 'crimson',
-    barColor: 'linear-gradient(90deg, #522970 0%, #b178e6 100%)',
-  },
+type FilterTab = 'all' | FactionGroup;
+
+const FILTER_TABS: Array<{ id: FilterTab; label: string }> = [
+  { id: 'all', label: `All (${ALL_FACTION_IDS.length})` },
+  { id: 'civic', label: 'Civic & Crown' },
+  { id: 'arcane_wild', label: 'Arcane & Wild' },
+  { id: 'shadow_horde', label: 'Shadow & Horde' },
 ];
 
 const STANDING_TIERS = [
@@ -70,18 +41,30 @@ const STANDING_TIERS = [
 export function GuildFactionModal({
   character,
   onPledgeAllegiance,
+  onAcceptFactionQuest,
   onClose,
 }: GuildFactionModalProps) {
+  const [groupFilter, setGroupFilter] = useState<FilterTab>('all');
+  const [contractNotice, setContractNotice] = useState<string | null>(null);
+
   const rankLabel = getGuildRankLabel(character.guildPoints);
-  const activeAllegiance = FACTION_LEDGER.find((f) => f.id === character.allegianceFaction) ?? null;
+  const activeAllegiance = character.allegianceFaction
+    ? FACTION_DETAILS[character.allegianceFaction] ?? null
+    : null;
+
+  const visibleFactions = useMemo(() => {
+    const all = ALL_FACTION_IDS.map((id) => FACTION_DETAILS[id]);
+    if (groupFilter === 'all') return all;
+    return all.filter((f) => f.group === groupFilter);
+  }, [groupFilter]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-4">
-      <div className="rpg-panel relative max-w-4xl w-full max-h-[90vh] overflow-y-auto flex flex-col">
+    <div className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-3 md:p-4">
+      <div className="rpg-panel relative max-w-5xl w-full max-h-[92vh] overflow-y-auto flex flex-col">
         <PixelCornerRivets size={14} tone="gold" />
 
         {/* Header */}
-        <div className="rpg-header-band px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="rpg-header-band px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rpg-slot flex items-center justify-center shrink-0">
               <PixelHudIcon name="guild" size={24} />
@@ -94,7 +77,10 @@ export function GuildFactionModal({
                 Guild Rank: <span className="text-[#f2cf78] font-semibold">{rankLabel}</span> ({character.guildPoints} pts)
                 <span className="text-[#634f38] mx-1.5" aria-hidden="true">·</span>
                 Allegiance:{' '}
-                <span className="text-[#e8dcc5] font-semibold">
+                <span
+                  className="font-semibold"
+                  style={{ color: activeAllegiance ? activeAllegiance.accentColor : '#e8dcc5' }}
+                >
                   {activeAllegiance ? activeAllegiance.name : 'Unpledged Freeblade'}
                 </span>
               </p>
@@ -110,44 +96,80 @@ export function GuildFactionModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-5">
-          {/* Faction Standing Cards (Info & Standings Only) */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {FACTION_LEDGER.map((f) => {
+        {/* Group Filter Strip */}
+        <div className="px-5 py-2.5 bg-[#15100c] border-b border-[#4a3925] flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {FILTER_TABS.map((t) => {
+              const selected = groupFilter === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setGroupFilter(t.id)}
+                  className={`px-3 py-1.5 text-xs font-display font-semibold border cursor-pointer whitespace-nowrap transition-colors ${
+                    selected
+                      ? 'bg-[#362617] border-[#cfa15a] text-[#f7e2a8]'
+                      : 'bg-[#1c1510] border-[#3a2d1e] text-[#bfa989] hover:text-[#f5ead4] hover:border-[#6e5636]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+          {contractNotice && (
+            <span className="text-[11px] font-mono-tabular text-[#f2cf78]">
+              {contractNotice}
+            </span>
+          )}
+        </div>
+
+        <div className="p-4 md:p-5 space-y-5">
+          {/* 9 Faction Standing Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {visibleFactions.map((f) => {
               const rep = character.factions[f.id] ?? 0;
               const standing = getFactionStanding(rep);
+              const rankTitle = getFactionRankTitle(f.id, rep);
               const discount = getFactionDiscount(rep);
               const pct = rep < 0 ? 0 : Math.min(100, Math.max(3, Math.round((rep / 150) * 100)));
               const isPledged = character.allegianceFaction === f.id;
               const canPledge = !isPledged && rep >= 0;
+              const allyDetail = f.ally ? FACTION_DETAILS[f.ally] : null;
+              const rivalDetail = f.rival ? FACTION_DETAILS[f.rival] : null;
 
               return (
                 <div
                   key={f.id}
-                  className={`rpg-inset p-4 flex flex-col justify-between gap-3 ${
+                  className="rpg-inset p-3.5 flex flex-col justify-between gap-3"
+                  style={
                     isPledged
-                      ? f.id === 'ashen_order'
-                        ? 'border-2 border-[#9a63d6]'
-                        : f.id === 'hearthwardens'
-                          ? 'border-2 border-[#5fa872]'
-                          : 'border-2 border-[#cfa15a]'
-                      : ''
-                  }`}
+                      ? { borderWidth: 2, borderColor: f.borderColor }
+                      : undefined
+                  }
                 >
-                  <div className="space-y-3">
+                  <div className="space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <h3 className="font-display text-base font-bold text-[#f6ecd7] leading-tight">
+                        <h3
+                          className="font-display text-sm font-bold leading-tight truncate"
+                          style={{ color: isPledged ? f.accentColor : '#f6ecd7' }}
+                        >
                           {f.name}
                         </h3>
-                        <p className="text-[11px] italic text-[#b39c7a] mt-0.5">&ldquo;{f.motto}&rdquo;</p>
+                        <p className="text-[11px] italic text-[#b39c7a] mt-0.5 truncate">
+                          &ldquo;{f.motto}&rdquo;
+                        </p>
+                        <div className="text-[10px] font-mono-tabular text-[#cbb692] mt-0.5 truncate">
+                          Rank: <span style={{ color: f.accentColor }}>{rankTitle}</span>
+                        </div>
                       </div>
-                      <PixelWaxSeal variant={f.sealVariant} size={30} title={f.name} />
+                      <PixelWaxSeal variant={f.sealVariant} size={28} title={f.name} />
                     </div>
 
                     {/* Standing & Progress Bar */}
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between text-xs font-mono-tabular">
+                      <div className="flex items-center justify-between text-[11px] font-mono-tabular">
                         <span
                           className={
                             discount.hostile
@@ -161,7 +183,7 @@ export function GuildFactionModal({
                         </span>
                         <span className="text-[#d6c8b0]">{rep} / 150 Rep</span>
                       </div>
-                      <div className="h-2.5 bg-[#0a0806] border border-[#4a3925] overflow-hidden relative">
+                      <div className="h-2 bg-[#0a0806] border border-[#4a3925] overflow-hidden relative">
                         <div
                           className="h-full transition-all"
                           style={{ width: `${pct}%`, background: f.barColor }}
@@ -175,19 +197,35 @@ export function GuildFactionModal({
                           }}
                         />
                       </div>
-                      <div className="text-[10px] font-mono-tabular text-[#a89275]">
-                        Trade Standing: {discount.label}
+                      <div className="text-[10px] font-mono-tabular text-[#a89275] flex flex-wrap items-center gap-x-1.5">
+                        <span>{discount.label}</span>
+                        {allyDetail && (
+                          <>
+                            <span className="text-[#5e4c36]" aria-hidden="true">·</span>
+                            <span>
+                              Ally: <span className="text-[#95db9f]">{allyDetail.shortName}</span>
+                            </span>
+                          </>
+                        )}
+                        {rivalDetail && (
+                          <>
+                            <span className="text-[#5e4c36]" aria-hidden="true">·</span>
+                            <span>
+                              Rival: <span className="text-[#ef8a7e]">{rivalDetail.shortName}</span>
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
 
                     <div className="text-[11px] text-[#a89275] inline-flex items-start gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 text-[#cfa15a] shrink-0 mt-0.5" />
-                      <span>{f.seat}</span>
+                      <MapPin className="w-3 h-3 text-[#cfa15a] shrink-0 mt-0.5" />
+                      <span className="leading-snug">{f.seat}</span>
                     </div>
 
-                    <p className="text-xs text-[#d6cab3] leading-relaxed">{f.desc}</p>
+                    <p className="text-[11px] text-[#d6cab3] leading-relaxed">{f.desc}</p>
 
-                    <div className="border-t border-[#3b2d1f] pt-2 space-y-1.5 text-[11px] leading-snug">
+                    <div className="border-t border-[#3b2d1f] pt-2 space-y-1 text-[10px] leading-snug">
                       <div className="text-[#c7b79d]">
                         <span className="text-[#f2cf78] font-semibold inline-flex items-center gap-1">
                           <Crown className="w-3 h-3" /> Oath:
@@ -200,10 +238,13 @@ export function GuildFactionModal({
                     </div>
                   </div>
 
-                  <div className="pt-1">
+                  <div className="pt-1 space-y-1.5">
                     {isPledged ? (
-                      <div className="w-full py-1.5 px-2 text-center text-xs font-display font-semibold text-[#f5e7c6] bg-[#2a1f14] border border-[#b89152] inline-flex items-center justify-center gap-1.5">
-                        <Shield className="w-3.5 h-3.5 text-[#f2cf78]" />
+                      <div
+                        className="w-full py-1.5 px-2 text-center text-[11px] font-display font-semibold text-[#f5e7c6] bg-[#2a1f14] border inline-flex items-center justify-center gap-1.5"
+                        style={{ borderColor: f.borderColor }}
+                      >
+                        <Shield className="w-3.5 h-3.5" style={{ color: f.accentColor }} />
                         Sworn Allegiance
                       </div>
                     ) : (
@@ -211,15 +252,36 @@ export function GuildFactionModal({
                         type="button"
                         disabled={!canPledge}
                         onClick={() => onPledgeAllegiance(f.id)}
-                        className={`w-full py-1.5 px-3 text-xs font-semibold whitespace-nowrap ${
+                        className={`w-full py-1.5 px-2.5 text-[11px] font-semibold whitespace-nowrap truncate ${
                           canPledge
                             ? 'rpg-btn text-[#f5e7c6] cursor-pointer'
                             : 'bg-[#120e0b] border border-[#2c2218] text-[#665644] cursor-not-allowed'
                         }`}
+                        title={
+                          canPledge && rivalDetail
+                            ? `Pledging grants +15 ${f.shortName} Rep and applies -8 ${rivalDetail.shortName} Rep`
+                            : undefined
+                        }
                       >
                         {rep < 0
-                          ? 'Unfriendly (Cannot Pledge)'
-                          : `Pledge to ${f.id === 'ashen_order' ? 'Ashen Order' : f.name}`}
+                          ? 'Hostile (Cannot Pledge)'
+                          : rivalDetail
+                            ? `Pledge (-8 ${rivalDetail.shortName} Rep)`
+                            : `Pledge to ${f.shortName}`}
+                      </button>
+                    )}
+
+                    {onAcceptFactionQuest && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onAcceptFactionQuest(f.id);
+                          setContractNotice(`Checked ${f.shortName} contract board — see Journal (M).`);
+                        }}
+                        className="w-full py-1 px-2.5 text-[11px] font-medium bg-[#1d150f] hover:bg-[#2c2016] border border-[#5c452a] text-[#e6cf99] inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+                      >
+                        <FilePlus2 className="w-3 h-3 text-[#d9b462]" />
+                        Take Contract
                       </button>
                     )}
                   </div>
@@ -251,16 +313,16 @@ export function GuildFactionModal({
             <div className="md:col-span-5 rpg-inset p-3.5 space-y-2 text-xs text-[#c7b79d] leading-relaxed">
               <div className="font-display text-xs font-bold text-[#e6c478] inline-flex items-center gap-1.5">
                 <ScrollText className="w-3.5 h-3.5" />
-                Realm Etiquette
+                Oaths, Rivalries &amp; Warrens
               </div>
               <p>
-                Speak with <span className="text-[#f5e7c6] font-semibold">Village Elders</span> and townsfolk in person to accept local tasks, donate coin for goodwill, or arrange trade.
+                Taking an <span className="text-[#f5e7c6] font-semibold">Oath</span> grants an active combat, magic, harvest, or truce bonus (+15 Rep), while deducting <span className="text-[#ef8a7e] font-semibold">-8 Rep</span> from that order&apos;s rival.
               </p>
               <p>
-                To dispatch long-distance ravens, carrier pigeons, or supply caravans, visit a <span className="text-[#f5e7c6] font-semibold">Raven &amp; Pigeon Coop</span> in any town square or build one at a Carpenter Bench.
+                Up to two <span className="text-[#f5e7c6] font-semibold">Faction Contracts</span> may be held per order at once—even for hostile factions, allowing monster lineages to earn redemption in human realms.
               </p>
               <p>
-                Weapons and armor are forged by hand from templates and materials at a <span className="text-[#f5e7c6] font-semibold">Bastion Forge</span>, never bought through this ledger.
+                Every province shelters one independent <span className="text-[#a3d95b] font-semibold">Monster Settlement</span> loyal to the Ironfang Horde (shown in lime on your minimap).
               </p>
             </div>
           </div>

@@ -54,6 +54,7 @@ import {
 } from './engine/catalog';
 import { appraiseEquipmentValue, BLUEPRINT_DEFS, ensureAllSettlementEconomies } from './engine/economy';
 import { createForgedArmor, createForgedShield, createForgedWeapon } from './engine/modularForge';
+import { isAnimalRace } from './engine/isekaiSaga';
 import { generateOfflineQuests } from './engine/questGen';
 import { createSharedWorldSnapshot, MultiplayerClient } from './engine/multiplayer';
 import { GameSimulation, HudSnapshot } from './engine/simulation';
@@ -252,6 +253,17 @@ export default function App() {
     hasBed: false,
     pregnancy: null,
     pendingAdoption: null,
+    activeBoss: null,
+    activeWorldEvent: null,
+    eventDistanceTiles: null,
+    eventDirection: null,
+    activeMainQuest: null,
+    originKind: 'humanoid',
+    heroTitle: 'Summoned Traveler',
+    monsterTownHint: null,
+    demonKingDefeatedCount: 0,
+    forageCooldown: 0,
+    canForageLand: false,
   });
 
   const [, setUiRevision] = useState(0);
@@ -677,6 +689,14 @@ export default function App() {
         }
         return;
       }
+      if (k === 'z') {
+        if (sim.forageWildLand()) {
+          persistCurrentProgress();
+          sim.emitHud();
+          setUiRevision((v) => v + 1);
+        }
+        return;
+      }
       if (k === 'e') { sim.handleInteract(); return; }
       if (k === ' ') { e.preventDefault(); sim.handleDash(); return; }
       if (k === 'r') {
@@ -952,6 +972,10 @@ export default function App() {
 
   const equipMainWeaponById = (id: string) => {
     if (!sim) return;
+    if (isAnimalRace(sim.character.race) && !id.startsWith('w_natural_')) {
+      addChronicle('Wild Beast Form', 'Wild animals cannot equip forged humanoid gear.', 'system');
+      return;
+    }
     const targetW = sim.character.weapons.find((w) => w.id === id);
     if (!targetW) return;
     const twoHand = isTwoHandedWeapon(targetW);
@@ -986,6 +1010,10 @@ export default function App() {
 
   const equipShieldById = (id: string | null) => {
     if (!sim) return;
+    if (id !== null && isAnimalRace(sim.character.race)) {
+      addChronicle('Wild Beast Form', 'Wild animals cannot equip forged humanoid gear.', 'system');
+      return;
+    }
     if (id !== null) {
       const mainW = sim.character.weapons.find((w) => w.id === sim.character.equippedWeaponId);
       if (isTwoHandedWeapon(mainW)) {
@@ -1011,6 +1039,10 @@ export default function App() {
 
   const equipOffhandWeaponById = (id: string | null) => {
     if (!sim) return;
+    if (id !== null && isAnimalRace(sim.character.race)) {
+      addChronicle('Wild Beast Form', 'Wild animals cannot equip forged humanoid gear.', 'system');
+      return;
+    }
     if (id !== null) {
       const offW = sim.character.weapons.find((w) => w.id === id);
       if (!canDualWieldWeapon(offW)) {
@@ -1126,8 +1158,9 @@ export default function App() {
     };
     if (rec.outputArmor) {
       const sz = getArmorGridSize(rec.outputArmor.slot);
-      const slotCurrentlyEmpty = !sim.character.equippedArmor[rec.outputArmor.slot];
-      if (!slotCurrentlyEmpty && !canFitRectInPack(simulatedChar, sz.w, sz.h)) {
+      const canAutoEquipArmor =
+        !sim.character.equippedArmor[rec.outputArmor.slot] && !isAnimalRace(sim.character.race);
+      if (!canAutoEquipArmor && !canFitRectInPack(simulatedChar, sz.w, sz.h)) {
         addChronicle('Backpack Full', 'No room in your pack for crafted armor. Drop items or buy a bigger pack.', 'system');
         return false;
       }
@@ -1160,9 +1193,10 @@ export default function App() {
         craftHistory,
       };
       sim.character.armors.push(craftedArmor);
-      if (slotCurrentlyEmpty) {
+      if (canAutoEquipArmor) {
         sim.character.equippedArmor[rec.outputArmor.slot] = craftedArmor.id;
       }
+      sim.advanceQuestProgress('craft', rec.id, 1);
       sim.grantProfessionXp(skillKey, 16);
       sfx.build();
       persistCurrentProgress();
@@ -1196,6 +1230,7 @@ export default function App() {
         sim.addItem(id, total);
       }
     }
+    sim.advanceQuestProgress('craft', rec.id, qty);
     sim.grantProfessionXp(skillKey, 10 * qty);
     if (rec.station && profLevel >= 2 && Math.random() < 0.14) {
       const undiscovered = CRAFTING_RECIPES.find(
@@ -1296,6 +1331,13 @@ export default function App() {
               setUiRevision((v) => v + 1);
             }
           }}
+          onForage={() => {
+            if (sim.forageWildLand()) {
+              persistCurrentProgress();
+              sim.emitHud();
+              setUiRevision((v) => v + 1);
+            }
+          }}
           onSelectHotbar={(idx) => {
             sim.activeHotbarIndex = idx;
             sim.emitHud();
@@ -1347,6 +1389,10 @@ export default function App() {
               onEquipOffhandWeapon={equipOffhandWeaponById}
               onEquipShield={equipShieldById}
               onEquipArmor={(slot: ArmorSlot | 'ring2', id: string | null) => {
+                if (id !== null && isAnimalRace(sim.character.race)) {
+                  addChronicle('Wild Beast Form', 'Wild animals cannot equip forged humanoid gear.', 'system');
+                  return;
+                }
                 const nextEquippedArmor = {
                   ...sim.character.equippedArmor,
                   [slot]: id,
@@ -1571,6 +1617,7 @@ export default function App() {
               return false;
             }
             if (!canPayForgeCost(cost)) return false;
+            const allowArmorAutoEquip = !isAnimalRace(sim.character.race);
             const simChar: CharacterSave = {
               ...sim.character,
               inventory: sim.character.inventory
@@ -1589,15 +1636,20 @@ export default function App() {
                 })
                 .filter((it) => it.count > 0),
               armors: [...sim.character.armors, ar],
-              equippedArmor: { ...sim.character.equippedArmor, [ar.slot]: ar.id },
+              equippedArmor: allowArmorAutoEquip
+                ? { ...sim.character.equippedArmor, [ar.slot]: ar.id }
+                : sim.character.equippedArmor,
             };
             if (solveBackpackLayout(simChar).overflow.length > 0) {
-              addChronicle('Backpack Full', `Not enough pack space to store your old ${ar.slot} armor.`, 'system');
+              addChronicle('Backpack Full', `Not enough pack space to store ${allowArmorAutoEquip ? `your old ${ar.slot}` : 'the forged'} armor.`, 'system');
               return false;
             }
             spendForgeCost(cost);
             sim.character.armors.push(ar);
-            sim.character.equippedArmor[ar.slot] = ar.id;
+            if (allowArmorAutoEquip) {
+              sim.character.equippedArmor[ar.slot] = ar.id;
+            }
+            sim.advanceQuestProgress('craft', ar.id, 1);
             sfx.build();
             persistCurrentProgress();
             sim.emitHud();
@@ -1639,6 +1691,7 @@ export default function App() {
         <CharacterEquipModal
           character={sim.character}
           effectiveStats={sim.getEffectiveStats()}
+          heroTitle={hud?.heroTitle}
           bagsOpen={openBagIndices.length > 0}
           onOpenBags={toggleAllBags}
           onAllocateSkill={(
@@ -1671,6 +1724,10 @@ export default function App() {
           onEquipShield={equipShieldById}
           onEquipOffhandWeapon={equipOffhandWeaponById}
           onEquipArmor={(slot: ArmorSlot | 'ring2', id: string | null) => {
+            if (id !== null && isAnimalRace(sim.character.race)) {
+              addChronicle('Wild Beast Form', 'Wild animals cannot equip forged humanoid gear.', 'system');
+              return;
+            }
             const nextEquippedArmor = {
               ...sim.character.equippedArmor,
               [slot]: id,
@@ -1760,16 +1817,16 @@ export default function App() {
                 ...sim.character,
                 inventory: postInv,
                 weapons: [...sim.character.weapons, wep],
-                equippedWeaponId: equipNow ? wep.id : sim.character.equippedWeaponId,
-                equippedShieldId: equipNow && twoHand ? null : sim.character.equippedShieldId,
-                equippedOffhandWeaponId: equipNow && twoHand ? null : sim.character.equippedOffhandWeaponId,
+                equippedWeaponId: equipNow && !isAnimalRace(sim.character.race) ? wep.id : sim.character.equippedWeaponId,
+                equippedShieldId: equipNow && !isAnimalRace(sim.character.race) && twoHand ? null : sim.character.equippedShieldId,
+                equippedOffhandWeaponId: equipNow && !isAnimalRace(sim.character.race) && twoHand ? null : sim.character.equippedOffhandWeaponId,
               };
               if (solveBackpackLayout(simChar).overflow.length > 0) {
                 return { ok: false, message: 'Bags too full to hold the forged weapon.' };
               }
               for (const req of preview.requiredTotals) sim.consumeItem(req.id, req.count);
               sim.character.weapons.push(wep);
-              if (equipNow) {
+              if (equipNow && !isAnimalRace(sim.character.race)) {
                 sim.character.equippedWeaponId = wep.id;
                 if (twoHand) {
                   sim.character.equippedShieldId = null;
@@ -1786,6 +1843,7 @@ export default function App() {
                 if (!sim.character.professionXp) sim.character.professionXp = {};
                 sim.character.professionXp.carpentry = (sim.character.professionXp.carpentry ?? 0) + 14;
               }
+              sim.advanceQuestProgress('craft', wep.id, 1);
               sim.addXp(28);
               sfx.build();
               addChronicle(
@@ -1802,7 +1860,7 @@ export default function App() {
             if (preview.template.category === 'shield') {
               const shd = createForgedShield(preview, customName, crafter);
               const mainW = sim.character.weapons.find((w) => w.id === sim.character.equippedWeaponId) ?? null;
-              const canAutoEquip = equipNow && !isTwoHandedWeapon(mainW);
+              const canAutoEquip = equipNow && !isTwoHandedWeapon(mainW) && !isAnimalRace(sim.character.race);
               const simChar: CharacterSave = {
                 ...sim.character,
                 inventory: postInv,
@@ -1821,6 +1879,7 @@ export default function App() {
               }
               if (!sim.character.professionXp) sim.character.professionXp = {};
               sim.character.professionXp.carpentry = (sim.character.professionXp.carpentry ?? 0) + 14;
+              sim.advanceQuestProgress('craft', shd.id, 1);
               sim.addXp(24);
               sfx.build();
               addChronicle(
@@ -1843,11 +1902,12 @@ export default function App() {
               arm.slot === 'ring' && sim.character.equippedArmor.ring && !sim.character.equippedArmor.ring2
                 ? 'ring2'
                 : arm.slot;
+            const canAutoEquipArm = equipNow && !isAnimalRace(sim.character.race);
             const simChar: CharacterSave = {
               ...sim.character,
               inventory: postInv,
               armors: [...sim.character.armors, arm],
-              equippedArmor: equipNow
+              equippedArmor: canAutoEquipArm
                 ? { ...sim.character.equippedArmor, [targetSlot]: arm.id }
                 : sim.character.equippedArmor,
             };
@@ -1856,9 +1916,10 @@ export default function App() {
             }
             for (const req of preview.requiredTotals) sim.consumeItem(req.id, req.count);
             sim.character.armors.push(arm);
-            if (equipNow) {
+            if (canAutoEquipArm) {
               sim.character.equippedArmor[targetSlot] = arm.id;
             }
+            sim.advanceQuestProgress('craft', arm.id, 1);
             if (
               preview.template.id === 'tpl_gambeson' ||
               preview.template.id === 'tpl_brigandine' ||
@@ -1899,20 +1960,20 @@ export default function App() {
           character={sim.character}
           onPledgeAllegiance={(factionId: FactionId) => {
             if ((sim.character.factions[factionId] ?? 0) < 0) return;
-            if (sim.character.allegianceFaction === factionId) return;
-            sim.character.allegianceFaction = factionId;
-            sim.character.factions[factionId] = (sim.character.factions[factionId] ?? 0) + 15;
-            addChronicle(
-              factionId === 'ashen_order' ? 'Ashen Coven Pact' : 'Faction Oath',
-              factionId === 'ashen_order'
-                ? 'You pledged fealty to the Ashen Coven. The risen and necromancers now recognize you as an ally unless provoked.'
-                : `Pledged allegiance to ${FACTION_META[factionId].name} (+15 Rep).`,
-              factionId === 'ashen_order' ? 'omen' : 'system'
-            );
-            sfx.levelUp();
-            persistCurrentProgress();
-            sim.emitHud();
-            setUiRevision((v) => v + 1);
+            const res = sim.pledgeFactionAllegiance(factionId);
+            if (res.ok) {
+              sfx.levelUp();
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
+          }}
+          onAcceptFactionQuest={(factionId: FactionId) => {
+            const q = sim.acceptFactionContract(factionId);
+            if (q) {
+              sfx.build();
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
           }}
           onClose={() => setActiveModal(null)}
         />
@@ -2227,7 +2288,24 @@ export default function App() {
           heroName={sim.character.name}
           heroLevel={hud?.level ?? sim.character.stats.level}
           heroClass={hud?.detectedClass}
+          heroTitle={hud?.heroTitle}
           killsTotal={hud?.killsTotal}
+          mainQuestChapter={sim.worldSave.mainQuestChapter ?? 1}
+          demonKingDefeatedCount={sim.worldSave.demonKingDefeatedCount ?? 0}
+          activeWorldEvent={sim.worldSave.activeWorldEvent ?? null}
+          completedEvents={sim.worldSave.completedEvents ?? []}
+          onTriggerWorldEvent={(kind) => {
+            sim.triggerWorldEvent(kind);
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
+          onSummonDemonKing={() => {
+            sim.summonDemonKingShowdown();
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
           showHillStairIndicators={gameOptions.showHillStairIndicators}
           onToggleHillStairIndicators={toggleHillStairIndicators}
           muted={muted}
@@ -2235,16 +2313,14 @@ export default function App() {
           musicEnabled={musicEnabled}
           onToggleMusic={handleToggleMusic}
           onClaimQuest={(qid) => {
-            const q = sim.worldSave.quests.find((x) => x.id === qid);
-            if (!q || !q.completed || q.claimed) return;
-            q.claimed = true;
-            sim.character.gold += q.rewardGold;
-            if (q.rewardRep) {
-              sim.character.factions[q.rewardRep.faction] =
-                (sim.character.factions[q.rewardRep.faction] ?? 0) + q.rewardRep.amount;
-              if (q.rewardRep.faction === 'guild') sim.character.guildPoints += 12;
+            const targetQ =
+              sim.worldSave.quests.find((x) => x.id === qid) ??
+              sim.worldSave.guildContracts.find((x) => x.id === qid);
+            const res = sim.claimQuestById(qid);
+            if (!res.ok) return;
+            if (targetQ?.rewardRep?.faction === 'guild') {
+              sim.character.guildPoints += 12;
             }
-            sim.addXp(q.rewardXp);
             persistCurrentProgress();
             sim.emitHud();
             setUiRevision((v) => v + 1);
@@ -2452,20 +2528,12 @@ export default function App() {
             }}
             onPledgeAllegiance={(factionId: FactionId) => {
               if ((sim.character.factions[factionId] ?? 0) < 0) return;
-              if (sim.character.allegianceFaction === factionId) return;
-              sim.character.allegianceFaction = factionId;
-              sim.character.factions[factionId] = (sim.character.factions[factionId] ?? 0) + 15;
-              addChronicle(
-                factionId === 'ashen_order' ? 'Ashen Coven Pact' : 'Faction Oath',
-                factionId === 'ashen_order'
-                  ? 'You swore fealty to the Ashen Coven. The risen and necromancers now recognize you as an ally unless provoked.'
-                  : `Pledged allegiance to ${FACTION_META[factionId].name} (+15 Rep).`,
-                factionId === 'ashen_order' ? 'omen' : 'system'
-              );
-              sfx.levelUp();
-              sim.emitHud();
-              persistCurrentProgress();
-              setUiRevision((v) => v + 1);
+              const res = sim.pledgeFactionAllegiance(factionId);
+              if (res.ok) {
+                sfx.levelUp();
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
             }}
             onRecruit={(npcId) => {
               if (sim.recruitNpc(npcId)) {
@@ -2484,10 +2552,11 @@ export default function App() {
             homeStatus={sim.getPlayerHomeStatus()}
             pregnancy={sim.worldSave.pregnancy ?? null}
             pendingAdoption={sim.worldSave.pendingAdoption ?? null}
+            playerHpPct={Math.round((sim.player.hp / Math.max(1, sim.getEffectiveStats().maxHp)) * 100)}
             townPeerNames={sim.npcs
               .filter((p) => !p.dead && p.id !== activeNpc.id && (!activeNpc.townName || p.townName === activeNpc.townName))
               .slice(0, 12)
-              .map((p) => ({ id: p.id, name: p.name, roleTitle: p.roleTitle, occupation: p.occupation }))}
+              .map((p) => ({ id: p.id, name: p.name, roleTitle: p.roleTitle, occupation: p.occupation, gender: p.gender }))}
             relationsMap={sim.worldSave.npcRelations ?? {}}
             onSocialAction={(npcId, action) => {
               const res = sim.performNpcSocialAction(npcId, action);

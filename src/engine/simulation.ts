@@ -1,5 +1,6 @@
 import {
   ActiveDuelState,
+  ActiveWorldEvent,
   AdoptionPendingState,
   AnimalKind,
   ArmorDef,
@@ -25,6 +26,7 @@ import {
   NpcRelationship,
   PaperDollView,
   Particle,
+  PlayableOriginKind,
   PlayerTimedAction,
   PregnancyState,
   ProfessionSkillKey,
@@ -55,6 +57,7 @@ import {
   WorkstationKind,
   WorldAnimal,
   WorldDrop,
+  WorldEventKind,
   WorldMount,
   WorldNPC,
   WorldSave,
@@ -119,10 +122,31 @@ import {
   ITEM_CATALOG,
   MOUNTS,
   PROFESSION_META,
+  RACES,
   SEASON_META,
   STRUCTURE_HP,
   WILDLIFE_BESTIARY_DEFS,
 } from './catalog';
+import {
+  createWorldEventInstance,
+  ensureMainQuestActive,
+  FACTION_DETAILS,
+  getDemonKingPhaseInfo,
+  getFactionOathBonuses,
+  getIsekaiHeroTitle,
+  getMonsterSettlementForRegion,
+  getOriginKind,
+  isAnimalRace,
+  isCivilizedSettlementHostile,
+  isEnemyPeacefulTowardPlayer,
+  isHordeMonsterKind,
+  isMonsterRace,
+  isUndeadOrDemon,
+  MAIN_QUEST_CHAPTERS,
+  pickRandomWorldEventKind,
+  WORLD_EVENT_BLUEPRINTS,
+} from './isekaiSaga';
+import { generateFactionQuest } from './questGen';
 import {
   appraiseEquipmentValue,
   BLUEPRINT_DEFS,
@@ -156,6 +180,7 @@ import {
 } from './interiorLayouts';
 import {
   computeOffMapBearings,
+  formatCompassDirection,
   getMinimapTileColor,
   MinimapMarker,
   MinimapSnapshot,
@@ -363,6 +388,34 @@ export interface HudSnapshot {
   hasBed: boolean;
   pregnancy: PregnancyState | null;
   pendingAdoption: AdoptionPendingState | null;
+  activeBoss: {
+    name: string;
+    title: string;
+    hp: number;
+    maxHp: number;
+    phase?: 1 | 2 | 3;
+    phaseLabel?: string;
+    barGradient?: string;
+    level: number;
+    kind: EnemyKind;
+  } | null;
+  activeWorldEvent: ActiveWorldEvent | null;
+  eventDistanceTiles: number | null;
+  eventDirection: string | null;
+  activeMainQuest: {
+    id: string;
+    title: string;
+    actLabel?: string;
+    progress: number;
+    targetCount: number;
+    completed: boolean;
+  } | null;
+  originKind: PlayableOriginKind;
+  heroTitle: string;
+  monsterTownHint: string | null;
+  demonKingDefeatedCount: number;
+  forageCooldown: number;
+  canForageLand: boolean;
 }
 
 export interface SimulationCallbacks {
@@ -571,6 +624,10 @@ export class GameSimulation {
   private nodeRespawnTimer = 0;
   private snowMeltTimer = 0;
   private freshnessDecayTimer = 0;
+  private worldEventTimer = 115;
+  private forageCooldown = 0;
+  private hostileTownWarnTimer = 0;
+  private hostileGuardStrikeTimer = 0;
   private playerNoiseTimer = 0;
   private playerNoiseRadius = 48;
   private caravanPaths = new Map<string, Array<{ tx: number; ty: number }>>();
@@ -1109,6 +1166,7 @@ export class GameSimulation {
     } else {
       this.callbacks.onChronicle('Region Travel', `Arrived in ${regionDef.name}.`, 'system');
     }
+    this.advanceQuestProgress('explore', targetRegionId, 1);
     this.callbacks.onSaveProgress?.();
     this.emitHud();
     return true;
@@ -1430,7 +1488,11 @@ export class GameSimulation {
 
     const freshMult = item.perishDays ? (freshness < 35 ? 0.55 : freshness < 65 ? 0.8 : 1.0) : 1.0;
     const qualMult = getQualityStatMultiplier(item.quality);
-    const totalMult = freshMult * qualMult;
+    const isWildFood =
+      itemId === 'raw_meat' || itemId === 'berries' || itemId === 'glowcap_mushroom' || itemId === 'raw_fish';
+    const originFoodMult =
+      isWildFood && (isAnimalRace(this.character.race) || isMonsterRace(this.character.race)) ? 1.45 : 1.0;
+    const totalMult = freshMult * qualMult * originFoodMult;
     if (item.healHp) {
       const gain = item.healHp > 0 ? Math.max(1, Math.round(item.healHp * totalMult)) : item.healHp;
       this.player.hp = Math.max(1, Math.min(eff.maxHp, this.player.hp + gain));
@@ -1624,17 +1686,21 @@ export class GameSimulation {
         : undefined;
     const dualWielding = Boolean(offhandWep && canDualWieldWeapon(offhandWep));
 
+    const oath = getFactionOathBonuses(this.character.allegianceFaction, this.character.factions);
+    const raceDef = RACES[this.character.race] ?? RACES.human;
+    const rawMaxHp = s.maxHp + armorHp;
+
     return {
-      maxHp: s.maxHp + armorHp,
-      defense: s.defense + armorDef + (activeShield?.armorBonus ?? 0) + mount.armorBonus,
+      maxHp: Math.round(rawMaxHp * oath.maxHpMult),
+      defense: s.defense + armorDef + (activeShield?.armorBonus ?? 0) + mount.armorBonus + oath.defenseFlat,
       arcana: s.arcana + armorArcana + staffArcana,
       stealth: s.stealth + armorStealth + mount.stealthBonus,
       mountSpeed: mount.speedBonus,
-      speedBonus: armorSpeed,
+      speedBonus: armorSpeed + (raceDef.speedBonus ?? 0),
       carryBonus: armorCarry,
       might: s.might + armorMight,
       agility: s.agility + armorAgility,
-      warmthBonus: armorWarmth,
+      warmthBonus: armorWarmth + (raceDef.coldResistBonus ?? 0),
       twoHanded,
       dualWielding,
     };
@@ -1841,6 +1907,15 @@ export class GameSimulation {
           markers.push({ tx: town.tx, ty: town.ty, kind: 'town', label: town.name });
         }
       }
+      for (const warren of this.worldStore.monsterSettlements) {
+        if (inRange(warren.tx, warren.ty)) {
+          markers.push({ tx: warren.tx, ty: warren.ty, kind: 'monster_town', label: warren.name });
+        }
+      }
+      const ev = this.worldSave.activeWorldEvent;
+      if (ev && ev.regionId === this.activeRegionId && inRange(ev.centerTx, ev.centerTy)) {
+        markers.push({ tx: ev.centerTx, ty: ev.centerTy, kind: 'event', label: ev.title });
+      }
       for (const gate of this.worldStore.gates) {
         if (inRange(gate.tx, gate.ty)) {
           markers.push({ tx: gate.tx, ty: gate.ty, kind: 'gate', label: gate.label.split(' (')[0] });
@@ -1892,6 +1967,7 @@ export class GameSimulation {
       }
     }
 
+    const activeEv = this.worldSave.activeWorldEvent;
     const bearings =
       this.currentZone.kind === 'overworld'
         ? computeOffMapBearings(
@@ -1899,9 +1975,18 @@ export class GameSimulation {
             pty,
             tileRadius,
             [
+              ...(activeEv && activeEv.regionId === this.activeRegionId && activeEv.isCombat
+                ? [{ label: 'Event', kind: 'event' as const, tx: activeEv.centerTx, ty: activeEv.centerTy }]
+                : []),
               ...(this.activeRegionId === 'heartlands'
                 ? [{ label: 'Hearth', kind: 'hearth' as const, tx: HEARTH_TX, ty: HEARTH_TY }]
                 : []),
+              ...this.worldStore.monsterSettlements.map((w) => ({
+                label: w.name.split(' ')[0],
+                kind: 'monster_town' as const,
+                tx: w.tx,
+                ty: w.ty,
+              })),
               ...this.towns.map((t) => ({
                 label: t.name.split(' ')[0],
                 kind: 'town' as const,
@@ -1915,7 +2000,7 @@ export class GameSimulation {
                 ty: s.ty,
               })),
             ],
-            3
+            4
           )
         : [];
 
@@ -1923,11 +2008,17 @@ export class GameSimulation {
       this.currentZone.kind === 'overworld'
         ? this.towns.find((t) => Math.hypot(t.tx - ptx, t.ty - pty) <= 12)
         : undefined;
+    const nearWarren =
+      this.currentZone.kind === 'overworld'
+        ? this.worldStore.monsterSettlements.find((w) => Math.hypot(w.tx - ptx, w.ty - pty) <= 11)
+        : undefined;
     const zoneName =
       this.currentZone.kind === 'overworld'
-        ? nearTown
-          ? nearTown.name
-          : getBiomeLabel(this.getBiome(ptx, pty))
+        ? nearWarren
+          ? nearWarren.name
+          : nearTown
+            ? nearTown.name
+            : getBiomeLabel(this.getBiome(ptx, pty))
         : this.currentZone.name;
 
     return {
@@ -2095,13 +2186,41 @@ export class GameSimulation {
           (q.id === 'q_starter_hearth' &&
             type === 'build' &&
             (targetKey === 'wood_palisade' || targetKey === 'wood_wall')) ||
-          (type === 'kill' && q.targetKey === 'any_undead');
+          (type === 'kill' && (q.targetKey === 'any_undead' || q.targetKey === 'any_hostile')) ||
+          (type === 'gather' &&
+            q.targetKey === 'any_starter_supply' &&
+            (targetKey === 'wood' ||
+              targetKey === 'berries' ||
+              targetKey === 'raw_meat' ||
+              targetKey === 'stone' ||
+              targetKey === 'sunleaf_herb')) ||
+          (type === 'gather' &&
+            q.targetKey === 'any_arcane_relic' &&
+            (targetKey === 'runestone' ||
+              targetKey === 'mana_gel' ||
+              targetKey === 'bone_shard' ||
+              targetKey === 'fae_crystal')) ||
+          (type === 'talk' && q.targetKey === 'any_npc') ||
+          (type === 'event' && q.targetKey === 'any_event') ||
+          (type === 'explore' && q.targetKey === 'any_outer_region' && targetKey !== 'heartlands') ||
+          (type === 'slay_boss' && q.targetKey === 'any_boss') ||
+          (type === 'craft' && q.targetKey === 'any_craft');
         if (matches) {
           q.progress = Math.min(q.targetCount, q.progress + amount);
           if (q.progress >= q.targetCount) {
             q.completed = true;
-            this.spawnFloatingText(this.player.x, this.player.y - 30, `Quest Ready: ${q.title}`, '#63e6be', 1.1);
-            this.callbacks.onChronicle('Quest Complete', `${q.title} is ready to claim!`, 'system');
+            this.spawnFloatingText(
+              this.player.x,
+              this.player.y - 30,
+              q.category === 'main' ? `Saga Ready: ${q.title}` : `Quest Ready: ${q.title}`,
+              q.category === 'main' ? '#f7d66d' : '#63e6be',
+              1.15
+            );
+            this.callbacks.onChronicle(
+              q.category === 'main' ? 'Main Saga Ready' : 'Quest Complete',
+              `${q.title} is ready to claim in your Journal!`,
+              q.category === 'main' ? 'god' : 'system'
+            );
           }
         }
       }
@@ -2675,6 +2794,7 @@ export class GameSimulation {
         return;
       }
       if (nearest) {
+        this.advanceQuestProgress('talk', 'any_npc', 1);
         this.callbacks.onOpenNpc(nearest);
         return;
       }
@@ -3412,11 +3532,13 @@ export class GameSimulation {
 
   public castSpell(spell: SpellDef, worldX: number, worldY: number) {
     if (this.player.attackCooldown > 0) return;
-    if (this.player.mana < spell.manaCost) {
+    const oath = getFactionOathBonuses(this.character.allegianceFaction, this.character.factions);
+    const actualManaCost = Math.max(1, Math.round(spell.manaCost * oath.spellManaCostMult));
+    if (this.player.mana < actualManaCost) {
       this.spawnFloatingText(this.player.x, this.player.y - 20, 'Low Mana', '#63a6c9', 0.9);
       return;
     }
-    this.player.mana -= spell.manaCost;
+    this.player.mana -= actualManaCost;
     this.player.attackCooldown = 0.42;
     this.player.swingTimer = 0.18;
     this.player.swingDuration = 0.18;
@@ -3434,7 +3556,7 @@ export class GameSimulation {
             : '#f7d66d';
     const rainDampen = spell.element === 'fire' && this.worldSave.weather === 'rain' ? 0.85 : 1;
     const arcanaBonus = 1 + (eff.arcana - 10) * 0.045;
-    const dmg = Math.round(spell.damage * arcanaBonus * rainDampen);
+    const dmg = Math.round(spell.damage * arcanaBonus * rainDampen * oath.spellDamageMult);
 
     const spawnProj = (ang: number, orbitAngle?: number) => {
       this.projectiles.push({
@@ -3610,11 +3732,26 @@ export class GameSimulation {
               en.kind === 'forest_dryad')
               ? 1.25
               : 1;
+          const oath = getFactionOathBonuses(this.character.allegianceFaction, this.character.factions);
+          const naturalLvBonus = weapon.id.startsWith('w_natural_')
+            ? Math.max(0, this.character.stats.level - 1) * 3
+            : 0;
+          const heavyOathMult =
+            weapon.kind === 'axe' || weapon.kind === 'mace' ? oath.heavyMeleeMult : 1;
+          const stealthOathMult = isBackstab ? oath.stealthDamageMult : 1;
           const flankBonus = !isBackstab && isFlankStrike ? 1.2 : 1;
           const critMult = isBackstab
             ? weapon.critMultiplier + (isDual && offhand?.kind === 'dagger' ? 0.25 : 0)
             : 1;
-          const dmg = Math.round((weapon.damage + offhandDmgBonus) * mightBonus * armorBreaker * flankBonus * critMult);
+          const dmg = Math.round(
+            (weapon.damage + naturalLvBonus + offhandDmgBonus) *
+              mightBonus *
+              armorBreaker *
+              heavyOathMult *
+              stealthOathMult *
+              flankBonus *
+              critMult
+          );
           const knockForce = weapon.kind === 'mace' ? 170 : weapon.kind === 'axe' ? 140 : 115;
           if (weapon.kind === 'mace' || (isDual && offhand?.kind === 'mace')) {
             en.staggerTimer = Math.max(en.staggerTimer, 0.55);
@@ -3790,9 +3927,16 @@ export class GameSimulation {
             : node.sizeVariant === 'sapling'
               ? 0.7
               : 1.0;
+      const oath = getFactionOathBonuses(this.character.allegianceFaction, this.character.factions);
+      const oathYieldMult = isStone
+        ? oath.miningYieldMult
+        : isSoftFlora || usedTool === 'axe'
+          ? oath.herbWoodYieldMult
+          : 1;
       const skillBonus = Math.random() < gatherSkill * 0.065 ? 1 : 0;
       const rareChance = 0.08 + gatherSkill * 0.025 + (quality === 'pristine' ? 0.18 : quality === 'rich' ? 0.08 : 0);
-      const scaleAmt = (base: number) => Math.max(1, Math.round(base * qualMult * sizeMult) + skillBonus);
+      const scaleAmt = (base: number) =>
+        Math.max(1, Math.round(base * qualMult * sizeMult * oathYieldMult) + skillBonus);
 
       const weatherYield =
         this.worldSave.weather === 'fog' && (node.type === 'shadow_herb' || node.type === 'glowcap_shroom' || node.type === 'bog_lotus')
@@ -4007,6 +4151,12 @@ export class GameSimulation {
     options?: { bypassShield?: boolean; isArmorBreaker?: boolean; isRanged?: boolean; attackerX?: number; attackerY?: number }
   ) {
     let finalDmg = dmg;
+    if (isPlayerKillSource(source) && isUndeadOrDemon(en.kind)) {
+      const oath = getFactionOathBonuses(this.character.allegianceFaction, this.character.factions);
+      if (oath.smiteUndeadDemonMult > 1) {
+        finalDmg = Math.round(finalDmg * oath.smiteUndeadDemonMult);
+      }
+    }
     let finalKnockX = knockX;
     let finalKnockY = knockY;
     let blockedByShield = false;
@@ -4051,9 +4201,12 @@ export class GameSimulation {
             other.alertTimer = Math.max(other.alertTimer ?? 0, 4.0);
           }
         }
-        if (wasUnaggroed && this.character.allegianceFaction === 'ashen_order') {
+        if (wasUnaggroed && this.character.allegianceFaction === 'ashen_order' && isUndeadOrDemon(en.kind) && en.kind !== 'demon_king' && en.kind !== 'demon_general') {
           this.character.factions.ashen_order = (this.character.factions.ashen_order ?? 0) - 2;
           this.spawnFloatingText(en.x, en.y - 28, 'Coven Provoked! (-2 Rep)', '#b678db', 0.85);
+        } else if (wasUnaggroed && !en.eventId && this.character.allegianceFaction === 'monster_horde' && isHordeMonsterKind(en.kind)) {
+          this.character.factions.monster_horde = (this.character.factions.monster_horde ?? 0) - 2;
+          this.spawnFloatingText(en.x, en.y - 28, 'Horde Kin Provoked! (-2 Rep)', '#a3d95b', 0.85);
         }
       }
     }
@@ -4117,7 +4270,8 @@ export class GameSimulation {
           this.callbacks.onChronicle('Bestiary Updated', `Recorded ${bDef.name} (${bDef.threat} Threat) in your Bestiary.`, 'system');
         }
         const champKeys: string[] = [];
-        if (en.isBoss && en.name === 'Crypt Warden Malakor') champKeys.push('crypt_warden_malakor');
+        if (en.kind === 'demon_king') champKeys.push('demon_king_malgorth');
+        else if (en.isBoss && en.name === 'Crypt Warden Malakor') champKeys.push('crypt_warden_malakor');
         else if (en.isBoss && en.name === 'Ossuary Overseer') champKeys.push('ossuary_overseer');
         else if (en.isBoss && en.id.startsWith('trial_champ_')) champKeys.push('trial_warden');
         if (en.isElite) champKeys.push('dread_elite');
@@ -4137,37 +4291,53 @@ export class GameSimulation {
 
       // Physical ground drops (copper-standardized economy: 100c = 1s, 100s = 1g)
       const baseGold =
-        en.kind === 'ember_phoenix'
-          ? 210
-          : en.kind === 'necromancer'
-            ? 150
-            : en.kind === 'bone_golem'
-              ? 145
-              : en.kind === 'plague_rider'
-                ? 120
-                : en.kind === 'frost_wyvern'
-                  ? 98
-                  : en.kind === 'sun_griffin'
-                    ? 92
-                    : en.kind === 'mire_basilisk'
-                      ? 88
-                      : en.kind === 'crypt_knight'
-                        ? 65
-                        : en.kind === 'forest_dryad'
-                          ? 54
-                          : en.kind === 'bandit_raider'
-                            ? 48
-                            : en.kind === 'mana_slime'
-                              ? 34
-                              : en.kind === 'fog_stalker'
-                                ? 30
-                                : en.kind === 'ash_spider'
-                                  ? 16
-                                  : Math.random() < 0.45
-                                    ? 4 + Math.floor(Math.random() * 8)
-                                    : 0;
+        en.kind === 'demon_king'
+          ? 6500
+          : en.kind === 'demon_general'
+            ? 420
+            : en.kind === 'mimic_chest'
+              ? 360
+              : en.kind === 'ember_phoenix'
+                ? 210
+                : en.kind === 'necromancer'
+                  ? 150
+                  : en.kind === 'bone_golem'
+                    ? 145
+                    : en.kind === 'plague_rider'
+                      ? 120
+                      : en.kind === 'frost_wyvern'
+                        ? 98
+                        : en.kind === 'sun_griffin'
+                          ? 92
+                          : en.kind === 'mire_basilisk'
+                            ? 88
+                            : en.kind === 'orc_brute'
+                              ? 76
+                              : en.kind === 'crypt_knight'
+                                ? 65
+                                : en.kind === 'forest_dryad'
+                                  ? 54
+                                  : en.kind === 'bandit_raider'
+                                    ? 48
+                                    : en.kind === 'kobold_scout'
+                                      ? 44
+                                      : en.kind === 'goblin_raider'
+                                        ? 36
+                                        : en.kind === 'mana_slime'
+                                          ? 34
+                                          : en.kind === 'fog_stalker'
+                                            ? 30
+                                            : en.kind === 'ash_spider'
+                                              ? 16
+                                              : Math.random() < 0.45
+                                                ? 4 + Math.floor(Math.random() * 8)
+                                                : 0;
+      const oathKill = getFactionOathBonuses(this.character.allegianceFaction, this.character.factions);
       const eliteBonusMult = en.isElite ? 1.55 : 1;
-      const goldDrop = baseGold > 0 ? Math.max(1, Math.round(baseGold * (1 + (en.level - 1) * 0.18) * eliteBonusMult)) : 0;
+      const goldDrop =
+        baseGold > 0
+          ? Math.max(1, Math.round(baseGold * (1 + (en.level - 1) * 0.18) * eliteBonusMult * (isPlayerKillSource(source) ? oathKill.coinDropMult : 1)))
+          : 0;
       if (goldDrop > 0) this.spawnDrop(en.x, en.y, 'gold_coin', goldDrop);
       const isMythical =
         en.kind === 'mana_slime' ||
@@ -4176,15 +4346,45 @@ export class GameSimulation {
         en.kind === 'sun_griffin' ||
         en.kind === 'frost_wyvern' ||
         en.kind === 'ember_phoenix';
+      const isIsekaiNonUndead =
+        en.kind === 'goblin_raider' ||
+        en.kind === 'orc_brute' ||
+        en.kind === 'kobold_scout' ||
+        en.kind === 'mimic_chest';
       if (
         en.kind !== 'bandit_raider' &&
         en.kind !== 'ash_spider' &&
+        !isIsekaiNonUndead &&
         (!isMythical || en.kind === 'frost_wyvern')
       ) {
-        this.spawnDrop(en.x, en.y, 'bone_shard', en.kind === 'bone_golem' ? 3 : en.kind === 'crypt_knight' || en.kind === 'frost_wyvern' ? 2 : 1);
+        this.spawnDrop(en.x, en.y, 'bone_shard', en.kind === 'bone_golem' || en.kind === 'demon_king' ? 3 : en.kind === 'crypt_knight' || en.kind === 'frost_wyvern' || en.kind === 'demon_general' ? 2 : 1);
       }
       if (en.kind === 'bone_archer') this.spawnDrop(en.x, en.y, 'arrow_bundle', en.isElite ? 3 : 2);
-      else if (en.kind === 'fog_stalker') this.spawnDrop(en.x, en.y, 'shadow_herb', 1);
+      else if (en.kind === 'goblin_raider') {
+        if (Math.random() < 0.65) this.spawnDrop(en.x, en.y, 'raw_hide', 1);
+        if (Math.random() < 0.45) this.spawnDrop(en.x, en.y, 'iron_ore', 1);
+        if (Math.random() < 0.35) this.spawnDrop(en.x, en.y, 'berries', 2);
+      } else if (en.kind === 'orc_brute') {
+        this.spawnDrop(en.x, en.y, 'iron_ingot', en.isElite ? 2 : 1);
+        this.spawnDrop(en.x, en.y, 'raw_meat', 2);
+        if (Math.random() < 0.55) this.spawnDrop(en.x, en.y, 'fang_trophy', 1);
+      } else if (en.kind === 'kobold_scout') {
+        this.spawnDrop(en.x, en.y, 'copper_ore', 2);
+        if (Math.random() < 0.5) this.spawnDrop(en.x, en.y, 'arrow_bundle', 1);
+        if (Math.random() < 0.35) this.spawnDrop(en.x, en.y, 'coal_ore', 1);
+      } else if (en.kind === 'mimic_chest') {
+        this.spawnDrop(en.x, en.y, 'silver_ingot', 1);
+        this.spawnDrop(en.x, en.y, 'runestone', 1);
+        this.spawnDrop(en.x, en.y, 'soul_shard', 2);
+      } else if (en.kind === 'demon_general') {
+        this.spawnDrop(en.x, en.y, 'runestone', 2);
+        this.spawnDrop(en.x, en.y, 'phoenix_ash', 1);
+        this.spawnDrop(en.x, en.y, 'soul_shard', 4);
+      } else if (en.kind === 'demon_king') {
+        this.spawnDrop(en.x, en.y, 'phoenix_ash', 4);
+        this.spawnDrop(en.x, en.y, 'runestone', 4);
+        this.spawnDrop(en.x, en.y, 'soul_shard', 12);
+      } else if (en.kind === 'fog_stalker') this.spawnDrop(en.x, en.y, 'shadow_herb', 1);
       else if (en.kind === 'blight_hound') {
         this.spawnDrop(en.x, en.y, 'raw_meat', 1);
         this.spawnDrop(en.x, en.y, 'fang_trophy', Math.random() < 0.55 ? 1 : 0);
@@ -4233,12 +4433,30 @@ export class GameSimulation {
         if (en.kind === 'necromancer') this.spawnDrop(en.x, en.y, 'runestone', 1);
       }
 
+      // Active world event progress tracking
+      const activeEv = this.worldSave.activeWorldEvent;
+      if (activeEv && en.eventId && en.eventId === activeEv.id) {
+        activeEv.progress = Math.min(activeEv.targetCount, activeEv.progress + 1);
+        if (activeEv.progress >= activeEv.targetCount) {
+          this.completeActiveWorldEvent(true);
+        }
+      }
+
       // Player progression belongs to player-attributed kills, not autonomous kills.
       if (isPlayerKillSource(source)) {
-        const isCovenForce = en.kind !== 'bandit_raider' && en.kind !== 'ash_spider' && !isMythical;
+        const isCovenForce =
+          en.kind !== 'bandit_raider' &&
+          en.kind !== 'ash_spider' &&
+          !isMythical &&
+          !isIsekaiNonUndead &&
+          en.kind !== 'demon_general' &&
+          en.kind !== 'demon_king';
         if (this.character.allegianceFaction === 'ashen_order' && isCovenForce) {
           this.character.factions.ashen_order = (this.character.factions.ashen_order ?? 0) - 8;
           this.callbacks.onChronicle('Ashen Coven', 'Slaying Coven forces angered your allies (-8 Ashen Order Rep).', 'omen');
+        } else if (this.character.allegianceFaction === 'monster_horde' && !en.eventId && isHordeMonsterKind(en.kind)) {
+          this.character.factions.monster_horde = (this.character.factions.monster_horde ?? 0) - 6;
+          this.callbacks.onChronicle('Ironfang Horde', 'Slaying free warren kin lowered your Horde standing (-6 Rep).', 'omen');
         } else {
           let rewardedFaction: FactionId | null = null;
           for (const npc of this.npcs) {
@@ -4256,27 +4474,57 @@ export class GameSimulation {
         }
 
         const baseXp =
-          en.kind === 'ember_phoenix'
-            ? 64
-            : en.kind === 'necromancer' || en.kind === 'bone_golem'
-              ? 48
-              : en.kind === 'plague_rider'
-                ? 42
-                : en.kind === 'frost_wyvern' || en.kind === 'sun_griffin' || en.kind === 'mire_basilisk'
-                  ? 38
-                  : en.kind === 'crypt_knight'
-                    ? 32
-                    : en.kind === 'forest_dryad'
-                      ? 28
-                      : en.kind === 'bandit_raider'
-                        ? 26
-                        : en.kind === 'mana_slime' || en.kind === 'ash_spider'
-                          ? 22
-                          : 18;
+          en.kind === 'demon_king'
+            ? 880
+            : en.kind === 'demon_general'
+              ? 185
+              : en.kind === 'mimic_chest'
+                ? 86
+                : en.kind === 'ember_phoenix'
+                  ? 64
+                  : en.kind === 'necromancer' || en.kind === 'bone_golem'
+                    ? 48
+                    : en.kind === 'plague_rider'
+                      ? 42
+                      : en.kind === 'frost_wyvern' || en.kind === 'sun_griffin' || en.kind === 'mire_basilisk'
+                        ? 38
+                        : en.kind === 'orc_brute'
+                          ? 36
+                          : en.kind === 'crypt_knight'
+                            ? 32
+                            : en.kind === 'forest_dryad'
+                              ? 28
+                              : en.kind === 'bandit_raider' || en.kind === 'kobold_scout'
+                                ? 26
+                                : en.kind === 'goblin_raider' || en.kind === 'mana_slime' || en.kind === 'ash_spider'
+                                  ? 22
+                                  : 18;
         this.addXp(Math.round(baseXp * (1 + (en.level - 1) * 0.14) * (en.isElite ? 1.45 : 1)));
         this.advanceQuestProgress('kill', en.kind, 1);
+        if (en.isBoss) {
+          this.advanceQuestProgress('slay_boss', en.kind, 1);
+        }
+
+        if (en.kind === 'demon_king') {
+          this.worldSave.demonKingDefeatedCount = (this.worldSave.demonKingDefeatedCount ?? 0) + 1;
+          this.character.factions.dawnblade = (this.character.factions.dawnblade ?? 0) + 50;
+          this.character.factions.guild = (this.character.factions.guild ?? 0) + 50;
+          this.character.factions.hearthwardens = (this.character.factions.hearthwardens ?? 0) + 50;
+          this.character.factions.monster_horde = (this.character.factions.monster_horde ?? 0) + 25;
+          sfx.levelUp();
+          this.camera.shake = 1.4;
+          this.spawnParticles(en.x, en.y, '#ffd166', 42, 240);
+          this.spawnParticles(en.x, en.y, '#ff4d2e', 36, 200);
+          this.spawnFloatingText(en.x, en.y - 44, 'DEMON KING VANQUISHED!', '#ffe082', 1.65);
+          this.callbacks.onChronicle(
+            'Aurelion, Ember Patron',
+            `The Obsidian Crown shatters! ${this.character.name} has vanquished Demon King Malgorth (Victory #${this.worldSave.demonKingDefeatedCount})! Every province hails your legend (+50 Guild/Hearthwardens/Dawnblade, +25 Horde Rep).`,
+            'god'
+          );
+          this.emitHud();
+        }
       }
-      this.spawnParticles(en.x, en.y, '#6b3e82', 14, 130);
+      this.spawnParticles(en.x, en.y, en.kind === 'demon_king' ? '#ff6b35' : '#6b3e82', en.kind === 'demon_king' ? 30 : 14, 130);
     }
   }
 
@@ -4372,6 +4620,7 @@ export class GameSimulation {
       this.updateMessengerBirds(dt);
       this.updateWatchtowers(dt);
       this.updateEnemies(dt);
+      this.updateWorldEventsAndBosses(dt);
       this.updateProjectiles(dt);
       this.updateDrops(dt);
     }
@@ -4947,9 +5196,11 @@ export class GameSimulation {
     }
 
     // Regen & Survival meters (wetness, ambient temperature, shelter, insulation)
-    p.stamina = Math.min(this.character.stats.maxStamina, p.stamina + (p.blocking ? 6 : 19) * dt);
+    const stamRegen = this.character.allegianceFaction === 'verdant_circle' ? 23 : 19;
+    p.stamina = Math.min(this.character.stats.maxStamina, p.stamina + (p.blocking ? 6 : stamRegen) * dt);
     p.mana = Math.min(this.character.stats.maxMana, p.mana + (4.5 + this.character.stats.arcana * 0.25) * dt);
-    p.hunger = Math.max(0, p.hunger - 0.14 * dt);
+    const hungerDrain = this.character.race === 'skeleton' ? 0.045 : 0.14;
+    p.hunger = Math.max(0, p.hunger - hungerDrain * dt);
 
     const env = this.getEnvironmentSurvivalInfo();
     const wadingWater = currentTile === 'water';
@@ -8101,21 +8352,31 @@ export class GameSimulation {
   }
 
   private generateNpcGreeting(npc: WorldNPC, standing: string): string {
+    const pIsF = (this.character.gender ?? 'male') === 'female';
+    const pLad = pIsF ? 'lass' : 'lad';
+    const pLord = pIsF ? 'my lady' : 'my lord';
+    const pSpouse = pIsF ? 'wife' : 'husband';
+    const isSpouse = this.worldSave.spouseNpcId === npc.id;
+
+    if (isSpouse) {
+      return `Welcome back, my ${pSpouse}! Stay safe out past the walls, ${this.character.name}.`;
+    }
+
     const greetings: Record<string, string[]> = {
       patron: [
-        'The ember flickers, child of another world. I pulled you through the veil — now prove your worth.',
+        `The ember flickers, ${pIsF ? 'daughter' : 'son'} of another world. I pulled you through the veil — now prove your worth.`,
         'You walk again, Hearthbound. The fog grows restless. Fortify before dusk.',
       ],
       merchant: [
-        'Traveler! Step closer to the fire. I have goods and news of the roads — if your coin holds.',
-        'A new face! I am the quartermaster here. Trade, talk, or be on your way.',
+        `Well met, ${pLad}! Step closer to the fire. I have goods and news of the roads — if your coin holds.`,
+        'A fresh face! I am the quartermaster here. Trade, talk, or be on your way.',
       ],
       guild: [
-        'Another recruit for the frontier? Good. We need every blade we can get.',
+        `Another recruit for the frontier, ${pLad}? Good. We need every steady blade we can get.`,
         'Well met. The Guild has work for those willing to bleed for it.',
       ],
       refugee: [
-        'You look like you can handle yourself. I have been waiting for someone to follow.',
+        `You look like a ${pIsF ? 'woman' : 'man'} who can handle danger. I have been waiting for someone to follow.`,
         'The roads are not safe. But together, perhaps we can hold back the dark.',
       ],
       hermit: [
@@ -8123,7 +8384,7 @@ export class GameSimulation {
         'I have seen your kind in the visions. Aurelion sent you. I will aid where I can.',
       ],
       stablemaster: [
-        'Looking for a mount? I have steeds that can outrun the fog itself.',
+        `Looking for a mount, ${pLad}? I have steeds that can outrun the fog itself.`,
         'A rider! Good. The frontier is no place for slow feet. Come see my stock.',
       ],
     };
@@ -8136,9 +8397,9 @@ export class GameSimulation {
     } else if (npc.schedulePhase === 'tavern') {
       g = pickTavernGreeting(npc.name);
     } else if (standing === 'Exalted') {
-      g = `Legend walks among us! ${npc.name} bows deeply. The bastion is yours to command.`;
+      g = `Honor walks among us, ${pLord}! ${npc.name} bows deeply. The bastion stands behind you.`;
     } else if (standing === 'Honored') {
-      g = `${npc.name} nods with respect. "Your deeds echo through the frontier. How can I serve?"`;
+      g = `${npc.name} nods with respect. "Your deeds echo through the frontier, ${pLad}. How can I serve?"`;
     }
     return g;
   }
@@ -8279,6 +8540,12 @@ export class GameSimulation {
       mire_basilisk: { name: 'Fen Basilisk', hp: 106, speed: 82, dmg: 21, range: 170 },
       sun_griffin: { name: 'Suncrest Griffin', hp: 112, speed: 114, dmg: 23, range: 40 },
       ember_phoenix: { name: 'Ashen Phoenix', hp: 192, speed: 98, dmg: 30, range: 220 },
+      goblin_raider: { name: 'Goblin Raider', hp: 44, speed: 98, dmg: 13, range: 34 },
+      orc_brute: { name: 'Orc Brute', hp: 112, speed: 68, dmg: 23, range: 40 },
+      kobold_scout: { name: 'Kobold Scout', hp: 50, speed: 102, dmg: 15, range: 175 },
+      mimic_chest: { name: 'Treasure Mimic', hp: 118, speed: 80, dmg: 24, range: 38 },
+      demon_general: { name: 'Abyssal Lieutenant', hp: 310, speed: 84, dmg: 32, range: 225 },
+      demon_king: { name: 'Demon King Malgorth', hp: 1450, speed: 88, dmg: 44, range: 260 },
     };
 
     for (let idx = 0; idx < squad.length; idx++) {
@@ -8424,7 +8691,13 @@ export class GameSimulation {
       const baseHear = this.player.stealthing ? 18 : 48;
       const noiseHear = this.playerNoiseTimer > 0 ? this.playerNoiseRadius : baseHear;
       const hearRadius = Math.max(baseHear, noiseHear);
-      const covenAllied = this.isPlayerAlliedWithAshenCoven() && !en.aggroedByPlayer;
+      const covenAllied = isEnemyPeacefulTowardPlayer({
+        enemyKind: en.kind,
+        enemyAggroed: en.aggroedByPlayer,
+        playerRace: this.character.race,
+        allegiance: this.character.allegianceFaction,
+        factions: this.character.factions,
+      });
 
       const seesPlayer =
         !covenAllied &&
@@ -8666,60 +8939,164 @@ export class GameSimulation {
             en.kind === 'forest_dryad' ||
             en.kind === 'mire_basilisk' ||
             en.kind === 'frost_wyvern' ||
-            en.kind === 'ember_phoenix';
+            en.kind === 'ember_phoenix' ||
+            en.kind === 'kobold_scout' ||
+            en.kind === 'demon_general' ||
+            en.kind === 'demon_king';
           if (en.kind === 'bone_archer' || en.kind === 'necromancer' || isMythicCaster) {
             const ang = Math.atan2(dy, dx);
             const shotSpeed =
-              en.kind === 'ember_phoenix'
-                ? 245
-                : en.kind === 'frost_wyvern'
-                  ? 255
-                  : en.kind === 'mire_basilisk'
-                    ? 235
-                    : en.kind === 'forest_dryad'
-                      ? 225
-                      : en.kind === 'necromancer'
-                        ? 215
-                        : en.isElite
-                          ? 300
-                          : 270;
+              en.kind === 'demon_king'
+                ? 275
+                : en.kind === 'demon_general'
+                  ? 250
+                  : en.kind === 'ember_phoenix'
+                    ? 245
+                    : en.kind === 'frost_wyvern'
+                      ? 255
+                      : en.kind === 'mire_basilisk'
+                        ? 235
+                        : en.kind === 'forest_dryad'
+                          ? 225
+                          : en.kind === 'kobold_scout'
+                            ? 265
+                            : en.kind === 'necromancer'
+                              ? 215
+                              : en.isElite
+                                ? 300
+                                : 270;
             const shotColor =
-              en.kind === 'ember_phoenix'
-                ? '#ff8b2b'
-                : en.kind === 'frost_wyvern'
-                  ? '#82f4ff'
-                  : en.kind === 'mire_basilisk'
-                    ? '#6be854'
-                    : en.kind === 'forest_dryad'
-                      ? '#6ef0b4'
-                      : en.kind === 'necromancer'
-                        ? '#b678db'
-                        : '#e05545';
-            const spawnEnemyShot = (shotAng: number) => {
+              en.kind === 'demon_king'
+                ? '#ff3b2f'
+                : en.kind === 'demon_general'
+                  ? '#ff6b35'
+                  : en.kind === 'kobold_scout'
+                    ? '#d9c08c'
+                    : en.kind === 'ember_phoenix'
+                      ? '#ff8b2b'
+                      : en.kind === 'frost_wyvern'
+                        ? '#82f4ff'
+                        : en.kind === 'mire_basilisk'
+                          ? '#6be854'
+                          : en.kind === 'forest_dryad'
+                            ? '#6ef0b4'
+                            : en.kind === 'necromancer'
+                              ? '#b678db'
+                              : '#e05545';
+            const spawnEnemyShot = (shotAng: number, dmgMult = 1, customColor?: string, customRadius?: number) => {
               this.projectiles.push({
                 id: `ep_${Math.random()}`,
-                kind: en.kind === 'bone_archer' ? 'bone_arrow' : 'spell',
+                kind: en.kind === 'bone_archer' || en.kind === 'kobold_scout' ? 'bone_arrow' : 'spell',
                 owner: 'enemy',
                 x: en.x,
                 y: en.y,
                 vx: Math.cos(shotAng) * shotSpeed,
                 vy: Math.sin(shotAng) * shotSpeed,
-                damage: en.damage,
-                radius: en.kind === 'ember_phoenix' ? 8 : en.kind === 'bone_archer' ? 4 : 6.5,
-                life: 1.5,
-                maxLife: 1.5,
-                color: shotColor,
+                damage: Math.max(4, Math.round(en.damage * dmgMult)),
+                radius:
+                  customRadius ??
+                  (en.kind === 'demon_king'
+                    ? 9.5
+                    : en.kind === 'ember_phoenix' || en.kind === 'demon_general'
+                      ? 8
+                      : en.kind === 'bone_archer' || en.kind === 'kobold_scout'
+                        ? 4
+                        : 6.5),
+                life: en.kind === 'demon_king' ? 1.9 : 1.5,
+                maxLife: en.kind === 'demon_king' ? 1.9 : 1.5,
+                color: customColor ?? shotColor,
                 piercedIds: [],
                 bouncesLeft: 0,
               });
             };
-            spawnEnemyShot(ang);
-            if (en.isElite && (en.kind === 'bone_archer' || en.kind === 'frost_wyvern')) {
-              spawnEnemyShot(ang + 0.14);
-            }
-            if (en.kind === 'ember_phoenix' && (en.hp < en.maxHp * 0.55 || en.isElite)) {
-              spawnEnemyShot(ang - 0.22);
-              spawnEnemyShot(ang + 0.22);
+            if (en.kind === 'demon_king') {
+              const phaseInfo = getDemonKingPhaseInfo(en.hp, en.maxHp);
+              if (en.bossPhase !== phaseInfo.phase) {
+                en.bossPhase = phaseInfo.phase;
+                if (phaseInfo.phase === 2) {
+                  this.camera.shake = Math.max(this.camera.shake, 1.0);
+                  this.spawnFloatingText(en.x, en.y - 52, 'PHASE II: SHATTER THE SKY!', '#ff9b3d', 1.4);
+                  this.callbacks.onChronicle('Demon King Malgorth', 'Malgorth shatters the sky! Obsidian Guards answer his call!', 'omen');
+                  if (!en.summonedPhase2 && this.enemies.length < 28) {
+                    en.summonedPhase2 = true;
+                    for (let s = 0; s < 2; s++) {
+                      const guardPt = { x: en.x + (s === 0 ? -52 : 52), y: en.y + 18 };
+                      this.ensureNotStuck(guardPt, 9);
+                      const glv = Math.max(2, en.level - 2);
+                      const gsc = 1 + (glv - 1) * 0.16;
+                      this.enemies.push({
+                        id: `dk_guard_${Date.now()}_${s}`,
+                        kind: 'crypt_knight',
+                        name: 'Obsidian Royal Guard',
+                        level: glv,
+                        x: guardPt.x,
+                        y: guardPt.y,
+                        vx: 0, vy: 0, facing: 1,
+                        hp: Math.round(78 * gsc),
+                        maxHp: Math.round(78 * gsc),
+                        speed: 62,
+                        damage: Math.round(18 * gsc),
+                        range: 38,
+                        attackCooldown: 0.9,
+                        windupTimer: 0,
+                        staggerTimer: 0,
+                        hitFlash: 0,
+                        aiState: 'hunt',
+                        aggroedByPlayer: true,
+                      });
+                      this.spawnParticles(guardPt.x, guardPt.y, '#ff4d2e', 14, 110);
+                    }
+                  }
+                } else if (phaseInfo.phase === 3) {
+                  en.speed = Math.round(en.speed * 1.22);
+                  this.camera.shake = Math.max(this.camera.shake, 1.2);
+                  this.spawnFloatingText(en.x, en.y - 52, 'PHASE III: ECLIPSE CATACLYSM!', '#ff4d94', 1.5);
+                  this.callbacks.onChronicle('Demon King Malgorth', 'The sky turns eclipse-crimson! Malgorth unleashes Cataclysm!', 'omen');
+                }
+              }
+              if (phaseInfo.phase === 1) {
+                spawnEnemyShot(ang - 0.24, 0.85);
+                spawnEnemyShot(ang, 1.0);
+                spawnEnemyShot(ang + 0.24, 0.85);
+              } else if (phaseInfo.phase === 2) {
+                spawnEnemyShot(ang - 0.28, 0.85);
+                spawnEnemyShot(ang, 1.0);
+                spawnEnemyShot(ang + 0.28, 0.85);
+                if (Math.random() < 0.48) {
+                  for (let k = 0; k < 8; k++) {
+                    spawnEnemyShot((Math.PI * 2 * k) / 8, 0.72, '#ffae3b', 7.5);
+                  }
+                }
+              } else {
+                for (let k = -2; k <= 2; k++) {
+                  spawnEnemyShot(ang + k * 0.2, 0.82, '#ff3366', 8.5);
+                }
+                if (Math.random() < 0.55) {
+                  const rot = (this.simTime * 0.7) % Math.PI;
+                  for (let k = 0; k < 12; k++) {
+                    spawnEnemyShot(rot + (Math.PI * 2 * k) / 12, 0.68, '#ff7733', 7);
+                  }
+                }
+              }
+              if (dist <= 62 && targetKind === 'player') {
+                this.applyDamageToPlayer(Math.round(en.damage * 1.15), en);
+                this.camera.shake = Math.max(this.camera.shake, 0.75);
+              }
+            } else if (en.kind === 'demon_general') {
+              spawnEnemyShot(ang - 0.16, 0.88);
+              spawnEnemyShot(ang + 0.16, 0.88);
+              if (dist <= 52 && targetKind === 'player') {
+                this.applyDamageToPlayer(en.damage, en);
+              }
+            } else {
+              spawnEnemyShot(ang);
+              if (en.isElite && (en.kind === 'bone_archer' || en.kind === 'frost_wyvern' || en.kind === 'kobold_scout')) {
+                spawnEnemyShot(ang + 0.14);
+              }
+              if (en.kind === 'ember_phoenix' && (en.hp < en.maxHp * 0.55 || en.isElite)) {
+                spawnEnemyShot(ang - 0.22);
+                spawnEnemyShot(ang + 0.22);
+              }
             }
             if (en.kind === 'necromancer' && this.enemies.length < 32 && Math.random() < 0.45) {
               const summonLv = Math.max(1, en.level - 1);
@@ -9029,13 +9406,13 @@ export class GameSimulation {
     } else if (this.activeRegionId === 'heartlands' && mythRoll < 0.20) {
       kind = biome === 'gloomwood' ? 'forest_dryad' : biome === 'mire_marsh' ? 'mire_basilisk' : 'mana_slime';
     } else if (biome === 'blighted_ruins' && r > 0.66) {
-      kind = r > 0.94 ? 'ember_phoenix' : r > 0.88 ? 'bone_golem' : r > 0.81 ? 'necromancer' : r > 0.74 ? 'wraith' : 'crypt_knight';
-    } else if (biome === 'shattered_crags' && r > 0.60) {
-      kind = r > 0.90 ? 'frost_wyvern' : r > 0.80 ? 'crypt_knight' : r > 0.70 ? 'bandit_raider' : 'dire_bat';
-    } else if (biome === 'mire_marsh' && r > 0.60) {
-      kind = r > 0.89 ? 'mire_basilisk' : r > 0.80 ? 'wraith' : r > 0.68 ? 'ash_spider' : 'fog_stalker';
-    } else if (!isNight && r > 0.78) {
-      kind = biome === 'gloomwood' ? (r > 0.89 ? 'forest_dryad' : 'ash_spider') : r > 0.90 ? 'mana_slime' : 'bandit_raider';
+      kind = r > 0.94 ? 'ember_phoenix' : r > 0.89 ? 'mimic_chest' : r > 0.84 ? 'bone_golem' : r > 0.78 ? 'necromancer' : r > 0.72 ? 'wraith' : 'crypt_knight';
+    } else if (biome === 'shattered_crags' && r > 0.58) {
+      kind = r > 0.91 ? 'frost_wyvern' : r > 0.82 ? 'orc_brute' : r > 0.73 ? 'kobold_scout' : r > 0.66 ? 'crypt_knight' : 'dire_bat';
+    } else if (biome === 'mire_marsh' && r > 0.58) {
+      kind = r > 0.89 ? 'mire_basilisk' : r > 0.80 ? 'mana_slime' : r > 0.70 ? 'goblin_raider' : r > 0.63 ? 'ash_spider' : 'fog_stalker';
+    } else if (!isNight && r > 0.68) {
+      kind = biome === 'gloomwood' ? (r > 0.90 ? 'forest_dryad' : r > 0.79 ? 'goblin_raider' : 'ash_spider') : r > 0.90 ? 'mana_slime' : r > 0.78 ? 'goblin_raider' : 'bandit_raider';
     } else if (isNight && (this.worldSave.day >= 4 || enemyLevel >= 5) && r > 0.92) {
       kind = isBloodMoon && r > 0.96 ? 'ember_phoenix' : 'bone_golem';
     } else if (isNight && (this.worldSave.day >= 2 || enemyLevel >= 4) && r > 0.86) {
@@ -9045,18 +9422,18 @@ export class GameSimulation {
     } else if (isNight && enemyLevel >= 3 && r > 0.76 && r <= 0.82) {
       kind = 'wraith';
     } else if ((isNight || this.worldSave.weather === 'fog') && enemyLevel >= 2 && r > 0.70 && r <= 0.76) {
-      kind = 'dire_bat';
+      kind = 'orc_brute';
     } else if ((isNight || biomeTier >= 2) && enemyLevel >= 2 && r > 0.60 && r <= 0.70) {
-      kind = 'crypt_knight';
+      kind = r > 0.65 ? 'crypt_knight' : 'kobold_scout';
     } else if (isNight && r > 0.48 && r <= 0.60) {
-      kind = 'bone_archer';
+      kind = r > 0.54 ? 'bone_archer' : 'goblin_raider';
     } else if (r > 0.40 && r <= 0.48) {
       kind = 'bandit_raider';
-    } else if (r > 0.32 && r <= 0.40) {
-      kind = 'ash_spider';
-    } else if (r > 0.24 && r <= 0.32) {
+    } else if (r > 0.30 && r <= 0.40) {
+      kind = 'goblin_raider';
+    } else if (r > 0.22 && r <= 0.30) {
       kind = 'blight_hound';
-    } else if (r > 0.16 || this.worldSave.weather === 'fog') {
+    } else if (r > 0.14 || this.worldSave.weather === 'fog') {
       kind = 'fog_stalker';
     }
 
@@ -9083,6 +9460,12 @@ export class GameSimulation {
       mire_basilisk: { name: 'Fen Basilisk', hp: 106, speed: 82, dmg: 21, range: 170 },
       sun_griffin: { name: 'Suncrest Griffin', hp: 112, speed: 114, dmg: 23, range: 40 },
       ember_phoenix: { name: 'Ashen Phoenix', hp: 192, speed: 98, dmg: 30, range: 220 },
+      goblin_raider: { name: 'Goblin Raider', hp: 44, speed: 98, dmg: 13, range: 34 },
+      orc_brute: { name: 'Orc Brute', hp: 112, speed: 68, dmg: 23, range: 40 },
+      kobold_scout: { name: 'Kobold Scout', hp: 50, speed: 102, dmg: 15, range: 175 },
+      mimic_chest: { name: 'Treasure Mimic', hp: 118, speed: 80, dmg: 24, range: 38 },
+      demon_general: { name: 'Abyssal Lieutenant', hp: 310, speed: 84, dmg: 32, range: 225 },
+      demon_king: { name: 'Demon King Malgorth', hp: 1450, speed: 88, dmg: 44, range: 260 },
     };
     const st = statsByKind[kind];
     const hpMult = isElite ? 1.38 : 1;
@@ -9106,10 +9489,476 @@ export class GameSimulation {
       windupTimer: 0,
       staggerTimer: 0,
       hitFlash: 0,
-      isBoss: kind === 'necromancer' || kind === 'bone_golem' || kind === 'plague_rider' || kind === 'ember_phoenix',
+      isBoss:
+        kind === 'necromancer' ||
+        kind === 'bone_golem' ||
+        kind === 'plague_rider' ||
+        kind === 'ember_phoenix' ||
+        (kind as EnemyKind) === 'demon_general' ||
+        (kind as EnemyKind) === 'demon_king',
       isElite,
       flankSign: Math.random() < 0.5 ? 1 : -1,
     });
+  }
+
+  public forageWildLand(): boolean {
+    if (this.paused || this.isDead) return false;
+    const raceDef = RACES[this.character.race] ?? RACES.human;
+    if (!raceDef.canForageLand) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, 'Only wild or monster forms can forage bare land', '#d6c29d', 0.9);
+      return false;
+    }
+    if (this.forageCooldown > 0) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, `Forage ready in ${Math.ceil(this.forageCooldown)}s`, '#f7d66d', 0.85);
+      return false;
+    }
+    if (this.currentZone.kind !== 'overworld') {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, 'Step outdoors to forage off the land!', '#f29d38', 0.9);
+      return false;
+    }
+    const tx = Math.floor(this.player.x / TILE_SIZE);
+    const ty = Math.floor(this.player.y / TILE_SIZE);
+    const tile = this.getTile(tx, ty);
+    const isWildTile =
+      tile === 'grass' ||
+      tile === 'forest_floor' ||
+      tile === 'wildflower_turf' ||
+      tile === 'marsh' ||
+      tile === 'peat_bog' ||
+      tile === 'frost_marsh' ||
+      tile === 'snow_ground' ||
+      tile === 'amber_turf' ||
+      tile === 'moss_stone' ||
+      tile === 'ash_sand';
+    if (!isWildTile) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, 'Move onto wild grass, forest, or marsh to forage!', '#f29d38', 0.9);
+      return false;
+    }
+
+    this.forageCooldown = 6;
+    const isCarnivore = this.character.race === 'wolf' || this.character.race === 'bear';
+    const roll = Math.random();
+    let itemId = 'berries';
+    let count = 2;
+    if (isCarnivore && roll < 0.42) {
+      itemId = 'raw_meat';
+      count = 1;
+    } else if (tile === 'marsh' || tile === 'peat_bog' || roll < 0.25) {
+      itemId = 'glowcap_mushroom';
+      count = 2;
+    } else if (roll < 0.58) {
+      itemId = 'berries';
+      count = 3;
+    } else {
+      itemId = 'sunleaf_herb';
+      count = 2;
+    }
+
+    const eff = this.getEffectiveStats();
+    this.player.hunger = Math.min(100, this.player.hunger + 14);
+    this.player.stamina = Math.min(this.character.stats.maxStamina, this.player.stamina + 22);
+    this.player.hp = Math.min(eff.maxHp, this.player.hp + 8);
+    if (canFitItemInPack(this.character, itemId)) {
+      this.addItem(itemId, count);
+    } else {
+      this.spawnDrop(this.player.x, this.player.y, itemId, count);
+    }
+    sfx.chopOrMine(false);
+    this.spawnParticles(this.player.x, this.player.y, '#7be0a5', 10, 65);
+    const label = ITEM_CATALOG[itemId]?.name ?? itemId;
+    this.spawnFloatingText(this.player.x, this.player.y - 24, `Foraged +${count} ${label} (+14 Food)`, '#7be0a5', 1.05);
+    this.emitHud();
+    return true;
+  }
+
+  public triggerWorldEvent(forcedKind?: WorldEventKind): ActiveWorldEvent | null {
+    if (this.currentZone.kind !== 'overworld') {
+      this.spawnFloatingText(this.player.x, this.player.y - 24, 'Head outdoors for Frontier Events!', '#f29d38', 0.95);
+      return null;
+    }
+    if (this.worldSave.activeWorldEvent && forcedKind !== 'demon_king_awakening') {
+      this.spawnFloatingText(this.player.x, this.player.y - 24, 'An event is already active!', '#f7d66d', 0.95);
+      return this.worldSave.activeWorldEvent;
+    }
+    const recent = (this.worldSave.completedEvents ?? []).map((e) => e.kind);
+    const kind = forcedKind ?? pickRandomWorldEventKind(this.worldSave.day, recent, Math.random, false);
+    const bp = WORLD_EVENT_BLUEPRINTS[kind];
+    if (!bp) return null;
+
+    const ptx = Math.floor(this.player.x / TILE_SIZE);
+    const pty = Math.floor(this.player.y / TILE_SIZE);
+    let cx = ptx + 9;
+    let cy = pty;
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const ang = (attempt / 24) * Math.PI * 2 + Math.random() * 0.4;
+      const dist = bp.isCombat ? (kind === 'demon_king_awakening' ? 10 : 9 + Math.random() * 4) : 2;
+      const tx = Math.round(ptx + Math.cos(ang) * dist);
+      const ty = Math.round(pty + Math.sin(ang) * dist);
+      if (!isInsideRegionBounds(tx, ty, this.activeRegionId, 4)) continue;
+      const t = this.getTile(tx, ty);
+      if (t !== 'water' && !isTileSolid(t)) {
+        cx = tx;
+        cy = ty;
+        break;
+      }
+    }
+
+    const ev = createWorldEventInstance({
+      kind,
+      regionId: this.activeRegionId,
+      centerTx: cx,
+      centerTy: cy,
+      day: this.worldSave.day,
+      playerLevel: this.character.stats.level,
+    });
+    this.worldSave.activeWorldEvent = ev;
+    this.worldEventTimer = 185 + Math.random() * 60;
+
+    if (bp.isCombat) {
+      const enemyLevel = Math.max(
+        kind === 'demon_king_awakening' ? 8 : 1,
+        Math.round(this.character.stats.level + (kind === 'demon_king_awakening' ? (this.worldSave.demonKingDefeatedCount ?? 0) * 3 : 0))
+      );
+      const scale = 1 + Math.max(0, enemyLevel - 1) * 0.18;
+      const baseTable: Record<EnemyKind, { name: string; hp: number; speed: number; dmg: number; range: number }> = {
+        corpse: { name: 'Shambling Corpse', hp: 46, speed: 64, dmg: 12, range: 34 },
+        bone_archer: { name: 'Bone Archer', hp: 38, speed: 68, dmg: 14, range: 210 },
+        fog_stalker: { name: 'Fog Stalker', hp: 52, speed: 96, dmg: 16, range: 36 },
+        blight_hound: { name: 'Blight Hound', hp: 40, speed: 112, dmg: 13, range: 34 },
+        crypt_knight: { name: 'Crypt Knight', hp: 82, speed: 58, dmg: 20, range: 38 },
+        necromancer: { name: 'Necromancer', hp: 98, speed: 56, dmg: 19, range: 230 },
+        wraith: { name: 'Barrow Wraith', hp: 64, speed: 78, dmg: 17, range: 32 },
+        dire_bat: { name: 'Dire Bat', hp: 38, speed: 124, dmg: 12, range: 30 },
+        plague_rider: { name: 'Plague Rider', hp: 140, speed: 104, dmg: 24, range: 42 },
+        bandit_raider: { name: 'Highway Bandit', hp: 62, speed: 86, dmg: 17, range: 36 },
+        ash_spider: { name: 'Crypt Weaver', hp: 48, speed: 108, dmg: 15, range: 34 },
+        bone_golem: { name: 'Ossuary Colossus', hp: 175, speed: 46, dmg: 28, range: 44 },
+        mana_slime: { name: 'Azure Mana Slime', hp: 54, speed: 74, dmg: 14, range: 34 },
+        forest_dryad: { name: 'Sylvan Dryad', hp: 76, speed: 84, dmg: 18, range: 195 },
+        frost_wyvern: { name: 'Frostfang Wyvern', hp: 118, speed: 102, dmg: 22, range: 185 },
+        mire_basilisk: { name: 'Fen Basilisk', hp: 106, speed: 82, dmg: 21, range: 170 },
+        sun_griffin: { name: 'Suncrest Griffin', hp: 112, speed: 114, dmg: 23, range: 40 },
+        ember_phoenix: { name: 'Ashen Phoenix', hp: 192, speed: 98, dmg: 30, range: 220 },
+        goblin_raider: { name: 'Goblin Raider', hp: 44, speed: 98, dmg: 13, range: 34 },
+        orc_brute: { name: 'Orc Brute', hp: 112, speed: 68, dmg: 23, range: 40 },
+        kobold_scout: { name: 'Kobold Scout', hp: 50, speed: 102, dmg: 15, range: 175 },
+        mimic_chest: { name: 'Treasure Mimic', hp: 118, speed: 80, dmg: 24, range: 38 },
+        demon_general: { name: 'Abyssal Lieutenant', hp: 310, speed: 84, dmg: 32, range: 225 },
+        demon_king: { name: 'Demon King Malgorth', hp: 1450, speed: 88, dmg: 44, range: 260 },
+      };
+      let spawnIdx = 0;
+      for (const group of bp.spawns) {
+        const st = baseTable[group.kind];
+        for (let c = 0; c < group.count; c++) {
+          const ang = spawnIdx * 1.4;
+          const rad = group.kind === 'demon_king' ? 0 : 1.8 * TILE_SIZE;
+          const pt = {
+            x: cx * TILE_SIZE + 16 + Math.cos(ang) * rad,
+            y: cy * TILE_SIZE + 16 + Math.sin(ang) * rad,
+          };
+          this.ensureNotStuck(pt, 9);
+          const isDk = group.kind === 'demon_king';
+          const cycleBonus = isDk ? 1 + (this.worldSave.demonKingDefeatedCount ?? 0) * 0.45 : 1;
+          const hp = Math.round(st.hp * scale * (group.elite ? 1.32 : 1) * cycleBonus);
+          const dmg = Math.round(st.dmg * scale * (group.elite ? 1.15 : 1) * (isDk ? 1 + (this.worldSave.demonKingDefeatedCount ?? 0) * 0.25 : 1));
+          this.enemies.push({
+            id: `evmob_${ev.id}_${spawnIdx++}`,
+            kind: group.kind,
+            name: isDk
+              ? (this.worldSave.demonKingDefeatedCount ?? 0) > 0
+                ? `Ascended Malgorth (Cycle ${(this.worldSave.demonKingDefeatedCount ?? 0) + 1})`
+                : 'Demon King Malgorth'
+              : group.elite
+                ? `Dread ${st.name}`
+                : st.name,
+            bossTitle: isDk ? 'Sovereign of the Ashen Eclipse' : group.kind === 'demon_general' ? 'Vanguard of Malgorth' : undefined,
+            bossPhase: isDk ? 1 : undefined,
+            eventId: ev.id,
+            level: enemyLevel,
+            x: pt.x,
+            y: pt.y,
+            vx: 0, vy: 0, facing: 1,
+            hp,
+            maxHp: hp,
+            speed: st.speed + (group.elite ? 6 : 0),
+            damage: dmg,
+            range: st.range,
+            attackCooldown: 0.9,
+            windupTimer: 0,
+            staggerTimer: 0,
+            hitFlash: 0,
+            isBoss: Boolean(group.boss || isDk || group.kind === 'demon_general'),
+            isElite: Boolean(group.elite),
+            aiState: 'hunt',
+            aggroedByPlayer: true,
+            lastKnownX: this.player.x,
+            lastKnownY: this.player.y,
+            alertTimer: 12,
+            flankSign: spawnIdx % 2 === 0 ? 1 : -1,
+          });
+          this.spawnParticles(pt.x, pt.y, isDk ? '#ff3b2f' : '#c978ff', isDk ? 28 : 12, 120);
+        }
+      }
+      const dir = formatCompassDirection(cx - ptx, cy - pty);
+      const distM = Math.round(Math.hypot(cx - ptx, cy - pty));
+      this.camera.shake = Math.max(this.camera.shake, kind === 'demon_king_awakening' ? 1.2 : 0.45);
+      this.spawnFloatingText(this.player.x, this.player.y - 34, `${bp.title} (${dir} ${distM}m)!`, kind === 'demon_king_awakening' ? '#ff6b52' : '#f7d66d', 1.3);
+      this.callbacks.onChronicle(bp.subtitle, `${bp.title} triggered ${distM}m ${dir}! ${bp.description}`, 'omen');
+    } else {
+      // Blessing / Festival event: grant immediate drops, vitality boost, and resolve!
+      const eff = this.getEffectiveStats();
+      this.player.stamina = this.character.stats.maxStamina;
+      this.player.mana = this.character.stats.maxMana;
+      this.player.warmth = Math.min(100, this.player.warmth + 25);
+      this.player.hp = Math.min(eff.maxHp, this.player.hp + Math.round(eff.maxHp * 0.25));
+      for (const drop of bp.dropItems ?? []) {
+        this.spawnDrop(this.player.x + (Math.random() - 0.5) * 44, this.player.y + (Math.random() - 0.5) * 44, drop.id, drop.count);
+      }
+      this.spawnParticles(this.player.x, this.player.y, '#ffe082', 26, 150);
+      sfx.levelUp();
+      this.callbacks.onChronicle(bp.subtitle, `${bp.title}! ${bp.description}`, 'god');
+      this.completeActiveWorldEvent(true);
+    }
+    this.emitHud();
+    return ev;
+  }
+
+  private completeActiveWorldEvent(succeeded: boolean) {
+    const ev = this.worldSave.activeWorldEvent;
+    if (!ev) return;
+    this.worldSave.activeWorldEvent = null;
+    if (!this.worldSave.completedEvents) this.worldSave.completedEvents = [];
+    this.worldSave.completedEvents.unshift({
+      id: ev.id,
+      kind: ev.kind,
+      title: ev.title,
+      day: this.worldSave.day,
+      outcome: succeeded ? (ev.isCombat ? 'cleared' : 'blessed') : 'expired',
+    });
+    if (this.worldSave.completedEvents.length > 12) {
+      this.worldSave.completedEvents = this.worldSave.completedEvents.slice(0, 12);
+    }
+    if (succeeded) {
+      this.character.gold += ev.rewardGold;
+      if (ev.rewardSoulShards) this.character.soulShards += ev.rewardSoulShards;
+      if (ev.rewardRep) {
+        this.character.factions[ev.rewardRep.faction] =
+          (this.character.factions[ev.rewardRep.faction] ?? 0) + ev.rewardRep.amount;
+      }
+      this.addXp(ev.rewardXp);
+      this.advanceQuestProgress('event', ev.kind, 1);
+      sfx.levelUp();
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 36,
+        `Event Cleared! +${formatCurrency(ev.rewardGold)}`,
+        '#7be0a5',
+        1.25
+      );
+      const repSummary = ev.rewardRep
+        ? `, and +${ev.rewardRep.amount} ${FACTION_DETAILS[ev.rewardRep.faction]?.shortName ?? ev.rewardRep.faction} Rep`
+        : '';
+      this.callbacks.onChronicle(
+        'Event Resolved',
+        `${ev.title} resolved! Earned ${formatCurrency(ev.rewardGold)}, +${ev.rewardXp} XP${repSummary}${ev.rewardSoulShards ? `, +${ev.rewardSoulShards} Soul Shards` : ''}.`,
+        'god'
+      );
+    } else {
+      this.callbacks.onChronicle('Event Passed', `${ev.title} faded from the frontier.`, 'system');
+    }
+    this.emitHud();
+  }
+
+  public summonDemonKingShowdown(): boolean {
+    if (this.currentZone.kind !== 'overworld') {
+      this.spawnFloatingText(this.player.x, this.player.y - 24, 'Step outdoors to sound the Warhorn!', '#f29d38', 1.0);
+      return false;
+    }
+    if (this.enemies.some((e) => e.kind === 'demon_king')) {
+      this.spawnFloatingText(this.player.x, this.player.y - 24, 'Demon King Malgorth already stands before you!', '#ff6b52', 1.0);
+      return false;
+    }
+    this.worldSave.activeWorldEvent = null;
+    const ev = this.triggerWorldEvent('demon_king_awakening');
+    return Boolean(ev);
+  }
+
+  public acceptFactionContract(factionId: FactionId): Quest | null {
+    const activeForFaction = this.worldSave.quests.filter(
+      (q) => !q.claimed && q.category === 'faction' && q.factionId === factionId
+    );
+    if (activeForFaction.length >= 2) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, 'Finish an active contract for this faction first!', '#f7d66d', 0.9);
+      return null;
+    }
+    const existingTitles = this.worldSave.quests.filter((q) => !q.claimed).map((q) => q.title);
+    const q = generateFactionQuest(factionId, this.worldSave.day, this.character.stats.level, existingTitles);
+    this.worldSave.quests.push(q);
+    this.spawnFloatingText(this.player.x, this.player.y - 26, `Contract Accepted: ${q.title}`, '#f0cf7b', 1.05);
+    this.callbacks.onChronicle(
+      FACTION_DETAILS[factionId]?.name ?? factionId,
+      `Issued contract: ${q.title} — ${q.description}`,
+      'system'
+    );
+    this.emitHud();
+    return q;
+  }
+
+  public pledgeFactionAllegiance(factionId: FactionId): { ok: boolean; message: string } {
+    if (this.character.allegianceFaction === factionId) {
+      return { ok: false, message: 'Already pledged to this faction.' };
+    }
+    const detail = FACTION_DETAILS[factionId];
+    if (!detail) return { ok: false, message: 'Unknown faction.' };
+    this.character.allegianceFaction = factionId;
+    this.character.factions[factionId] = (this.character.factions[factionId] ?? 0) + 15;
+    let rivalNote = '';
+    if (detail.rival) {
+      this.character.factions[detail.rival] = (this.character.factions[detail.rival] ?? 0) - 8;
+      rivalNote = ` (${FACTION_DETAILS[detail.rival]?.shortName ?? detail.rival} -8 Rep)`;
+    }
+    const msg = `Pledged allegiance to ${detail.name}! (+15 Rep)${rivalNote}. ${detail.oathEffect}`;
+    this.callbacks.onChronicle('Allegiance Pledged', msg, 'god');
+    this.spawnFloatingText(this.player.x, this.player.y - 26, `Oath: ${detail.shortName}!`, detail.accentColor, 1.15);
+    this.emitHud();
+    return { ok: true, message: msg };
+  }
+
+  public claimQuestById(questId: string): { ok: boolean; message: string; isMain?: boolean } {
+    const q =
+      this.worldSave.quests.find((item) => item.id === questId) ??
+      this.worldSave.guildContracts.find((item) => item.id === questId);
+    if (!q || !q.completed || q.claimed) {
+      return { ok: false, message: 'Quest is not ready to claim.' };
+    }
+    const oath = getFactionOathBonuses(this.character.allegianceFaction, this.character.factions);
+    const goldGain = Math.round(q.rewardGold * oath.questRewardMult);
+    const xpGain = Math.round(q.rewardXp * oath.questRewardMult);
+    q.claimed = true;
+    this.character.gold += goldGain;
+    if (q.rewardSoulShards) {
+      this.character.soulShards += q.rewardSoulShards;
+    }
+    if (q.rewardRep) {
+      this.character.factions[q.rewardRep.faction] =
+        (this.character.factions[q.rewardRep.faction] ?? 0) + q.rewardRep.amount;
+    }
+    if (q.rewardItem) {
+      if (canFitItemInPack(this.character, q.rewardItem.id)) {
+        this.addItem(q.rewardItem.id, q.rewardItem.count);
+      } else {
+        this.spawnDrop(this.player.x, this.player.y, q.rewardItem.id, q.rewardItem.count);
+      }
+    }
+    this.addXp(xpGain);
+    sfx.levelUp();
+
+    if (q.category === 'main') {
+      const nextChap = Math.max(this.worldSave.mainQuestChapter ?? 1, (q.chapterNum ?? 1) + 1);
+      this.worldSave.mainQuestChapter = nextChap;
+      this.worldSave.quests = ensureMainQuestActive(
+        this.worldSave.quests,
+        nextChap,
+        this.worldSave.demonKingDefeatedCount ?? 0
+      );
+      const nextDef = MAIN_QUEST_CHAPTERS.find((c) => c.chapter === nextChap);
+      if (nextDef) {
+        this.callbacks.onChronicle(
+          'Main Saga Advances',
+          `${nextDef.actLabel}: "${nextDef.title}" — ${nextDef.prophecyLine}`,
+          'god'
+        );
+      }
+    }
+    this.emitHud();
+    return {
+      ok: true,
+      isMain: q.category === 'main',
+      message: `Claimed ${q.title}: +${formatCurrency(goldGain)}, +${xpGain} XP${q.rewardSoulShards ? `, +${q.rewardSoulShards} Soul Shards` : ''}.`,
+    };
+  }
+
+  private updateWorldEventsAndBosses(dt: number) {
+    if (this.forageCooldown > 0) this.forageCooldown = Math.max(0, this.forageCooldown - dt);
+    if (this.hostileTownWarnTimer > 0) this.hostileTownWarnTimer = Math.max(0, this.hostileTownWarnTimer - dt);
+    if (this.hostileGuardStrikeTimer > 0) this.hostileGuardStrikeTimer = Math.max(0, this.hostileGuardStrikeTimer - dt);
+
+    if (this.currentZone.kind !== 'overworld') return;
+
+    // Active world event countdown
+    const ev = this.worldSave.activeWorldEvent;
+    if (ev) {
+      ev.remainingSec -= dt;
+      if (ev.remainingSec <= 0) {
+        this.completeActiveWorldEvent(false);
+      }
+    } else {
+      this.worldEventTimer -= dt;
+      if (this.worldEventTimer <= 0) {
+        this.worldEventTimer = 175 + Math.random() * 65;
+        this.triggerWorldEvent();
+      }
+    }
+
+    // Proximity awakening of Demon King Malgorth at Ashcoven Altar (38, 104) in Ashen Marches on Chapter 8
+    const ptx = Math.floor(this.player.x / TILE_SIZE);
+    const pty = Math.floor(this.player.y / TILE_SIZE);
+    if (
+      this.activeRegionId === 'ashen_marches' &&
+      (this.worldSave.mainQuestChapter ?? 1) >= 8 &&
+      Math.hypot(ptx - 38, pty - 104) <= 13 &&
+      !this.enemies.some((e) => e.kind === 'demon_king') &&
+      (this.worldSave.demonKingDefeatedCount ?? 0) === 0
+    ) {
+      this.summonDemonKingShowdown();
+    }
+
+    // Hostile civilized town guard deterrence for Monster origins with negative standing
+    if (isMonsterRace(this.character.race)) {
+      const nearTown = this.towns.find((t) => Math.hypot(t.tx - ptx, t.ty - pty) <= 10.5);
+      if (nearTown) {
+        const tf = this.getTownFaction(nearTown);
+        if (isCivilizedSettlementHostile(this.character.race, tf, this.character.factions)) {
+          if (this.hostileTownWarnTimer <= 0) {
+            this.hostileTownWarnTimer = 9;
+            this.spawnFloatingText(
+              this.player.x,
+              this.player.y - 32,
+              `${nearTown.name} despises monsters! Seek a Monster Warren!`,
+              '#ff6b52',
+              1.1
+            );
+            const warren = getMonsterSettlementForRegion(this.activeRegionId);
+            this.callbacks.onChronicle(
+              `${nearTown.name} Watch`,
+              `Guards shout: "A monster inside the walls! Drive it back!" (Improve ${FACTION_DETAILS[tf]?.shortName ?? tf} Rep >= 0, or trade safely at ${warren.name}.)`,
+              'omen'
+            );
+          }
+          const nearGuard = this.npcs.find(
+            (n) =>
+              !n.recruited &&
+              !n.dead &&
+              !n.insideZoneId &&
+              n.occupation === 'guard' &&
+              n.factionId !== 'monster_horde' &&
+              Math.hypot(n.x - this.player.x, n.y - this.player.y) <= 165
+          );
+          if (nearGuard && this.hostileGuardStrikeTimer <= 0 && !this.player.stealthing) {
+            const distG = Math.hypot(nearGuard.x - this.player.x, nearGuard.y - this.player.y);
+            const ang = Math.atan2(this.player.y - nearGuard.y, this.player.x - nearGuard.x);
+            if (distG > 42) {
+              this.tryMoveEntity(nearGuard, Math.cos(ang) * 95 * dt, Math.sin(ang) * 95 * dt, 9, undefined, true);
+              nearGuard.facing = Math.cos(ang) >= 0 ? 1 : -1;
+            } else {
+              this.hostileGuardStrikeTimer = 1.6;
+              this.applyDamageToPlayer(8 + Math.floor(this.character.stats.level * 1.2));
+              this.spawnFloatingText(nearGuard.x, nearGuard.y - 22, 'Be gone, beast!', '#ff8b6b', 0.9);
+            }
+          }
+        }
+      }
+    }
   }
 
   private applyDamageToPlayer(rawDmg: number, attacker?: Enemy) {
@@ -11444,6 +12293,59 @@ export class GameSimulation {
       this.currentZone.kind === 'overworld'
         ? this.strongholds.find((s) => Math.hypot(s.tx - tx, s.ty - ty) <= 18)
         : undefined;
+    const nearWarren =
+      this.currentZone.kind === 'overworld'
+        ? this.worldStore.monsterSettlements.find((w) => Math.hypot(w.tx - tx, w.ty - ty) <= 11)
+        : undefined;
+    let monsterTownHint: string | null = null;
+    if (this.currentZone.kind === 'overworld' && !nearWarren && this.worldStore.monsterSettlements.length > 0) {
+      const w = this.worldStore.monsterSettlements[0];
+      const wDist = Math.round(Math.hypot(w.tx - tx, w.ty - ty));
+      const wDir = formatCompassDirection(w.tx - tx, w.ty - ty);
+      monsterTownHint = `${w.name} ${wDir} (${wDist}m)`;
+    }
+
+    // Active nearby boss bar (prioritize Demon King Malgorth, then Abyssal Lieutenant, then closest boss <= 18 tiles)
+    const demonKingMob = this.enemies.find((e) => e.kind === 'demon_king');
+    const otherBossMob =
+      demonKingMob ??
+      this.enemies.find(
+        (e) =>
+          e.isBoss &&
+          Math.hypot(e.x - this.player.x, e.y - this.player.y) <= (e.kind === 'demon_general' ? 26 : 16) * TILE_SIZE
+      );
+    let activeBoss: HudSnapshot['activeBoss'] = null;
+    if (otherBossMob) {
+      const dkPhase =
+        otherBossMob.kind === 'demon_king'
+          ? getDemonKingPhaseInfo(otherBossMob.hp, otherBossMob.maxHp)
+          : null;
+      activeBoss = {
+        name: otherBossMob.name,
+        title:
+          otherBossMob.bossTitle ??
+          (otherBossMob.kind === 'demon_king'
+            ? 'Sovereign of the Ashen Eclipse'
+            : otherBossMob.kind === 'demon_general'
+              ? 'Vanguard of Malgorth'
+              : 'Frontier Boss'),
+        hp: Math.max(0, Math.ceil(otherBossMob.hp)),
+        maxHp: Math.max(1, Math.ceil(otherBossMob.maxHp)),
+        phase: dkPhase?.phase,
+        phaseLabel: dkPhase?.label,
+        barGradient: dkPhase?.barGradient,
+        level: otherBossMob.level,
+        kind: otherBossMob.kind,
+      };
+    }
+
+    const activeEv = this.worldSave.activeWorldEvent;
+    const evInRegion = activeEv && activeEv.regionId === this.activeRegionId && this.currentZone.kind === 'overworld';
+    const eventDistanceTiles = evInRegion ? Math.round(Math.hypot(activeEv.centerTx - tx, activeEv.centerTy - ty)) : null;
+    const eventDirection = evInRegion ? formatCompassDirection(activeEv.centerTx - tx, activeEv.centerTy - ty) : null;
+
+    const mainQ = this.worldSave.quests.find((q) => q.category === 'main' && !q.claimed) ?? null;
+    const raceDef = RACES[this.character.race] ?? RACES.human;
     const enc = this.getEncumbranceState();
     const env = this.getEnvironmentSurvivalInfo();
     const regionDef = getRegionDef(this.activeRegionId);
@@ -11471,11 +12373,13 @@ export class GameSimulation {
       weather: this.worldSave.weather,
       biomeLabel:
         zoneLabel ??
-        (nearStronghold
-          ? `★ ${nearStronghold.name}`
-          : nearTown
-            ? nearTown.name
-            : getBiomeLabel(this.getBiome(tx, ty))),
+        (nearWarren
+          ? nearWarren.name
+          : nearStronghold
+            ? `★ ${nearStronghold.name}`
+            : nearTown
+              ? nearTown.name
+              : getBiomeLabel(this.getBiome(tx, ty))),
       coords: { tx, ty },
       stealthing: this.player.stealthing,
       blocking: this.player.blocking,
@@ -11489,7 +12393,7 @@ export class GameSimulation {
       detectedClass: this.character.specializedClass || detectFightingStyle(this.character.combatStyle),
       skillPoints: this.character.stats.skillPoints,
       activeMount: this.character.activeMount,
-      townHint,
+      townHint: isMonsterRace(this.character.race) ? monsterTownHint ?? townHint : townHint,
       zoneLabel,
       zoneKind: this.currentZone.kind,
       carryWeight: enc.weight,
@@ -11512,6 +12416,31 @@ export class GameSimulation {
       hasBed: homeStatus.hasBed,
       pregnancy: this.worldSave.pregnancy ? { ...this.worldSave.pregnancy } : null,
       pendingAdoption: this.worldSave.pendingAdoption ? { ...this.worldSave.pendingAdoption } : null,
+      activeBoss,
+      activeWorldEvent: activeEv ? { ...activeEv } : null,
+      eventDistanceTiles,
+      eventDirection,
+      activeMainQuest: mainQ
+        ? {
+            id: mainQ.id,
+            title: mainQ.title,
+            actLabel: mainQ.actLabel,
+            progress: mainQ.progress,
+            targetCount: mainQ.targetCount,
+            completed: mainQ.completed,
+          }
+        : null,
+      originKind: getOriginKind(this.character.race),
+      heroTitle: getIsekaiHeroTitle(
+        this.character.race,
+        this.worldSave.mainQuestChapter ?? 1,
+        this.worldSave.demonKingDefeatedCount ?? 0,
+        this.character.stats.level
+      ),
+      monsterTownHint,
+      demonKingDefeatedCount: this.worldSave.demonKingDefeatedCount ?? 0,
+      forageCooldown: this.forageCooldown,
+      canForageLand: Boolean(raceDef.canForageLand),
     });
   }
 
@@ -13526,6 +14455,9 @@ export class GameSimulation {
   }
 
   public buyItemFromNpcVendor(npc: WorldNPC, itemId: string, count: number): { ok: boolean; message: string } {
+    if (isAnimalRace(this.character.race)) {
+      return { ok: false, message: 'Wild animals cannot trade with coin — live off the land using Forage (Z)!' };
+    }
     const personalRel = this.getNpcRelationship(npc);
     if (personalRel.affinity <= -35) {
       return { ok: false, message: `${npc.name.split(' ')[0]} refuses personal trade over bad blood (Affinity ${personalRel.affinity}).` };
@@ -13552,6 +14484,9 @@ export class GameSimulation {
   }
 
   public sellItemToNpcVendor(npc: WorldNPC, itemId: string, count: number): { ok: boolean; message: string } {
+    if (isAnimalRace(this.character.race)) {
+      return { ok: false, message: 'Wild animals cannot trade with coin — live off the land using Forage (Z)!' };
+    }
     const personalRel = this.getNpcRelationship(npc);
     if (personalRel.affinity <= -35) {
       return { ok: false, message: `${npc.name.split(' ')[0]} refuses to buy from a bitter rival.` };
@@ -13755,6 +14690,9 @@ export class GameSimulation {
   }
 
   public buyItemAtMarketStall(itemId: string, count: number): { ok: boolean; message: string } {
+    if (isAnimalRace(this.character.race)) {
+      return { ok: false, message: 'Wild animals cannot trade at market stalls — forage off the land (Z)!' };
+    }
     if (!Number.isSafeInteger(count) || count <= 0) {
       return { ok: false, message: 'Select a valid quantity to buy.' };
     }
@@ -13780,6 +14718,9 @@ export class GameSimulation {
   }
 
   public sellItemAtMarketStall(itemId: string, count: number): { ok: boolean; message: string } {
+    if (isAnimalRace(this.character.race)) {
+      return { ok: false, message: 'Wild animals cannot trade at market stalls — forage off the land (Z)!' };
+    }
     if (!Number.isSafeInteger(count) || count <= 0) {
       return { ok: false, message: 'Select a valid quantity to sell.' };
     }
@@ -14931,6 +15872,7 @@ export class GameSimulation {
       npcName: elderName,
       npcRole: elderNpc?.roleTitle ?? `Elder of ${town.name}`,
       npcPersona: elderNpc?.persona ?? `Steward of ${town.name}, coordinating trade caravans and frontier defense.`,
+      npcGender: elderNpc?.gender,
       occupation: 'elder',
       race: elderNpc?.race,
       townName: town.name,
@@ -14943,6 +15885,10 @@ export class GameSimulation {
       canTrade: false,
       canRecruit: false,
       playerName: this.character.name,
+      playerGender: this.character.gender ?? 'male',
+      playerRace: this.character.race,
+      playerClass: this.character.specializedClass ?? undefined,
+      playerHpPct: Math.round((this.player.hp / Math.max(1, this.getEffectiveStats().maxHp)) * 100),
       playerLevel: this.character.stats.level,
       playerMessage: clean,
       shortages: shortageNames,
@@ -15323,6 +16269,7 @@ export class GameSimulation {
       action,
       day: this.worldSave.day,
       playerName: this.character.name,
+      playerGender: this.character.gender ?? 'male',
       currentSpouseNpcId: this.worldSave.spouseNpcId ?? null,
       childrenCount: this.getChildren().length,
       hasEnclosedHouse: homeStatus.hasHouse,
@@ -15431,7 +16378,7 @@ export class GameSimulation {
 
     this.consumeItem(itemId, 1);
     const prevStatus = rel.status;
-    const reaction = getGiftReaction(npc, itemId, rel, this.character.name);
+    const reaction = getGiftReaction(npc, itemId, rel, this.character.name, this.character.gender ?? 'male');
     rel.giftsToday += 1;
     rel.affinity = Math.max(-100, Math.min(100, rel.affinity + reaction.affinityDelta));
     rel.romance = Math.max(0, Math.min(100, rel.romance + reaction.romanceDelta));
@@ -15484,7 +16431,7 @@ export class GameSimulation {
   public interactWithChild(childId: string, action: ChildCareActionId) {
     const child = this.getChildren().find((c) => c.id === childId);
     if (!child) return null;
-    const res = performChildCareAction(child, action, this.worldSave.day, this.character.name);
+    const res = performChildCareAction(child, action, this.worldSave.day, this.character.name, this.character.gender ?? 'male');
     this.addXp(res.xpBonus);
     sfx.catchFish();
     this.spawnParticles(child.x, child.y - 6, '#f7b2d9', 8, 45);

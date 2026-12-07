@@ -26,6 +26,7 @@ import {
 import {
   AdoptionPendingState,
   BackpackId,
+  CharacterGender,
   CharacterSave,
   DialoguePromptCategory,
   DMDialogueResponse,
@@ -75,6 +76,7 @@ import { ITEM_SPRITES } from '../engine/pixelArt';
 import {
   generateDialogue,
   generateNpcGreeting,
+  getNpcProfileSummary,
   getProfessionTradeCatalog,
   getQuestionDeckForNpc,
   getTeachableRecipesForNpc,
@@ -145,7 +147,14 @@ interface DialogueModalProps {
   homeStatus?: { hasHouse: boolean; hasBed: boolean };
   pregnancy?: PregnancyState | null;
   pendingAdoption?: AdoptionPendingState | null;
-  townPeerNames?: Array<{ id: string; name: string; roleTitle: string; occupation?: WorldNPC['occupation'] }>;
+  playerHpPct?: number;
+  townPeerNames?: Array<{
+    id: string;
+    name: string;
+    roleTitle: string;
+    occupation?: WorldNPC['occupation'];
+    gender?: CharacterGender;
+  }>;
   relationsMap?: Record<string, NpcRelationship>;
   onSocialAction?: (npcId: string, action: SocialActionId) => SocialExecutionResult | null;
   onGiveGift?: (npcId: string, itemId: string) => {
@@ -199,6 +208,7 @@ export function DialogueModal({
   homeStatus,
   pregnancy = null,
   pendingAdoption = null,
+  playerHpPct,
   townPeerNames = [],
   relationsMap = {},
   onSocialAction,
@@ -261,17 +271,33 @@ export function DialogueModal({
 
   const childrenNames = useMemo(() => childrenList.map((c) => c.name), [childrenList]);
 
+  const profileSummary = useMemo(
+    () =>
+      getNpcProfileSummary({
+        npcId: npc.id,
+        npcName: npc.name,
+        occupation: npc.occupation,
+        race: npc.race,
+        gender: npc.gender,
+        townName: resolvedTownName,
+        faction: npc.faction,
+      }),
+    [npc.id, npc.name, npc.occupation, npc.race, npc.gender, resolvedTownName, npc.faction]
+  );
+
   const baseChatMeta = useMemo(
     () => ({
       npcId: npc.id,
       npcName: npc.name,
       npcRole: npc.roleTitle,
       npcPersona: npc.persona,
+      npcGender: npc.gender,
       occupation: npc.occupation,
       race: npc.race,
       townName: resolvedTownName,
       isAtTavern,
       isElder: npc.isElder,
+      npcSchedulePhase: npc.schedulePhase,
       faction: npc.faction,
       factionName: factionMeta.name,
       factionStanding: standing,
@@ -280,6 +306,10 @@ export function DialogueModal({
       canTrade: npc.canTrade && !discount.hostile && relState.affinity > -35 && professionCatalog.length > 0,
       canRecruit: npc.canRecruit && !npc.recruited && !discount.hostile && relState.affinity > -35,
       playerName,
+      playerGender: character.gender ?? 'male',
+      playerRace: character.race,
+      playerClass: character.specializedClass ?? undefined,
+      playerHpPct,
       playerLevel,
       season: seasonLabel,
       shortages: shortageNames,
@@ -296,9 +326,11 @@ export function DialogueModal({
       npc.name,
       npc.roleTitle,
       npc.persona,
+      npc.gender,
       npc.occupation,
       npc.race,
       npc.isElder,
+      npc.schedulePhase,
       npc.faction,
       npc.canTrade,
       npc.canRecruit,
@@ -309,6 +341,10 @@ export function DialogueModal({
       standing,
       factionRep,
       character.allegianceFaction,
+      character.gender,
+      character.race,
+      character.specializedClass,
+      playerHpPct,
       discount.hostile,
       relState,
       spouseNpcId,
@@ -521,6 +557,8 @@ export function DialogueModal({
                   </>
                 )}
                 <span>{npc.roleTitle}</span>
+                <span aria-hidden="true">·</span>
+                <span className="italic text-[#d6cab3]">{profileSummary.traitLabel}</span>
                 {isAtTavern && (
                   <>
                     <span aria-hidden="true">·</span>

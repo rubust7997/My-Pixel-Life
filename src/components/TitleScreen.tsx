@@ -19,8 +19,14 @@ import {
   VolumeX,
   Wifi,
 } from 'lucide-react';
-import { CharacterGender, CharacterSave, RaceId, WorldSave } from '../types/game';
+import { CharacterGender, CharacterSave, PlayableOriginKind, RaceId, WorldSave } from '../types/game';
 import { RACES } from '../engine/catalog';
+import {
+  ALL_RACE_IDS,
+  ANIMAL_RACE_IDS,
+  HUMANOID_RACE_IDS,
+  MONSTER_RACE_IDS,
+} from '../engine/isekaiSaga';
 import { buildWebSocketUrl } from '../engine/multiplayer';
 import { LayeredHeroIcon, RacePaperDollPreview } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
@@ -70,7 +76,11 @@ const RANDOM_REALM_NAMES = [
   'Sunward Marches',
 ];
 
-const RACE_IDS: RaceId[] = ['human', 'elf', 'dwarf', 'ashborn'];
+const ORIGIN_GROUPS: Array<{ id: PlayableOriginKind; label: string; races: RaceId[] }> = [
+  { id: 'humanoid', label: `Humanoid (${HUMANOID_RACE_IDS.length})`, races: HUMANOID_RACE_IDS },
+  { id: 'monster', label: `Monster (${MONSTER_RACE_IDS.length})`, races: MONSTER_RACE_IDS },
+  { id: 'animal', label: `Wild Animal (${ANIMAL_RACE_IDS.length})`, races: ANIMAL_RACE_IDS },
+];
 
 type MenuView =
   | 'home'
@@ -159,6 +169,7 @@ export function TitleScreen({
   // New Game (Character & Realm Creation) state
   const [useExistingHero, setUseExistingHero] = useState(false);
   const [draftHeroName, setDraftHeroName] = useState('');
+  const [originTab, setOriginTab] = useState<PlayableOriginKind>('humanoid');
   const [draftRace, setDraftRace] = useState<RaceId>('human');
   const [draftGender, setDraftGender] = useState<CharacterGender>('male');
   const [previewAngle, setPreviewAngle] = useState<'left' | 'center' | 'right'>('center');
@@ -726,13 +737,44 @@ export function TitleScreen({
                         </div>
                       </div>
 
-                      {/* Race Selection Grid */}
-                      <div>
-                        <div className="text-[11px] font-mono-tabular uppercase tracking-[0.16em] text-[#d6be92] mb-1.5">
-                          Lineage
+                      {/* Race & Origin Selection Tabs + Grid */}
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-[11px] font-mono-tabular uppercase tracking-[0.16em] text-[#d6be92]">
+                            Origin &amp; Lineage
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1">
+                            {ORIGIN_GROUPS.map((grp) => {
+                              const active = originTab === grp.id;
+                              return (
+                                <button
+                                  key={grp.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setOriginTab(grp.id);
+                                    if (!grp.races.includes(draftRace)) {
+                                      setDraftRace(grp.races[0]);
+                                    }
+                                  }}
+                                  className={`px-2.5 py-1 text-[10px] font-display font-bold uppercase tracking-wider border cursor-pointer whitespace-nowrap transition-colors ${
+                                    active
+                                      ? grp.id === 'monster'
+                                        ? 'bg-[#2b4218] border-[#a3d95b] text-[#efffd4]'
+                                        : grp.id === 'animal'
+                                          ? 'bg-[#423015] border-[#e6be6c] text-[#fff4d6]'
+                                          : 'bg-[#8f5e20] border-[#f0cd7e] text-[#fff4d6]'
+                                      : 'bg-[#15100c] border-[#4a3622] text-[#bfa77e] hover:border-[#8c6738]'
+                                  }`}
+                                >
+                                  {grp.label}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {RACE_IDS.map((rid) => {
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-0.5">
+                          {(ORIGIN_GROUPS.find((g) => g.id === originTab)?.races ?? HUMANOID_RACE_IDS).map((rid) => {
                             const r = RACES[rid];
                             const selected = draftRace === rid;
                             return (
@@ -740,14 +782,14 @@ export function TitleScreen({
                                 key={rid}
                                 type="button"
                                 onClick={() => setDraftRace(rid)}
-                                className={`p-2.5 border-2 text-left flex items-center gap-3 cursor-pointer transition-colors ${
+                                className={`p-2 border-2 text-left flex items-center gap-2.5 cursor-pointer transition-colors ${
                                   selected
                                     ? 'bg-[#2c1f14] border-[#e6be6c] text-[#f9ebd0]'
                                     : 'bg-[#15100c] border-[#4a3622] text-[#cbb690] hover:border-[#8c6738]'
                                 }`}
                               >
-                                <div className="w-10 h-12 shrink-0 flex items-center justify-center bg-[#0d0a08] border border-[#493522]">
-                                  <RacePaperDollPreview race={rid} gender={draftGender} size={36} />
+                                <div className="w-10 h-11 shrink-0 flex items-center justify-center bg-[#0d0a08] border border-[#493522]">
+                                  <RacePaperDollPreview race={rid} gender={draftGender} size={34} />
                                 </div>
                                 <div className="min-w-0">
                                   <div className="font-display text-xs font-bold tracking-wide truncate">
@@ -761,6 +803,24 @@ export function TitleScreen({
                             );
                           })}
                         </div>
+
+                        {/* Plain-text trait & origin limitation callout */}
+                        {(draftRaceDef.traitSummary || draftRaceDef.limitations) && (
+                          <div className="border-t border-[#4a3622]/70 pt-2 space-y-1 text-[11px] leading-snug">
+                            {draftRaceDef.traitSummary && (
+                              <div className="text-[#a8dba0]">
+                                <span className="font-semibold text-[#d6f5d0]">Trait:</span>{' '}
+                                {draftRaceDef.traitSummary}
+                              </div>
+                            )}
+                            {draftRaceDef.limitations && (
+                              <div className="text-[#f0a575]">
+                                <span className="font-semibold text-[#f5b98e]">Limitation:</span>{' '}
+                                {draftRaceDef.limitations}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </>
                   ) : (
@@ -1067,19 +1127,19 @@ export function TitleScreen({
                       </button>
                     ))}
                   </div>
-                  <div className="flex items-center gap-1">
-                    {RACE_IDS.map((rid) => (
+                  <div className="flex flex-wrap items-center gap-1 w-full pt-1">
+                    {ALL_RACE_IDS.map((rid) => (
                       <button
                         key={rid}
                         type="button"
                         onClick={() => setRosterRace(rid)}
-                        className={`px-2.5 py-1.5 text-xs border cursor-pointer whitespace-nowrap ${
+                        className={`px-2 py-1 text-[11px] border cursor-pointer whitespace-nowrap ${
                           rosterRace === rid
                             ? 'bg-[#8f5e20] border-[#f0cd7e] text-[#fff4d6] font-semibold'
-                            : 'bg-[#1a130e] border-[#4b3723] text-[#c4ad86]'
+                            : 'bg-[#1a130e] border-[#4b3723] text-[#c4ad86] hover:border-[#8c6738]'
                         }`}
                       >
-                        {RACES[rid].name.split(' ').slice(-1)[0]}
+                        {RACES[rid].name}
                       </button>
                     ))}
                   </div>

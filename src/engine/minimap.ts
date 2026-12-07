@@ -4,7 +4,9 @@ import { shadeMinimapColorForElevation } from './terrainLandscape';
 export type MinimapMarkerKind =
   | 'hearth'
   | 'town'
+  | 'monster_town'
   | 'stronghold'
+  | 'event'
   | 'crypt'
   | 'chest'
   | 'caravan'
@@ -23,7 +25,7 @@ export interface MinimapMarker {
 
 export interface MinimapBearing {
   label: string;
-  kind: 'hearth' | 'town' | 'stronghold';
+  kind: 'hearth' | 'town' | 'stronghold' | 'monster_town' | 'event';
   dir: string;
   dist: number;
   angle: number;
@@ -184,7 +186,7 @@ export function computeOffMapBearings(
   centerTx: number,
   centerTy: number,
   radius: number,
-  targets: Array<{ label: string; kind: 'hearth' | 'town' | 'stronghold'; tx: number; ty: number }>,
+  targets: Array<{ label: string; kind: 'hearth' | 'town' | 'stronghold' | 'monster_town' | 'event'; tx: number; ty: number }>,
   limit = 3
 ): MinimapBearing[] {
   const candidates: MinimapBearing[] = [];
@@ -212,7 +214,9 @@ export function computeOffMapBearings(
 const MARKER_STYLE: Record<MinimapMarkerKind, { color: string; size: number; stroke?: string }> = {
   hearth: { color: '#ff9238', size: 5, stroke: '#160d06' },
   town: { color: '#f2cf78', size: 5, stroke: '#160d06' },
+  monster_town: { color: '#a3d95b', size: 5, stroke: '#101f07' },
   stronghold: { color: '#6dd689', size: 5, stroke: '#0c1c11' },
+  event: { color: '#ff5c4d', size: 5, stroke: '#210705' },
   crypt: { color: '#c484f5', size: 4, stroke: '#170c22' },
   stair: { color: '#c484f5', size: 4, stroke: '#170c22' },
   gate: { color: '#5ce1f5', size: 5, stroke: '#0c1c24' },
@@ -281,7 +285,16 @@ export function drawMinimapCanvas(
     const ey = Math.round(mid + (sin / denom) * edgePad);
     ctx.fillStyle = '#0d0906';
     ctx.fillRect(ex - 3, ey - 3, 6, 6);
-    ctx.fillStyle = b.kind === 'hearth' ? '#ff9842' : b.kind === 'stronghold' ? '#6dd689' : '#f2cf78';
+    ctx.fillStyle =
+      b.kind === 'hearth'
+        ? '#ff9842'
+        : b.kind === 'monster_town'
+        ? '#a3d95b'
+        : b.kind === 'event'
+        ? '#ff5c4d'
+        : b.kind === 'stronghold'
+        ? '#6dd689'
+        : '#f2cf78';
     ctx.fillRect(ex - 2, ey - 2, 4, 4);
   }
 

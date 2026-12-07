@@ -1,7 +1,18 @@
 import { useMemo, useState } from 'react';
-import { X } from 'lucide-react';
-import { AdoptionPendingState, ChronicleEntry, FamilyChild, NpcRelationship, PregnancyState, Quest } from '../types/game';
+import { Flame, Skull, Sparkles, X } from 'lucide-react';
+import {
+  ActiveWorldEvent,
+  AdoptionPendingState,
+  ChronicleEntry,
+  CompletedWorldEventRecord,
+  FamilyChild,
+  NpcRelationship,
+  PregnancyState,
+  Quest,
+  WorldEventKind,
+} from '../types/game';
 import { getChildStageLabel, RELATION_STATUS_META } from '../engine/npcRelations';
+import { FACTION_DETAILS, MAIN_QUEST_CHAPTERS } from '../engine/isekaiSaga';
 import { CoinAmount } from './CoinAmount';
 import {
   PixelCornerRivets,
@@ -28,7 +39,14 @@ interface JournalPauseModalProps {
   heroName?: string;
   heroLevel?: number;
   heroClass?: string;
+  heroTitle?: string;
   killsTotal?: number;
+  mainQuestChapter?: number;
+  demonKingDefeatedCount?: number;
+  activeWorldEvent?: ActiveWorldEvent | null;
+  completedEvents?: CompletedWorldEventRecord[];
+  onTriggerWorldEvent?: (kind?: WorldEventKind) => void;
+  onSummonDemonKing?: () => void;
   showHillStairIndicators?: boolean;
   onToggleHillStairIndicators?: () => void;
   muted?: boolean;
@@ -43,7 +61,7 @@ interface JournalPauseModalProps {
   onClose: () => void;
 }
 
-type TomeTab = 'active' | 'claimed' | 'relations' | 'chronicle' | 'options';
+type TomeTab = 'saga' | 'active' | 'claimed' | 'events' | 'relations' | 'chronicle' | 'options';
 
 export function JournalPauseModal({
   mode,
@@ -63,7 +81,14 @@ export function JournalPauseModal({
   heroName,
   heroLevel,
   heroClass,
+  heroTitle,
   killsTotal,
+  mainQuestChapter = 1,
+  demonKingDefeatedCount = 0,
+  activeWorldEvent = null,
+  completedEvents = [],
+  onTriggerWorldEvent,
+  onSummonDemonKing,
   showHillStairIndicators = true,
   onToggleHillStairIndicators,
   muted = false,
@@ -84,7 +109,11 @@ export function JournalPauseModal({
     () =>
       quests
         .filter((q) => !q.claimed)
-        .sort((a, b) => Number(b.completed) - Number(a.completed)),
+        .sort((a, b) => {
+          const readyDiff = Number(b.completed) - Number(a.completed);
+          if (readyDiff !== 0) return readyDiff;
+          return Number(b.category === 'main') - Number(a.category === 'main');
+        }),
     [quests]
   );
   const claimedQuests = useMemo(() => quests.filter((q) => q.claimed), [quests]);
@@ -92,6 +121,38 @@ export function JournalPauseModal({
     () => activeQuests.filter((q) => q.completed && !q.claimed).length,
     [activeQuests]
   );
+
+  const completedSagaCount = Math.min(
+    MAIN_QUEST_CHAPTERS.length,
+    MAIN_QUEST_CHAPTERS.filter((ch) => {
+      const q = quests.find((item) => item.id === ch.id);
+      return q ? q.claimed : ch.chapter < mainQuestChapter;
+    }).length
+  );
+  const activeChapterDef =
+    MAIN_QUEST_CHAPTERS.find((c) => c.chapter === mainQuestChapter) ??
+    MAIN_QUEST_CHAPTERS[MAIN_QUEST_CHAPTERS.length - 1];
+
+  const formatTimer = (sec: number) => {
+    const clamped = Math.max(0, Math.ceil(sec));
+    const m = Math.floor(clamped / 60);
+    const s = clamped % 60;
+    return `${m}:${s.toString().padStart(2, '0')}`;
+  };
+
+  const getQuestCategoryKicker = (q: Quest): string => {
+    if (q.category === 'main') {
+      return q.actLabel ? `Main Saga · ${q.actLabel}` : 'Main Saga';
+    }
+    if (q.category === 'faction') {
+      const fname = q.factionId ? FACTION_DETAILS[q.factionId]?.shortName ?? q.factionId : 'Order';
+      return `Faction · ${fname}`;
+    }
+    if (q.category === 'event') return 'Frontier Event';
+    if (q.category === 'bounty') return 'Guild Bounty';
+    if (q.category === 'side') return 'Side Contract';
+    return 'Realm Contract';
+  };
 
   const listQuests = tab === 'claimed' ? claimedQuests : activeQuests;
 
@@ -214,8 +275,10 @@ export function JournalPauseModal({
             <div className="flex flex-wrap items-center gap-1 border-b border-[#8c6b3f]/55 pb-2 shrink-0">
               {(
                 [
+                  { id: 'saga', label: `Saga (${completedSagaCount}/${MAIN_QUEST_CHAPTERS.length})` },
                   { id: 'active', label: `Active (${activeQuests.length})` },
                   { id: 'claimed', label: `Claimed (${claimedQuests.length})` },
+                  { id: 'events', label: activeWorldEvent ? 'Events • Live' : `Events (${completedEvents.length})` },
                   { id: 'relations', label: `Relations (${relationships.length + childrenList.length})` },
                   { id: 'chronicle', label: `Chronicle (${chronicles.length})` },
                   { id: 'options', label: 'Options' },
@@ -227,7 +290,7 @@ export function JournalPauseModal({
                     key={t.id}
                     type="button"
                     onClick={() => setTab(t.id)}
-                    className={`px-2.5 py-1 text-xs font-display font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    className={`px-2 py-1 text-[11px] font-display font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                       isSelected
                         ? 'bg-[#6e1a17] text-[#fcf1d4] border border-[#3d0e0c] shadow-[inset_0_1px_0_rgba(255,212,175,0.28)]'
                         : 'text-[#4a321c] hover:bg-[#c9b082]/60 border border-transparent'
@@ -241,7 +304,233 @@ export function JournalPauseModal({
 
             {/* Scrollable Parchment Index List */}
             <div className="flex-1 min-h-0 overflow-y-auto rpg-parchment-scroll pr-1.5 mt-2 divide-y divide-[#8c6b3f]/35">
-              {tab === 'options' ? (
+              {tab === 'saga' ? (
+                <div className="py-2 space-y-3 text-[#2d1e12]">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[#4a321c] font-semibold">
+                      <span>Chronicle of the Demon Sovereign</span>
+                      <span>
+                        {completedSagaCount} / {MAIN_QUEST_CHAPTERS.length} Chapters
+                      </span>
+                    </div>
+                    <div className="h-2.5 bg-[#c2a779] border border-[#5c4022] p-[1px]">
+                      <div
+                        className="h-full"
+                        style={{
+                          width: `${Math.round((completedSagaCount / Math.max(1, MAIN_QUEST_CHAPTERS.length)) * 100)}%`,
+                          background: 'linear-gradient(90deg, #7d1917 0%, #c9882c 100%)',
+                        }}
+                      />
+                    </div>
+                    {activeChapterDef && (
+                      <p className="text-[11px] italic text-[#5c3b1e] leading-snug pt-0.5">
+                        &ldquo;{activeChapterDef.prophecyLine}&rdquo;
+                      </p>
+                    )}
+                    <div className="text-[10px] font-mono-tabular text-[#61472c]">
+                      4 Acts · Demon King Malgorth Defeated:{' '}
+                      <span className="font-bold text-[#6e1a17]">{demonKingDefeatedCount}</span>
+                    </div>
+                  </div>
+
+                  <div className="divide-y divide-[#8c6b3f]/35 border-t border-b border-[#8c6b3f]/45">
+                    {MAIN_QUEST_CHAPTERS.map((ch) => {
+                      const matchingQuest = quests.find((q) => q.id === ch.id);
+                      const isClaimed = matchingQuest ? matchingQuest.claimed : ch.chapter < mainQuestChapter;
+                      const isReady = Boolean(matchingQuest && matchingQuest.completed && !matchingQuest.claimed);
+                      const isActive =
+                        !isClaimed &&
+                        (Boolean(matchingQuest) || ch.chapter === mainQuestChapter);
+                      const isLocked = !isClaimed && !isActive;
+
+                      return (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          disabled={!matchingQuest}
+                          onClick={() => {
+                            if (matchingQuest) setSelectedQuestId(matchingQuest.id);
+                          }}
+                          className={`w-full text-left py-2 px-1.5 flex items-center justify-between gap-2 transition-colors ${
+                            matchingQuest
+                              ? selectedQuest?.id === matchingQuest.id
+                                ? 'bg-[#c4a673]/55 cursor-pointer'
+                                : 'hover:bg-[#cfb485]/40 cursor-pointer'
+                              : 'opacity-55 cursor-default'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-mono-tabular text-[#6e1a17] font-semibold truncate">
+                              {ch.actLabel}
+                            </div>
+                            <div className="font-display text-xs font-bold text-[#24150a] truncate">
+                              {ch.title}
+                            </div>
+                            <div className="text-[10px] font-mono-tabular text-[#573d24]">
+                              {isClaimed
+                                ? 'Sealed & Completed'
+                                : isReady
+                                  ? 'Ready to Claim!'
+                                  : isActive && matchingQuest
+                                    ? `${matchingQuest.progress}/${matchingQuest.targetCount} · Active`
+                                    : isLocked
+                                      ? 'Locked — finish prior chapter'
+                                      : 'Awaiting awakening'}
+                            </div>
+                          </div>
+                          {isClaimed ? (
+                            <PixelWaxSeal variant="emerald" size={18} title="Completed" />
+                          ) : isReady ? (
+                            <PixelWaxSeal variant="gold" size={18} title="Ready to claim" />
+                          ) : isActive ? (
+                            <PixelWaxSeal variant="crimson" size={18} title="Active chapter" />
+                          ) : (
+                            <span className="text-[10px] font-mono-tabular text-[#7a6042] px-1">
+                              Ch.{ch.chapter}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {onSummonDemonKing && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSummonDemonKing();
+                        onClose();
+                      }}
+                      className="rpg-btn-crimson w-full py-2 px-3 text-[11px] font-display font-bold tracking-wide inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Skull className="w-3.5 h-3.5 shrink-0" />
+                      <span>Sound Sovereign&apos;s Warhorn (Summon Demon King)</span>
+                    </button>
+                  )}
+                </div>
+              ) : tab === 'events' ? (
+                <div className="py-2 space-y-3 text-[#2d1e12]">
+                  {activeWorldEvent ? (
+                    <div className="p-2.5 bg-[#c9ab78]/55 border border-[#7a2920] space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-mono-tabular font-bold uppercase text-[#7a1916] inline-flex items-center gap-1">
+                          <Flame className="w-3 h-3" /> Active Event
+                        </span>
+                        <span className="text-[11px] font-mono-tabular font-bold text-[#3b1b12]">
+                          {formatTimer(activeWorldEvent.remainingSec)}
+                        </span>
+                      </div>
+                      <div className="font-display text-sm font-bold text-[#24150a]">
+                        {activeWorldEvent.title}
+                      </div>
+                      <div className="text-[11px] italic text-[#5c3b1e]">
+                        {activeWorldEvent.subtitle}
+                      </div>
+                      <p className="text-[11px] text-[#352212] leading-snug">
+                        {activeWorldEvent.description}
+                      </p>
+                      <div className="text-[11px] font-mono-tabular text-[#4a321c] pt-1 border-t border-[#8c6b3f]/45 flex flex-wrap items-center justify-between gap-1">
+                        <span>
+                          {activeWorldEvent.objectiveLabel}:{' '}
+                          <strong>
+                            {activeWorldEvent.progress}/{activeWorldEvent.targetCount}
+                          </strong>
+                        </span>
+                        <span>
+                          ({activeWorldEvent.centerTx}, {activeWorldEvent.centerTy})
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] font-mono-tabular text-[#4a3118]">
+                        <span className="inline-flex items-center gap-1 bg-[#2b1d12] px-1.5 py-0.5 border border-[#7c5c32]">
+                          <CoinAmount copper={activeWorldEvent.rewardGold} />
+                        </span>
+                        <span>+{activeWorldEvent.rewardXp} XP</span>
+                        {activeWorldEvent.rewardSoulShards ? (
+                          <span className="text-[#5d267a] font-semibold">
+                            +{activeWorldEvent.rewardSoulShards} Soul Shards
+                          </span>
+                        ) : null}
+                        {activeWorldEvent.rewardRep && (
+                          <span>
+                            +{activeWorldEvent.rewardRep.amount}{' '}
+                            {FACTION_DETAILS[activeWorldEvent.rewardRep.faction]?.shortName ??
+                              activeWorldEvent.rewardRep.faction}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] italic text-[#5c4329]">
+                      The frontier is quiet right now. Scout a dynamic event or invoke an Abyssal Rift to test your mettle.
+                    </p>
+                  )}
+
+                  {onTriggerWorldEvent && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onTriggerWorldEvent();
+                          onClose();
+                        }}
+                        className="px-2.5 py-2 bg-[#3b2214] hover:bg-[#522f1c] border border-[#8c6534] text-[#f5e3ba] text-[11px] font-display font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-[#f2cf78]" />
+                        Scout Frontier Event
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onTriggerWorldEvent('crimson_rift');
+                          onClose();
+                        }}
+                        className="px-2.5 py-2 bg-[#5c1614] hover:bg-[#781f1c] border border-[#a83e36] text-[#fce8e3] text-[11px] font-display font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Flame className="w-3.5 h-3.5 text-[#f59c7f]" />
+                        Invoke Abyssal Rift
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5 pt-1 border-t border-[#8c6b3f]/45">
+                    <div className="font-display text-xs font-bold text-[#3b2214]">
+                      Recent Frontier Events ({completedEvents.length})
+                    </div>
+                    {completedEvents.length === 0 ? (
+                      <p className="text-[11px] italic text-[#5c4329]">
+                        No completed world events recorded in this realm yet.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-[#8c6b3f]/35">
+                        {[...completedEvents].reverse().slice(0, 12).map((rec) => (
+                          <div
+                            key={rec.id}
+                            className="py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-display font-bold text-[#24150a] truncate block">
+                                {rec.title}
+                              </span>
+                              <span className="text-[10px] font-mono-tabular text-[#61472c]">
+                                Day {rec.day}
+                              </span>
+                            </div>
+                            <span
+                              className={`text-[10px] font-mono-tabular font-bold uppercase shrink-0 ${
+                                rec.outcome === 'cleared' || rec.outcome === 'blessed'
+                                  ? 'text-[#1f5e32]'
+                                  : 'text-[#8c1b18]'
+                              }`}
+                            >
+                              {rec.outcome}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : tab === 'options' ? (
                 <div className="py-2 space-y-3 text-[#2d1e12]">
                   {onToggleHillStairIndicators && (
                     <div className="flex items-start justify-between gap-3 py-2 border-b border-[#8c6b3f]/35">
@@ -496,11 +785,13 @@ export function JournalPauseModal({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-[11px] font-mono-tabular text-[#6e1a17] font-semibold">
+                      {getQuestCategoryKicker(selectedQuest)}
+                      <span className="mx-1.5 text-[#8c6b3f]" aria-hidden="true">·</span>
                       {selectedQuest.claimed
-                        ? 'Sealed & Claimed Deed'
+                        ? 'Sealed & Claimed'
                         : selectedQuest.completed
-                          ? 'Completed Contract — Awaiting Seal'
-                          : 'Active Realm Contract'}
+                          ? 'Awaiting Seal'
+                          : 'Active'}
                     </div>
                     <h3 className="font-display text-xl font-bold text-[#24150a] leading-snug mt-0.5 text-balance">
                       {selectedQuest.title}
@@ -528,6 +819,12 @@ export function JournalPauseModal({
                   </span>
                   {selectedQuest.description.slice(1)}
                 </p>
+
+                {selectedQuest.hintText && (
+                  <p className="clear-both text-xs italic text-[#593c20] border-l-2 border-[#8c6534] pl-2.5 leading-relaxed">
+                    {selectedQuest.hintText}
+                  </p>
+                )}
 
                 {/* Progress Tally Meter */}
                 <div className="pt-2 space-y-1.5 clear-both">
@@ -561,10 +858,17 @@ export function JournalPauseModal({
                       <CoinAmount copper={selectedQuest.rewardGold} />
                     </span>
                     <span className="font-semibold text-[#5e3a10]">+{selectedQuest.rewardXp} Experience</span>
+                    {selectedQuest.rewardSoulShards ? (
+                      <span className="font-semibold text-[#5c2575]">
+                        +{selectedQuest.rewardSoulShards} Soul Shards
+                      </span>
+                    ) : null}
                     {selectedQuest.rewardRep && (
                       <span className="text-[#4a3118]">
                         +{selectedQuest.rewardRep.amount}{' '}
-                        {selectedQuest.rewardRep.faction.replace('_', ' ')} standing
+                        {FACTION_DETAILS[selectedQuest.rewardRep.faction]?.name ??
+                          selectedQuest.rewardRep.faction.replace('_', ' ')}{' '}
+                        standing
                       </span>
                     )}
                   </div>
@@ -605,6 +909,7 @@ export function JournalPauseModal({
             <div className="pt-4 mt-4 border-t border-[#8c6b3f]/45 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono-tabular text-[#61472c]">
               <span>
                 {heroName ? `${heroName} · Lv.${heroLevel ?? 1} ${heroClass ?? ''}` : 'Folio II · Contract Sheet'}
+                {heroTitle ? ` · ${heroTitle}` : ''}
                 {killsTotal !== undefined ? ` · ${killsTotal} foes felled` : ''}
               </span>
               <span>Folio II</span>

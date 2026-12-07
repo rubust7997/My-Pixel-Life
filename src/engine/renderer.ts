@@ -4464,29 +4464,42 @@ export function renderGameWorld(
     actors.push({
       y: en.y,
       draw: () => {
+        const isDemonKing = en.kind === 'demon_king';
+        const isDemonGen = en.kind === 'demon_general';
         const isWideMob =
+          isDemonKing ||
+          isDemonGen ||
+          en.kind === 'orc_brute' ||
           en.kind === 'plague_rider' ||
           en.kind === 'frost_wyvern' ||
           en.kind === 'sun_griffin' ||
           en.kind === 'ember_phoenix' ||
           en.kind === 'mire_basilisk';
-        ctx.fillStyle = en.kind === 'ember_phoenix' ? 'rgba(255, 110, 28, 0.28)' : 'rgba(0,0,0,0.45)';
-        ctx.fillRect(en.x - (isWideMob ? 14 : 10), en.y + 10, isWideMob ? 28 : 20, 5);
+        const barLift = isDemonKing ? 28 : isDemonGen ? 12 : en.kind === 'orc_brute' ? 5 : 0;
+        ctx.fillStyle = isDemonKing
+          ? 'rgba(180, 22, 42, 0.42)'
+          : en.kind === 'ember_phoenix' || isDemonGen
+            ? 'rgba(255, 110, 28, 0.28)'
+            : 'rgba(0,0,0,0.45)';
+        const shadowW = isDemonKing ? 44 : isWideMob ? 28 : 20;
+        ctx.fillRect(en.x - shadowW / 2, en.y + (isDemonKing ? 13 : 10), shadowW, isDemonKing ? 7 : 5);
 
         if (en.windupTimer > 0) {
           ctx.strokeStyle =
-            en.kind === 'necromancer'
-              ? '#b678db'
-              : en.kind === 'frost_wyvern' || en.kind === 'mana_slime'
-                ? '#7aeaff'
-                : en.kind === 'forest_dryad' || en.kind === 'mire_basilisk'
-                  ? '#6be87a'
-                  : en.kind === 'ember_phoenix' || en.kind === 'sun_griffin'
-                    ? '#ffae3b'
-                    : '#e05545';
-          ctx.lineWidth = 2;
+            isDemonKing || isDemonGen
+              ? '#ff4d2e'
+              : en.kind === 'necromancer'
+                ? '#b678db'
+                : en.kind === 'frost_wyvern' || en.kind === 'mana_slime'
+                  ? '#7aeaff'
+                  : en.kind === 'forest_dryad' || en.kind === 'mire_basilisk'
+                    ? '#6be87a'
+                    : en.kind === 'ember_phoenix' || en.kind === 'sun_griffin'
+                      ? '#ffae3b'
+                      : '#e05545';
+          ctx.lineWidth = isDemonKing ? 3 : 2;
           ctx.beginPath();
-          ctx.arc(en.x, en.y, (isWideMob ? 19 : 16) + Math.sin(state.time * 28) * 2, 0, Math.PI * 2);
+          ctx.arc(en.x, en.y - (isDemonKing ? 8 : 0), (isDemonKing ? 34 : isWideMob ? 19 : 16) + Math.sin(state.time * 28) * 2, 0, Math.PI * 2);
           ctx.stroke();
         } else if (en.kind === 'crypt_knight' && en.staggerTimer <= 0 && en.aiState === 'hunt') {
           const guardAng = en.lookAngle ?? (en.facing >= 0 ? 0 : Math.PI);
@@ -4504,31 +4517,37 @@ export function renderGameWorld(
 
         if (en.hitFlash > 0) {
           ctx.fillStyle = 'rgba(255,255,255,0.55)';
-          ctx.fillRect(en.x - 11, en.y - 22, 22, 32);
+          const hw = isDemonKing ? 22 : 11;
+          ctx.fillRect(en.x - hw, en.y - 22 - barLift, hw * 2, 32 + barLift);
         }
         if (en.staggerTimer > 0) {
           ctx.fillStyle = '#f7d66d';
           ctx.font = '700 10px monospace';
           ctx.textAlign = 'center';
-          ctx.fillText('STAGGER', en.x, en.y - 35);
+          ctx.fillText('STAGGER', en.x, en.y - 35 - barLift);
         } else if (en.aiState === 'flee') {
           ctx.fillStyle = '#f29d38';
           ctx.font = '700 9px monospace';
           ctx.textAlign = 'center';
-          ctx.fillText('FLEE', en.x, en.y - 35);
+          ctx.fillText('FLEE', en.x, en.y - 35 - barLift);
         }
         if (en.hp < en.maxHp || en.isBoss || en.isElite || en.level > 1) {
-          ctx.fillStyle = en.isBoss ? '#f7d66d' : en.isElite ? '#f29d38' : '#b8b3a8';
-          ctx.font = '600 9px "JetBrains Mono", monospace';
+          ctx.fillStyle = isDemonKing ? '#ff8b6b' : en.isBoss ? '#f7d66d' : en.isElite ? '#f29d38' : '#b8b3a8';
+          ctx.font = isDemonKing ? '700 10px "JetBrains Mono", monospace' : '600 9px "JetBrains Mono", monospace';
           ctx.textAlign = 'center';
-          const tag = en.isElite && !en.isBoss ? `★Lv.${en.level}` : `Lv.${en.level}`;
-          ctx.fillText(tag, en.x, en.y - (en.hp < en.maxHp ? 32 : 26));
+          const tag = isDemonKing
+            ? `MALGORTH Lv.${en.level}`
+            : en.isElite && !en.isBoss
+              ? `★Lv.${en.level}`
+              : `Lv.${en.level}`;
+          ctx.fillText(tag, en.x, en.y - (en.hp < en.maxHp ? 32 : 26) - barLift);
         }
         if (en.hp < en.maxHp) {
+          const bw = isDemonKing ? 48 : isDemonGen ? 36 : 28;
           ctx.fillStyle = '#141013';
-          ctx.fillRect(en.x - 14, en.y - 28, 28, 4);
-          ctx.fillStyle = en.isElite ? '#f29d38' : '#e05545';
-          ctx.fillRect(en.x - 13, en.y - 27, Math.round(26 * (en.hp / en.maxHp)), 2);
+          ctx.fillRect(en.x - bw / 2, en.y - 28 - barLift, bw, isDemonKing ? 5 : 4);
+          ctx.fillStyle = isDemonKing ? '#ff4d2e' : en.isElite ? '#f29d38' : '#e05545';
+          ctx.fillRect(en.x - bw / 2 + 1, en.y - 27 - barLift, Math.round((bw - 2) * Math.max(0, en.hp / en.maxHp)), isDemonKing ? 3 : 2);
         }
       },
     });

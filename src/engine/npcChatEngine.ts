@@ -1,4 +1,5 @@
 import {
+  CharacterGender,
   DialoguePromptCategory,
   DialoguePromptOption,
   DMDialogueResponse,
@@ -7,6 +8,17 @@ import {
   RaceId,
   WorldNPC,
 } from '../types/game';
+import {
+  ARCHETYPE_META,
+  buildGenderTokens,
+  getGenderPairCamaraderieLines,
+  getGenderPairFlirtPool,
+  getNpcCharacterProfile,
+  getRaceBanterLine,
+  NAMED_NPC_PROFILES,
+  resolveNpcGender,
+  resolvePlayerGender,
+} from './npcProfiles';
 import { buildNpcNeighborGossip, clampAffinity, clampRomance, computeRelationStatus, RELATION_STATUS_META } from './npcRelations';
 
 export type StandingTier = 'hostile' | 'neutral' | 'friendly' | 'honored' | 'exalted';
@@ -40,6 +52,13 @@ export type ChatIntentId =
   | 'mounts_caravans'
   | 'magic_alchemy'
   | 'personal_life'
+  | 'hobbies_dreams'
+  | 'food_favorite'
+  | 'past_memory'
+  | 'pet_animals'
+  | 'song_music'
+  | 'night_fears'
+  | 'ask_opinion'
   | 'player_progress'
   | 'apology_standing'
   | 'compliment_thanks'
@@ -59,11 +78,13 @@ export interface OfflineChatContext {
   npcName: string;
   npcRole: string;
   npcPersona: string;
+  npcGender?: CharacterGender;
   occupation?: WorldNPC['occupation'];
   race?: RaceId;
   townName?: string;
   isAtTavern?: boolean;
   isElder?: boolean;
+  npcSchedulePhase?: WorldNPC['schedulePhase'];
   faction: string;
   factionName: string;
   factionStanding: string;
@@ -72,6 +93,10 @@ export interface OfflineChatContext {
   canTrade: boolean;
   canRecruit: boolean;
   playerName: string;
+  playerGender?: CharacterGender;
+  playerRace?: RaceId;
+  playerClass?: string;
+  playerHpPct?: number;
   playerLevel: number;
   playerMessage: string;
   season?: string;
@@ -81,7 +106,13 @@ export interface OfflineChatContext {
   relation?: NpcRelationship;
   isSpouse?: boolean;
   childrenNames?: string[];
-  townPeerNames?: Array<{ id: string; name: string; roleTitle: string; occupation?: WorldNPC['occupation'] }>;
+  townPeerNames?: Array<{
+    id: string;
+    name: string;
+    roleTitle: string;
+    occupation?: WorldNPC['occupation'];
+    gender?: CharacterGender;
+  }>;
   relationsMap?: Record<string, NpcRelationship>;
   lastTopic?: string;
   recentReplyIds?: string[];
@@ -96,6 +127,24 @@ export interface OfflineChatContext {
     structures: number;
     colonists: number;
     kills: number;
+  };
+}
+
+export function getNpcProfileSummary(params: {
+  npcId?: string;
+  npcName: string;
+  occupation?: WorldNPC['occupation'];
+  race?: RaceId;
+  gender?: CharacterGender;
+  townName?: string;
+  faction?: string;
+}): { traitLabel: string; archetypeLabel: string; gender: CharacterGender } {
+  const gender = resolveNpcGender(params.npcId, params.npcName, params.gender);
+  const profile = getNpcCharacterProfile({ ...params, gender });
+  return {
+    traitLabel: profile.traitLabel,
+    archetypeLabel: ARCHETYPE_META[profile.archetype].label,
+    gender,
   };
 }
 
@@ -187,6 +236,21 @@ function getEffectiveRoleKey(ctx: OfflineChatContext): string {
   return 'villager';
 }
 
+function resolveCtxProfile(ctx: OfflineChatContext) {
+  const npcGender = resolveNpcGender(ctx.npcId, ctx.npcName, ctx.npcGender);
+  const playerGender = resolvePlayerGender(ctx.playerGender);
+  const profile = getNpcCharacterProfile({
+    npcId: ctx.npcId,
+    npcName: ctx.npcName,
+    occupation: ctx.occupation,
+    race: ctx.race,
+    gender: npcGender,
+    townName: ctx.townName,
+    faction: isCovenNpc(ctx) ? 'coven' : ctx.faction,
+  });
+  return { npcGender, playerGender, profile };
+}
+
 function fillTemplate(template: string, ctx: OfflineChatContext): string {
   const firstName = ctx.npcName.split(' ')[0] || ctx.npcName;
   const town = ctx.townName || 'the frontier';
@@ -208,27 +272,61 @@ function fillTemplate(template: string, ctx: OfflineChatContext): string {
       ? ctx.childrenNames.join(' and ')
       : 'our little ones';
 
-  return template
-    .replace(/\{player\}/g, ctx.playerName)
-    .replace(/\{npc\}/g, ctx.npcName)
-    .replace(/\{npcFirst\}/g, firstName)
-    .replace(/\{role\}/g, ctx.npcRole)
-    .replace(/\{faction\}/g, ctx.factionName)
-    .replace(/\{standing\}/g, ctx.factionStanding)
-    .replace(/\{town\}/g, town)
-    .replace(/\{biome\}/g, biome)
-    .replace(/\{region\}/g, region)
-    .replace(/\{weather\}/g, weather)
-    .replace(/\{phase\}/g, ctx.worldContext.phase.toLowerCase())
-    .replace(/\{season\}/g, season)
-    .replace(/\{day\}/g, String(ctx.worldContext.day))
-    .replace(/\{level\}/g, String(ctx.playerLevel))
-    .replace(/\{kills\}/g, String(ctx.worldContext.kills))
-    .replace(/\{structures\}/g, String(ctx.worldContext.structures))
-    .replace(/\{colonists\}/g, String(ctx.worldContext.colonists))
-    .replace(/\{shortage\}/g, shortageText)
-    .replace(/\{surplus\}/g, surplusText)
-    .replace(/\{children\}/g, childrenText);
+  const { npcGender, playerGender, profile } = resolveCtxProfile(ctx);
+  const isSpouse = Boolean(ctx.isSpouse || ctx.relation?.married);
+  const gTokens = buildGenderTokens({
+    playerGender,
+    npcGender,
+    npcRace: ctx.race,
+    playerRace: ctx.playerRace,
+    isSpouse,
+  });
+
+  const tokenMap: Record<string, string> = {
+    ...gTokens,
+    player: ctx.playerName,
+    npc: ctx.npcName,
+    npcFirst: firstName,
+    role: ctx.npcRole,
+    faction: ctx.factionName,
+    standing: ctx.factionStanding,
+    town,
+    biome,
+    region,
+    weather,
+    phase: ctx.worldContext.phase.toLowerCase(),
+    season,
+    day: String(ctx.worldContext.day),
+    level: String(ctx.playerLevel),
+    kills: String(ctx.worldContext.kills),
+    structures: String(ctx.worldContext.structures),
+    colonists: String(ctx.worldContext.colonists),
+    shortage: shortageText,
+    surplus: surplusText,
+    children: childrenText,
+    favDish: profile.favoriteDish,
+    hobby: profile.hobby,
+    memory: profile.treasuredMemory,
+    peeve: profile.petPeeve,
+    secret: profile.secret,
+    animalNote: profile.animalNote,
+    musicTaste: profile.musicTaste,
+    nightFear: profile.nightFear,
+    traitLabel: profile.traitLabel.toLowerCase(),
+    playerClass: ctx.playerClass || 'wanderer',
+  };
+
+  // Run twice in case a profile token itself contains {player} / {nHis} / {pLad}
+  const replacePass = (s: string) =>
+    s.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, key: string) =>
+      Object.prototype.hasOwnProperty.call(tokenMap, key) ? tokenMap[key] : ''
+    );
+
+  let out = replacePass(replacePass(template)).replace(/\s{2,}/g, ' ').trim();
+  if (out.endsWith('...')) {
+    out = `${out.slice(0, -3).trimEnd()}.`;
+  }
+  return out;
 }
 
 // ============================================================================
@@ -335,6 +433,126 @@ const RIDDLES: RiddleDef[] = [
     winReply: 'Aye, the Ashen Phoenix! Even hunters from Cinderkeep speak its name in a hush.',
     loseReply: 'The Ashen Phoenix of the volcanic marches! Pray you carry frost steel if you ever meet one.',
   },
+  {
+    id: 'riddle_honey',
+    question:
+      'A thousand winged daughters build me inside woven straw, summer locks its sunshine inside my jar, and even a hundred winters cannot turn me sour. What am I?',
+    answerPattern: /\b(honey|honeycomb|nectar|mead)\b/i,
+    correctLabel: 'Honey',
+    choices: [
+      { label: 'Golden honey', text: 'That is golden honey!' },
+      { label: 'Barley flour', text: 'Could it be barley flour?' },
+      { label: 'Pine resin', text: 'Is it pine resin?' },
+      { label: 'Give up', text: 'I give up — tell me the answer.' },
+    ],
+    winReply: 'Sweet answer, {pLad}! Sealed golden honey outlasts kings and warms every winter loaf.',
+    loseReply: 'The apiarist would chuckle — it is golden honey! Pressed straight from woven straw skeps.',
+  },
+  {
+    id: 'riddle_bridge',
+    question:
+      'I have strong wooden legs standing in cold water all day and night, yet I never move a single pace — and travelers walk cleanly across my back. What am I?',
+    answerPattern: /\b(bridge|pier|crossing|dock)\b/i,
+    correctLabel: 'A bridge',
+    choices: [
+      { label: 'A bridge', text: 'A wooden bridge!' },
+      { label: 'A ferryman', text: 'Is it a ferryman?' },
+      { label: 'A river trout', text: 'A river trout?' },
+      { label: 'Tell me', text: 'I give up on that riddle.' },
+    ],
+    winReply: 'Right across the ford, {player}! Every caravan blesses a stout timber bridge.',
+    loseReply: 'Not quite, {pLad} — a bridge! Holds its breath in icy water so your boots stay dry.',
+  },
+  {
+    id: 'riddle_candle',
+    question:
+      'I stand tall when young, grow short when old, weep quiet golden tears, and trade my own life just to push back your dark. What am I?',
+    answerPattern: /\b(candle|taper|wax|torch)\b/i,
+    correctLabel: 'A candle',
+    choices: [
+      { label: 'A beeswax candle', text: 'A candle!' },
+      { label: 'An icicle', text: 'Is it an icicle?' },
+      { label: 'An elder', text: 'A village elder?' },
+      { label: 'Give up', text: 'Stumped me. What is it?' },
+    ],
+    winReply: 'Clever heart, {player}! A humble beeswax candle shrinks away so folk can read past dusk.',
+    loseReply: 'A poetic one, eh {pLad}? The answer is a candle — especially clean beeswax tapers!',
+  },
+  {
+    id: 'riddle_wind',
+    question:
+      'I spin the miller’s heavy sails, snatch careless hats off tavern porches, howl through Frostfang cracks, yet no knight has ever seen my face. What am I?',
+    answerPattern: /\b(wind|breeze|gale|gust|air)\b/i,
+    correctLabel: 'The wind',
+    choices: [
+      { label: 'The wind', text: 'That must be the wind!' },
+      { label: 'A grave wraith', text: 'Is it a grave wraith?' },
+      { label: 'A snow owl', text: 'A snow owl?' },
+      { label: 'Give up', text: 'I surrender — tell me!' },
+    ],
+    winReply: 'Sharp wits, {pLad}! The wind feeds the windmill by day and tests our shutters by night.',
+    loseReply: 'Gone with the breeze — the answer is the wind itself!',
+  },
+  {
+    id: 'riddle_key',
+    question:
+      'I have iron teeth yet never chew bread, sleep quietly inside your pouch, and turn with a single twist to welcome you home. What am I?',
+    answerPattern: /\b(key|latch|lockpick)\b/i,
+    correctLabel: 'A key',
+    choices: [
+      { label: 'A house key', text: 'A key!' },
+      { label: 'A saw blade', text: 'A carpenter saw?' },
+      { label: 'A wolf hound', text: 'A guard hound?' },
+      { label: 'Give up', text: 'No clue — what is it?' },
+    ],
+    winReply: 'Unlocked it straight away, {player}! Nothing feels finer after a storm than a key turning in your own door.',
+    loseReply: 'Hah, had you picturing jaws — it is simply a house key!',
+  },
+  {
+    id: 'riddle_bell',
+    question:
+      'I wear a skirt of bronze, swing high above the gate, stay silent on fair days, and shout louder than twenty guards whenever a Blood Moon rises. What am I?',
+    answerPattern: /\b(bell|chime|gong)\b/i,
+    correctLabel: 'The watch bell',
+    choices: [
+      { label: 'A watch bell', text: 'The town watch bell!' },
+      { label: 'A banner flag', text: 'A guild banner?' },
+      { label: 'A courier horn', text: 'A brass horn?' },
+      { label: 'Give up', text: 'I give up — tell me.' },
+    ],
+    winReply: 'Rings true as bronze, {player}! The watch bell saves lives every red night.',
+    loseReply: 'Close call, {pLad} — it is the town watch bell hanging above the gate!',
+  },
+  {
+    id: 'riddle_seed',
+    question:
+      'Bury me deep in dark mud and I wake up tall and green; hide me safely in a dry silver box and I sleep without ever dreaming. What am I?',
+    answerPattern: /\b(seed|acorn|grain|kernel|wheat)\b/i,
+    correctLabel: 'A seed',
+    choices: [
+      { label: 'A seed', text: 'A seed!' },
+      { label: 'A skeleton', text: 'An undead bone?' },
+      { label: 'A silver coin', text: 'A silver coin?' },
+      { label: 'Give up', text: 'Stumped me — tell me!' },
+    ],
+    winReply: 'Well sown, {player}! A humble seed holds an entire harvest waiting for rain.',
+    loseReply: 'Every farmer grins at that one — it is a seed waiting for damp earth!',
+  },
+  {
+    id: 'riddle_echo',
+    question:
+      'I speak every tongue across the five provinces, answer the instant you shout across Ashcrag Quarry, yet vanish the very moment you fall quiet. What am I?',
+    answerPattern: /\b(echo|voice|reverberation)\b/i,
+    correctLabel: 'An echo',
+    choices: [
+      { label: 'An echo', text: 'The answer is an echo!' },
+      { label: 'A parrot', text: 'Could it be a parrot?' },
+      { label: 'A gossiper', text: 'A village gossiper?' },
+      { label: 'Give up', text: 'I give up — what is it?' },
+    ],
+    winReply: 'Spot on, {pLad}! Careful shouting secrets near high hills — echoes never keep them!',
+    loseReply: 'Hah — tempting to say a tavern gossiper, yet the answer is an echo!',
+  },
 ];
 
 // ============================================================================
@@ -407,63 +625,70 @@ const ROLE_GREETINGS: Record<string, string[]> = {
     'Wheat, barley, and stout sacks stitched tight. Ask if you want trade, work, or news from the farmsteads.',
   ],
   carpenter: [
-    'Sawdust in my beard and fresh oak planks on the trestle. Building a house, furnishing a room, or needing timber?',
+    '{nGrooming} and fresh oak planks on the trestle. Building a house, furnishing a room, or needing timber, {pLad}?',
     'A tight roof and a sturdy cupboard turn four bare walls into a real home, {player}. What can I craft or talk about?',
     'Measure twice, swing the mallet once — saved my thumbs more times than I can count. What’s on your mind?',
+    '{nEmoteWipe} Good timber hums when the plane glides straight. Need planks, pegs, or building talk, {player}?',
   ],
   tanner: [
-    'Excuse the smell of pine resin and oak bark — curing leather was never a perfume trade! What brings you in?',
+    'Excuse the smell of pine resin and oak bark — curing leather was never a perfume trade! What brings you in, {pLad}?',
     'Strong leather straps hold every breastplate together, {player}. Need hides, cloth bolts, or a roomier pack?',
     'A soft gambeson under cold iron saves your ribs twice over. Care to browse wares or ask about the craft?',
+    'Fresh wool combed and supple hides stretched tight — ready to outlast the {weather}, {player}?',
   ],
   lumberjack: [
-    'Fresh pine resin sticks to everything, including bad luck! Need seasoned timber, fencing, or news from the woods?',
+    'Fresh pine resin sticks to everything, including bad luck! Need seasoned timber, fencing, or news from the woods, {pLad}?',
     'Just stacked another cord of oak outside {town}. Those ancient trees take a stout axe, don’t they, {player}?',
     'Watch the falling canopy when you chop in the {biome}. What brings you to the timber yard?',
   ],
   miner: [
-    'Coal dust washes off eventually — mostly! Looking for granite, ore veins, or warnings about what lurks underground?',
+    'Coal dust washes off eventually — mostly! Looking for granite, ore veins, or warnings about what lurks underground, {pLad}?',
     'Tapped a ringing iron seam just yesterday. What brings you near the quarry on Day {day}, {player}?',
     'Keep a lantern lit and a pickaxe sharp when delving deep. Fancy ore talk, work, or cavern rumors?',
   ],
   stablemaster: [
-    'Easy there, lad... ah, welcome, {player}! The mounts are restless with the {weather}. Looking for tack or road reports?',
-    'Good boots wear out, good saddles carry you across five provinces. How do the roads treat you today?',
+    'Easy there, {pLad}... ah, welcome, {player}! The mounts are restless with the {weather}. Looking for tack or road reports?',
+    'Good boots wear out, good saddles carry you across five provinces. How do the roads treat you today, {pLad}?',
     'If you mend a bridge or cobble a lane, every rider in {town} blesses your name. What can I tell you?',
   ],
   scholar: [
-    'Ah, forgive the ink on my sleeves! I was cataloging ley-line notes across {region}. What question brings you here?',
+    'Ah, forgive the ink on my sleeves! I was cataloging ley-line notes across {region}. What question brings you here, {pLad}?',
     'Curiosity is a lamp in dark times, {player}. Ask of the provinces, mythical beasts, runes, or the old crown.',
     'A traveler who asks questions survives twice as long as one who only swings a blade. Speak freely.',
   ],
   elder: [
-    'Well met in {town}, {player}. On Day {day}, {faction} needs steady hands and sharp eyes alike. How may I counsel you?',
+    'Well met in {town}, {player}. On Day {day}, {faction} needs steady hands and sharp eyes alike. How may I counsel you, {pLad}?',
     'Caravans, granaries, and palisades — the ledger never truly closes. What matter brings you before the elder?',
     'Walk freely within our gates, {player}. Would you hear of {town}’s needs, distant provinces, or tasks waiting to be done?',
   ],
   guard: [
-    'Eyes on the treeline, {player}. All quiet inside {town} for now — need directions, combat tips, or bounty work?',
-    'Keep your blade clear of townsfolk and aimed at the fog, and we’ll get along fine. What do you need?',
+    'Eyes on the treeline, {player}. All quiet inside {town} for now — need directions, combat tips, or bounty work, {pShield}?',
+    'Keep your blade clear of townsfolk and aimed at the fog, and we’ll get along fine. What do you need, {pLad}?',
     'Long shift on the watch, so a friendly word goes a fair way. What’s moving out beyond the walls?',
   ],
   merchant: [
     'Coin clinks sweeter than steel clashing, eh {player}? My ledger is open — buying, selling, or hunting market rumors?',
-    'Just tallied the {town} exchange rates. Between shortages and caravan routes, there’s silver to be made if you know where to look!',
+    'Just tallied the {town} exchange rates. Between shortages and caravan routes, there’s silver to be made if you know where to look, {pLad}!',
     'Welcome, savvy traveler! A good backpack and sharper eyes are worth ten knights on the frontier. What interests you?',
   ],
   villager: [
-    'Nice to see a fresh face walking {town}’s lanes! How are things holding up out past the gates, {player}?',
-    'Another day upright and under a roof — can’t ask much more in {region}. Want to trade a word or two?',
+    'Nice to see a fresh face walking {town}’s lanes! How are things holding up out past the gates, {pLad}?',
+    'Another day upright and under a roof — can’t ask much more in {region}. Want to trade a word or two, {player}?',
     'Between chores, weather, and strange lights in the woods, there’s always plenty to talk about. What’s on your mind?',
   ],
 };
 
 const TAVERN_GREETINGS: string[] = [
   'Hah! Grab a stool beside me, {player} — first toast tonight is to everyone still breathing in {town}!',
-  'Work can wait till dawn! Care to share a drink, swap rumors, or try your luck at a tavern riddle?',
+  'Work can wait till dawn, {pLad}! Care to share a drink, swap rumors, or try your luck at a tavern riddle?',
   'Nothing beats the crackle of the taproom fire after a long shift. What brings you into the tavern tonight, {player}?',
-  'Careful, the honey mead here sneaks up faster than a fog stalker! Sit a spell and tell me how the frontier treats you.',
+  'Careful, the honey mead here sneaks up faster than a fog stalker! Sit a spell and tell me how the frontier treats you, {pLad}.',
   'Cheers, {player}! Even in a world of ash and wyverns, a warm flagon and good company still win the evening.',
+  '{nEmoteLaugh} Look who escaped the {weather} right on time! Pull up a chair, {pPretty} {pLad}, before the stewpot scrapes bottom!',
+  'Boots drying by the fender, fiddle tuning in the corner, and {player} walks in — finest evening all {season}!',
+  'I promised myself just one small mug tonight, {pLad}... right up until you arrived with good company!',
+  'To full granaries, dry roofs, and brave souls like you keeping the gate standing, {player}!',
+  'Leave the heavy pack by the hearthstone, {pLad} — tonight calls for tall tales, warm cider, and easy laughs!',
 ];
 
 const ROLE_CRAFT_TIPS: Record<string, string[]> = {
@@ -604,6 +829,38 @@ const RACE_NOTES: Record<RaceId, string[]> = {
   ashborn: [
     'Ashborn blood runs warm even when frost gales rattle the shutters — folks here stare at first, then thank us when the braziers hold.',
     'We carry a spark of the volcanic marches inside our chest. Maybe that is why your reborn ember feels oddly familiar, {player}.',
+  ],
+  goblin: [
+    'Heheh! Human folk call us pests, {player}, yet we build snug warrens out of half a timber and two shiny rivets!',
+    'In Grotfang Warren nobody judges your ears or nose — bring meat, coin, or copper scrap and you eat by the big fire.',
+  ],
+  orc: [
+    'Strength speaks cleaner than parchment! Our tusks scared the Demon King’s envoys right back across the volcanic ridge.',
+    'Free orcs bow to no throne, human or demonic. Swing true and drink deep, {player}!',
+  ],
+  slime: [
+    '*blub-blub* Living mana feels strange at first, does it not? Still, nobody beats a slime when it comes to shrugging off cold rain!',
+    'Elder Bloop says a clever slime can outlive ten mortal kings if it stays curious and avoids fireballs.',
+  ],
+  kobold: [
+    'Yip! Shiny vein, sturdy beam, clever snare — kobolds keep every warren supplied while the big folk boast!',
+    'You have good eyes for rock and brass, {player}. Dragon blood runs faint in us, sure, yet the spark still bites.',
+  ],
+  skeleton: [
+    'No lungs to catch chill, no stomach to grumble — though I do miss the smell of fresh rye bread on a winter morning.',
+    'Not every risen bone dances on a necromancer’s string, {player}. Some of us chose our own road.',
+  ],
+  wolf: [
+    'The wild pack respects quiet paws and a sharp nose. Stay downwind of the blight-beasts and the woods will feed you.',
+  ],
+  bear: [
+    'Thick fur laughs at Frostfang gales. Few bandits dare argue with an awakened bear on a narrow path.',
+  ],
+  deer: [
+    'Meadow grass, clear river water, and legs swifter than any warhorse — the Verdant Circle speaks fondly of awakened stags.',
+  ],
+  crow: [
+    'Ravens see every ambush before a town watchman finishes yawning. Keep your wings dry and your talons keen!',
   ],
 };
 
@@ -966,15 +1223,26 @@ const TOPIC_POOLS: Record<string, { mood: string; lines: string[]; followUp?: st
   joke_story: {
     mood: 'Amused',
     lines: [
-      'Alright, quick one: Why did the skeleton refuse to cross Grimford Bridge at night? He didn’t have the guts! ...Hah, tough crowd in the {biome}!',
+      'Alright, quick one: Why did the skeleton refuse to cross Grimford Bridge at night? He didn’t have the guts! {nEmoteLaugh} Tough crowd in the {biome}!',
       'True story — well, mostly true: an apprentice once tried to smelt honey with iron ore hoping to make a “sweet blade.” Ended up gluing his tongs to the anvil for three days and attracting every bee in {town}!',
-      'What do you call a knight who forgets his lantern in a mine vault? A shiny surprise for a Cavern Bat!',
-      'Once saw a bard try to charm an Azure Mana Slime with a lute ballad. The slime clapped along... by bouncing flat onto his hat and sliding downhill with his tip jar.',
+      'What do you call a knight who forgets a lantern in a mine vault? A shiny surprise for a Cavern Bat!',
+      'Once saw a bard try to charm an Azure Mana Slime with a lute ballad. The slime clapped along by bouncing flat onto his hat and sliding downhill with his tip jar!',
       'Why do tavernkeepers love adventurers from another world? Because nobody else walks in carrying twelve stag antlers, three buckets of clay, and asks for a single apple tart!',
       'Short fireside tale: Old King Aldric once built a tower with three doors and no windows so the fog couldn’t peek inside. Come winter he forgot which door faced the bakery and ate candle wax till spring!',
+      'How do you spot a Kraghammer dwarf in total pitch-black mist? Whisper "that oak beam looks sturdier than granite" and follow the furious stomping!',
+      'Heard a green mercenary boast he scared off a Frostfang Wyvern with one glare. Turned out he glared at a barn owl sitting on a fencepost during heavy fog, {pLad}!',
+      'What did the Fen Basilisk say when a knight in polished silver walked past? "Ooh, lovely — dinner comes on a mirror!"',
+      'Fireside yarn: two rival bakers once tried proving whose loaf held freshest longest. Three winters later a bridge guard dropped one on a goblin’s toe and demanded the baker forge him a shield next!',
+      'Why do elves never play hide-and-seek inside a pumpkin patch? Too busy complimenting the vine symmetry while everybody already spotted their boots!',
+      'A merchant once sold a gullible bandit an "invisible warhorse" for forty silver. The bandit rode off slapping air until he tripped over a real mule that refused to share the stable!',
+      'Ask a carpenter how long a porch takes: "Two days!" Ask the same carpenter after rain starts: "Well, Rome wasn’t pegged before supper, {pLad}!"',
+      'What is an Ashen Phoenix’s favorite bedtime snack? Well-done toast — though honestly, everything near it turns into toast!',
+      'True tavern legend: last harvest a goat wandered behind the bar, lapped half a spilled saucer of honey mead, and serenaded the square bell for an hour before napping inside a flour barrel!',
+      'Why did the carrier pigeon outrank the courier raven in Grimford? Only bird polite enough not to drop walnuts on the Elder’s hat!',
     ],
     followUp: [
-      'Glad that cracked a smile, {player}! Even on dark nights, laughter keeps the shadow out of your bones. Want a riddle next?',
+      'Glad that cracked a smile, {player}! Even on dark nights, laughter keeps the shadow out of your bones. Want a riddle next, {pLad}?',
+      '{nEmoteLaugh} Wait — remind me next time about the dwarf who tried teaching a sheep to fetch iron ore!',
     ],
   },
   mounts_caravans: {
@@ -982,7 +1250,7 @@ const TOPIC_POOLS: Record<string, { mood: string; lines: string[]; followUp?: st
     lines: [
       'Each settlement runs a stout Merchants’ Guild caravan wagon. Once its crates fill up, it rolls out along the trade road to deliver surplus stock and balance treasuries.',
       'Visit a bird coop or speak to a village elder to send courier ravens or carrier pigeons to distant towns — great for checking shortages or ordering supply runs without riding ten miles!',
-      'Check the stablemaster if you want a swift mount. Riding turns hauling heavy ore and crossing provinces from a slog into a breeze.',
+      'Check the stablemaster if you want a swift mount. Riding turns hauling heavy ore and crossing provinces from a slog into a breeze, {pLad}.',
     ],
     followUp: [
       'Ravens carry bold frontier grit; pigeons fly tidy and gentle — either bird delivers your sealed scroll cleanly to the elder’s roost.',
@@ -1003,57 +1271,139 @@ const TOPIC_POOLS: Record<string, { mood: string; lines: string[]; followUp?: st
   personal_life: {
     mood: 'Warm',
     lines: [
-      'Oh, you’re actually asking about me? Honestly, a quiet evening by the hearth with warm barley bread and no wolves howling is all the heaven I ask for.',
-      'When I’m off shift, I like strolling past the paddocks to count the lambs and listen to the evening wind — reminds me why we bother fixing the walls.',
-      'My biggest fear? Losing a dry winter harvest to rot or a sudden Blood Moon. My biggest hope? Seeing caravans roll between all five provinces without needing armed escorts.',
+      'Oh, you’re actually asking about me, {pLad}? Honestly, a quiet evening by the hearth with {favDish} and no wolves howling is all the heaven I ask for.',
+      'When I’m off shift, I spend quiet hours {hobby} — keeps my hands calm and reminds me why we bother mending the walls.',
+      'My biggest pet peeve? Honestly, {peeve}! Drives me halfway up the rafters. What tests your patience out there, {player}?',
       'People talk about gold and glory, {player}, yet the sound of neighbors laughing inside the tavern after dusk beats every crown ever hammered.',
-      'My old mentor used to say, “Tend your boots, mend your fences, and never turn away a polite traveler.” Served me well so far. What keeps you going out here?',
+      'My old mentor used to say, “Tend your boots, mend your fences, and never turn away a polite traveler.” Served me well so far. What keeps you going out here, {pLad}?',
+      '{nEmoteThink} Between you and me, {player}, {secret} Funny how easy it feels sharing that with you.',
     ],
     followUp: [
-      'Thank you for listening — folks usually only ask about prices or bounties. Feels good to simply talk like neighbors.',
+      'Thank you for listening, {pLad} — folks usually only ask about prices or bounties. Feels good to simply talk like neighbors.',
+      'Now turn that lantern around — tell me what you actually do to catch your breath between battles, {player}!',
+    ],
+  },
+  hobbies_dreams: {
+    mood: 'Warm',
+    lines: [
+      '{nEmoteThink} Off the clock? You’ll almost always catch me {hobby}. Gives a {nMan} something gentler to hold than cold worry, {pLad}.',
+      'Small secret, {player}: {hobby} clears my head better than any apothecary tonic! Do you keep any quiet craft from your old world?',
+      'One honest dream of mine is seeing a whole {season} pass where the watch bell only rings for weddings and feasts, while I sit on the porch {hobby}!',
+      'Honestly, {peeve} can sour a morning fast — so after dusk I slip indoors, brush off my {nHair}, and wind down {hobby}.',
+    ],
+    followUp: [
+      'If you ever have a rainy afternoon free in {town}, {player}, I’d gladly show you the knack of it!',
+    ],
+  },
+  food_favorite: {
+    mood: 'Delighted',
+    lines: [
+      'Oh, easy question, {pLad}! Hand me a plate of {favDish} after a hard shift and I will forgive any storm {region} throws at us!',
+      '{nEmoteLaugh} Don’t get my stomach rumbling mid-shift, {player}! Nothing beats {favDish} beside a roaring hearth.',
+      'You want the secret to winning over half of {town}? Good humor and {favDish}! What comfort meal did you crave back in your old world, {pLad}?',
+    ],
+    followUp: [
+      'Save a chair at supper if you ever cook some up — I’ll bring the stories and the salt!',
+    ],
+  },
+  past_memory: {
+    mood: 'Reflective',
+    lines: [
+      '{nEmoteThink} One memory I carry close whenever frost turns bitter: {memory}. Funny how one bright hour warms years of ash, isn’t it, {player}?',
+      'If you want a real confession, {pLad} — {secret} Keep that tucked under your cloak, alright?',
+      'Long before you stepped into {town}, I still recall {memory}. Taught me this realm is worth fighting for down to the last shingle.',
+    ],
+    followUp: [
+      'Thank you for asking, {player}. Old memories rust if you never air them out in honest company.',
+    ],
+  },
+  pet_animals: {
+    mood: 'Fond',
+    lines: [
+      '{animalNote} Creatures notice kinder hearts faster than folk do, {pLad}.',
+      'Our domestic beasts keep {town} alive — hens clucking, sheep bleating, hounds guarding the lane. {animalNote}',
+      'Always keep your paddock gates latched before dusk, {player}. A frightened sheep wanders far, and {animalNote}',
+    ],
+    followUp: [
+      'Did you keep a loyal hound or hearth-cat back in the world you came from, {pLad}?',
+    ],
+  },
+  song_music: {
+    mood: 'Merry',
+    lines: [
+      'Give me {musicTaste} any evening of the week, {player}! Makes tired shoulders forget the weight of a full pack.',
+      '{nEmoteLaugh} Catch me humming when nobody’s near and it’s bound to be {musicTaste}. What tunes did folk sing in your old world, {pLad}?',
+      'Music turns four bare timber walls into a hall worth defending. Nothing lifts my spirit faster than {musicTaste}!',
+    ],
+    followUp: [
+      'Next rainy night at the taproom, you owe us a verse from beyond the veil, {player}!',
+    ],
+  },
+  night_fears: {
+    mood: 'Thoughtful',
+    lines: [
+      '{nEmoteThink} Honest answer, {pLad}? My quiet worry late at night is {nightFear}. Saying it aloud shrinks it down to size, though.',
+      'Nobody brave is fearless, {player}. What keeps me checking the shutters after dark is {nightFear} — yet seeing you stride our lanes helps me sleep steadier.',
+    ],
+    followUp: [
+      'Good thing dawn always comes back over the hills, eh {pLad}? Care for a lighter topic — a joke or riddle?',
+    ],
+  },
+  ask_opinion: {
+    mood: 'Curious',
+    lines: [
+      'Here’s a question right back at you, {player}: did folk in your former world look after their neighbors the way {town} does, or keep their doors shut tight?',
+      'Curious what a seasoned {pBlade} like you thinks, {pLad} — does iron make a stronghold safe, or does the warmth inside its walls?',
+      '{nEmoteThink} If the veil opened right behind you tomorrow, {player}, would you step home or stay with the friends you’ve made here?',
+    ],
+    followUp: [
+      'Spoken like a true {pMan} of the Hearth, {player}. I like the way your mind turns.',
     ],
   },
   player_progress: {
     mood: 'Impressed',
     lines: [
-      'Let’s tally your name as folk tell it: Level {level}, {kills} threats felled, {structures} structures raised, and {colonists} colonists gathered under your banner by Day {day}!',
+      'Let’s tally your name as folk tell it, {pLad}: Level {level}, {kills} threats felled, {structures} structures raised, and {colonists} colonists gathered under your banner by Day {day}!',
       'Your reputation with {faction} sits at {standing}. Keep aiding settlements and clearing the roads and bards will be arguing over rhymes for “{player}”!',
-      'For someone awakened fresh from another world only {day} days ago, walking in at Level {level} with {kills} victories is nothing short of remarkable.',
+      'For someone awakened fresh from another world only {day} days ago, walking in at Level {level} with {kills} victories proves what a formidable {pBlade} you are.',
       'With {structures} structures built and {colonists} souls counting on your hearth, you’re no mere drifter anymore, {player} — you’re shaping {region}.',
     ],
     followUp: [
-      'Keep pushing your crafting and forging skills alongside combat levels — sharp steel multiplies raw courage.',
+      'Keep pushing your crafting and forging skills alongside combat levels — sharp steel multiplies raw courage, {pLad}.',
     ],
   },
   apology_standing: {
     mood: 'Measured',
     lines: [
       'Words are a start, {player}. Complete honest quests for {faction}, trade fairly in our towns, or leave a tribute gift for the storehouse — actions mend trust fast.',
-      'No grudges last forever if a traveler pulls their weight. Help clear our outskirts or deliver needed supplies and folks here will soon warm to you.',
+      'No grudges last forever if a traveler pulls {pHis} weight. Help clear our outskirts or deliver needed supplies and folks here will soon warm to you, {pLad}.',
+      'Takes spine for a {pMan} to own up to a misstep. Keep your actions straight and my door stays open.',
     ],
   },
   compliment_thanks: {
     mood: 'Pleased',
     lines: [
-      'Hah, steady on — you’ll make me blush behind my work apron! Glad to be of help, {player}.',
-      'Always welcome, friend. Folk who remember courtesy survive the dark with their soul intact.',
+      '{nEmoteBlush} Hah, steady on — you’ll make me blush behind my work apron! Glad to be of help, {player}.',
+      'Always welcome, {pLad}. Folk who remember courtesy survive the dark with their soul intact.',
       'Kind words weigh nothing in a pack and spend better than copper on a dreary {phase}. Thank you, {player}!',
-      'Happy to oblige! Swing back through {town} anytime you need supplies or a good chat.',
+      'Happy to oblige! Swing back through {town} anytime you need supplies or a good chat, {pGuy}.',
+      'You’ve got gracious manners for a battle-worn {pBlade}, {player} — brightens the whole lane!',
     ],
   },
   insult_threat: {
     mood: 'Prickly',
     lines: [
       'Easy with that sharp tongue, {player}. There’s enough venom out in Thornmire without spilling it inside {town}.',
-      'Speak like that to the watch captain and you’ll be counting cobbles outside the gate. Cool your temper before we talk further.',
+      'Speak like that to the watch captain and you’ll be counting cobbles outside the gate, {pLad}. Cool your temper before we talk further.',
       'Rough day in the fog, I’ll wager. Take a breath, have some water, and try asking like a neighbor instead.',
       'Save your steel and your bluster for the undead and the wyverns — neither of us gains from quarreling indoors.',
+      'Don’t mistake my quiet apron for a soft spine, {player}. Mind your tone around my bench!',
     ],
   },
   advice_survival: {
     mood: 'Helpful',
     lines: [
-      'Three golden rules for Day {day}: stay fed with cooked or preserved rations, keep warm when cold rain or frost gales blow, and be near torchlight before dusk turns to night.',
+      'Three golden rules for Day {day}, {pLad}: stay fed with cooked or preserved rations, keep warm when cold rain or frost gales blow, and be near torchlight before dusk turns to night.',
       'Start simple: craft a campfire and starter benches, mix berries and wild apples into Trail Mix, sell surplus goods where towns have a Shortage, and upgrade your backpack early.',
       'Don’t overlook village masters! Talk to smiths, bakers, brewers, carpenters, and doctors to unlock specialty recipes — and peek inside your Bestiary to learn monster weaknesses.',
       'When ready for a bigger challenge, gather modular materials and forge custom armor at the anvil before stepping through a province Waystone Gate.',
@@ -1065,18 +1415,18 @@ const TOPIC_POOLS: Record<string, { mood: string; lines: string[]; followUp?: st
   flirt_romance: {
     mood: 'Flattered',
     lines: [
-      'Careful with eyes and words like that, {player} — folks down the lane are bound to notice us!',
-      'Hah, leave it to you to turn a normal {phase} into something my heart remembers all week.',
-      'Between cold iron and fog outside, a warm word from you hits sweeter than honey cake.',
-      'You’ve got charm to spare, {player}. Come closer by the hearth sometime when my shift ends.',
+      '{nEmoteBlush} Careful with eyes and words like that, {pPretty} {player} — folks down the lane are bound to notice us!',
+      'Hah, leave it to a {pCharm} {pLad} like you to turn a normal {phase} into something my heart remembers all week.',
+      'Between cold iron and fog outside, a warm word from you hits sweeter than honey cake, {player}.',
+      'You’ve got charm to spare, {pLad}. Come closer by the hearth sometime when my shift ends.',
     ],
   },
   duel_challenge: {
     mood: 'Fierce',
     lines: [
-      'Always itching to test steel, {player}! Open the Social Actions strip and press Challenge to Duel whenever you’re ready to step out.',
-      'A proper medieval honor duel is settled foot-to-foot with live blades — first to yield salutes the winner!',
-      'Careful what you ask for, {player} — swinging a hammer all day builds shoulders faster than tavern boasts!',
+      'Always itching to test steel, {pShield}! Open the Social Actions strip and press Challenge to Duel whenever you’re ready to step out.',
+      'A proper medieval honor duel is settled foot-to-foot with live blades — first to yield salutes the winner, {pLad}!',
+      'Careful what you ask for, {player} — honest frontier work builds shoulders faster than tavern boasts!',
     ],
   },
   family_children: {
@@ -1084,25 +1434,26 @@ const TOPIC_POOLS: Record<string, { mood: string; lines: string[]; followUp?: st
     lines: [
       'A real hearth needs laughter as much as stone walls, {player}. Once vows are spoken at home, raising young ones changes the whole village.',
       'Children grow fast across the seasons — from swaddled babes to bold youths learning craft beside the fire!',
-      'Tending a family takes patience, sweet tarts, and tall stories before bedtime — worth every silver coin.',
+      'Tending a family takes patience, sweet tarts, and tall stories before bedtime — worth every silver coin, {pLad}.',
+      'Whether welcomed by birth or by adoption petition, every little soul raised safe under a roof is a victory over the ash.',
     ],
   },
   gossip_npc: {
     mood: 'Intrigued',
     lines: [
-      'Folk in {town} talk plenty while hauling flour and ale! Folks remember kindness, slights, weddings, and fair duels alike.',
-      'Word travels faster down the cobbles than a courier pigeon whenever two townsfolk share a mug or trade sharp words.',
+      'Folk in {town} talk plenty while hauling flour and ale! They remember kindness, slights, weddings, and fair duels alike.',
+      'Word travels faster down the cobbles than a courier pigeon whenever two townsfolk share a mug or trade sharp words, {pLad}.',
     ],
   },
   generic: {
     mood: 'Watchful',
     lines: [
       'Interesting thought, {player}. Out here in {town} on Day {day}, folks mostly think about sturdy roofs, full larders, and what might creep out of the {biome} after sunset.',
-      'Hmm — can’t say I’ve heard it phrased quite like that! Still, between {weather} skies and mythical beasts stirring across {region}, little surprises me anymore.',
-      'You speak like someone from beyond the veil, {player}! Ask me about local rumors, my craft as {role}, distant provinces, or even a riddle if you want a proper chat.',
-      'Fair point. Tell me, are you passing through {town} on a trade run, hunting trophies for the forge, or looking to settle a stronghold nearby?',
+      '{nEmoteThink} Can’t say I’ve heard it phrased quite like that, {pLad}! Still, between {weather} skies and mythical beasts stirring across {region}, little surprises me anymore.',
+      'You speak like someone from beyond the veil, {player}! Ask me about local rumors, my favorite dishes, my craft as {role}, distant provinces, or even a riddle.',
+      'Fair point, {pLad}. Tell me — are you passing through {town} on a trade run, hunting trophies for the forge, or looking to settle a stronghold nearby?',
       'That reminds me of a debate down at the taproom last night — nobody settled it, though everyone ordered a second mug of mead trying!',
-      'I’ll chew on that while I work. In the meantime, {town} could always use help with {shortage} if you’ve spare room in your pack.',
+      'I’ll chew on that while I’m {hobby} tonight. In the meantime, {town} could always use help with {shortage} if you’ve spare room in your pack.',
     ],
   },
 };
@@ -1165,7 +1516,42 @@ const INTENT_RULES: IntentRule[] = [
   {
     intent: 'joke_story',
     weight: 9,
-    patterns: [/\b(joke|jokes|funny|laugh|story|stories|tale|tales|ballad|sing|song|entertain)\b/i],
+    patterns: [/\b(joke|jokes|funny|laugh|story|stories|tale|tales|ballad|entertain|skillet|lavender|exploding|barrel)\b/i],
+  },
+  {
+    intent: 'song_music',
+    weight: 9,
+    patterns: [/\b(music|song|songs|sing|singing|melody|lullaby|lullabies|fiddle|flute|harp|shanty|humming|tune|tunes)\b/i],
+  },
+  {
+    intent: 'hobbies_dreams',
+    weight: 9,
+    patterns: [/\b(hobby|hobbies|pastime|unwind|spare time|off shift|chess|sketch|sketching|whittle|whittling|knit|socks|ribbons|tassels|carving|carvings|coin collection|candle-dipping|blue book|quirks|dream cottage|embroidery)\b/i],
+  },
+  {
+    intent: 'food_favorite',
+    weight: 9,
+    patterns: [/\b(favorite food|favorite dish|favorite snack|favorite treat|comfort food|secret seasoning|wildest drink|honey treat|crave|best meal)\b/i],
+  },
+  {
+    intent: 'past_memory',
+    weight: 9,
+    patterns: [/\b(memory|memories|treasured|fondest|unforgettable|proudest|secret|confession|backstory|what happened|disgraced|caravan days|old garrison|white stag|three blood moons|lost boy|rarest discovery|giant pumpkin|where you came from)\b/i],
+  },
+  {
+    intent: 'pet_animals',
+    weight: 9,
+    patterns: [/\b(pet|pets|barnaby|owl|penny|cat|marmalade|rusty|dog|hounds|swallows|magpie|beavers|frogs|worgs|whisper.*bees|forest birds|wild boar|sill frogs|village animals|stray)\b/i],
+  },
+  {
+    intent: 'night_fears',
+    weight: 9,
+    patterns: [/\b(fear|fears|scare|scares|afraid|terrified|nightmare|keeps you awake|worry at night)\b/i],
+  },
+  {
+    intent: 'ask_opinion',
+    weight: 8,
+    patterns: [/\b(ask me|your opinion|what do you think of life|philosophy|question for me|turn the tables)\b/i],
   },
   {
     intent: 'mythical',
@@ -1520,6 +1906,13 @@ const CRAFT_QUESTION_POOL: DialoguePromptOption[] = [
 const PERSONAL_QUESTION_POOL: DialoguePromptOption[] = [
   { id: 'p_who', label: 'Who are you?', text: 'Who are you, and what is your story here?', category: 'personal', topicHint: 'identity' },
   { id: 'p_life', label: 'Life off shift?', text: 'What do you enjoy doing in your free time?', category: 'personal', topicHint: 'personal_life' },
+  { id: 'p_hobby', label: 'Hobbies & dreams?', text: 'What hobbies help you unwind after work?', category: 'personal', topicHint: 'hobbies_dreams' },
+  { id: 'p_food', label: 'Favorite food?', text: 'What is your favorite food or comfort meal?', category: 'personal', topicHint: 'food_favorite' },
+  { id: 'p_memory', label: 'A treasured memory?', text: 'What is your fondest memory or little secret here?', category: 'personal', topicHint: 'past_memory' },
+  { id: 'p_pets', label: 'Local animals & pets?', text: 'Do any pets or village animals keep you company?', category: 'personal', topicHint: 'pet_animals' },
+  { id: 'p_music', label: 'Favorite music?', text: 'What kind of music or songs lift your spirits?', category: 'personal', topicHint: 'song_music' },
+  { id: 'p_fears', label: 'What scares you?', text: 'What worries you most when the night grows quiet?', category: 'personal', topicHint: 'night_fears' },
+  { id: 'p_opinion', label: 'Ask me a question!', text: 'Turn the tables — ask me a question for once!', category: 'personal', topicHint: 'ask_opinion' },
   { id: 'p_me', label: 'How am I doing?', text: 'What do folks around here say about my deeds so far?', category: 'personal', topicHint: 'player_progress' },
   { id: 'p_riddle', label: 'Ask me a riddle!', text: 'Test my wits — ask me a riddle!', category: 'personal', topicHint: 'riddle' },
   { id: 'p_joke', label: 'Tell a joke or tale', text: 'Tell me a funny story or tavern joke!', category: 'personal', topicHint: 'joke_story' },
@@ -1550,8 +1943,40 @@ const FOLLOWUP_CONTEXT_QUESTIONS: Record<string, DialoguePromptOption[]> = {
     { id: 'fu_is_2', label: 'I still miss home', text: 'I miss my old world sometimes, honestly.', category: 'suggested', topicHint: 'followup_more' },
   ],
   identity: [
-    { id: 'fu_id_1', label: 'Tell me more', text: 'Tell me more about your story.', category: 'suggested', topicHint: 'followup_more' },
-    { id: 'fu_id_2', label: 'Your daily craft?', text: 'What tips can you share about your craft?', category: 'suggested', topicHint: 'craft_work' },
+    { id: 'fu_id_1', label: 'A treasured memory?', text: 'What is your fondest memory or secret from life here?', category: 'suggested', topicHint: 'past_memory' },
+    { id: 'fu_id_2', label: 'Your hobbies?', text: 'What hobbies help you unwind off shift?', category: 'suggested', topicHint: 'hobbies_dreams' },
+  ],
+  hobbies_dreams: [
+    { id: 'fu_hb_1', label: 'Favorite food?', text: 'What is your favorite food to eat after work?', category: 'suggested', topicHint: 'food_favorite' },
+    { id: 'fu_hb_2', label: 'Favorite music?', text: 'What music or songs lift your spirits?', category: 'suggested', topicHint: 'song_music' },
+  ],
+  past_memory: [
+    { id: 'fu_pm_1', label: 'Thank you for sharing', text: 'Thank you for trusting me with that story!', category: 'suggested', topicHint: 'compliment_thanks' },
+    { id: 'fu_pm_2', label: 'What scares you?', text: 'What worries you most when the night turns quiet?', category: 'suggested', topicHint: 'night_fears' },
+  ],
+  food_favorite: [
+    { id: 'fu_fd_1', label: 'Cooking tips?', text: 'What meals, tarts, or brews should I make?', category: 'suggested', topicHint: 'cooking_brew' },
+    { id: 'fu_fd_2', label: 'Tell me more', text: 'Tell me more about that dish.', category: 'suggested', topicHint: 'followup_more' },
+  ],
+  pet_animals: [
+    { id: 'fu_pt_1', label: 'Farming & livestock', text: 'How do seasons affect crops and livestock?', category: 'suggested', topicHint: 'farming_seasons' },
+    { id: 'fu_pt_2', label: 'Share a smile', text: 'That is honestly lovely — thank you for telling me!', category: 'suggested', topicHint: 'compliment_thanks' },
+  ],
+  song_music: [
+    { id: 'fu_sg_1', label: 'Tavern chorus!', text: 'Cheers! Let us raise a toast to music and warm hearths!', category: 'suggested', topicHint: 'tavern_social' },
+    { id: 'fu_sg_2', label: 'Tell a funny tale', text: 'Tell me a funny tavern joke or story!', category: 'suggested', topicHint: 'joke_story' },
+  ],
+  night_fears: [
+    { id: 'fu_nf_1', label: 'I have your back', text: 'Thank you for telling me — I will help keep this town safe!', category: 'suggested', topicHint: 'compliment_thanks' },
+    { id: 'fu_nf_2', label: 'Lighten the mood', text: 'Tell me a funny story to chase away the gloom!', category: 'suggested', topicHint: 'joke_story' },
+  ],
+  ask_opinion: [
+    { id: 'fu_op_1', label: 'Warmth wins out', text: 'I would stay — neighbors and warmth mean everything to me.', category: 'suggested', topicHint: 'compliment_thanks' },
+    { id: 'fu_op_2', label: 'Tell me your side', text: 'Tell me more about what you think.', category: 'suggested', topicHint: 'followup_more' },
+  ],
+  flirt_romance: [
+    { id: 'fu_fl_1', label: 'Flirt warmly again', text: 'You make my heart skip — truly the most charming soul in town!', category: 'suggested', topicHint: 'flirt_romance' },
+    { id: 'fu_fl_2', label: 'Ask about dreams', text: 'What do you dream about when your workday finishes?', category: 'suggested', topicHint: 'hobbies_dreams' },
   ],
   tavern_social: [
     { id: 'fu_tv_1', label: 'Give me a riddle!', text: 'Ask me a riddle!', category: 'suggested', topicHint: 'riddle' },
@@ -1567,7 +1992,7 @@ const FOLLOWUP_CONTEXT_QUESTIONS: Record<string, DialoguePromptOption[]> = {
     { id: 'fu_cf_2', label: 'Tell me more', text: 'Tell me more about recipes and apprenticeships.', category: 'suggested', topicHint: 'followup_more' },
   ],
   cooking_brew: [
-    { id: 'fu_ck_1', label: 'Best travel food?', text: 'Tell me more about preserving food for travel.', category: 'suggested', topicHint: 'followup_more' },
+    { id: 'fu_ck_1', label: 'Your favorite dish?', text: 'What is your absolute favorite food to eat?', category: 'suggested', topicHint: 'food_favorite' },
     { id: 'fu_ck_2', label: 'Warm pie every time!', text: 'A warm pie and good mead every time!', category: 'suggested', topicHint: 'tavern_social' },
   ],
   town_local: [
@@ -1592,6 +2017,8 @@ const SOCIAL_QUESTION_POOL: DialoguePromptOption[] = [
   { id: 'soc_family', label: 'Talk about family & kids', text: 'What do you think about hearth, marriage, and raising children here?', category: 'social', topicHint: 'family_children' },
   { id: 'soc_duel', label: 'Ask about an honor duel', text: 'Would you be willing to spar or cross blades in an honor duel?', category: 'social', topicHint: 'duel_challenge' },
   { id: 'soc_joke', label: 'Share a quick laugh', text: 'Tell me a funny story or tavern joke!', category: 'social', topicHint: 'joke_story' },
+  { id: 'soc_memory', label: 'Share a secret memory', text: 'What is a treasured memory or secret you keep close?', category: 'social', topicHint: 'past_memory' },
+  { id: 'soc_opinion', label: 'Ask my opinion!', text: 'Turn the tables — ask me a question for once!', category: 'social', topicHint: 'ask_opinion' },
   { id: 'soc_life', label: 'What weighs on you?', text: 'What do you dream about when your workday finishes?', category: 'social', topicHint: 'personal_life' },
 ];
 
@@ -1658,8 +2085,15 @@ export function getQuestionDeckForNpc(
     const combined = [...customSocial, ...SOCIAL_QUESTION_POOL];
     return rotateSlice(combined, 6, baseSeed);
   }
+  const { profile } = resolveCtxProfile(fullCtx);
+  const sigQs = profile.signatureQuestions ?? [];
+
   if (category === 'world') {
-    const combined = [...roleQs.filter((q) => q.category === 'world'), ...WORLD_QUESTION_POOL];
+    const combined = [
+      ...sigQs.filter((q) => q.category === 'world'),
+      ...roleQs.filter((q) => q.category === 'world'),
+      ...WORLD_QUESTION_POOL,
+    ];
     return rotateSlice(combined, 6, baseSeed);
   }
   if (category === 'craft') {
@@ -1667,11 +2101,15 @@ export function getQuestionDeckForNpc(
     return rotateSlice(combined, 6, baseSeed);
   }
   if (category === 'personal') {
-    const combined = [...roleQs.filter((q) => q.category === 'personal'), ...PERSONAL_QUESTION_POOL];
+    const combined = [
+      ...sigQs.filter((q) => q.category === 'personal'),
+      ...roleQs.filter((q) => q.category === 'personal'),
+      ...PERSONAL_QUESTION_POOL,
+    ];
     return rotateSlice(combined, 6, baseSeed);
   }
 
-  // 'suggested' — dynamic context-aware mix reacting to lastTopic, relation, tavern state, role, & unasked topics!
+  // 'suggested' — dynamic context-aware mix reacting to lastTopic, relation, NPC signature lore, tavern state, role, & unasked topics!
   const picked: DialoguePromptOption[] = [];
   const seenLabels = new Set<string>();
   const addUnique = (opt: DialoguePromptOption) => {
@@ -1704,6 +2142,12 @@ export function getQuestionDeckForNpc(
       category: 'suggested',
       topicHint: 'gossip_npc',
     });
+  }
+
+  // Surface 1 unasked personal signature question tailored to THIS exact NPC!
+  const unaskedSig = sigQs.filter((q) => !q.topicHint || !asked.has(q.topicHint));
+  if (unaskedSig.length > 0) {
+    addUnique(unaskedSig[baseSeed % unaskedSig.length]);
   }
 
   if (ctx.isAtTavern && !asked.has('tavern_social')) {
@@ -1779,10 +2223,16 @@ export function buildOfflineNpcGreeting(
     };
   }
 
+  const { npcGender, playerGender, profile } = resolveCtxProfile(fullCtx);
+  const archMeta = ARCHETYPE_META[profile.archetype];
+  const isNamedNpc = Boolean(fullCtx.npcId && NAMED_NPC_PROFILES[fullCtx.npcId]);
+  const isLowHp = typeof fullCtx.playerHpPct === 'number' && fullCtx.playerHpPct > 0 && fullCtx.playerHpPct < 45;
+
   if (relStatus === 'rival') {
     const rivalPool = [
-      'Oh — you again, {player}. Make it quick; I still remember our last quarrel.',
+      'Oh — you again, {player}. Make it quick, {pLad}; I still remember our last quarrel.',
       'Speak plainly, {player}. We aren’t exactly drinking buddies these days.',
+      'Crossed paths again, eh {pLad}? Keep your hand off your hilt and say what you need.',
     ];
     const picked = pickFresh('greet_rival', rivalPool, recent, rng);
     const text = fillTemplate(picked.text, fullCtx);
@@ -1800,18 +2250,24 @@ export function buildOfflineNpcGreeting(
     const hasKids = fullCtx.childrenNames && fullCtx.childrenNames.length > 0;
     const spousePool = hasKids
       ? [
-          'Home at last, {player}! {children} were asking when you’d return — come warm your hands beside me.',
-          'Always my favorite sight walking through the door, love! {children} have kept the hearth lively all morning.',
+          ...profile.spouse,
+          'Home at last, {pDear}! {children} were asking when their {pParent} would return — come warm your hands beside me.',
+          'Always my favorite sight walking through the door, my {pSpouse}! {children} have kept the hearth lively all morning.',
         ]
       : [
-          'Welcome back, my heart! The hearth shines brighter the moment you step inside.',
-          'There’s my favorite adventurer! Tell me all about your road today, {player}.',
+          ...profile.spouse,
+          'Welcome back, my {pSpouse}! The hearth shines brighter the moment you step inside, {player}.',
+          'There’s my {pPretty} {pSpouse}! Tell me all about your road today, {player}.',
         ];
     const picked = pickFresh('greet_spouse', spousePool, recent, rng);
-    const text = fillTemplate(picked.text, fullCtx);
+    let raw = picked.text;
+    if (isLowHp) {
+      raw = `Heavens, my {pSpouse} — you’re bruised and bleeding! Sit beside me and tend those cuts straight away, {player}!`;
+    }
+    const text = fillTemplate(raw, fullCtx);
     return {
       text,
-      mood: 'Adoring',
+      mood: isLowHp ? 'Worried' : 'Adoring',
       replyId: picked.id,
       topicId: 'greeting',
       npcAskedQuestion: text.includes('?'),
@@ -1821,8 +2277,9 @@ export function buildOfflineNpcGreeting(
 
   if (relStatus === 'betrothed' || relStatus === 'sweetheart') {
     const lovePool = [
-      'Ah — {player}! I was just hoping you’d wander past my bench today.',
-      'My heart skipped seeing you come up the lane, {player}! How are you holding up?',
+      '{nEmoteBlush} Ah — {player}! I was just hoping a {pPretty} {pLad} like you would wander past my bench today.',
+      'My heart skipped seeing you come up the lane, {player}! How are you holding up, {pSweet}?',
+      'Half my day was watching the road waiting for your smile, {pCharm} {player}!',
     ];
     const picked = pickFresh('greet_sweetheart', lovePool, recent, rng);
     const text = fillTemplate(picked.text, fullCtx);
@@ -1837,7 +2294,11 @@ export function buildOfflineNpcGreeting(
   }
 
   if (fullCtx.isAtTavern && fullCtx.faction !== 'patron') {
-    const picked = pickFresh('greet_tavern', TAVERN_GREETINGS, recent, rng);
+    const tavernPool =
+      profile.tavernGreetings && profile.tavernGreetings.length > 0
+        ? [...profile.tavernGreetings, ...TAVERN_GREETINGS]
+        : TAVERN_GREETINGS;
+    const picked = pickFresh('greet_tavern', tavernPool, recent, rng);
     const text = fillTemplate(picked.text, fullCtx);
     return {
       text,
@@ -1851,35 +2312,59 @@ export function buildOfflineNpcGreeting(
 
   const roleKey = getEffectiveRoleKey(fullCtx);
   const rolePool = ROLE_GREETINGS[roleKey] ?? ROLE_GREETINGS.villager;
-  const picked = pickFresh(`greet_${roleKey}`, rolePool, recent, rng);
-  let text = fillTemplate(picked.text, fullCtx);
+  const combinedGreetPool = isNamedNpc
+    ? [...profile.greetings, ...rolePool]
+    : [...profile.greetings, ...rolePool];
 
-  // Subtle personal bond / standing spice
-  if (fullCtx.worldContext.weather === 'blood_moon' && fullCtx.faction !== 'patron') {
-    text = `Red skies above, {player}! ${text}`;
-    text = fillTemplate(text, fullCtx);
+  // Prioritize named/procedural signature greetings when opening fresh chats
+  const preferSig = recent.size === 0 && profile.greetings.length > 0 && rng() < 0.78;
+  const picked = preferSig
+    ? pickFresh(`greet_sig_${fullCtx.npcId ?? roleKey}`, profile.greetings, recent, rng)
+    : pickFresh(`greet_${roleKey}`, combinedGreetPool, recent, rng);
+
+  let rawText = picked.text;
+
+  // Low-HP live awareness (non-patron, non-coven)
+  if (isLowHp && fullCtx.faction !== 'patron' && !isCovenNpc(fullCtx)) {
+    rawText = pickFrom(archMeta.lowHpLines, rng);
+  } else if (fullCtx.worldContext.weather === 'blood_moon' && fullCtx.faction !== 'patron') {
+    rawText = `Red skies above, {player}! ${picked.text}`;
   } else if (relStatus === 'best_friend' && fullCtx.faction !== 'patron') {
-    text = fillTemplate(`Best friend in {region}! ${picked.text}`, fullCtx);
+    rawText = `Best friend in {region}! ${picked.text}`;
   } else if (relStatus === 'friend' && fullCtx.faction !== 'patron') {
-    text = fillTemplate(`Good to see a true friend! ${picked.text}`, fullCtx);
+    const cam = getGenderPairCamaraderieLines(npcGender, playerGender);
+    rawText = rng() < 0.45 ? `${pickFrom(cam, rng)} ${picked.text}` : `Good to see a true friend, {pLad}! ${picked.text}`;
   } else if (tier === 'exalted' && fullCtx.faction !== 'patron' && !isCovenNpc(fullCtx)) {
-    text = fillTemplate(`Honor to speak with you, champion! ${picked.text}`, fullCtx);
+    rawText = `Honor to speak with you, {pLord}! ${picked.text}`;
   } else if (tier === 'honored' && fullCtx.faction !== 'patron' && !isCovenNpc(fullCtx)) {
-    text = fillTemplate(`Always a friend of {faction}. ${picked.text}`, fullCtx);
+    rawText = `Always a friend of {faction}, {pLad}. ${picked.text}`;
+  } else if (
+    fullCtx.faction !== 'patron' &&
+    !isCovenNpc(fullCtx) &&
+    fullCtx.playerRace &&
+    fullCtx.race &&
+    rng() < 0.18
+  ) {
+    const rb = getRaceBanterLine(fullCtx.race, fullCtx.playerRace);
+    if (rb) rawText = `${picked.text} ${rb}`;
   }
 
+  const text = fillTemplate(rawText, fullCtx);
+
   const mood =
-    fullCtx.worldContext.weather === 'blood_moon'
-      ? 'Anxious'
-      : relStatus === 'best_friend' || relStatus === 'friend'
-        ? 'Warm'
-        : tier === 'exalted' || tier === 'honored'
+    isLowHp && fullCtx.faction !== 'patron' && !isCovenNpc(fullCtx)
+      ? 'Worried'
+      : fullCtx.worldContext.weather === 'blood_moon'
+        ? 'Anxious'
+        : relStatus === 'best_friend' || relStatus === 'friend'
           ? 'Warm'
-          : roleKey === 'tavernkeeper' || roleKey === 'brewer' || roleKey === 'baker'
-            ? 'Cordial'
-            : roleKey === 'patron' || roleKey === 'coven'
-              ? 'Solemn'
-              : 'Watchful';
+          : tier === 'exalted' || tier === 'honored'
+            ? 'Warm'
+            : roleKey === 'tavernkeeper' || roleKey === 'brewer' || roleKey === 'baker'
+              ? 'Cordial'
+              : roleKey === 'patron' || roleKey === 'coven'
+                ? 'Solemn'
+                : 'Watchful';
 
   return {
     text,
@@ -1947,14 +2432,28 @@ export function generateOfflineChatReply(
   const rel = ctx.relation;
   const isPersonalEnemy = rel?.status === 'nemesis' || (rel?.affinity ?? 0) <= -35;
 
+  const { npcGender, playerGender, profile } = resolveCtxProfile(ctx);
+  const archMeta = ARCHETYPE_META[profile.archetype];
+  const isNamedNpc = Boolean(ctx.npcId && NAMED_NPC_PROFILES[ctx.npcId]);
+
   // Compute gentle relationship nudge from conversational intent
   let affDelta = 0;
   let romDelta = 0;
   if (intent === 'compliment_thanks') affDelta = 4;
   else if (intent === 'apology_standing') affDelta = rel && rel.affinity < 0 ? 8 : 3;
-  else if (intent === 'joke_story' || intent === 'tavern_social') affDelta = 3;
-  else if (intent === 'personal_life' || intent === 'gossip_npc') affDelta = 2;
-  else if (intent === 'flirt_romance') {
+  else if (intent === 'joke_story' || intent === 'tavern_social' || intent === 'song_music') affDelta = 3;
+  else if (
+    intent === 'personal_life' ||
+    intent === 'gossip_npc' ||
+    intent === 'hobbies_dreams' ||
+    intent === 'food_favorite' ||
+    intent === 'past_memory' ||
+    intent === 'pet_animals' ||
+    intent === 'night_fears' ||
+    intent === 'ask_opinion'
+  ) {
+    affDelta = 2;
+  } else if (intent === 'flirt_romance') {
     if (ctx.faction !== 'patron' && (!rel || rel.affinity >= -10)) {
       affDelta = 3;
       romDelta = 6;
@@ -2066,26 +2565,28 @@ export function generateOfflineChatReply(
     return buildResult(gp.text, 'Intrigued', 'gossip_npc', gp.id);
   }
 
-  // Romance / Flirt chat
+  // Romance / Flirt chat (gender-pair & individual profile tailored!)
   if (intent === 'flirt_romance') {
     if (ctx.faction === 'patron') {
-      return buildResult(
-        'Warmth is a fine gift among mortals, {player}, though the Ember belongs to all hearths equally.',
-        'Solemn',
-        'flirt_romance',
-        'flirt_patron:0',
-        { overrideDelta: { affinity: 1, romance: 0 } }
-      );
+      const patFlirt = profile.flirt.length > 0
+        ? profile.flirt
+        : ['Warmth is a fine gift among mortals, {player}, though the Ember belongs to all hearths equally.'];
+      const pf = pickFresh('flirt_patron', patFlirt, recent, rng);
+      return buildResult(pf.text, 'Solemn', 'flirt_romance', pf.id, {
+        overrideDelta: { affinity: 1, romance: 0 },
+      });
     }
-    if (ctx.isSpouse || rel?.married) {
-      const spouseFlirt = [
-        'Still courting your own spouse like it was day one, {player}? You’ll never hear me complain, love!',
-        'Hearing that from you makes every dish, storm, and dawn beside our hearth feel blessed.',
-      ];
+    const isMarriedHere = Boolean(ctx.isSpouse || rel?.married);
+    const pairPool = getGenderPairFlirtPool(npcGender, playerGender, isMarriedHere, rel?.romance ?? 0);
+    if (isMarriedHere) {
+      const spouseFlirt = [...profile.spouse, ...pairPool];
       const sp = pickFresh('flirt_spouse', spouseFlirt, recent, rng);
       return buildResult(sp.text, 'Adoring', 'flirt_romance', sp.id);
     }
-    const fp = pickFresh('topic_flirt', TOPIC_POOLS.flirt_romance.lines, recent, rng);
+    const flirtPool = isNamedNpc
+      ? [...profile.flirt, ...pairPool, ...TOPIC_POOLS.flirt_romance.lines]
+      : [...pairPool, ...profile.flirt, ...TOPIC_POOLS.flirt_romance.lines];
+    const fp = pickFresh('topic_flirt', flirtPool, recent, rng);
     return buildResult(fp.text, 'Flattered', 'flirt_romance', fp.id);
   }
 
@@ -2093,34 +2594,36 @@ export function generateOfflineChatReply(
   if (intent === 'family_children') {
     if ((ctx.isSpouse || rel?.married) && ctx.childrenNames && ctx.childrenNames.length > 0) {
       const kidLines = [
-        `{children} kept busy by the hearth today! Keep checking in to play, tell them stories, and teach them crafts as they grow.`,
-        `Watching {children} grow taller each day makes me prouder than any guild banner, {player}.`,
+        `{children} kept busy by the hearth today, my {pSpouse}! They keep asking when {pParent} will play and tell them another tale.`,
+        `Watching {children} grow taller each day beside my {pSpouse} makes me prouder than any guild banner, {player}.`,
+        `{children} actually reminded me of you this morning, {pDear} — stubborn little grin and all! Stop by to teach them a craft soon.`,
       ];
       const kp = pickFresh('family_kids_live', kidLines, recent, rng);
       return buildResult(kp.text, 'Adoring', 'family_children', kp.id);
     }
     if (ctx.isSpouse || rel?.married) {
-      return buildResult(
-        'Whenever you’re ready to welcome or adopt a little one into our hearth, {player}, just use the Social Actions panel right below!',
-        'Warm',
-        'family_children',
-        'family_ready:0'
-      );
+      const readyLines = [
+        'Whenever you’re ready to welcome or adopt a little one into our hearth, my {pSpouse}, just use the Social Actions panel right below!',
+        'I’ve already pictured a carved cradle beside our fireplace, {pDear}. Birth or adoption — I would be proud to raise a child with you, {player}.',
+      ];
+      const rp = pickFresh('family_ready', readyLines, recent, rng);
+      return buildResult(rp.text, 'Warm', 'family_children', rp.id);
     }
     const famP = pickFresh('topic_family', TOPIC_POOLS.family_children.lines, recent, rng);
     return buildResult(famP.text, 'Warm', 'family_children', famP.id);
   }
 
-  // Honor Duel discussion
+  // Honor Duel discussion (tailored to NPC profile!)
   if (intent === 'duel_challenge') {
     if (rel && (rel.duelsWon > 0 || rel.duelsLost > 0)) {
       const duelRec =
         rel.duelsWon > rel.duelsLost
-          ? `Hah! Still sore from our ${rel.duelsWon + rel.duelsLost} bout(s), {player} — or itching to widen your lead? Tap Challenge to Duel anytime!`
-          : `You’ve grit, {player} — step up via Challenge to Duel whenever you want another round!`;
+          ? `Hah! Still sore from our ${rel.duelsWon + rel.duelsLost} bout(s), {pLad} — or itching to widen your lead? Tap Challenge to Duel anytime!`
+          : `You’ve real grit, {pShield} — step up via Challenge to Duel whenever you want another round!`;
       return buildResult(duelRec, 'Eager', 'duel_challenge', `duel_rec:${rel.duelsWon}`);
     }
-    const dp = pickFresh('topic_duel', TOPIC_POOLS.duel_challenge.lines, recent, rng);
+    const duelPool = [...profile.duel, ...TOPIC_POOLS.duel_challenge.lines];
+    const dp = pickFresh('topic_duel', duelPool, recent, rng);
     return buildResult(dp.text, 'Fierce', 'duel_challenge', dp.id);
   }
 
@@ -2202,25 +2705,35 @@ export function generateOfflineChatReply(
     }
   }
 
-  // 8. Occupation-tailored craft tips
+  // 8. Occupation-tailored & NPC-signature craft tips
   if (intent === 'craft_work') {
     const roleTips = ROLE_CRAFT_TIPS[roleKey] ?? ROLE_CRAFT_TIPS.villager;
-    const p = pickFresh(`craft_${roleKey}`, roleTips, recent, rng);
+    const mergedTips = isNamedNpc ? [...profile.craft, ...roleTips] : [...roleTips, ...profile.craft];
+    const p = pickFresh(`craft_${ctx.npcId ?? roleKey}`, mergedTips, recent, rng);
     const prefix = pickFrom(STANDING_PREFIX[tier], rng);
     return buildResult(`${prefix}${p.text}`, 'Proud', 'craft_work', p.id);
   }
 
-  // 9. Identity enriched with persona + race flavor
+  // 9. Identity enriched with handcrafted/procedural profile + race & cross-race banter
   if (intent === 'identity') {
-    const p = pickFresh('topic_identity', TOPIC_POOLS.identity.lines, recent, rng);
+    const idPool = [...profile.identity, ...TOPIC_POOLS.identity.lines];
+    const p = pickFresh(`topic_id_${ctx.npcId ?? roleKey}`, idPool, recent, rng);
+    let bodyId = p.text;
+    const firstWord = ctx.npcName.split(' ')[0];
+    if (firstWord && !bodyId.includes(firstWord) && !bodyId.includes('{npc}')) {
+      bodyId = `${ctx.npcName} here. ${bodyId}`;
+    }
     let extra = '';
-    if (ctx.race && RACE_NOTES[ctx.race] && rng() < 0.75) {
+    const raceBanter = ctx.playerRace ? getRaceBanterLine(ctx.race, ctx.playerRace) : null;
+    if (raceBanter && rng() < 0.45) {
+      extra = ` ${raceBanter}`;
+    } else if (ctx.race && RACE_NOTES[ctx.race] && rng() < 0.7) {
       const rn = pickFresh(`race_${ctx.race}`, RACE_NOTES[ctx.race], recent, rng);
       extra = ` ${rn.text}`;
-    } else if (ctx.npcPersona && ctx.npcPersona.length > 10 && rng() < 0.5) {
+    } else if (ctx.npcPersona && ctx.npcPersona.length > 10 && rng() < 0.45) {
       extra = ` Folks describe me plainly: ${ctx.npcPersona.replace(/\.$/, '')}.`;
     }
-    return buildResult(`${p.text}${extra}`, 'Reflective', 'identity', p.id);
+    return buildResult(`${bodyId}${extra}`, 'Reflective', 'identity', p.id);
   }
 
   // 10. Follow-up memory ("tell me more", "why?", "yes", "no")
@@ -2248,22 +2761,47 @@ export function generateOfflineChatReply(
     return buildResult(p.text, 'Cordial', 'greeting', p.id);
   }
 
-  // 11. Standard rich topic pool with standing prefix, weather awareness & occasional natural side-offers
+  // 11. Standard rich topic pool blended with individual NPC profile & archetype voice!
   const pool = TOPIC_POOLS[intent] ?? TOPIC_POOLS.generic;
-  const p = pickFresh(`topic_${intent}`, pool.lines, recent, rng);
+  let candidateLines = pool.lines;
+  if (intent === 'personal_life') {
+    candidateLines = [...profile.personal, ...pool.lines];
+  } else if (intent === 'rumors') {
+    candidateLines = [...profile.rumors, ...pool.lines];
+  } else if (intent === 'farewell') {
+    candidateLines = [...profile.farewell, ...pool.lines];
+  } else if (intent === 'compliment_thanks') {
+    const cam = getGenderPairCamaraderieLines(npcGender, playerGender);
+    candidateLines = [...archMeta.complimentTags, ...pool.lines, ...cam];
+  } else if (intent === 'ask_opinion') {
+    candidateLines = [...archMeta.opinionPrompts, ...pool.lines];
+  } else if (intent === 'night_fears') {
+    candidateLines = [...pool.lines, ...archMeta.nightLines];
+  } else if (intent === 'greeting') {
+    candidateLines = [...profile.greetings, ...pool.lines];
+  }
+
+  const p = pickFresh(`topic_${intent}`, candidateLines, recent, rng);
   let body = p.text;
 
-  // Add role-specific weather spice on weather queries
+  // Add role-specific weather & night spice on weather queries
   if (intent === 'weather_time') {
     if (ctx.worldContext.weather === 'blood_moon') {
-      body = `The Blood Moon hangs low right now! Bar your gates, keep silver and healing salves ready, and watch the sky — even the Ashen Phoenix stirs under crimson clouds.`;
+      body = `The Blood Moon hangs low right now, {pLad}! Bar your gates, keep silver and healing salves ready, and watch the sky — even the Ashen Phoenix stirs under crimson clouds.`;
     } else if (ctx.worldContext.weather === 'frost_gale') {
-      body = `That frost gale howling across {region} cuts straight through wet cloth! Keep campfires roaring, sip warming broth or spiced mead, and carry tallow warmth balm.`;
+      body = `That frost gale howling across {region} cuts straight through wet cloth! Keep campfires roaring, sip warming broth or spiced mead, and carry tallow warmth balm, {pLad}.`;
     } else if (ctx.worldContext.weather === 'rain') {
       body = `Rain is falling over {town} right now — fine weather for crops, river fishing, and crowding into a warm tavern, though stalkers slip quieter through wet grass.`;
     } else if (ctx.worldContext.weather === 'fog') {
       body = `Thick mist drapes the {biome} today. Keep a lantern or torch close; fog stalkers love striking right at the edge of torchlight.`;
+    } else if (ctx.worldContext.phase.toLowerCase() === 'night') {
+      body = `${pickFrom(archMeta.nightLines, rng)} ${body}`;
     }
+  }
+
+  // Occasional warm archetype farewell closing
+  if (intent === 'farewell' && !isNamedNpc && rng() < 0.45) {
+    body = `${body} ${pickFrom(archMeta.farewellClose, rng)}`;
   }
 
   // Tavern cheer flavor overlay
