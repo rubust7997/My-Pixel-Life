@@ -17,8 +17,8 @@ import {
 } from 'lucide-react';
 import { CharacterSave, ChronicleEntry, HotbarSlot } from '../types/game';
 import { HudSnapshot } from '../engine/simulation';
-import { MOUNTS } from '../engine/catalog';
-import { FACTION_DETAILS } from '../engine/isekaiSaga';
+import { MOUNTS, ANIMAL_SKILLS } from '../engine/catalog';
+import { FACTION_DETAILS, getAnimalFactionStanding } from '../engine/isekaiSaga';
 import { LayeredHeroIcon, PixelCanvasIcon } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
 import { ITEM_SPRITES } from '../engine/pixelArt';
@@ -108,6 +108,30 @@ export function GameHUD({
       const sh = character.shields.find((x) => x.id === slot.refId);
       if (!sh) return null;
       return <PixelCanvasIcon grid={sh.sprite} size={28} />;
+    }
+    if (slot.kind === 'animal_skill') {
+      const sk = ANIMAL_SKILLS[slot.skillId];
+      if (!sk) return null;
+      const cd = hud.animalSkillCooldowns?.[slot.skillId] ?? 0;
+      const shortName = sk.name.split(' ')[1] ?? sk.name;
+      return (
+        <div
+          className="relative flex flex-col items-center justify-center w-full h-full px-0.5 text-center"
+          title={`${sk.name} (${sk.staminaCost} Stm · ${sk.cooldownSec}s CD): ${sk.summary}`}
+        >
+          <span className="text-[9px] font-display font-bold leading-tight text-[#86e09c] truncate max-w-[44px]">
+            {shortName}
+          </span>
+          <span className="text-[8px] font-mono-tabular text-[#cbb692] leading-none mt-0.5">
+            {sk.staminaCost}s
+          </span>
+          {cd > 0 && (
+            <div className="absolute inset-0 bg-black/75 flex items-center justify-center text-[10px] font-mono-tabular font-bold text-[#f5d482]">
+              {cd.toFixed(0)}s
+            </div>
+          )}
+        </div>
+      );
     }
     const item = character.inventory.find((i) => i.id === slot.itemId);
     const count = item?.count ?? 0;
@@ -388,6 +412,21 @@ export function GameHUD({
               {hud.overEncumbered && (
                 <span className="text-[#f07167] font-semibold">· Slowed</span>
               )}
+              {hud.isAnimal && (() => {
+                const dual = getAnimalFactionStanding(character.factions, hud.animalDualFavor);
+                return (
+                  <>
+                    <span className="text-[#634f38]" aria-hidden="true">·</span>
+                    <span className="text-[#f2cf78]" title="Kingdom Standing (0-100)">
+                      Kingdom {dual.kingdomRep}
+                    </span>
+                    <span className="text-[#634f38]" aria-hidden="true">·</span>
+                    <span className="text-[#a3d95b]" title="Wildborn Standing (0-100)">
+                      Wildborn {dual.monsterRep}
+                    </span>
+                  </>
+                );
+              })()}
               {hud.skillPoints > 0 && (
                 <>
                   <span className="text-[#634f38]" aria-hidden="true">·</span>
@@ -810,14 +849,16 @@ export function GameHUD({
                   <PixelHudIcon name="equip" size={14} />
                   <span>Character (I){hud.skillPoints > 0 ? ` +${hud.skillPoints}` : ''}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenModal('craft')}
-                  className="rpg-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <PixelHudIcon name="craft" size={14} />
-                  <span>Craft (K)</span>
-                </button>
+                {!hud.isAnimal && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenModal('craft')}
+                    className="rpg-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <PixelHudIcon name="craft" size={14} />
+                    <span>Craft (K)</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onOpenModal('quests')}
@@ -898,13 +939,17 @@ export function GameHUD({
               </div>
             </div>
 
-            {/* Sapphire Mana Globe (Right) */}
-            <div className="-ml-3 z-20 mb-0.5 hidden sm:block">
-              <PixelVitalOrb variant="mp" value={hud.mana} max={hud.maxMana} label="Mana" size={86} />
-            </div>
-            <div className="-ml-2 z-20 mb-0.5 sm:hidden">
-              <PixelVitalOrb variant="mp" value={hud.mana} max={hud.maxMana} label="Mana" size={58} />
-            </div>
+            {/* Sapphire Mana Globe (Right — hidden for non-magical Animal forms) */}
+            {!hud.isAnimal && (
+              <>
+                <div className="-ml-3 z-20 mb-0.5 hidden sm:block">
+                  <PixelVitalOrb variant="mp" value={hud.mana} max={hud.maxMana} label="Mana" size={86} />
+                </div>
+                <div className="-ml-2 z-20 mb-0.5 sm:hidden">
+                  <PixelVitalOrb variant="mp" value={hud.mana} max={hud.maxMana} label="Mana" size={58} />
+                </div>
+              </>
+            )}
           </div>
         </div>
 

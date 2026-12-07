@@ -77,9 +77,9 @@ const RANDOM_REALM_NAMES = [
 ];
 
 const ORIGIN_GROUPS: Array<{ id: PlayableOriginKind; label: string; races: RaceId[] }> = [
-  { id: 'humanoid', label: `Humanoid (${HUMANOID_RACE_IDS.length})`, races: HUMANOID_RACE_IDS },
-  { id: 'monster', label: `Monster (${MONSTER_RACE_IDS.length})`, races: MONSTER_RACE_IDS },
-  { id: 'animal', label: `Wild Animal (${ANIMAL_RACE_IDS.length})`, races: ANIMAL_RACE_IDS },
+  { id: 'humanoid', label: `Path A · Heroes (${HUMANOID_RACE_IDS.length})`, races: HUMANOID_RACE_IDS },
+  { id: 'monster', label: `Path B · Monsters (${MONSTER_RACE_IDS.length})`, races: MONSTER_RACE_IDS },
+  { id: 'animal', label: `Path C · Animals (${ANIMAL_RACE_IDS.length})`, races: ANIMAL_RACE_IDS },
 ];
 
 type MenuView =
@@ -804,23 +804,33 @@ export function TitleScreen({
                           })}
                         </div>
 
-                        {/* Plain-text trait & origin limitation callout */}
-                        {(draftRaceDef.traitSummary || draftRaceDef.limitations) && (
-                          <div className="border-t border-[#4a3622]/70 pt-2 space-y-1 text-[11px] leading-snug">
-                            {draftRaceDef.traitSummary && (
-                              <div className="text-[#a8dba0]">
-                                <span className="font-semibold text-[#d6f5d0]">Trait:</span>{' '}
-                                {draftRaceDef.traitSummary}
-                              </div>
-                            )}
-                            {draftRaceDef.limitations && (
-                              <div className="text-[#f0a575]">
-                                <span className="font-semibold text-[#f5b98e]">Limitation:</span>{' '}
-                                {draftRaceDef.limitations}
-                              </div>
-                            )}
+                        {/* Threefold War Perspective & Language / Origin Rules */}
+                        <div className="border-t border-[#4a3622]/70 pt-2 space-y-1 text-[11px] leading-snug">
+                          <div className="text-[#d6c29d]">
+                            <span className="font-semibold text-[#f2cf78]">Threefold War:</span>{' '}
+                            {originTab === 'humanoid'
+                              ? 'Civilization Campaign — defend towns, uncover the First Flame fracture, and shape the Age of Civilization or Balance.'
+                              : originTab === 'monster'
+                                ? 'Wildborn Campaign — protect ancient warrens from expansion and forge the Age of the Wildborn or Balance.'
+                                : 'The Wilds Campaign — survive by natural Instinct Skills (no magic or forged gear), balance Kingdom & Monster favor, and restore the First Flame.'}
                           </div>
-                        )}
+                          {draftRaceDef.traitSummary && (
+                            <div className="text-[#a8dba0]">
+                              <span className="font-semibold text-[#d6f5d0]">Trait:</span>{' '}
+                              {draftRaceDef.traitSummary}
+                            </div>
+                          )}
+                          {draftRaceDef.limitations && (
+                            <div className="text-[#f0a575]">
+                              <span className="font-semibold text-[#f5b98e]">Limitation:</span>{' '}
+                              {draftRaceDef.limitations}
+                            </div>
+                          )}
+                          <div className="text-[#9fc7f0]">
+                            <span className="font-semibold text-[#cbe4ff]">Tongues:</span>{' '}
+                            Each lineage begins fluent only in its native tongue; converse or study Language Primers to master all 6 realms&apos; speech.
+                          </div>
+                        </div>
                       </div>
                     </>
                   ) : (

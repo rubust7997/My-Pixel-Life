@@ -1,5 +1,7 @@
 import {
   AnimalKind,
+  AnimalSkillDef,
+  AnimalSkillId,
   ArmorDef,
   ArmorSlot,
   BackpackId,
@@ -7,6 +9,7 @@ import {
   CombatStyleUsage,
   CropType,
   DetectedClass,
+  DietKind,
   EnemyKind,
   FactionId,
   FoodQuality,
@@ -60,6 +63,7 @@ import {
 } from './pixelArt';
 import { getDefaultWeaponSprite } from './customDefaults';
 import { getInitialFactionStandings, isAnimalRace, isMonsterRace } from './isekaiSaga';
+import { getInitialLanguageProficiencies } from './languages';
 
 export const RACES: Record<RaceId, RaceDef> = {
   // ---- HUMANOID LINEAGES ----
@@ -302,53 +306,994 @@ export const RACES: Record<RaceId, RaceDef> = {
     id: 'deer',
     name: 'Highland Stag',
     originKind: 'animal',
-    lore: 'A swift crowned spirit-stag gliding across wildflower meadows and snow ridges faster than any rider.',
-    bonuses: '+7 Agility · +3 Arcana · +48 Speed · Crowned Antlers',
-    traitSummary: 'Fastest land runner · Graze anywhere with [F] · Verdant Circle revered',
-    limitations: 'Animal form: Cannot wield forged weapons, shields, metal armor, or use town shops.',
+    lore: 'A swift crowned stag gliding across wildflower meadows and snow ridges faster than any rider.',
+    bonuses: '+7 Agility · +3 Stealth · +48 Speed · Crowned Antlers',
+    traitSummary: 'Fastest land runner · Graze anywhere with [F] · Instinct Skills only (No Mana)',
+    limitations: 'Animal form: No magic or mana; cannot wield forged weapons, shields, metal armor, or tools.',
     mightBonus: 2,
     agilityBonus: 7,
-    arcanaBonus: 3,
+    arcanaBonus: 0,
     stealthBonus: 3,
     defenseBonus: 1,
     forgingBonus: 0,
-    hpBonus: 10,
-    manaBonus: 20,
+    hpBonus: 14,
+    manaBonus: 0,
     speedBonus: 48,
-    coldResistBonus: 12,
+    coldResistBonus: 14,
     canEquipHumanGear: false,
     canTradeHumanTowns: false,
     canForageLand: true,
     naturalAttackName: 'Antler Charge',
-    naturalAttackDamage: 21,
+    naturalAttackDamage: 22,
     naturalAttackRange: 50,
   },
   crow: {
     id: 'crow',
     name: 'Omen Raven',
     originKind: 'animal',
-    lore: 'An uncanny black-feathered corvid carrying an otherworlder soul—quick, shadowy, and attuned to arcane whispers.',
-    bonuses: '+6 Stealth · +5 Arcana · +42 Speed · Razor Talons',
-    traitSummary: 'Swift darting flight-glide · Forage [F] · Bats & dryads tolerate you',
-    limitations: 'Animal form: Fragile (-20 HP); cannot equip forged weapons, armor, or shop in towns.',
+    lore: 'A keen black-feathered corvid carrying an otherworlder soul—quick, shadowy, and sharp-taloned.',
+    bonuses: '+6 Agility · +6 Stealth · +44 Speed · Razor Talons',
+    traitSummary: 'Swift darting flight-glide · Forage [F] · Instinct Skills only (No Mana)',
+    limitations: 'Animal form: Fragile (-20 HP); no magic/mana; cannot equip forged weapons, armor, or tools.',
     mightBonus: 1,
     agilityBonus: 6,
-    arcanaBonus: 5,
+    arcanaBonus: 0,
     stealthBonus: 6,
     defenseBonus: 0,
     forgingBonus: 0,
     hpBonus: -20,
-    manaBonus: 35,
-    speedBonus: 42,
+    manaBonus: 0,
+    speedBonus: 44,
     coldResistBonus: 10,
     canEquipHumanGear: false,
     canTradeHumanTowns: false,
     canForageLand: true,
     naturalAttackName: 'Razor Talons',
-    naturalAttackDamage: 18,
+    naturalAttackDamage: 19,
     naturalAttackRange: 44,
   },
 };
+
+export const ANIMAL_SKILLS: Record<AnimalSkillId, AnimalSkillDef> = {
+  wolf_pounce: {
+    id: 'wolf_pounce',
+    name: 'Shadow Pounce',
+    species: 'wolf',
+    summary: 'Lunges swiftly at prey, dealing heavy bite damage and staggering targets.',
+    staminaCost: 16,
+    cooldownSec: 4.5,
+    kind: 'lunge',
+  },
+  wolf_howl: {
+    id: 'wolf_howl',
+    name: 'Pack Howl',
+    species: 'wolf',
+    summary: 'Rallying howl boosting Might & Agility for 14s while intimidating nearby foes.',
+    staminaCost: 18,
+    cooldownSec: 16,
+    kind: 'aoe_buff',
+  },
+  wolf_rend: {
+    id: 'wolf_rend',
+    name: 'Tendon Rend',
+    species: 'wolf',
+    summary: 'Wide tearing claw slash that cleaves nearby threats and slows prey.',
+    staminaCost: 14,
+    cooldownSec: 6.5,
+    kind: 'cleave',
+  },
+  bear_maul: {
+    id: 'bear_maul',
+    name: 'Crushing Maul',
+    species: 'bear',
+    summary: 'Sweeping two-paw slam shattering guards and knocking back surrounding foes.',
+    staminaCost: 20,
+    cooldownSec: 5.5,
+    kind: 'cleave',
+  },
+  bear_roar: {
+    id: 'bear_roar',
+    name: 'Terrifying Roar',
+    species: 'bear',
+    summary: 'Deafening bellow that staggers and pushes back hostile attackers nearby.',
+    staminaCost: 18,
+    cooldownSec: 12,
+    kind: 'aoe_buff',
+  },
+  bear_brace: {
+    id: 'bear_brace',
+    name: 'Iron Pelt',
+    species: 'bear',
+    summary: 'Harden hide & stance for 14s, boosting Defense and recovering vitality.',
+    staminaCost: 16,
+    cooldownSec: 16,
+    kind: 'stealth',
+  },
+  deer_dash: {
+    id: 'deer_dash',
+    name: 'Gale Bound',
+    species: 'deer',
+    summary: 'Explosive hoofed sprint forward that evades hazards and restores momentum.',
+    staminaCost: 12,
+    cooldownSec: 4,
+    kind: 'evade',
+  },
+  deer_sweep: {
+    id: 'deer_sweep',
+    name: 'Antler Sweep',
+    species: 'deer',
+    summary: 'Full-crown horn arc tossing surrounding predators cleanly backward.',
+    staminaCost: 16,
+    cooldownSec: 6,
+    kind: 'cleave',
+  },
+  deer_camo: {
+    id: 'deer_camo',
+    name: 'Thicket Veil',
+    species: 'deer',
+    summary: 'Drop low into brush for 12s, raising Stealth & soothing natural wounds.',
+    staminaCost: 14,
+    cooldownSec: 14,
+    kind: 'stealth',
+  },
+  crow_dive: {
+    id: 'crow_dive',
+    name: 'Razor Dive',
+    species: 'crow',
+    summary: 'Fast swooping talon strike toward the cursor that slices foes at range.',
+    staminaCost: 12,
+    cooldownSec: 3.5,
+    kind: 'dive',
+  },
+  crow_shriek: {
+    id: 'crow_shriek',
+    name: 'Omen Shriek',
+    species: 'crow',
+    summary: 'Piercing corvid cry rattling nearby enemies and exposing weak points.',
+    staminaCost: 14,
+    cooldownSec: 10,
+    kind: 'aoe_buff',
+  },
+  crow_gust: {
+    id: 'crow_gust',
+    name: 'Tempest Wing',
+    species: 'crow',
+    summary: 'Fierce wingbeat gale pushing back enemies while granting 10s evasion.',
+    staminaCost: 15,
+    cooldownSec: 11,
+    kind: 'evade',
+  },
+};
+
+export function getAnimalSkillsForRace(race: RaceId): AnimalSkillDef[] {
+  if (race !== 'wolf' && race !== 'bear' && race !== 'deer' && race !== 'crow') return [];
+  return (Object.values(ANIMAL_SKILLS) as AnimalSkillDef[]).filter((s) => s.species === race);
+}
+
+export interface RaceDietProfile {
+  kind: DietKind;
+  label: string;
+  summary: string;
+}
+
+export const RACE_DIET_PROFILES: Record<RaceId, RaceDietProfile> = {
+  human: {
+    kind: 'omnivore',
+    label: 'Mortal Omnivore',
+    summary: 'Thrives on cooked meats, bread, fruits, dairy & veggies. Raw meat & carcasses require hearth prep.',
+  },
+  elf: {
+    kind: 'omnivore',
+    label: 'Sylvan Epicure',
+    summary: '+30% nourishment from berries, apples, herbs, mushroom dishes & fae mead; raw meat upsets an elf stomach.',
+  },
+  dwarf: {
+    kind: 'omnivore',
+    label: 'Stout Delver',
+    summary: '+30% nourishment from roasted meats, ales, meads & hearty loaves; dislikes raw meat & uncooked fish.',
+  },
+  ashborn: {
+    kind: 'omnivore',
+    label: 'Ember-Blooded Gourmet',
+    summary: '+30% nourishment & warmth from garlic, spiced stews, hot meats & ember brews; cold raw flesh chills the ember.',
+  },
+  goblin: {
+    kind: 'omnivore',
+    label: 'Warren Scavenger',
+    summary: 'Gnaws small carcasses (hare/fowl), raw meat, mushrooms & camp rations cleanly with strong warren digestion.',
+  },
+  orc: {
+    kind: 'omnivore',
+    label: 'Ironfang Carnivore-Leaning',
+    summary: 'Devours whole game carcasses, raw/cooked meats & ales (+30% yield) like a true frontier war-leader.',
+  },
+  kobold: {
+    kind: 'omnivore',
+    label: 'Crag Omnivore',
+    summary: 'Eats small carcasses, raw/cooked meat, roasted bugs/bait, mushrooms & honeyed treats comfortably.',
+  },
+  slime: {
+    kind: 'slime_absorb',
+    label: 'Mana-Gel Absorber',
+    summary: 'Absorbs Azure Mana Gel, glowcaps, herbs, honey, berries, apples & even spoiled scraps cleanly; rejects tough breads/meats.',
+  },
+  skeleton: {
+    kind: 'undead_ascetic',
+    label: 'Undead Osseous Ascetic',
+    summary: 'Almost no mortal hunger. Repairs bone & spirit via Bleached Bone Shards, Night-Moss, Glowcaps & Mana Vials; rejects mortal food.',
+  },
+  wolf: {
+    kind: 'carnivore',
+    label: 'Obligate Carnivore',
+    summary: 'Feasts on whole hunted carcasses, raw cuts & seared meats. Rejects bread, grain, fruit, herbs & sweets.',
+  },
+  bear: {
+    kind: 'omnivore',
+    label: 'Apex Predator & Honey Forager',
+    summary: 'Devours whole carcasses, raw/cooked meats, fish, berries & apples — gains double nourishment from honeycomb & honey!',
+  },
+  deer: {
+    kind: 'herbivore',
+    label: 'Strict Herbivore',
+    summary: 'Grazes on wild berries, orchard apples, winter cabbages, sunleaf herbs, raw wheat/barley & mushrooms. Refuses all meat, fish & carcasses.',
+  },
+  crow: {
+    kind: 'scavenger',
+    label: 'Corvid Omnivore Scavenger',
+    summary: 'Pecks small carcasses (hare/fowl), meat scraps, berries, wheat/barley grains, worm bait & spoiled scraps cleanly.',
+  },
+};
+
+export function getRaceDietProfile(race: RaceId = 'human'): RaceDietProfile {
+  return RACE_DIET_PROFILES[race] ?? RACE_DIET_PROFILES.human;
+}
+
+const CARCASS_NUTRITION: Record<
+  string,
+  { food: number; hp: number; warmth: number; stamina: number; small?: boolean }
+> = {
+  hare_carcass: { food: 42, hp: 22, warmth: 8, stamina: 18, small: true },
+  fowl_carcass: { food: 38, hp: 20, warmth: 8, stamina: 16, small: true },
+  deer_carcass: { food: 82, hp: 42, warmth: 16, stamina: 26 },
+  boar_carcass: { food: 86, hp: 44, warmth: 18, stamina: 28 },
+  pork_carcass: { food: 84, hp: 40, warmth: 16, stamina: 26 },
+  mutton_carcass: { food: 78, hp: 38, warmth: 16, stamina: 24 },
+  wolf_carcass: { food: 68, hp: 32, warmth: 14, stamina: 22 },
+  beef_carcass: { food: 94, hp: 48, warmth: 18, stamina: 30 },
+  bear_carcass: { food: 98, hp: 52, warmth: 24, stamina: 32 },
+  croc_carcass: { food: 74, hp: 34, warmth: 10, stamina: 24 },
+};
+
+const RAW_MEAT_IDS = new Set([
+  'raw_meat',
+  'raw_venison',
+  'raw_boar',
+  'raw_pork',
+  'raw_beef',
+  'raw_mutton',
+  'raw_poultry',
+  'raw_fish',
+  'raw_pike',
+  'raw_perch',
+  'raw_carp',
+  'egg',
+]);
+
+const COOKED_MEAT_IDS = new Set([
+  'roast_meat',
+  'roast_venison',
+  'roast_boar',
+  'roast_pork',
+  'seared_steak',
+  'herb_roast_fowl',
+  'smoked_boar_ham',
+  'smoked_pork_ham',
+  'smoked_sausage',
+  'boar_sausage',
+  'spiced_sausage',
+  'cured_jerky',
+  'smoked_venison_jerky',
+  'smoked_beef_jerky',
+  'smoked_mutton_jerky',
+  'smoked_fowl_strips',
+  'dried_venison',
+  'dried_meat',
+  'dried_fowl',
+  'dried_boar',
+  'dried_pork',
+  'salted_rations',
+  'salt_cured_venison',
+  'salt_cured_boar',
+  'salt_cured_pork',
+  'salt_cured_beef',
+  'salt_cured_mutton',
+  'grilled_fish',
+  'grilled_pike',
+  'grilled_perch',
+  'grilled_carp',
+  'smoked_fish',
+  'smoked_pike',
+  'smoked_perch',
+  'smoked_carp',
+  'dried_fish',
+  'dried_pike',
+  'dried_perch',
+  'dried_carp',
+  'brine_cured_trout',
+  'brine_cured_pike',
+  'brine_cured_perch',
+  'brine_cured_carp',
+  'meat_pie',
+  'venison_pasty',
+  'boar_pasty',
+  'pork_pie',
+  'mutton_stew',
+  'mushroom_stew',
+  'shepherds_stew',
+  'wyvern_broth',
+  'garlic_broth',
+]);
+
+const HERB_PLANT_IDS = new Set([
+  'berries',
+  'wild_apple',
+  'juniper_berry',
+  'winter_cabbage',
+  'garlic_bulb',
+  'sunleaf_herb',
+  'chamomile_herb',
+  'lavender_herb',
+  'crimson_poppy',
+  'mire_cap',
+  'glowcap_mushroom',
+  'wheat_grain',
+  'barley_grain',
+]);
+
+const PLANT_COOKED_IDS = new Set([
+  'bread',
+  'barley_loaf',
+  'hardtack',
+  'garlic_flatbread',
+  'berry_tart',
+  'apple_tart',
+  'baked_apple',
+  'mushroom_pie',
+  'grain_pottage',
+  'saffron_loaf',
+  'honey_cake',
+  'berry_jam',
+  'trail_mix',
+]);
+
+const DAIRY_HONEY_IDS = new Set([
+  'milk',
+  'cheese',
+  'cheese_pastry',
+  'smoked_cheese_wheel',
+  'honeycomb',
+  'honey_jar',
+  'churned_butter',
+]);
+
+const BREW_IDS = new Set([
+  'table_ale',
+  'tavern_ale',
+  'honey_mead',
+  'spiced_mead',
+  'berry_cider',
+  'fae_nectar_mead',
+  'ember_spiced_ale',
+  'juniper_cordial',
+  'chamomile_tea',
+]);
+
+const REMEDY_ITEM_IDS = new Set([
+  'healing_salve',
+  'antidote_tonic',
+  'warmth_balm',
+  'linen_bandage',
+  'chirurgeon_poultice',
+  'willow_draught',
+  'frostbloom_tonic',
+]);
+
+const ARCANE_REMEDY_IDS = new Set([
+  'mana_vial',
+  'glowcap_elixir',
+  'aether_draught',
+  'lotus_elixir',
+  'phoenix_elixir',
+  'basilisk_antivenom',
+]);
+
+const UNDEAD_SUSTENANCE_IDS = new Set([
+  'bone_shard',
+  'shadow_herb',
+  'glowcap_mushroom',
+  'phoenix_ash',
+  'runestone',
+]);
+
+export interface EvaluatedFoodResult {
+  allowed: boolean;
+  isDietaryItem: boolean;
+  label: string;
+  foodDelta: number;
+  hpDelta: number;
+  manaDelta: number;
+  warmthDelta: number;
+  staminaDelta: number;
+  bonusBoneScrap?: boolean;
+  refuseReason?: string;
+  flavorNote?: string;
+}
+
+export function evaluateFoodForRace(race: RaceId = 'human', itemId: string): EvaluatedFoodResult {
+  const item = ITEM_CATALOG[itemId];
+  const label = item?.name ?? itemId.replace(/_/g, ' ');
+  const carcass = CARCASS_NUTRITION[itemId];
+
+  // Books, scrolls, blueprints, tools, materials are handled separately
+  if (item?.unlocksRecipeIds || itemId.startsWith('primer_') || itemId.startsWith('bp_')) {
+    return {
+      allowed: false,
+      isDietaryItem: false,
+      label,
+      foodDelta: 0,
+      hpDelta: 0,
+      manaDelta: 0,
+      warmthDelta: 0,
+      staminaDelta: 0,
+    };
+  }
+
+  // Arcane vials/elixirs: usable across almost all lineages (and nourish skeletons/slimes!)
+  if (ARCANE_REMEDY_IDS.has(itemId)) {
+    const baseHp = item?.healHp ?? 0;
+    const baseMana = item?.restoreMana ?? 0;
+    const baseWarmth = item?.restoreWarmth ?? 0;
+    if (race === 'skeleton') {
+      return {
+        allowed: true,
+        isDietaryItem: true,
+        label,
+        foodDelta: 25,
+        hpDelta: Math.max(18, baseHp),
+        manaDelta: baseMana + 12,
+        warmthDelta: baseWarmth,
+        staminaDelta: 20,
+        flavorNote: 'Aether binds cleanly through marrow and runic joints.',
+      };
+    }
+    return {
+      allowed: true,
+      isDietaryItem: false,
+      label,
+      foodDelta: item?.restoreFood ?? 0,
+      hpDelta: baseHp,
+      manaDelta: baseMana,
+      warmthDelta: baseWarmth,
+      staminaDelta: item?.restoreStamina ?? 0,
+    };
+  }
+
+  // Undead bone/shadow sustenance
+  if (UNDEAD_SUSTENANCE_IDS.has(itemId)) {
+    if (race === 'skeleton') {
+      const map: Record<string, { hp: number; food: number; mana: number; stam: number }> = {
+        bone_shard: { hp: 34, food: 35, mana: 8, stam: 25 },
+        shadow_herb: { hp: 22, food: 25, mana: 24, stam: 18 },
+        glowcap_mushroom: { hp: 24, food: 24, mana: 30, stam: 20 },
+        phoenix_ash: { hp: 60, food: 40, mana: 36, stam: 35 },
+        runestone: { hp: 18, food: 20, mana: 42, stam: 20 },
+      };
+      const v = map[itemId] ?? { hp: 20, food: 20, mana: 15, stam: 15 };
+      return {
+        allowed: true,
+        isDietaryItem: true,
+        label,
+        foodDelta: v.food,
+        hpDelta: v.hp,
+        manaDelta: v.mana,
+        warmthDelta: itemId === 'phoenix_ash' ? 35 : 0,
+        staminaDelta: v.stam,
+        flavorNote: 'Ossuary vitality mends seamlessly.',
+      };
+    }
+    if (race === 'slime' && (itemId === 'shadow_herb' || itemId === 'glowcap_mushroom')) {
+      return {
+        allowed: true,
+        isDietaryItem: true,
+        label,
+        foodDelta: 24,
+        hpDelta: 18,
+        manaDelta: 26,
+        warmthDelta: 0,
+        staminaDelta: 16,
+        flavorNote: 'Absorbed luminescent spores into your gel core.',
+      };
+    }
+    if (race === 'deer' && itemId === 'glowcap_mushroom') {
+      return {
+        allowed: true,
+        isDietaryItem: true,
+        label,
+        foodDelta: 18,
+        hpDelta: 12,
+        manaDelta: 0,
+        warmthDelta: 0,
+        staminaDelta: 12,
+      };
+    }
+    return {
+      allowed: false,
+      isDietaryItem: false,
+      label,
+      foodDelta: 0,
+      hpDelta: 0,
+      manaDelta: 0,
+      warmthDelta: 0,
+      staminaDelta: 0,
+      refuseReason:
+        itemId === 'bone_shard'
+          ? 'Only an undead Skeleton can mend itself by absorbing raw bones.'
+          : `${label} must be brewed or milled before mortals can digest it.`,
+    };
+  }
+
+  // Mana Gel absorption (slimes eat it directly; others brew with it)
+  if (itemId === 'mana_gel') {
+    if (race === 'slime') {
+      return {
+        allowed: true,
+        isDietaryItem: true,
+        label,
+        foodDelta: 46,
+        hpDelta: 28,
+        manaDelta: 45,
+        warmthDelta: 8,
+        staminaDelta: 22,
+        flavorNote: 'Azure Mana Gel merges effortlessly with your core!',
+      };
+    }
+    return {
+      allowed: false,
+      isDietaryItem: false,
+      label,
+      foodDelta: 0,
+      hpDelta: 0,
+      manaDelta: 0,
+      warmthDelta: 0,
+      staminaDelta: 0,
+      refuseReason: 'Raw Mana Gel must be cooked into Mana Jelly or distilled at an Apothecary Bench.',
+    };
+  }
+
+  // Worm bait (crows & bears can eat insects/worms; others reject)
+  if (itemId === 'fishing_bait') {
+    if (race === 'crow' || race === 'kobold') {
+      return {
+        allowed: true,
+        isDietaryItem: true,
+        label,
+        foodDelta: 16,
+        hpDelta: 8,
+        manaDelta: 0,
+        warmthDelta: 0,
+        staminaDelta: 10,
+        flavorNote: 'A plump wriggling treat!',
+      };
+    }
+    return {
+      allowed: false,
+      isDietaryItem: false,
+      label,
+      foodDelta: 0,
+      hpDelta: 0,
+      manaDelta: 0,
+      warmthDelta: 0,
+      staminaDelta: 0,
+      refuseReason: 'Bait worms belong on a fishing hook, not on your supper plate.',
+    };
+  }
+
+  // Bandages / salves (medical, not food; skeleton doesn't have living flesh for bandages/herbs except arcane)
+  if (REMEDY_ITEM_IDS.has(itemId)) {
+    if (race === 'skeleton') {
+      return {
+        allowed: false,
+        isDietaryItem: false,
+        label,
+        foodDelta: 0,
+        hpDelta: 0,
+        manaDelta: 0,
+        warmthDelta: 0,
+        staminaDelta: 0,
+        refuseReason: 'No living flesh remains to salve — mend your frame with Bone Shards or Mana Vials.',
+      };
+    }
+    return {
+      allowed: true,
+      isDietaryItem: false,
+      label,
+      foodDelta: item?.restoreFood ?? 0,
+      hpDelta: item?.healHp ?? 0,
+      manaDelta: item?.restoreMana ?? 0,
+      warmthDelta: item?.restoreWarmth ?? 0,
+      staminaDelta: item?.restoreStamina ?? 0,
+    };
+  }
+
+  // Whole animal carcasses!
+  if (carcass) {
+    if (race === 'wolf' || race === 'bear' || race === 'orc') {
+      const mult = race === 'wolf' ? 1.15 : 1.0;
+      return {
+        allowed: true,
+        isDietaryItem: true,
+        label,
+        foodDelta: Math.round(carcass.food * mult),
+        hpDelta: Math.round(carcass.hp * mult),
+        manaDelta: 0,
+        warmthDelta: carcass.warmth,
+        staminaDelta: carcass.stamina,
+        bonusBoneScrap: !carcass.small,
+        flavorNote: `Tore straight into fresh ${label} with predator fangs!`,
+      };
+    }
+    if ((race === 'crow' || race === 'goblin' || race === 'kobold') && carcass.small) {
+      return {
+        allowed: true,
+        isDietaryItem: true,
+        label,
+        foodDelta: carcass.food,
+        hpDelta: carcass.hp,
+        manaDelta: 0,
+        warmthDelta: carcass.warmth,
+        staminaDelta: carcass.stamina,
+        flavorNote: `Made short work of the whole ${label}.`,
+      };
+    }
+    if (race === 'crow' || race === 'goblin' || race === 'kobold') {
+      return {
+        allowed: false,
+        isDietaryItem: true,
+        label,
+        foodDelta: 0,
+        hpDelta: 0,
+        manaDelta: 0,
+        warmthDelta: 0,
+        staminaDelta: 0,
+        refuseReason: `Too large to swallow whole — dress big game carcasses on a Butcher Block or eat small game like hares/fowl.`,
+      };
+    }
+    if (race === 'deer') {
+      return {
+        allowed: false,
+        isDietaryItem: true,
+        label,
+        foodDelta: 0,
+        hpDelta: 0,
+        manaDelta: 0,
+        warmthDelta: 0,
+        staminaDelta: 0,
+        refuseReason: 'Herbivores recoil from meat and carcasses! Seek berries, apples, herbs, cabbages, or grain.',
+      };
+    }
+    return {
+      allowed: false,
+      isDietaryItem: true,
+      label,
+      foodDelta: 0,
+      hpDelta: 0,
+      manaDelta: 0,
+      warmthDelta: 0,
+      staminaDelta: 0,
+      refuseReason: `A ${RACE_DEFS[race]?.name ?? race} cannot eat a whole raw carcass — butcher it at a Butcher Block first.`,
+    };
+  }
+
+  // Raw grains & herbs as herbivore/scavenger/slime forage
+  if (itemId === 'wheat_grain' || itemId === 'barley_grain' || itemId === 'sunleaf_herb' || itemId === 'chamomile_herb' || itemId === 'lavender_herb' || itemId === 'crimson_poppy' || itemId === 'mire_cap') {
+    if (race === 'deer') {
+      return {
+        allowed: true,
+        isDietaryItem: true,
+        label,
+        foodDelta: itemId.includes('grain') ? 26 : 18,
+        hpDelta: itemId === 'sunleaf_herb' || itemId === 'crimson_poppy' ? 18 : 10,
+        manaDelta: 0,
+        warmthDelta: 4,
+        staminaDelta: 14,
+        flavorNote: 'Crisp wild forage grazed straight from the earth.',
+      };
+    }
+    if ((race === 'crow' || race === 'bear' || race === 'goblin') && (itemId.includes('grain') || itemId === 'mire_cap')) {
+      return {
+        allowed: true,
+        isDietaryItem: true,
+        label,
+        foodDelta: 18,
+        hpDelta: 8,
+        manaDelta: 0,
+        warmthDelta: 0,
+        staminaDelta: 10,
+      };
+    }
+    if (race === 'slime' && (itemId.includes('herb') || itemId === 'mire_cap' || itemId === 'crimson_poppy')) {
+      return {
+        allowed: true,
+        isDietaryItem: true,
+        label,
+        foodDelta: 18,
+        hpDelta: 14,
+        manaDelta: 12,
+        warmthDelta: 0,
+        staminaDelta: 10,
+      };
+    }
+    return {
+      allowed: false,
+      isDietaryItem: false,
+      label,
+      foodDelta: 0,
+      hpDelta: 0,
+      manaDelta: 0,
+      warmthDelta: 0,
+      staminaDelta: 0,
+      refuseReason: `${label} should be milled, baked, or brewed before mortal consumption.`,
+    };
+  }
+
+  // Spoiled food
+  if (itemId === 'spoiled_food') {
+    if (race === 'crow' || race === 'slime' || race === 'goblin') {
+      return {
+        allowed: true,
+        isDietaryItem: true,
+        label,
+        foodDelta: 18,
+        hpDelta: 2,
+        manaDelta: race === 'slime' ? 8 : 0,
+        warmthDelta: 0,
+        staminaDelta: 6,
+        flavorNote: 'Strong scavenger stomach turns spoiled scraps into quick energy.',
+      };
+    }
+    if (race === 'skeleton') {
+      return {
+        allowed: false,
+        isDietaryItem: true,
+        label,
+        foodDelta: 0,
+        hpDelta: 0,
+        manaDelta: 0,
+        warmthDelta: 0,
+        staminaDelta: 0,
+        refuseReason: 'Skeletons cannot digest mortal food or rot.',
+      };
+    }
+    return {
+      allowed: true,
+      isDietaryItem: true,
+      label,
+      foodDelta: item?.restoreFood ?? 10,
+      hpDelta: item?.healHp ?? -6,
+      manaDelta: 0,
+      warmthDelta: 0,
+      staminaDelta: 0,
+      flavorNote: 'Grim, sour scraps upset your stomach (-6 HP).',
+    };
+  }
+
+  // Standard edible consumables in ITEM_CATALOG
+  const isNormalFood =
+    Boolean(item) &&
+    item.category === 'consumable' &&
+    ((item.restoreFood ?? 0) > 0 || (item.healHp ?? 0) !== 0 || (item.restoreWarmth ?? 0) > 0 || (item.restoreStamina ?? 0) > 0);
+
+  if (!isNormalFood) {
+    return {
+      allowed: false,
+      isDietaryItem: false,
+      label,
+      foodDelta: 0,
+      hpDelta: 0,
+      manaDelta: 0,
+      warmthDelta: 0,
+      staminaDelta: 0,
+    };
+  }
+
+  const baseFood = item.restoreFood ?? 0;
+  const baseHp = item.healHp ?? 0;
+  const baseMana = item.restoreMana ?? 0;
+  const baseWarmth = item.restoreWarmth ?? 0;
+  const baseStam = item.restoreStamina ?? 0;
+  const isRawMeat = RAW_MEAT_IDS.has(itemId);
+  const isCookedMeat = COOKED_MEAT_IDS.has(itemId);
+  const isPlant = HERB_PLANT_IDS.has(itemId) || PLANT_COOKED_IDS.has(itemId);
+  const isDairyOrHoney = DAIRY_HONEY_IDS.has(itemId);
+  const isBrew = BREW_IDS.has(itemId);
+  const isHoney = itemId === 'honeycomb' || itemId === 'honey_jar' || itemId === 'honey_cake';
+
+  // Skeleton rejects mortal foods
+  if (race === 'skeleton') {
+    return {
+      allowed: false,
+      isDietaryItem: true,
+      label,
+      foodDelta: 0,
+      hpDelta: 0,
+      manaDelta: 0,
+      warmthDelta: 0,
+      staminaDelta: 0,
+      refuseReason: 'Undead bones cannot savor mortal food — absorb Bleached Bone Shards, Night-Moss, or Mana Vials.',
+    };
+  }
+
+  // Obligate carnivore: Wolf
+  if (race === 'wolf') {
+    if (isRawMeat || isCookedMeat) {
+      const mult = isRawMeat ? 1.45 : 1.05;
+      return {
+        allowed: true,
+        isDietaryItem: true,
+        label,
+        foodDelta: Math.round(baseFood * mult),
+        hpDelta: Math.round(baseHp * mult),
+        manaDelta: 0,
+        warmthDelta: baseWarmth,
+        staminaDelta: Math.max(8, baseStam),
+        flavorNote: isRawMeat ? 'Fresh bloody meat fills a wolf with savage vigor!' : undefined,
+      };
+    }
+    return {
+      allowed: false,
+      isDietaryItem: true,
+      label,
+      foodDelta: 0,
+      hpDelta: 0,
+      manaDelta: 0,
+      warmthDelta: 0,
+      staminaDelta: 0,
+      refuseReason: `Wolves are strict carnivores and spit out ${label} — eat carcasses, raw cuts, or cooked meats!`,
+    };
+  }
+
+  // Strict herbivore: Deer
+  if (race === 'deer') {
+    if (isRawMeat || isCookedMeat) {
+      return {
+        allowed: false,
+        isDietaryItem: true,
+        label,
+        foodDelta: 0,
+        hpDelta: 0,
+        manaDelta: 0,
+        warmthDelta: 0,
+        staminaDelta: 0,
+        refuseReason: 'Stags are strict herbivores and refuse all meat, fish, and carcasses!',
+      };
+    }
+    const mult = isPlant ? 1.35 : 1.0;
+    return {
+      allowed: true,
+      isDietaryItem: true,
+      label,
+      foodDelta: Math.round(baseFood * mult),
+      hpDelta: Math.round(baseHp * mult),
+      manaDelta: baseMana,
+      warmthDelta: baseWarmth,
+      staminaDelta: Math.max(8, baseStam),
+    };
+  }
+
+  // Bear: loves carcasses, raw fish/meat, berries, and DOUBLE honey!
+  if (race === 'bear') {
+    const mult = isHoney ? 2.0 : isRawMeat ? 1.3 : itemId === 'berries' || itemId === 'wild_apple' ? 1.25 : 1.0;
+    return {
+      allowed: true,
+      isDietaryItem: true,
+      label,
+      foodDelta: Math.round(baseFood * mult),
+      hpDelta: Math.round(baseHp * mult),
+      manaDelta: baseMana,
+      warmthDelta: baseWarmth + (isHoney ? 10 : 0),
+      staminaDelta: baseStam + (isHoney ? 20 : 0),
+      flavorNote: isHoney ? 'A bear’s favorite feast — rich golden honey!' : undefined,
+    };
+  }
+
+  // Slime: absorbs sweets, honey, berries, fruit, jellies, herbal teas, milk; dislikes dry loaves & heavy meats
+  if (race === 'slime') {
+    if (isRawMeat || isCookedMeat) {
+      return {
+        allowed: false,
+        isDietaryItem: true,
+        label,
+        foodDelta: 0,
+        hpDelta: 0,
+        manaDelta: 0,
+        warmthDelta: 0,
+        staminaDelta: 0,
+        refuseReason: 'Azure Slimes dissolve sweets, fruit, honey, herbs, and Mana Gel rather than heavy meats.',
+      };
+    }
+    const mult = itemId === 'mana_slime_jelly' || isHoney || isPlant ? 1.25 : 0.9;
+    return {
+      allowed: true,
+      isDietaryItem: true,
+      label,
+      foodDelta: Math.round(baseFood * mult),
+      hpDelta: Math.round(baseHp * mult),
+      manaDelta: baseMana + (isHoney ? 14 : 6),
+      warmthDelta: baseWarmth,
+      staminaDelta: baseStam,
+    };
+  }
+
+  // Humanoids & warren monsters
+  if (isRawMeat) {
+    if (race === 'orc' || race === 'goblin' || race === 'kobold' || race === 'crow') {
+      const mult = race === 'orc' ? 1.35 : 1.15;
+      return {
+        allowed: true,
+        isDietaryItem: true,
+        label,
+        foodDelta: Math.round(baseFood * mult),
+        hpDelta: Math.round(baseHp * mult),
+        manaDelta: 0,
+        warmthDelta: 0,
+        staminaDelta: 8,
+      };
+    }
+    // Mortal humanoids take minor indigestion on raw meat/fish
+    return {
+      allowed: true,
+      isDietaryItem: true,
+      label,
+      foodDelta: Math.max(6, Math.round(baseFood * 0.75)),
+      hpDelta: -4,
+      manaDelta: 0,
+      warmthDelta: -4,
+      staminaDelta: 0,
+      flavorNote: 'Uncooked meat gives your mortal stomach a rough ache (-4 HP). Cook over a campfire first!',
+    };
+  }
+
+  // Racial cuisine affinities
+  let mult = 1.0;
+  let extraWarmth = 0;
+  let extraMana = 0;
+  if (race === 'elf' && (isPlant || itemId === 'fae_nectar_mead' || itemId === 'chamomile_tea')) {
+    mult = 1.3;
+    extraMana = 8;
+  } else if (race === 'dwarf' && (isCookedMeat || isBrew || itemId === 'bread' || itemId === 'barley_loaf')) {
+    mult = 1.3;
+  } else if (race === 'ashborn' && (itemId.includes('spiced') || itemId.includes('garlic') || itemId.includes('ember') || itemId.includes('roast') || isDairyOrHoney)) {
+    mult = 1.25;
+    extraWarmth = 12;
+  } else if (race === 'orc' && (isCookedMeat || isBrew)) {
+    mult = 1.3;
+  }
+
+  return {
+    allowed: true,
+    isDietaryItem: true,
+    label,
+    foodDelta: Math.round(baseFood * mult),
+    hpDelta: Math.round(baseHp * mult),
+    manaDelta: baseMana + extraMana,
+    warmthDelta: baseWarmth + extraWarmth,
+    staminaDelta: baseStam,
+  };
+}
+
+export function canRaceEatItem(race: RaceId = 'human', itemId: string): boolean {
+  return evaluateFoodForRace(race, itemId).allowed;
+}
 
 export const MOUNTS: Record<MountId, MountDef> = {
   none: {
@@ -2821,6 +3766,48 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     healHp: 16,
     restoreFood: 30,
     perishDays: 10,
+  },
+  primer_common: {
+    id: 'primer_common',
+    name: 'Crown Common Lexicon',
+    category: 'consumable',
+    weight: 0.5,
+    description: 'Illustrated frontier phrasebook. Study from inventory or hotbar to gain +22% Crown Common fluency.',
+  },
+  primer_elvish: {
+    id: 'primer_elvish',
+    name: 'Sylvan Elvish Leaf-Codex',
+    category: 'consumable',
+    weight: 0.5,
+    description: 'Pressed-bark grammar scroll. Study from inventory or hotbar to gain +22% Sylvan Elvish fluency.',
+  },
+  primer_dwarvish: {
+    id: 'primer_dwarvish',
+    name: 'Khazad Stone-Primer',
+    category: 'consumable',
+    weight: 0.6,
+    description: 'Chisel-marked rune slate of the crag guilds. Study to gain +22% Khazad Runetongue fluency.',
+  },
+  primer_wildborn: {
+    id: 'primer_wildborn',
+    name: 'Warren Pictograph Scroll',
+    category: 'consumable',
+    weight: 0.4,
+    description: 'Charcoal hide glyphs of goblin and orc warrens. Study to gain +22% Warrenspeak fluency.',
+  },
+  primer_ashen: {
+    id: 'primer_ashen',
+    name: 'Ashen Cant Grimoire',
+    category: 'consumable',
+    weight: 0.5,
+    description: 'Cinder-stitched treatise on Old-Flame idioms. Study to gain +22% Ashen Cant fluency.',
+  },
+  primer_beast: {
+    id: 'primer_beast',
+    name: 'Beast-Track & Scent Notes',
+    category: 'consumable',
+    weight: 0.4,
+    description: 'Field notes on wolf calls, stag posture, and raven omens. Study to gain +22% Primal Beast-Speech fluency.',
   },
 };
 
@@ -5805,6 +6792,12 @@ export function createDefaultCharacter(
   const factions: Record<FactionId, number> = getInitialFactionStandings(race);
   const animalForm = isAnimalRace(race);
   const monsterForm = isMonsterRace(race);
+  const animalSkills = getAnimalSkillsForRace(race);
+  const animalSkillLevels: Partial<Record<AnimalSkillId, number>> = {};
+  for (const sk of animalSkills) {
+    animalSkillLevels[sk.id] = 1;
+  }
+  const initialLanguages = getInitialLanguageProficiencies(race);
 
   const naturalWeapon: WeaponDef = {
     id: `w_natural_${race}`,
@@ -5841,19 +6834,19 @@ export function createDefaultCharacter(
       xpToNext: 100,
       skillPoints: 3,
       maxHp: Math.max(80, 120 + rDef.hpBonus),
-      maxStamina: 100 + (animalForm ? 25 : 0),
-      maxMana: 80 + (rDef.manaBonus ?? 0),
+      maxStamina: 100 + (animalForm ? 30 : 0),
+      maxMana: animalForm ? 0 : 80 + (rDef.manaBonus ?? 0),
       might: Math.max(4, 10 + rDef.mightBonus),
       agility: Math.max(4, 10 + rDef.agilityBonus),
-      arcana: Math.max(4, 10 + rDef.arcanaBonus),
+      arcana: animalForm ? 0 : Math.max(4, 10 + rDef.arcanaBonus),
       stealth: Math.max(4, 10 + rDef.stealthBonus),
       defense: Math.max(2, 6 + rDef.defenseBonus),
-      forging: Math.max(0, 2 + rDef.forgingBonus),
+      forging: animalForm ? 0 : Math.max(0, 2 + rDef.forgingBonus),
       gathering: 2 + (race === 'elf' || race === 'dwarf' || race === 'kobold' || animalForm ? 2 : 0),
     },
     professions: { ...DEFAULT_PROFESSIONS },
     professionXp: {},
-    discoveredRecipes: getDiscoveredStarterRecipes(),
+    discoveredRecipes: animalForm ? [] : getDiscoveredStarterRecipes(),
     weapons: animalForm
       ? [naturalWeapon]
       : [
@@ -5879,14 +6872,14 @@ export function createDefaultCharacter(
           starterBoots,
           starterBelt,
         ],
-    spells: [starterSpell],
+    spells: animalForm ? [] : [starterSpell],
     unlockedMounts: [],
     activeMount: 'none',
     activeMountEntityId: null,
     equippedWeaponId: animalForm ? naturalWeapon.id : starterSword.id,
     equippedShieldId: animalForm ? null : starterShield.id,
     equippedOffhandWeaponId: null,
-    equippedSpellId: starterSpell.id,
+    equippedSpellId: animalForm ? '' : starterSpell.id,
     equippedArmor: animalForm
       ? {
           helm: null,
@@ -5907,41 +6900,61 @@ export function createDefaultCharacter(
           ring2: null,
         },
     inventory: animalForm
-      ? [
-          makeItem('berries', 6),
-          makeItem('raw_meat', 4),
-          makeItem('sunleaf_herb', 3),
-          makeItem('wood', 4),
-        ]
-      : [
-          makeItem('wood', 12),
-          makeItem('stone', 6),
-          makeItem('iron_ore', 2),
-          makeItem('wood_palisade', 4),
-          makeItem('dirt_path', 4),
-          makeItem('torch_post', 2),
-          makeItem('bread', 2),
-          makeItem('berries', 3),
-          makeItem('healing_salve', 1),
-          makeItem('axe', 1),
-          makeItem('pickaxe', 1),
-          makeItem('shovel', 1),
-          makeItem('hoe', 1),
-          makeItem('fishing_rod', 1),
-          makeItem('repair_hammer', 1),
-          makeItem('wheat_seed', 3),
-        ],
+      ? race === 'wolf'
+        ? [makeItem('raw_meat', 4), makeItem('hare_carcass', 1)]
+        : race === 'bear'
+          ? [makeItem('berries', 4), makeItem('raw_meat', 3), makeItem('honeycomb', 2)]
+          : race === 'deer'
+            ? [makeItem('berries', 6), makeItem('wild_apple', 3), makeItem('sunleaf_herb', 4)]
+            : [makeItem('berries', 4), makeItem('hare_carcass', 1), makeItem('wheat_grain', 4)]
+      : race === 'skeleton'
+        ? [
+            makeItem('wood', 12),
+            makeItem('stone', 6),
+            makeItem('iron_ore', 2),
+            makeItem('wood_palisade', 4),
+            makeItem('dirt_path', 4),
+            makeItem('torch_post', 2),
+            makeItem('bone_shard', 5),
+            makeItem('shadow_herb', 3),
+            makeItem('mana_vial', 2),
+            makeItem('axe', 1),
+            makeItem('pickaxe', 1),
+            makeItem('shovel', 1),
+            makeItem('hoe', 1),
+            makeItem('fishing_rod', 1),
+            makeItem('repair_hammer', 1),
+            makeItem('wheat_seed', 3),
+          ]
+        : [
+            makeItem('wood', 12),
+            makeItem('stone', 6),
+            makeItem('iron_ore', 2),
+            makeItem('wood_palisade', 4),
+            makeItem('dirt_path', 4),
+            makeItem('torch_post', 2),
+            makeItem('bread', 2),
+            makeItem('berries', 3),
+            makeItem('healing_salve', 1),
+            makeItem('axe', 1),
+            makeItem('pickaxe', 1),
+            makeItem('shovel', 1),
+            makeItem('hoe', 1),
+            makeItem('fishing_rod', 1),
+            makeItem('repair_hammer', 1),
+            makeItem('wheat_seed', 3),
+          ],
     equippedBackpackId: 'satchel',
     ownedBackpacks: ['satchel'],
     hotbar: animalForm
       ? [
           { kind: 'weapon', refId: naturalWeapon.id },
-          { kind: 'spell', refId: starterSpell.id },
-          { kind: 'item', itemId: 'berries' },
-          { kind: 'item', itemId: 'raw_meat' },
-          { kind: 'item', itemId: 'sunleaf_herb' },
-          null,
-          null,
+          animalSkills[0] ? { kind: 'animal_skill', skillId: animalSkills[0].id } : null,
+          animalSkills[1] ? { kind: 'animal_skill', skillId: animalSkills[1].id } : null,
+          animalSkills[2] ? { kind: 'animal_skill', skillId: animalSkills[2].id } : null,
+          { kind: 'item', itemId: race === 'wolf' ? 'raw_meat' : 'berries' },
+          { kind: 'item', itemId: race === 'deer' ? 'wild_apple' : race === 'wolf' ? 'hare_carcass' : 'raw_meat' },
+          { kind: 'item', itemId: race === 'bear' ? 'honeycomb' : race === 'crow' ? 'wheat_grain' : 'sunleaf_herb' },
           null,
           null,
         ]
@@ -5953,7 +6966,7 @@ export function createDefaultCharacter(
           { kind: 'item', itemId: 'pickaxe' },
           { kind: 'item', itemId: 'shovel' },
           { kind: 'item', itemId: 'wood_palisade' },
-          { kind: 'item', itemId: 'bread' },
+          { kind: 'item', itemId: race === 'skeleton' ? 'bone_shard' : 'bread' },
           null,
         ],
     bestiary: {},
@@ -5971,6 +6984,11 @@ export function createDefaultCharacter(
           : animalForm
             ? 'verdant_circle'
             : null,
+    languages: initialLanguages,
+    animalSkillLevels: animalForm ? animalSkillLevels : undefined,
+    animalDualFavor: animalForm ? { kingdom: 10, monster: 10 } : undefined,
+    firstFlameShards: { order: 0, instinct: 0, balance: 0 },
+    threefoldEnding: null,
     createdAt: Date.now(),
   };
 }

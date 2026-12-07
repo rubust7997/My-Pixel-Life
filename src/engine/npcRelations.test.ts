@@ -337,7 +337,8 @@ describe('Family children & offline speech engine social expansions', () => {
       childrenNames: ['Dain'],
       worldContext: { day: 5, phase: 'Day', weather: 'clear', biome: 'meadow', structures: 4, colonists: 1, kills: 12 },
     });
-    assert.match(greeting.text, /Alden|Dain|home|hearth/i);
+    assert.equal(greeting.mood, 'Adoring');
+    assert.match(greeting.text, /Alden|Dain|home|hearth|spouse|husband|wife|love|dear|sweetheart|supper/i);
 
     const flirtReply = generateOfflineChatReply(
       {

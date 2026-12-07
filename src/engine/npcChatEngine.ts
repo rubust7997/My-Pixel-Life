@@ -6,8 +6,12 @@ import {
   FactionId,
   NpcRelationship,
   RaceId,
+  ThreefoldEndingId,
+  WorldConsequences,
   WorldNPC,
 } from '../types/game';
+import { getRaceDietProfile, RACE_DEFS } from './catalog';
+import { getConsequenceProfile, getPostEndingWorldState } from './isekaiSaga';
 import {
   ARCHETYPE_META,
   buildGenderTokens,
@@ -19,7 +23,14 @@ import {
   resolveNpcGender,
   resolvePlayerGender,
 } from './npcProfiles';
-import { buildNpcNeighborGossip, clampAffinity, clampRomance, computeRelationStatus, RELATION_STATUS_META } from './npcRelations';
+import {
+  areRacesBiologicallyCompatible,
+  buildNpcNeighborGossip,
+  clampAffinity,
+  clampRomance,
+  computeRelationStatus,
+  RELATION_STATUS_META,
+} from './npcRelations';
 
 export type StandingTier = 'hostile' | 'neutral' | 'friendly' | 'honored' | 'exalted';
 
@@ -95,6 +106,7 @@ export interface OfflineChatContext {
   playerName: string;
   playerGender?: CharacterGender;
   playerRace?: RaceId;
+  playerTitle?: string;
   playerClass?: string;
   playerHpPct?: number;
   playerLevel: number;
@@ -103,6 +115,9 @@ export interface OfflineChatContext {
   regionName?: string;
   shortages?: string[];
   surpluses?: string[];
+  threefoldEnding?: ThreefoldEndingId | null;
+  consequences?: WorldConsequences;
+  animalDualFavor?: { kingdom: number; monster: number };
   relation?: NpcRelationship;
   isSpouse?: boolean;
   childrenNames?: string[];
@@ -282,9 +297,17 @@ function fillTemplate(template: string, ctx: OfflineChatContext): string {
     isSpouse,
   });
 
+  const pRace: RaceId = ctx.playerRace ?? 'human';
+  const playerRaceName = RACE_DEFS[pRace]?.name ?? pRace;
+  const consequenceProf = getConsequenceProfile(ctx.consequences, undefined, ctx.threefoldEnding);
+  const endingState = getPostEndingWorldState(ctx.threefoldEnding, ctx.consequences);
+
   const tokenMap: Record<string, string> = {
     ...gTokens,
     player: ctx.playerName,
+    playerRaceName,
+    karmaTitle: ctx.playerTitle || consequenceProf.karmaTitle,
+    endingHeadline: endingState.headline,
     npc: ctx.npcName,
     npcFirst: firstName,
     role: ctx.npcRole,
@@ -327,6 +350,98 @@ function fillTemplate(template: string, ctx: OfflineChatContext): string {
     out = `${out.slice(0, -3).trimEnd()}.`;
   }
   return out;
+}
+
+function buildLivingWorldReaction(ctx: OfflineChatContext, rng: () => number): string | null {
+  const isPatron = ctx.faction === 'patron';
+  const c = ctx.consequences;
+  const pRace: RaceId = ctx.playerRace ?? 'human';
+  const endingState = getPostEndingWorldState(ctx.threefoldEnding, c);
+  const candidates: string[] = [];
+
+  if (!isPatron && c) {
+    if (c.innocentsSlain >= 2 && !isCovenNpc(ctx)) {
+      candidates.push(
+        `Folks across {town} still lock their shutters when your name comes up, {player} — ${c.innocentsSlain} innocent lives weigh heavy on this ledger.`
+      );
+    } else if (c.innocentsSlain === 1 && !isCovenNpc(ctx)) {
+      candidates.push(
+        `Word spreads fast after a villager falls by your steel, {player}. Tread carefully around the gate watch.`
+      );
+    }
+    if (c.livestockPoached >= 2 && (ctx.occupation === 'farmer' || ctx.occupation === 'butcher' || ctx.occupation === 'guard')) {
+      candidates.push(
+        `Still counting missing beasts from the town pens, {player} — leave village livestock alone and hunt wild game instead.`
+      );
+    }
+    if (c.duelsWon >= 2) {
+      candidates.push(
+        `Word of your ${c.duelsWon} clean honor duel victories still gets raised in tavern toasts around {town}, {pLad}!`
+      );
+    }
+    if (c.settlementsProtected > 0 && ctx.factionId !== 'monster_horde') {
+      candidates.push(
+        `Nobody in {town} forgets how you stepped into ${c.settlementsProtected} frontier crisis(es) to shield our homes, {karmaTitle}.`
+      );
+    }
+    if (c.warrensDefended > 0 && (ctx.factionId === 'monster_horde' || pRace === 'orc' || pRace === 'goblin' || pRace === 'kobold' || pRace === 'slime')) {
+      candidates.push(
+        `Drums in the free dens still thunder your name for defending ${c.warrensDefended} warren conflict(s), {player}!`
+      );
+    }
+    if (c.wildsSaved > 0 && (pRace === 'wolf' || pRace === 'bear' || pRace === 'deer' || pRace === 'crow' || ctx.factionId === 'verdant_circle')) {
+      candidates.push(
+        `The groves remember how you sheltered the Wilds ${c.wildsSaved} time(s) — even the wind smells calmer around your steps.`
+      );
+    }
+    if (c.demonKingSlain > 0) {
+      candidates.push(
+        `Songs of how you felled Demon King Malgorth still echo from Oakhaven to the Ashen Marches, {karmaTitle}!`
+      );
+    }
+  }
+
+  if (endingState.active) {
+    if (endingState.endingId === 'age_of_civilization') {
+      candidates.push(
+        endingState.shadowedReign
+          ? `Now that the Age of Civilization reigns by your iron hand, caravans roll thick yet merchants bow in wary silence.`
+          : `Living in this Age of Civilization feels like waking from a decade-long siege — caravans hum and town gates stand proud!`
+      );
+    } else if (endingState.endingId === 'age_of_wildborn') {
+      candidates.push(
+        endingState.shadowedReign
+          ? `The Age of the Wildborn belongs to fang and banner now — townsfolk bolt doors early while the dens feast bold.`
+          : `In this Age of the Wildborn, warrens trade openly beneath open stars and settlements learn to respect ancient borders.`
+      );
+    } else {
+      candidates.push(
+        endingState.shadowedReign
+          ? `Even though the First Flame heals our skies in this Age of Balance, scars from harsh deeds still linger in village memory.`
+          : `The First Flame breathes whole in this Age of Balance — Blood Moons have lost their teeth and kingdoms, warrens, and wilds breathe side by side!`
+      );
+    }
+  }
+
+  if (ctx.animalDualFavor && (pRace === 'wolf' || pRace === 'bear' || pRace === 'deer' || pRace === 'crow')) {
+    const { kingdom, monster } = ctx.animalDualFavor;
+    if (kingdom >= 50 && monster >= 50) {
+      candidates.push(
+        `Amazing how both kingdoms (${kingdom}) and warren tribes (${monster}) leave safe passage for an awakened ${playerRaceName}!`
+      );
+    } else if (kingdom >= 40) {
+      candidates.push(
+        `Children in {town} point fondly whenever you trot past — settlements trust you (${kingdom}/100 Kingdom favor).`
+      );
+    } else if (monster >= 40) {
+      candidates.push(
+        `Even Ironfang scouts dip their spears in respect when your scent crosses the ridge (${monster}/100 Monster favor).`
+      );
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  return pickFrom(candidates, rng);
 }
 
 // ============================================================================
@@ -2324,9 +2439,17 @@ export function buildOfflineNpcGreeting(
 
   let rawText = picked.text;
 
-  // Low-HP live awareness (non-patron, non-coven)
+  // Live world, consequence, ending & cross-species awareness
+  const worldReact = buildLivingWorldReaction(fullCtx, rng);
+  const compatNotice =
+    fullCtx.playerRace && fullCtx.playerRace !== (fullCtx.race ?? 'human')
+      ? getRaceBanterLine(fullCtx.race, fullCtx.playerRace, playerGender)
+      : null;
+
   if (isLowHp && fullCtx.faction !== 'patron' && !isCovenNpc(fullCtx)) {
     rawText = pickFrom(archMeta.lowHpLines, rng);
+  } else if (fullCtx.consequences && fullCtx.consequences.innocentsSlain >= 2 && fullCtx.faction !== 'patron' && !isCovenNpc(fullCtx)) {
+    rawText = `Keep your weapon sheathed in {town}, {player}. Folks haven’t forgotten those villagers who fell — talk plainly and move along.`;
   } else if (fullCtx.worldContext.weather === 'blood_moon' && fullCtx.faction !== 'patron') {
     rawText = `Red skies above, {player}! ${picked.text}`;
   } else if (relStatus === 'best_friend' && fullCtx.faction !== 'patron') {
@@ -2338,15 +2461,10 @@ export function buildOfflineNpcGreeting(
     rawText = `Honor to speak with you, {pLord}! ${picked.text}`;
   } else if (tier === 'honored' && fullCtx.faction !== 'patron' && !isCovenNpc(fullCtx)) {
     rawText = `Always a friend of {faction}, {pLad}. ${picked.text}`;
-  } else if (
-    fullCtx.faction !== 'patron' &&
-    !isCovenNpc(fullCtx) &&
-    fullCtx.playerRace &&
-    fullCtx.race &&
-    rng() < 0.18
-  ) {
-    const rb = getRaceBanterLine(fullCtx.race, fullCtx.playerRace);
-    if (rb) rawText = `${picked.text} ${rb}`;
+  } else if (worldReact && rng() < 0.35) {
+    rawText = `${picked.text} ${worldReact}`;
+  } else if (compatNotice && fullCtx.faction !== 'patron' && !isCovenNpc(fullCtx) && rng() < 0.32) {
+    rawText = `${picked.text} ${compatNotice}`;
   }
 
   const text = fillTemplate(rawText, fullCtx);
@@ -2590,8 +2708,17 @@ export function generateOfflineChatReply(
     return buildResult(fp.text, 'Flattered', 'flirt_romance', fp.id);
   }
 
-  // Family & Children chat
+  // Family & Children chat (respects biological & lineage compatibility!)
   if (intent === 'family_children') {
+    const famCompat = areRacesBiologicallyCompatible(ctx.playerRace ?? 'human', ctx.race ?? 'human');
+    if (!famCompat.canMarry) {
+      return buildResult(
+        `Awakened beasts walk by instinct and territory rather than town marriage contracts, {player} — yet the village still respects your trail.`,
+        'Gentle',
+        'family_children',
+        'family_animal_barrier'
+      );
+    }
     if ((ctx.isSpouse || rel?.married) && ctx.childrenNames && ctx.childrenNames.length > 0) {
       const kidLines = [
         `{children} kept busy by the hearth today, my {pSpouse}! They keep asking when {pParent} will play and tell them another tale.`,
@@ -2602,12 +2729,25 @@ export function generateOfflineChatReply(
       return buildResult(kp.text, 'Adoring', 'family_children', kp.id);
     }
     if (ctx.isSpouse || rel?.married) {
-      const readyLines = [
-        'Whenever you’re ready to welcome or adopt a little one into our hearth, my {pSpouse}, just use the Social Actions panel right below!',
-        'I’ve already pictured a carved cradle beside our fireplace, {pDear}. Birth or adoption — I would be proud to raise a child with you, {player}.',
-      ];
+      const readyLines = famCompat.biologicallyCompatible
+        ? [
+            'Whenever you’re ready to welcome or adopt a little one into our hearth, my {pSpouse}, just use the Social Actions panel right below!',
+            'I’ve already pictured a carved cradle beside our fireplace, {pDear}. Birth or adoption — I would be proud to raise a child with you, {player}.',
+          ]
+        : [
+            `${famCompat.reason} Even so, {pDear}, our home would shine if we used Adopt a Child together!`,
+            'Different bloodlines cannot conceive naturally, my {pSpouse}, yet adopting a little one into our hearth makes a true family all the same!',
+          ];
       const rp = pickFresh('family_ready', readyLines, recent, rng);
       return buildResult(rp.text, 'Warm', 'family_children', rp.id);
+    }
+    if (!famCompat.biologicallyCompatible && famCompat.canAdopt) {
+      return buildResult(
+        `Even if a {playerRaceName} and a village mortal cannot conceive by nature, {player}, loyal vows and adopting an orphan can still build a true home.`,
+        'Reflective',
+        'family_children',
+        'family_cross_adopt'
+      );
     }
     const famP = pickFresh('topic_family', TOPIC_POOLS.family_children.lines, recent, rng);
     return buildResult(famP.text, 'Warm', 'family_children', famP.id);
@@ -2714,7 +2854,7 @@ export function generateOfflineChatReply(
     return buildResult(`${prefix}${p.text}`, 'Proud', 'craft_work', p.id);
   }
 
-  // 9. Identity enriched with handcrafted/procedural profile + race & cross-race banter
+  // 9. Identity enriched with handcrafted/procedural profile + race, diet, world state & cross-race banter
   if (intent === 'identity') {
     const idPool = [...profile.identity, ...TOPIC_POOLS.identity.lines];
     const p = pickFresh(`topic_id_${ctx.npcId ?? roleKey}`, idPool, recent, rng);
@@ -2724,14 +2864,18 @@ export function generateOfflineChatReply(
       bodyId = `${ctx.npcName} here. ${bodyId}`;
     }
     let extra = '';
-    const raceBanter = ctx.playerRace ? getRaceBanterLine(ctx.race, ctx.playerRace) : null;
-    if (raceBanter && rng() < 0.45) {
+    const raceBanter = ctx.playerRace ? getRaceBanterLine(ctx.race, ctx.playerRace, playerGender) : null;
+    const livingReaction = buildLivingWorldReaction(ctx, rng);
+    if (raceBanter && rng() < 0.65) {
       extra = ` ${raceBanter}`;
-    } else if (ctx.race && RACE_NOTES[ctx.race] && rng() < 0.7) {
+    } else if (ctx.race && RACE_NOTES[ctx.race] && rng() < 0.65) {
       const rn = pickFresh(`race_${ctx.race}`, RACE_NOTES[ctx.race], recent, rng);
       extra = ` ${rn.text}`;
     } else if (ctx.npcPersona && ctx.npcPersona.length > 10 && rng() < 0.45) {
       extra = ` Folks describe me plainly: ${ctx.npcPersona.replace(/\.$/, '')}.`;
+    }
+    if (livingReaction && rng() < 0.6) {
+      extra += ` ${livingReaction}`;
     }
     return buildResult(`${bodyId}${extra}`, 'Reflective', 'identity', p.id);
   }
@@ -2787,7 +2931,10 @@ export function generateOfflineChatReply(
   // Add role-specific weather & night spice on weather queries
   if (intent === 'weather_time') {
     if (ctx.worldContext.weather === 'blood_moon') {
-      body = `The Blood Moon hangs low right now, {pLad}! Bar your gates, keep silver and healing salves ready, and watch the sky — even the Ashen Phoenix stirs under crimson clouds.`;
+      const dampened = getPostEndingWorldState(ctx.threefoldEnding, ctx.consequences).bloodMoonDampened;
+      body = dampened
+        ? `Even under a Blood Moon, {pLad}, the restored First Flame dulls its teeth — keep steel ready, though the sky no longer bleeds half as fierce!`
+        : `The Blood Moon hangs low right now, {pLad}! Bar your gates, keep silver and healing salves ready, and watch the sky — even the Ashen Phoenix stirs under crimson clouds.`;
     } else if (ctx.worldContext.weather === 'frost_gale') {
       body = `That frost gale howling across {region} cuts straight through wet cloth! Keep campfires roaring, sip warming broth or spiced mead, and carry tallow warmth balm, {pLad}.`;
     } else if (ctx.worldContext.weather === 'rain') {
@@ -2797,6 +2944,23 @@ export function generateOfflineChatReply(
     } else if (ctx.worldContext.phase.toLowerCase() === 'night') {
       body = `${pickFrom(archMeta.nightLines, rng)} ${body}`;
     }
+  }
+
+  // Diet & post-ending flavor overlays on relevant topics
+  if (intent === 'food_favorite' && ctx.playerRace) {
+    const dp = getRaceDietProfile(ctx.playerRace);
+    if (dp.kind === 'carnivore') {
+      body += ` Being an awakened {playerRaceName}, fresh hunted carcasses and raw cuts suit you best — no surprise you skip bakery loaves!`;
+    } else if (dp.kind === 'herbivore') {
+      body += ` As a strict herbivore {playerRaceName}, crisp berries, orchard apples, winter cabbages, and sunleaf herbs are your finest feast.`;
+    } else if (dp.kind === 'undead_ascetic') {
+      body += ` Mortal stews mean little to Risen Skeletons, {player} — Bleached Bone Shards, Night-Moss, and Mana Vials keep your marrow standing!`;
+    } else if (dp.kind === 'slime_absorb') {
+      body += ` For an Azure Slime, pure Mana Gel, berries, glowcaps, and honey absorb right into your core!`;
+    }
+  } else if ((intent === 'rumors' || intent === 'town_local' || intent === 'factions' || intent === 'isekai_origin') && rng() < 0.55) {
+    const livingReact = buildLivingWorldReaction(ctx, rng);
+    if (livingReact) body += ` ${livingReact}`;
   }
 
   // Occasional warm archetype farewell closing

@@ -1,5 +1,5 @@
-import { BackpackId, CharacterGender, CharacterSave, DialoguePromptOption, DMDialogueResponse, FactionId, NpcRelationship, Quest, RaceId, WorldNPC } from '../types/game';
-import { BACKPACK_DEFS, CRAFTING_RECIPES, CraftingRecipe, DISCOVERABLE_RECIPE_HINTS, isRecipeDiscovered } from './catalog';
+import { BackpackId, CharacterGender, CharacterSave, DialoguePromptOption, DMDialogueResponse, FactionId, LanguageId, NpcRelationship, Quest, RaceId, ThreefoldEndingId, WorldConsequences, WorldNPC } from '../types/game';
+import { BACKPACK_DEFS, CRAFTING_RECIPES, CraftingRecipe, DISCOVERABLE_RECIPE_HINTS, isAnimalRace, isMonsterRace, isRecipeDiscovered } from './catalog';
 import {
   buildOfflineNpcGreeting,
   classifyChatIntent,
@@ -8,6 +8,7 @@ import {
   getNpcProfileSummary,
   getQuestionDeckForNpc,
 } from './npcChatEngine';
+import { getNpcSpokenLanguage, LANGUAGE_META, translateTextForLanguageFluency } from './languages';
 
 export { classifyChatIntent, getElderRavenPrompts, getNpcProfileSummary, getQuestionDeckForNpc };
 
@@ -32,6 +33,7 @@ export interface DialogueContext {
   isElder?: boolean;
   npcSchedulePhase?: WorldNPC['schedulePhase'];
   faction: string;
+  factionId?: FactionId;
   factionName: string;
   factionStanding: string;
   factionRep: number;
@@ -41,6 +43,8 @@ export interface DialogueContext {
   playerName: string;
   playerGender?: CharacterGender;
   playerRace?: RaceId;
+  playerTitle?: string;
+  playerLanguages?: Partial<Record<LanguageId, number>>;
   playerClass?: string;
   playerHpPct?: number;
   playerLevel: number;
@@ -49,6 +53,9 @@ export interface DialogueContext {
   regionName?: string;
   shortages?: string[];
   surpluses?: string[];
+  threefoldEnding?: ThreefoldEndingId | null;
+  consequences?: WorldConsequences;
+  animalDualFavor?: { kingdom: number; monster: number };
   relation?: NpcRelationship;
   isSpouse?: boolean;
   childrenNames?: string[];
@@ -159,6 +166,9 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'runestone', label: 'Runestone Shard', baseCost: 2600, defaultCount: 1, maxCount: 3, summary: 'Runic ward stone' },
       { id: 'mana_vial', label: 'Aether Vial', baseCost: 2800, defaultCount: 1, maxCount: 3, summary: 'Restores +55 Mana' },
       { id: 'glowcap_elixir', label: 'Glowcap Elixir', baseCost: 3200, defaultCount: 1, maxCount: 2, summary: 'Restores +75 Mana & +25 HP' },
+      { id: 'primer_ashen', label: 'Ashen Cant Grimoire', baseCost: 1800, defaultCount: 1, maxCount: 2, summary: '+22% Ashen Cant fluency' },
+      { id: 'primer_wildborn', label: 'Warren Pictograph Scroll', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Warrenspeak fluency' },
+      { id: 'primer_common', label: 'Crown Common Lexicon', baseCost: 1500, defaultCount: 1, maxCount: 2, summary: '+22% Crown Common fluency' },
     ];
   }
 
@@ -416,6 +426,12 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'glowcap_mushroom', label: 'Glowcap Shroom', baseCost: 1200, defaultCount: 2, maxCount: 4, summary: 'Luminous mana fungus' },
       { id: 'glowcap_elixir', label: 'Glowcap Elixir', baseCost: 3200, defaultCount: 1, maxCount: 2, summary: 'Restores +75 Mana & +25 HP' },
       { id: 'mana_vial', label: 'Aether Vial', baseCost: 2800, defaultCount: 1, maxCount: 3, summary: 'Restores +55 Mana' },
+      { id: 'primer_common', label: 'Crown Common Lexicon', baseCost: 1400, defaultCount: 1, maxCount: 2, summary: '+22% Crown Common fluency' },
+      { id: 'primer_elvish', label: 'Sylvan Elvish Leaf-Codex', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Sylvan Elvish fluency' },
+      { id: 'primer_dwarvish', label: 'Khazad Stone-Primer', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Khazad Runetongue fluency' },
+      { id: 'primer_wildborn', label: 'Warren Pictograph Scroll', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Warrenspeak fluency' },
+      { id: 'primer_ashen', label: 'Ashen Cant Grimoire', baseCost: 1800, defaultCount: 1, maxCount: 2, summary: '+22% Ashen Cant fluency' },
+      { id: 'primer_beast', label: 'Beast-Track & Scent Notes', baseCost: 1500, defaultCount: 1, maxCount: 2, summary: '+22% Primal Beast-Speech fluency' },
     ];
   }
 
@@ -427,6 +443,10 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'brick_wall', label: 'Fired Brick Wall', baseCost: 1400, defaultCount: 4, maxCount: 8, summary: 'Kiln masonry wall' },
       { id: 'stone_roof', label: 'Slate Stone Roof', baseCost: 1300, defaultCount: 4, maxCount: 8, summary: 'Blueprint roofing' },
       { id: 'torch_post', label: 'Brazier Torch', baseCost: 800, defaultCount: 3, maxCount: 6, summary: 'Lights night fog' },
+      { id: 'primer_common', label: 'Crown Common Lexicon', baseCost: 1400, defaultCount: 1, maxCount: 2, summary: '+22% Crown Common fluency' },
+      { id: 'primer_elvish', label: 'Sylvan Elvish Leaf-Codex', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Sylvan Elvish fluency' },
+      { id: 'primer_dwarvish', label: 'Khazad Stone-Primer', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Khazad Runetongue fluency' },
+      { id: 'primer_beast', label: 'Beast-Track & Scent Notes', baseCost: 1500, defaultCount: 1, maxCount: 2, summary: '+22% Primal Beast-Speech fluency' },
       {
         id: 'leather_pack',
         label: BACKPACK_DEFS.leather_pack.name,
@@ -472,6 +492,11 @@ export function getProfessionTradeCatalog(npc: {
         backpackId: 'ironbound_pack',
         summary: `${BACKPACK_DEFS.ironbound_pack.cols}x${BACKPACK_DEFS.ironbound_pack.rows} grid · +${BACKPACK_DEFS.ironbound_pack.carryBonus} lbs`,
       },
+      { id: 'primer_common', label: 'Crown Common Lexicon', baseCost: 1400, defaultCount: 1, maxCount: 2, summary: '+22% Crown Common fluency' },
+      { id: 'primer_elvish', label: 'Sylvan Elvish Leaf-Codex', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Sylvan Elvish fluency' },
+      { id: 'primer_dwarvish', label: 'Khazad Stone-Primer', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Khazad Runetongue fluency' },
+      { id: 'primer_wildborn', label: 'Warren Pictograph Scroll', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Warrenspeak fluency' },
+      { id: 'primer_beast', label: 'Beast-Track & Scent Notes', baseCost: 1500, defaultCount: 1, maxCount: 2, summary: '+22% Primal Beast-Speech fluency' },
       { id: 'woven_cloth', label: 'Woven Cloth', baseCost: 1600, defaultCount: 1, maxCount: 4, summary: 'Tailored fabric bolt' },
       { id: 'woven_rug', label: 'Tapestry Floor Rug', baseCost: 1800, defaultCount: 1, maxCount: 2, summary: 'Walkable crimson floor rug' },
       { id: 'candelabra', label: 'Brass Candelabra', baseCost: 1500, defaultCount: 1, maxCount: 2, summary: 'Warm interior lighting' },
@@ -543,6 +568,161 @@ function generateQuest(ctx: DialogueContext): NonNullable<DMDialogueResponse['qu
   const scale = 1 + Math.floor((ctx.worldContext.day + ctx.playerLevel) / 4) * 0.25;
   const role = `${ctx.npcRole} ${ctx.faction}`.toLowerCase();
   const biomeLabel = ctx.worldContext.biome.replace('_', ' ');
+  const pRace = ctx.playerRace ?? 'human';
+
+  // 0a. Wild Animal Protagonist -> Instinct, Hunting, Foraging, Herd/Grove Defense (no masonry or smithing!)
+  if (isAnimalRace(pRace)) {
+    const r = Math.random();
+    if (pRace === 'wolf') {
+      if (r < 0.5) {
+        const count = clampInt(3 * scale, 2, 8);
+        return {
+          title: 'Pack Hunt: Clear Rabid Hounds',
+          description: `Blight Hounds taint your ${biomeLabel} hunting grounds. Scatter ${count} of them with fangs and pounce!`,
+          objectiveType: 'kill',
+          targetKey: 'blight_hound',
+          targetCount: count,
+          rewardGold: 0,
+          rewardXp: clampInt(125 * scale, 60, 420),
+        };
+      }
+      const count = clampInt(4 * scale, 3, 12);
+      return {
+        title: 'Fresh Quarry for the Den',
+        description: `Hunt wild prey across the ${biomeLabel} and gather ${count} raw meat cuts to sustain your pack.`,
+        objectiveType: 'gather',
+        targetKey: 'raw_meat',
+        targetCount: count,
+        rewardGold: 0,
+        rewardXp: clampInt(110 * scale, 50, 380),
+      };
+    }
+    if (pRace === 'bear') {
+      if (r < 0.5) {
+        const count = clampInt(6 * scale, 4, 16);
+        return {
+          title: 'Berry Thicket Forage',
+          description: `Forage ${count} wild berries from woodland thickets before the mountain wind deepens.`,
+          objectiveType: 'gather',
+          targetKey: 'berries',
+          targetCount: count,
+          rewardGold: 0,
+          rewardXp: clampInt(115 * scale, 55, 380),
+        };
+      }
+      const count = clampInt(3 * scale, 2, 8);
+      return {
+        title: 'Drive Back Trespasser Raiders',
+        description: `Rogue goblin raiders stalk the salmon creek! Clobber ${count} raiders threatening the woods.`,
+        objectiveType: 'kill',
+        targetKey: 'goblin_raider',
+        targetCount: count,
+        rewardGold: 0,
+        rewardXp: clampInt(135 * scale, 65, 440),
+      };
+    }
+    if (pRace === 'deer') {
+      const choices: Array<[string, string, number]> = [
+        ['sunleaf_herb', 'Sunleaf Meadow Forage', 5],
+        ['berries', 'Thicket Berry Harvest', 6],
+        ['mire_cap', 'Mossy Shroom Grazing', 4],
+      ];
+      const [key, title, qty] = pick(choices);
+      const count = clampInt(qty * scale, 3, 15);
+      return {
+        title,
+        description: `Graze pure woodland flora and gather ${count} ${GATHER_TARGETS[key]?.toLowerCase() ?? key.replace(/_/g, ' ')} away from corrupted blight.`,
+        objectiveType: 'gather',
+        targetKey: key,
+        targetCount: count,
+        rewardGold: 0,
+        rewardXp: clampInt(120 * scale, 55, 400),
+      };
+    }
+    // crow
+    if (r < 0.55) {
+      const count = clampInt(3 * scale, 2, 8);
+      return {
+        title: 'Skylight Scout: Fog Stalkers',
+        description: `Spot and scatter ${count} fog stalkers creeping along the ${biomeLabel} treelines.`,
+        objectiveType: 'kill',
+        targetKey: 'fog_stalker',
+        targetCount: count,
+        rewardGold: 0,
+        rewardXp: clampInt(130 * scale, 60, 420),
+      };
+    }
+    const count = clampInt(2 * scale, 1, 6);
+    return {
+      title: 'Corvid Glint: Fallen Runestones',
+      description: `Follow shining stone veins across the ${biomeLabel} and pluck ${count} glowing runestone shards.`,
+      objectiveType: 'gather',
+      targetKey: 'runestone',
+      targetCount: count,
+      rewardGold: 0,
+      rewardXp: clampInt(140 * scale, 65, 450),
+    };
+  }
+
+  // 0b. Monster / Undead Lineages (when speaking with warren, coven, or neutral contacts)
+  if (pRace === 'skeleton' && !role.includes('dawnblade')) {
+    const skChoices = pick<[string, string, number]>([
+      ['bone_shard', 'Ossuary Bone Tithe', 6],
+      ['shadow_herb', 'Night-Moss Gathering', 5],
+      ['glowcap_mushroom', 'Barrow Glowcap Harvest', 4],
+    ]);
+    const [key, title, baseQty] = skChoices;
+    const count = clampInt(baseQty * scale, 2, 14);
+    return {
+      title,
+      description: `An independent Risen Knight needs steady dark reagents. Gather ${count} ${GATHER_TARGETS[key]?.toLowerCase() ?? key} around the ${biomeLabel}.`,
+      objectiveType: 'gather',
+      targetKey: key,
+      targetCount: count,
+      rewardGold: clampInt(6200 * scale, 2400, 22000),
+      rewardXp: clampInt(115 * scale, 48, 390),
+    };
+  }
+  if (isMonsterRace(pRace) && (ctx.factionId === 'monster_horde' || role.includes('warren') || Math.random() < 0.45)) {
+    if (pRace === 'slime') {
+      const count = clampInt(3 * scale, 2, 8);
+      return {
+        title: 'Ley-Core Resonance: Mana Gel',
+        description: `Collect ${count} glowing Azure Mana Gel portions across the ${biomeLabel} to fortify your core and Slimebrook.`,
+        objectiveType: 'gather',
+        targetKey: 'mana_gel',
+        targetCount: count,
+        rewardGold: clampInt(6000 * scale, 2400, 21000),
+        rewardXp: clampInt(125 * scale, 50, 400),
+      };
+    }
+    if (pRace === 'orc' || pRace === 'goblin' || pRace === 'kobold') {
+      const monRoll = Math.random();
+      if (monRoll < 0.5) {
+        const count = clampInt(2 * scale, 1, 6);
+        return {
+          title: pRace === 'orc' ? 'Feast of Fresh Stag' : 'Warren Larder Run',
+          description: `Hunt fresh game and haul ${count} ${pRace === 'orc' ? 'stag carcasses' : 'boar carcasses'} back to the bonfire!`,
+          objectiveType: 'gather',
+          targetKey: pRace === 'orc' ? 'deer_carcass' : 'boar_carcass',
+          targetCount: count,
+          rewardGold: clampInt(6400 * scale, 2600, 23000),
+          rewardXp: clampInt(120 * scale, 48, 410),
+        };
+      }
+      const target = pRace === 'kobold' ? 'stone' : 'copper_ore';
+      const count = clampInt((target === 'stone' ? 10 : 6) * scale, 4, 20);
+      return {
+        title: pRace === 'kobold' ? 'Shiny Warren Ore & Stone' : 'Ironfang Supply Haul',
+        description: `Mine and haul ${count} ${GATHER_TARGETS[target]?.toLowerCase() ?? target} for free warren workshops.`,
+        objectiveType: 'gather',
+        targetKey: target,
+        targetCount: count,
+        rewardGold: clampInt(5400 * scale, 2200, 19500),
+        rewardXp: clampInt(108 * scale, 45, 360),
+      };
+    }
+  }
 
   // 1. Stablemasters & Ostlers -> road clearing, predator culling, paddock timber & bridges
   if (role.includes('stable') || role.includes('ostler') || role.includes('mount')) {
@@ -989,10 +1169,58 @@ function generateTrade(ctx: DialogueContext): DMDialogueResponse['tradeOffer'] {
 }
 
 export function generateDialogue(ctx: DialogueContext): DMDialogueResponse {
-  return generateOfflineChatReply(ctx, {
+  const res = generateOfflineChatReply(ctx, {
     createQuest: () => generateQuest(ctx),
     createTrade: () => generateTrade(ctx),
   });
+  const npcLang = getNpcSpokenLanguage({
+    race: ctx.race,
+    faction: ctx.faction,
+    factionId: ctx.factionId,
+    occupation: ctx.occupation,
+    roleTitle: ctx.npcRole,
+    name: ctx.npcName,
+  });
+  if (!ctx.playerLanguages) {
+    return {
+      ...res,
+      languageMeta: {
+        languageId: npcLang,
+        languageName: LANGUAGE_META[npcLang].name,
+        fluency: 100,
+        obscured: false,
+      },
+    };
+  }
+  const fluency = Math.max(0, Math.min(100, Math.round(ctx.playerLanguages[npcLang] ?? 0)));
+  const translated = translateTextForLanguageFluency(res.reply, npcLang, fluency, {
+    isPatron: ctx.faction === 'patron',
+    speakerName: ctx.npcName,
+  });
+  const isPatron = ctx.faction === 'patron';
+  let gatedReply = translated.text;
+  let tradeOffer = res.tradeOffer;
+  let questOffer = res.questOffer;
+  if (!isPatron && fluency < 25 && tradeOffer) {
+    tradeOffer = null;
+    gatedReply += ` [Language Barrier: ${LANGUAGE_META[npcLang].shortName} ${fluency}% — reach 25% to barter cleanly.]`;
+  }
+  if (!isPatron && fluency < 40 && questOffer) {
+    questOffer = null;
+    gatedReply += ` [Language Barrier: ${LANGUAGE_META[npcLang].shortName} ${fluency}% — reach 40% to grasp tasks.]`;
+  }
+  return {
+    ...res,
+    reply: gatedReply,
+    tradeOffer,
+    questOffer,
+    languageMeta: {
+      languageId: npcLang,
+      languageName: translated.languageName,
+      fluency,
+      obscured: translated.obscured,
+    },
+  };
 }
 
 const CHRONICLE_TEMPLATES: Record<string, string[]> = {
@@ -1086,8 +1314,48 @@ export function generateNpcGreeting(
   topicId: string;
   npcAskedQuestion: boolean;
   suggestedQuestions: DialoguePromptOption[];
+  languageMeta?: {
+    languageId: LanguageId;
+    languageName: string;
+    fluency: number;
+    obscured: boolean;
+  };
 } {
-  return buildOfflineNpcGreeting(ctx);
+  const greeting = buildOfflineNpcGreeting(ctx);
+  const npcLang = getNpcSpokenLanguage({
+    race: ctx.race,
+    faction: ctx.faction,
+    factionId: ctx.factionId,
+    occupation: ctx.occupation,
+    roleTitle: ctx.npcRole,
+    name: ctx.npcName,
+  });
+  if (!ctx.playerLanguages) {
+    return {
+      ...greeting,
+      languageMeta: {
+        languageId: npcLang,
+        languageName: LANGUAGE_META[npcLang].name,
+        fluency: 100,
+        obscured: false,
+      },
+    };
+  }
+  const fluency = Math.max(0, Math.min(100, Math.round(ctx.playerLanguages[npcLang] ?? 0)));
+  const translated = translateTextForLanguageFluency(greeting.text, npcLang, fluency, {
+    isPatron: ctx.faction === 'patron',
+    speakerName: ctx.npcName,
+  });
+  return {
+    ...greeting,
+    text: translated.text,
+    languageMeta: {
+      languageId: npcLang,
+      languageName: translated.languageName,
+      fluency,
+      obscured: translated.obscured,
+    },
+  };
 }
 
 export function getTeachableRecipesForNpc(

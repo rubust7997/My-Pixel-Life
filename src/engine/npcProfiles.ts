@@ -2776,32 +2776,83 @@ export function getGenderPairCamaraderieLines(
 
 export function getRaceBanterLine(
   npcRace?: RaceId,
-  playerRace?: RaceId
+  playerRace?: RaceId,
+  playerGender: CharacterGender = 'male'
 ): string | null {
-  if (!npcRace || !playerRace) return null;
-  if (npcRace === playerRace) {
-    if (npcRace === 'dwarf') {
+  if (!playerRace) return null;
+  const effectiveNpc = npcRace ?? 'human';
+  const lad = playerGender === 'female' ? 'lass' : 'lad';
+
+  if (effectiveNpc === playerRace) {
+    if (effectiveNpc === 'dwarf') {
       return 'Good to see stout dwarf-kin striding {town}’s lanes! Nothing beats solid heels on honest stone, eh {pKin}?';
     }
-    if (npcRace === 'elf') {
+    if (effectiveNpc === 'elf') {
       return 'A quiet blessing meeting another elf so far from the old singing groves. May the green remember our steps, {pKin}.';
     }
-    if (npcRace === 'ashborn') {
+    if (effectiveNpc === 'ashborn') {
       return 'Warm ember to warm ember, {pKin}. Few outlanders truly understand ashborn blood the way our own do.';
     }
-    return 'Us stubborn humans may not live three centuries like the elves, {pLad}, yet we fill every single year right to the brim!';
+    if (effectiveNpc === 'goblin') {
+      return 'Heheh! Sharp ears and quick pockets stick together, {pKin} — nobody tricks two goblins in the same alley!';
+    }
+    if (effectiveNpc === 'orc') {
+      return 'Tusks held high, {pKin}! Good seeing free orc steel standing beside our own kind.';
+    }
+    if (effectiveNpc === 'kobold') {
+      return 'Yip-yip! Fellow drake-spark! Bet you smelled good copper two hills away, eh {pKin}?';
+    }
+    if (effectiveNpc === 'slime') {
+      return '*blub!* Another gleaming mana core? Stay clear of dry salt and campfires, {pKin}!';
+    }
+    return `Us stubborn humans may not live three centuries like the elves, ${lad}, yet we fill every single year right to the brim!`;
   }
-  if (npcRace === 'dwarf' && playerRace === 'elf') {
+
+  if (playerRace === 'wolf') {
+    return 'Steady now, silver-pelt — you carry more keen sense behind those amber wolf eyes than half the tavern drunks in {town}!';
+  }
+  if (playerRace === 'bear') {
+    return 'By the saints, an awakened timber bear walking calmly past the fence... take an orchard berry or fresh honeycomb before nightfall, great friend.';
+  }
+  if (playerRace === 'deer') {
+    return 'A crowned forest stag who actually listens? Folks say whenever an awakened hart walks the road, the woods are trying to warn us.';
+  }
+  if (playerRace === 'crow') {
+    return 'Hah, sharp-eyed raven! You’ve probably spotted every ambush between here and the waystone before our watchmen even poured tea!';
+  }
+  if (playerRace === 'skeleton') {
+    return 'Took a double-take at your clacking ribs at first, {player} — yet walking bones with an unbroken will beat cowardly bandits any day.';
+  }
+  if (playerRace === 'slime') {
+    return 'Never thought I’d hold a serious conversation with an Azure Slime, {player}, yet your core hums cleaner than most nobles’ oaths!';
+  }
+  if (playerRace === 'goblin') {
+    return 'Most settlers flinch at green ears and sharp teeth, {player}, yet you work twice as shrewd as any apprentice around {town}.';
+  }
+  if (playerRace === 'orc') {
+    return 'Tall, tusked, and stubborn as granite! Glad your axe swings for free folk instead of Demon King Malgorth, {player}.';
+  }
+  if (playerRace === 'kobold') {
+    return 'Keen eyes for stone and shiny brass, little kobold — tell me if you spot silver veins out past the ridge!';
+  }
+  if (effectiveNpc === 'dwarf' && playerRace === 'elf') {
     return 'An elf willing to get mud on {pHis} boots alongside dwarf-folk? Hah! My grandfather would grumble, then quietly pour you the good ale, {pLad}!';
   }
-  if (npcRace === 'elf' && playerRace === 'dwarf') {
+  if (effectiveNpc === 'elf' && playerRace === 'dwarf') {
     return 'I used to think dwarf-folk were all noise and hammers — then I watched your kin hold a rain-slick bridge without yielding an inch. Respect, {pLad}.';
   }
-  if (npcRace === 'ashborn' && playerRace !== 'ashborn') {
+  if (effectiveNpc === 'ashborn' && playerRace !== 'ashborn') {
     return 'You do not flinch from ashborn ember-eyes the way nervous strangers sometimes do, {player}. I appreciate a steady gaze, {pLad}.';
   }
-  if (npcRace !== 'ashborn' && playerRace === 'ashborn') {
+  if (effectiveNpc !== 'ashborn' && playerRace === 'ashborn') {
     return 'Warmest companion to stand beside during a frost gale is always an ashborn traveler, eh {player}?';
+  }
+  if (playerRace === 'elf') {
+    return 'Elven grace stands out even under travel-stained cloaks, {player} — the old woodland songs still echo around your stride.';
+  }
+  if (playerRace === 'dwarf') {
+    return 'Stout shoulders built like a bridge pier, {player}! Always trust dwarf-craft when winter gales hit hard.';
   }
   return null;
 }
+

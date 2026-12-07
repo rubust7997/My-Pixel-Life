@@ -7,6 +7,8 @@ import {
   Quest,
   RaceId,
   RegionId,
+  ThreefoldEndingId,
+  WorldConsequences,
   WorldEventKind,
 } from '../types/game';
 
@@ -395,11 +397,68 @@ export function getInitialFactionStandings(race: RaceId): Record<FactionId, numb
   };
 }
 
+export function getAnimalFactionStanding(
+  factions: Partial<Record<FactionId, number>>,
+  bonusFavor?: { kingdom?: number; monster?: number }
+): {
+  kingdomRep: number;
+  monsterRep: number;
+  kingdomTier: string;
+  monsterTier: string;
+  kingdomPerks: Array<{ threshold: number; title: string; desc: string; unlocked: boolean }>;
+  monsterPerks: Array<{ threshold: number; title: string; desc: string; unlocked: boolean }>;
+} {
+  // Civic baseline averages around 15-40 when neutral/helpful; scale cleanly 0..100
+  const civicAvg =
+    ((factions.hearthwardens ?? 0) +
+      (factions.guild ?? 0) +
+      (factions.dawnblade ?? 0) +
+      (factions.verdant_circle ?? 0) * 0.5) /
+    3.5;
+  const kingdomRep = Math.max(0, Math.min(100, Math.round(35 + civicAvg * 0.75 + (bonusFavor?.kingdom ?? 0))));
+
+  const wildAvg =
+    ((factions.monster_horde ?? 0) +
+      (factions.ashen_order ?? 0) * 0.5 +
+      (factions.verdant_circle ?? 0) * 0.4) /
+    1.9;
+  const monsterRep = Math.max(0, Math.min(100, Math.round(32 + wildAvg * 0.7 + (bonusFavor?.monster ?? 0))));
+
+  const tierLabel = (v: number) =>
+    v >= 90 ? 'Revered Kin' : v >= 75 ? 'Trusted Ally' : v >= 50 ? 'Welcomed' : v >= 25 ? 'Tolerated' : 'Wary';
+
+  return {
+    kingdomRep,
+    monsterRep,
+    kingdomTier: tierLabel(kingdomRep),
+    monsterTier: tierLabel(monsterRep),
+    kingdomPerks: [
+      { threshold: 25, title: 'Safe Settlement Access', desc: 'Guards and villagers let you pass through settlements unharmed.', unlocked: kingdomRep >= 25 },
+      { threshold: 50, title: 'Food & Shelter', desc: 'Welcome by village hearths, barns, and inns for warmth and rest.', unlocked: kingdomRep >= 50 },
+      { threshold: 75, title: 'Traders & Merchants', desc: 'Trade pelts, herbs, and forageables with settlement vendors.', unlocked: kingdomRep >= 75 },
+      { threshold: 90, title: 'Healing & Friendly Citizens', desc: 'Village healers tend your wounds and citizens defend you.', unlocked: kingdomRep >= 90 },
+    ],
+    monsterPerks: [
+      { threshold: 25, title: 'Safe Monster Territory', desc: 'Walk freely inside Grotfang Warren, Bloodtusk Hold, and all dens.', unlocked: monsterRep >= 25 },
+      { threshold: 50, title: 'Protection from Wildborn', desc: 'Wild goblins, orcs, kobolds, and slimes do not attack on sight.', unlocked: monsterRep >= 50 },
+      { threshold: 75, title: 'Rare Creature Resources', desc: 'Warren shamans barter rare alchemical brews and monster spoils.', unlocked: monsterRep >= 75 },
+      { threshold: 90, title: 'Monster Allies', desc: 'Wildborn raiders and den-kin respect you as an untouchable guardian.', unlocked: monsterRep >= 90 },
+    ],
+  };
+}
+
 export function isCivilizedSettlementHostile(
   race: RaceId,
   factionId: FactionId,
-  factions: Partial<Record<FactionId, number>>
+  factions: Partial<Record<FactionId, number>>,
+  animalDualFavor?: { kingdom?: number; monster?: number }
 ): boolean {
+  if (isAnimalRace(race)) {
+    const dual = getAnimalFactionStanding(factions, animalDualFavor);
+    if (factionId === 'monster_horde') return dual.monsterRep < 15;
+    if (factionId === 'ashen_order' || factionId === 'shadow_veil') return (factions[factionId] ?? 0) < -25;
+    return dual.kingdomRep < 25;
+  }
   if (factionId === 'monster_horde' || factionId === 'ashen_order' || factionId === 'shadow_veil') {
     return (factions[factionId] ?? 0) < -20;
   }
@@ -649,8 +708,388 @@ export const MAIN_QUEST_CHAPTERS: MainQuestChapterDef[] = [
   },
 ];
 
-export function createMainQuestForChapter(chapterNum: number): Quest | null {
-  const def = MAIN_QUEST_CHAPTERS.find((c) => c.chapter === chapterNum);
+// ============================================================================
+// THE THREEFOLD WAR — THREE PERSPECTIVE CAMPAIGNS & THE FIRST FLAME
+// ============================================================================
+
+export const FIRST_FLAME_ASPECTS = {
+  order: {
+    id: 'order' as const,
+    name: 'Order',
+    pillar: 'Civilization',
+    color: '#f2cf78',
+    summary: 'Hearth, law, stone walls, and guild oaths—the aspect defended by the kingdoms.',
+  },
+  instinct: {
+    id: 'instinct' as const,
+    name: 'Instinct',
+    pillar: 'The Wildborn',
+    color: '#a3d95b',
+    summary: 'Ancient territory, blood-memory, and fierce survival—the aspect embodied by monsters.',
+  },
+  balance: {
+    id: 'balance' as const,
+    name: 'Balance',
+    pillar: 'The Wilds',
+    color: '#7cc6f7',
+    summary: 'Season, migration, and living breath—the silent third thread sensed by animals.',
+  },
+};
+
+export interface ThreefoldEndingMeta {
+  id: ThreefoldEndingId;
+  title: string;
+  subtitle: string;
+  summary: string;
+  rewardTitle: string;
+  accentColor: string;
+}
+
+export const THREEFOLD_ENDINGS: Record<ThreefoldEndingId, ThreefoldEndingMeta> = {
+  age_of_civilization: {
+    id: 'age_of_civilization',
+    title: 'The Age of Civilization',
+    subtitle: 'Order Ascendant · Path of Crowns',
+    summary:
+      'You restore Order across the five provinces. Settlements raise tall stone keeps and trade roads flourish, while monster warrens retreat deeper beyond the frontier.',
+    rewardTitle: 'Warden of the Golden Crown',
+    accentColor: '#f2cf78',
+  },
+  age_of_wildborn: {
+    id: 'age_of_wildborn',
+    title: 'The Age of the Wildborn',
+    subtitle: 'Instinct Unchained · Path of Fang & Warren',
+    summary:
+      'Monster clans reclaim their ancient forests, crags, and fens from encroaching armies. Kingdoms must now bargain as equals with a proud Wildborn realm.',
+    rewardTitle: 'Sovereign of the Free Warrens',
+    accentColor: '#a3d95b',
+  },
+  age_of_balance: {
+    id: 'age_of_balance',
+    title: 'The Age of Balance',
+    subtitle: 'First Flame Restored · Order, Instinct & Nature',
+    summary:
+      'Uncovering the ancient catastrophe that fractured the First Flame, you bind Order, Instinct, and Balance once more—ending Malgorth’s war without either side erasing the other.',
+    rewardTitle: 'Keeper of the First Flame',
+    accentColor: '#7cc6f7',
+  },
+};
+
+export const MONSTER_CAMPAIGN_CHAPTERS: MainQuestChapterDef[] = [
+  {
+    chapter: 1,
+    id: 'mq_1_awakening',
+    actLabel: 'Path B · Wildborn Campaign · Act I',
+    title: 'Chapter I: Reclaim the Warren Stores',
+    giverName: 'Warchief Skritch (Grotfang Warren)',
+    description:
+      'Kingdom lumberers and hunters push closer to Grotfang Warren every dawn. Gather 10 Timber Logs, herbs, or raw meat to fortify your kin before blood moons rise.',
+    prophecyLine: 'They call us invaders of lands our grand-sires carved before their first wall stood.',
+    hintText: 'Gather wood, berries, or wild game from the surrounding lands.',
+    objectiveType: 'gather',
+    targetKey: 'any_starter_supply',
+    targetCount: 10,
+    rewardGold: 2200,
+    rewardXp: 140,
+    rewardSoulShards: 2,
+    rewardRep: { faction: 'monster_horde', amount: 30 },
+    rewardItem: { id: 'roasted_meat', count: 4 },
+  },
+  {
+    chapter: 2,
+    id: 'mq_2_first_blood',
+    actLabel: 'Path B · Wildborn Campaign · Act I',
+    title: 'Chapter II: Defend the Territory',
+    giverName: 'Warchief Skritch',
+    description:
+      'Blight beasts, rival raiders, and trespassers prowl the outer nests. Drive back 6 hostile threats to prove your right to stand beside the Ironfang Horde.',
+    prophecyLine: 'Fang and iron answer those who mistake a warren for empty dirt.',
+    hintText: 'Defeat any hostile enemies or encroaching raiders outside Monster Settlements.',
+    objectiveType: 'kill',
+    targetKey: 'any_hostile',
+    targetCount: 6,
+    rewardGold: 3600,
+    rewardXp: 240,
+    rewardSoulShards: 3,
+    rewardRep: { faction: 'monster_horde', amount: 32 },
+    rewardItem: { id: 'healing_salve', count: 3 },
+  },
+  {
+    chapter: 3,
+    id: 'mq_3_whispered_bonds',
+    actLabel: 'Path B · Wildborn Campaign · Act I',
+    title: 'Chapter III: Parley of Five Warrens',
+    giverName: 'Elder Bloop & Warchief Skritch',
+    description:
+      'Listen to 3 warren-kin, shamans, or travelers—even across language barriers—to learn why the human kingdoms keep expanding into ancient monster groves.',
+    prophecyLine: 'A chief who hears only roars misses the map drawn in the enemy’s hunger.',
+    hintText: 'Speak with 3 NPCs (Grotfang Warren or frontier travelers) and practice their tongue.',
+    objectiveType: 'talk',
+    targetKey: 'any_npc',
+    targetCount: 3,
+    rewardGold: 4200,
+    rewardXp: 280,
+    rewardSoulShards: 4,
+    rewardRep: { faction: 'ashen_order', amount: 25 },
+  },
+  {
+    chapter: 4,
+    id: 'mq_4_rift_shards',
+    actLabel: 'Path B · Wildborn Campaign · Act II',
+    title: 'Chapter IV: Instinct of the First Flame',
+    giverName: 'Shaman Grishnak (Ironfang)',
+    description:
+      'Before the Sundering, the First Flame gave monsters Instinct without madness. Gather 4 Runestone Shards, Mana Gel, or Bone Shards to read the fractured hearth-echo.',
+    prophecyLine: 'We did not break the world—an old kingdom chained the Flame and blamed our claws.',
+    hintText: 'Gather Runestones, Mana Gel, or Bone Shards from ruins, slimes, or crags.',
+    objectiveType: 'gather',
+    targetKey: 'any_arcane_relic',
+    targetCount: 4,
+    rewardGold: 5600,
+    rewardXp: 380,
+    rewardSoulShards: 6,
+    rewardRep: { faction: 'monster_horde', amount: 35 },
+  },
+  {
+    chapter: 5,
+    id: 'mq_5_triggered_storm',
+    actLabel: 'Path B · Wildborn Campaign · Act II',
+    title: 'Chapter V: Flashpoint in the Canopy',
+    giverName: 'Ironfang War-Council',
+    description:
+      'Expeditions and rift-storms strike monster nesting grounds alike. Resolve 1 Frontier Event (such as The Burning Forest) to defend the Wildborn homeland.',
+    prophecyLine: 'Stand firm when axe and dark fire fall on the nests.',
+    hintText: 'Open Journal (M) → Events to scout an event or join The Burning Forest.',
+    objectiveType: 'event',
+    targetKey: 'any_event',
+    targetCount: 1,
+    rewardGold: 7200,
+    rewardXp: 500,
+    rewardSoulShards: 8,
+    rewardRep: { faction: 'monster_horde', amount: 38 },
+  },
+  {
+    chapter: 6,
+    id: 'mq_6_five_provinces',
+    actLabel: 'Path B · Wildborn Campaign · Act III',
+    title: 'Chapter VI: Unite the Five Dens',
+    giverName: 'Warlord Vrag Ashhorn',
+    description:
+      'Journey through a provincial Waystone Gate to Frostfang Reach, Thornmire Fen, Suncrest Highlands, or the Ashen Marches to rally Bloodtusk Hold, Slimebrook, and Scalepeak.',
+    prophecyLine: 'Five warrens under one banner—too proud to kneel to Malgorth or any king.',
+    hintText: 'Walk through a provincial Waystone Gate (or use Realm Atlas N).',
+    objectiveType: 'explore',
+    targetKey: 'any_outer_region',
+    targetCount: 1,
+    rewardGold: 9500,
+    rewardXp: 650,
+    rewardSoulShards: 10,
+    rewardRep: { faction: 'monster_horde', amount: 42 },
+  },
+  {
+    chapter: 7,
+    id: 'mq_7_fall_of_generals',
+    actLabel: 'Path B · Wildborn Campaign · Act III',
+    title: 'Chapter VII: Break Malgorth’s Chains',
+    giverName: 'Warlord Vrag Ashhorn',
+    description:
+      'Malgorth tries to enslave free monster dens as cannon fodder. Slay 2 Boss Champions to shatter his dominion over Wildborn tribes.',
+    prophecyLine: 'Free monsters serve no demon throne.',
+    hintText: 'Defeat 2 Bosses during Abyssal Rifts, Blood Eclipses, or dungeon delves.',
+    objectiveType: 'slay_boss',
+    targetCount: 2,
+    targetKey: 'any_boss',
+    rewardGold: 14000,
+    rewardXp: 950,
+    rewardSoulShards: 16,
+    rewardRep: { faction: 'monster_horde', amount: 45 },
+  },
+  {
+    chapter: 8,
+    id: 'mq_8_demon_king',
+    actLabel: 'Path B · Wildborn Campaign · Act IV',
+    title: 'Chapter VIII: Sovereignty of Instinct',
+    giverName: 'Council of Five Warrens',
+    description:
+      'Defeat Demon King Malgorth and claim your truth of the First Flame—then decide whether to inaugurate the Age of the Wildborn or restore the Age of Balance.',
+    prophecyLine: 'When Malgorth falls, five warrens and five kingdoms await your decree.',
+    hintText: 'Confront Malgorth in the Ashen Marches or sound the Sovereign’s Warhorn in Journal → Saga.',
+    objectiveType: 'slay_boss',
+    targetKey: 'demon_king',
+    targetCount: 1,
+    rewardGold: 35000,
+    rewardXp: 2500,
+    rewardSoulShards: 50,
+    rewardRep: { faction: 'monster_horde', amount: 60 },
+    rewardItem: { id: 'phoenix_ash', count: 3 },
+    unlocksBoss: true,
+  },
+];
+
+export const ANIMAL_CAMPAIGN_CHAPTERS: MainQuestChapterDef[] = [
+  {
+    chapter: 1,
+    id: 'mq_1_awakening',
+    actLabel: 'Path C · The Wilds Campaign · Act I',
+    title: 'Chapter I: Scent of Food & Shelter',
+    giverName: 'Voice of the Living Forest',
+    description:
+      'Awakened in beast form, you care first for territory, food, and kin. Forage wild berries, herbs, or hunt 10 natural supplies to claim your home range.',
+    prophecyLine: 'Before kingdoms drew borders, the seasons already knew every trail.',
+    hintText: 'Use Forage (Z) or hunt wild prey for 10 natural provisions.',
+    objectiveType: 'gather',
+    targetKey: 'any_starter_supply',
+    targetCount: 10,
+    rewardGold: 0,
+    rewardXp: 140,
+    rewardSoulShards: 2,
+    rewardRep: { faction: 'verdant_circle', amount: 30 },
+  },
+  {
+    chapter: 2,
+    id: 'mq_2_first_blood',
+    actLabel: 'Path C · The Wilds Campaign · Act I',
+    title: 'Chapter II: Teeth in the Thicket',
+    giverName: 'Instinct of the Wilds',
+    description:
+      'Corrupted monsters and lurking horrors threaten burrows and migration paths. Drive off 6 hostile threats using natural claws, fangs, antlers, or wings.',
+    prophecyLine: 'Even gentle deer must strike when blight stalks the fawns.',
+    hintText: 'Use your Natural Skills (hotbar 1–4) to defeat 6 hostile threats.',
+    objectiveType: 'kill',
+    targetKey: 'any_hostile',
+    targetCount: 6,
+    rewardGold: 0,
+    rewardXp: 240,
+    rewardSoulShards: 3,
+    rewardRep: { faction: 'verdant_circle', amount: 30 },
+  },
+  {
+    chapter: 3,
+    id: 'mq_3_whispered_bonds',
+    actLabel: 'Path C · The Wilds Campaign · Act I',
+    title: 'Chapter III: Bridge Between Two Worlds',
+    giverName: 'Verdant Grove-Keepers',
+    description:
+      'Both kingdoms and monster dens need the Wilds to survive. Greet or observe 3 villagers, druids, or warren-kin—earning dual favor without surrendering your freedom.',
+    prophecyLine: 'Neither crown nor fang can starve out the creatures that carry the forest’s seeds.',
+    hintText: 'Approach friendly NPCs or warrens (press E) to build understanding and language fluency.',
+    objectiveType: 'talk',
+    targetKey: 'any_npc',
+    targetCount: 3,
+    rewardGold: 0,
+    rewardXp: 280,
+    rewardSoulShards: 4,
+    rewardRep: { faction: 'hearthwardens', amount: 22 },
+  },
+  {
+    chapter: 4,
+    id: 'mq_4_rift_shards',
+    actLabel: 'Path C · The Wilds Campaign · Act II',
+    title: 'Chapter IV: Scent of the Broken Flame',
+    giverName: 'Ancient Earth-Pulse',
+    description:
+      'Animals sense what scholars forgot: the ancient Balance of the First Flame is torn. Gather 4 Runestone Shards or Mana Gels where ley-roots bleed.',
+    prophecyLine: 'The soil remembers when Order, Instinct, and Balance breathed as one hearth.',
+    hintText: 'Forage or defeat blight creatures for 4 Runestones or Mana Gel.',
+    objectiveType: 'gather',
+    targetKey: 'any_arcane_relic',
+    targetCount: 4,
+    rewardGold: 0,
+    rewardXp: 380,
+    rewardSoulShards: 6,
+    rewardRep: { faction: 'verdant_circle', amount: 35 },
+  },
+  {
+    chapter: 5,
+    id: 'mq_5_triggered_storm',
+    actLabel: 'Path C · The Wilds Campaign · Act II',
+    title: 'Chapter V: Rescue the Displaced',
+    giverName: 'Call of the Canopy',
+    description:
+      'Fire, axes, and claws clash in the ancient woods. Resolve 1 World Event (such as The Burning Forest) to save wildlife and shelter your range.',
+    prophecyLine: 'When two armies burn the woods, the wildling saves what both forgot.',
+    hintText: 'Open Journal (M) → Events to enter a live Frontier Event.',
+    objectiveType: 'event',
+    targetKey: 'any_event',
+    targetCount: 1,
+    rewardGold: 0,
+    rewardXp: 500,
+    rewardSoulShards: 8,
+    rewardRep: { faction: 'verdant_circle', amount: 40 },
+  },
+  {
+    chapter: 6,
+    id: 'mq_6_five_provinces',
+    actLabel: 'Path C · The Wilds Campaign · Act III',
+    title: 'Chapter VI: Safe Migration Trails',
+    giverName: 'Winds of the Five Realms',
+    description:
+      'Blizzards, ash, and war cut old herd trails. Cross a Waystone Gate into a neighboring province to chart safe migration routes across the five regions.',
+    prophecyLine: 'Across frost, fen, ridge, and ash, life finds a path.',
+    hintText: 'Cross any regional Waystone Gate into another province.',
+    objectiveType: 'explore',
+    targetKey: 'any_outer_region',
+    targetCount: 1,
+    rewardGold: 0,
+    rewardXp: 650,
+    rewardSoulShards: 10,
+    rewardRep: { faction: 'verdant_circle', amount: 42 },
+  },
+  {
+    chapter: 7,
+    id: 'mq_7_fall_of_generals',
+    actLabel: 'Path C · The Wilds Campaign · Act III',
+    title: 'Chapter VII: Hunt the Apex Corruptors',
+    giverName: 'Spirit of Balance',
+    description:
+      'Abyssal warlords poison streams and drive packs mad. Overcome 2 Boss Champions tearing at the natural world.',
+    prophecyLine: 'Strike down what poisons the river; spare the world’s breathing root.',
+    hintText: 'Overcome 2 Bosses during Abyssal Rifts, Blood Eclipses, or dungeon delves.',
+    objectiveType: 'slay_boss',
+    targetKey: 'any_boss',
+    targetCount: 2,
+    rewardGold: 0,
+    rewardXp: 950,
+    rewardSoulShards: 16,
+    rewardRep: { faction: 'verdant_circle', amount: 45 },
+  },
+  {
+    chapter: 8,
+    id: 'mq_8_demon_king',
+    actLabel: 'Path C · The Wilds Campaign · Act IV',
+    title: 'Chapter VIII: Restore the First Flame',
+    giverName: 'Heart of the First Flame',
+    description:
+      'Overcome Demon King Malgorth, embodiment of the shattered Flame’s fury, and restore the Age of Balance between Civilization, the Wildborn, and Nature.',
+    prophecyLine: 'No throne of stone or bone outlives the living Flame once Balance breathes again.',
+    hintText: 'Confront Malgorth in the Ashen Marches or sound the Warhorn from Journal → Saga.',
+    objectiveType: 'slay_boss',
+    targetKey: 'demon_king',
+    targetCount: 1,
+    rewardGold: 0,
+    rewardXp: 2500,
+    rewardSoulShards: 50,
+    rewardRep: { faction: 'verdant_circle', amount: 65 },
+    unlocksBoss: true,
+  },
+];
+
+export const THREEFOLD_CAMPAIGNS: Record<PlayableOriginKind, MainQuestChapterDef[]> = {
+  humanoid: MAIN_QUEST_CHAPTERS,
+  monster: MONSTER_CAMPAIGN_CHAPTERS,
+  animal: ANIMAL_CAMPAIGN_CHAPTERS,
+};
+
+export function getCampaignChapters(originKind: PlayableOriginKind = 'humanoid'): MainQuestChapterDef[] {
+  return THREEFOLD_CAMPAIGNS[originKind] ?? MAIN_QUEST_CHAPTERS;
+}
+
+export function createMainQuestForChapter(
+  chapterNum: number,
+  originKind: PlayableOriginKind = 'humanoid'
+): Quest | null {
+  const list = getCampaignChapters(originKind);
+  const def = list.find((c) => c.chapter === chapterNum);
   if (!def) return null;
   return {
     id: def.id,
@@ -704,21 +1143,27 @@ export function createAscendedDemonKingQuest(defeatedCount: number): Quest {
   };
 }
 
-export function ensureMainQuestActive(quests: Quest[], currentChapter = 1, demonKingDefeated = 0): Quest[] {
+export function ensureMainQuestActive(
+  quests: Quest[],
+  currentChapter = 1,
+  demonKingDefeated = 0,
+  originKind: PlayableOriginKind = 'humanoid'
+): Quest[] {
   const hasActiveMain = quests.some((q) => q.category === 'main' && !q.claimed);
   if (hasActiveMain) return quests;
+  const chapters = getCampaignChapters(originKind);
   const clamped = Math.max(1, currentChapter);
-  if (clamped <= MAIN_QUEST_CHAPTERS.length) {
-    const existingId = MAIN_QUEST_CHAPTERS[clamped - 1].id;
+  if (clamped <= chapters.length) {
+    const existingId = chapters[clamped - 1].id;
     const alreadyClaimed = quests.some((q) => q.id === existingId && q.claimed);
     if (!alreadyClaimed) {
-      const nextQ = createMainQuestForChapter(clamped);
+      const nextQ = createMainQuestForChapter(clamped, originKind);
       if (nextQ) return [nextQ, ...quests];
     }
     // Find first unclaimed chapter
-    for (const def of MAIN_QUEST_CHAPTERS) {
+    for (const def of chapters) {
       if (!quests.some((q) => q.id === def.id)) {
-        const nextQ = createMainQuestForChapter(def.chapter);
+        const nextQ = createMainQuestForChapter(def.chapter, originKind);
         if (nextQ) return [nextQ, ...quests];
       }
     }
@@ -978,6 +1423,31 @@ export const WORLD_EVENT_BLUEPRINTS: Record<WorldEventKind, WorldEventBlueprint>
     faction: 'guild',
     repAmount: 16,
   },
+  burning_forest: {
+    kind: 'burning_forest',
+    title: 'The Burning Forest',
+    subtitle: 'Threefold Flashpoint',
+    description:
+      'A kingdom expedition enters the ancient woodland seeking fever-cure Ember-Sap—shattering monster nests and driving wildlife from the canopy.',
+    tone: 'danger',
+    durationSec: 180,
+    isCombat: true,
+    objectiveLabel: 'Resolve the Burning Forest clash',
+    spawns: [
+      { kind: 'goblin_raider', count: 2 },
+      { kind: 'forest_dryad', count: 1 },
+      { kind: 'orc_brute', count: 1, elite: true },
+    ],
+    dropItems: [
+      { id: 'sunleaf_herb', count: 3 },
+      { id: 'wood', count: 4 },
+    ],
+    baseGold: 5200,
+    baseXp: 360,
+    soulShards: 4,
+    faction: 'hearthwardens',
+    repAmount: 28,
+  },
   demon_king_awakening: {
     kind: 'demon_king_awakening',
     title: 'Descent of Demon King Malgorth',
@@ -996,7 +1466,133 @@ export const WORLD_EVENT_BLUEPRINTS: Record<WorldEventKind, WorldEventBlueprint>
   },
 };
 
+export interface WorldEventPerspectiveView {
+  title: string;
+  subtitle: string;
+  description: string;
+  objectiveLabel: string;
+  faction: FactionId;
+  repAmount: number;
+  spawnOverride?: Array<{ kind: EnemyKind; count: number; elite?: boolean; boss?: boolean; customName?: string }>;
+}
+
+/**
+ * Returns the perspective-specific framing, objectives, faction reward, and foes
+ * for one shared world event across all 3 campaigns (Heroes / Monsters / Animals).
+ */
+export function getWorldEventPerspective(
+  kind: WorldEventKind,
+  originKind: PlayableOriginKind = 'humanoid'
+): WorldEventPerspectiveView {
+  const bp = WORLD_EVENT_BLUEPRINTS[kind];
+  if (kind === 'burning_forest') {
+    if (originKind === 'monster') {
+      return {
+        title: 'The Burning Forest: Defend the Nests',
+        subtitle: 'Wildborn Perspective · Repel the Kingdom Expedition',
+        description:
+          'Human soldiers and axe-bearers march through your ancestral woodland to strip rare Ember-Sap, torching nests in their path. Drive out the invaders!',
+        objectiveLabel: 'Repel the kingdom expedition',
+        faction: 'monster_horde',
+        repAmount: 34,
+        spawnOverride: [
+          { kind: 'bandit_raider', count: 3, customName: 'Crown Sap-Harvester' },
+          { kind: 'bandit_raider', count: 1, elite: true, customName: 'Royal Expedition Captain' },
+        ],
+      };
+    }
+    if (originKind === 'animal') {
+      return {
+        title: 'The Burning Forest: Rescue the Wilds',
+        subtitle: 'Animal Perspective · Save Displaced Wildlife',
+        description:
+          'Smoke chokes the woodland dens while kingdom axe-bearers and enraged monsters clash beneath burning boughs. Clear the torch-bearers and protect the glade!',
+        objectiveLabel: 'Scatter threats & shelter displaced wildlife',
+        faction: 'verdant_circle',
+        repAmount: 36,
+        spawnOverride: [
+          { kind: 'bandit_raider', count: 2, customName: 'Expedition Torchbearer' },
+          { kind: 'ash_spider', count: 2, customName: 'Cinder-Frenzied Weaver' },
+        ],
+      };
+    }
+    return {
+      title: 'The Burning Forest: Escort the Expedition',
+      subtitle: 'Hero Perspective · Secure Cure-Sap for the Villages',
+      description:
+        'A kingdom expedition entered the ancient forest to harvest rare Ember-Sap for a plague-stricken village, awakening furious monster defenders.',
+      objectiveLabel: 'Secure the sap & defeat ambushing defenders',
+      faction: 'hearthwardens',
+      repAmount: 30,
+      spawnOverride: [
+        { kind: 'goblin_raider', count: 2, customName: 'Nest-Guard Skirmisher' },
+        { kind: 'forest_dryad', count: 1 },
+        { kind: 'orc_brute', count: 1, elite: true, customName: 'Canopy Warchief' },
+      ],
+    };
+  }
+
+  if (kind === 'merchant_distress') {
+    if (originKind === 'monster') {
+      return {
+        title: 'Supply Convoy on the Frontier',
+        subtitle: 'Wildborn Perspective · Seize Frontier Spoils',
+        description:
+          'Armed road-mercenaries guard steel shipments bound for new outposts bordering your warrens. Break their ambushers and claim the frontier.',
+        objectiveLabel: 'Scatter the frontier mercenaries',
+        faction: 'monster_horde',
+        repAmount: 24,
+      };
+    }
+    if (originKind === 'animal') {
+      return {
+        title: 'Wagons & Brigands by the Trail',
+        subtitle: 'Animal Perspective · Keep the Forest Trail Clear',
+        description:
+          'Clattering steel and shouting brigands frighten herds away from the stream. Drive off the brigands to earn the gratitude of passing travelers.',
+        objectiveLabel: 'Drive away road brigands',
+        faction: 'hearthwardens',
+        repAmount: 26,
+      };
+    }
+  }
+
+  if (kind === 'goblin_ambush' && originKind === 'monster') {
+    return {
+      title: 'Rogue Warren Renegades',
+      subtitle: 'Wildborn Perspective · Discipline Oathbreakers',
+      description:
+        'Crazed rogue goblins under Malgorth’s whisper attack travelers indiscriminately, bringing crown reprisals onto peaceful warrens. Put down the renegades!',
+      objectiveLabel: 'Defeat rogue warren renegades',
+      faction: 'monster_horde',
+      repAmount: 24,
+    };
+  }
+
+  if (kind === 'orc_warparty' && originKind === 'monster') {
+    return {
+      title: 'Blood-Iron Trial of Might',
+      subtitle: 'Wildborn Perspective · Subdue Malgorth’s Warband',
+      description:
+        'Frenzied brutes sworn to the Demon King march to force free dens into war. Defeat their champions to keep the Ironfang Horde independent.',
+      objectiveLabel: 'Break Malgorth’s warband',
+      faction: 'monster_horde',
+      repAmount: 28,
+    };
+  }
+
+  return {
+    title: bp.title,
+    subtitle: bp.subtitle,
+    description: bp.description,
+    objectiveLabel: bp.objectiveLabel,
+    faction: bp.faction,
+    repAmount: bp.repAmount,
+  };
+}
+
 const RANDOM_EVENT_POOL: WorldEventKind[] = [
+  'burning_forest',
   'goblin_ambush',
   'orc_warparty',
   'crimson_rift',
@@ -1021,7 +1617,7 @@ export function pickRandomWorldEventKind(
     return true;
   });
   const fresh = eligible.filter((k) => !recentKinds.slice(-2).includes(k));
-  const pool = fresh.length > 0 ? fresh : eligible.length > 0 ? eligible : ['goblin_ambush' as WorldEventKind];
+  const pool = fresh.length > 0 ? fresh : eligible.length > 0 ? eligible : ['burning_forest' as WorldEventKind];
   return pool[Math.floor(rng() * pool.length)];
 }
 
@@ -1032,16 +1628,19 @@ export function createWorldEventInstance(params: {
   centerTy: number;
   day: number;
   playerLevel: number;
+  originKind?: PlayableOriginKind;
 }): ActiveWorldEvent {
   const bp = WORLD_EVENT_BLUEPRINTS[params.kind];
+  const view = getWorldEventPerspective(params.kind, params.originKind ?? 'humanoid');
   const scale = 1 + Math.max(0, params.playerLevel - 1) * 0.12;
-  const totalSpawns = bp.spawns.reduce((sum, s) => sum + s.count, 0);
+  const spawns = view.spawnOverride ?? bp.spawns;
+  const totalSpawns = spawns.reduce((sum, s) => sum + s.count, 0);
   return {
     id: `ev_${params.kind}_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`,
     kind: bp.kind,
-    title: bp.title,
-    subtitle: bp.subtitle,
-    description: bp.description,
+    title: view.title,
+    subtitle: view.subtitle,
+    description: view.description,
     tone: bp.tone,
     regionId: params.regionId,
     centerTx: params.centerTx,
@@ -1049,13 +1648,222 @@ export function createWorldEventInstance(params: {
     startedDay: params.day,
     remainingSec: bp.durationSec,
     durationSec: bp.durationSec,
-    objectiveLabel: bp.objectiveLabel,
+    objectiveLabel: view.objectiveLabel,
     progress: 0,
     targetCount: Math.max(1, totalSpawns),
-    rewardGold: Math.round(bp.baseGold * scale),
+    rewardGold: params.originKind === 'animal' ? 0 : Math.round(bp.baseGold * scale),
     rewardXp: Math.round(bp.baseXp * scale),
     rewardSoulShards: bp.soulShards,
-    rewardRep: { faction: bp.faction, amount: bp.repAmount },
+    rewardRep: { faction: view.faction, amount: view.repAmount },
     isCombat: bp.isCombat,
   };
 }
+
+// ============================================================================
+// LIVING WORLD CONSEQUENCES & POST-ENDING WORLD STATE
+// ============================================================================
+export function createDefaultWorldConsequences(): WorldConsequences {
+  return {
+    innocentsSlain: 0,
+    livestockPoached: 0,
+    settlementsProtected: 0,
+    warrensDefended: 0,
+    wildsSaved: 0,
+    duelsWon: 0,
+    duelsLost: 0,
+    questsCompletedTotal: 0,
+    cropsPlanted: 0,
+    treesFelled: 0,
+    demonKingSlain: 0,
+    swornPath: null,
+    postEndingDay: null,
+  };
+}
+
+export interface ConsequenceProfile {
+  honorScore: number;
+  alignmentTag: 'paragon' | 'balanced' | 'rogue' | 'tyrant';
+  karmaTitle: string;
+  shopPriceMult: number;
+  guardAlertLevel: 'welcoming' | 'watchful' | 'hostile';
+  recommendedEnding: ThreefoldEndingId;
+  consequenceLines: string[];
+}
+
+export function getConsequenceProfile(
+  consequences: WorldConsequences | undefined,
+  factions: Partial<Record<FactionId, number>> | undefined,
+  threefoldEnding?: ThreefoldEndingId | null
+): ConsequenceProfile {
+  const c = consequences ?? createDefaultWorldConsequences();
+  const honorScore =
+    c.settlementsProtected * 18 +
+    c.warrensDefended * 18 +
+    c.wildsSaved * 18 +
+    c.questsCompletedTotal * 6 +
+    c.duelsWon * 8 +
+    c.demonKingSlain * 45 -
+    c.innocentsSlain * 55 -
+    c.livestockPoached * 16;
+
+  let alignmentTag: ConsequenceProfile['alignmentTag'] = 'balanced';
+  if (c.innocentsSlain >= 3 || honorScore <= -60) alignmentTag = 'tyrant';
+  else if (c.innocentsSlain >= 1 || c.livestockPoached >= 3 || honorScore < 0) alignmentTag = 'rogue';
+  else if (honorScore >= 90 && c.innocentsSlain === 0) alignmentTag = 'paragon';
+
+  let karmaTitle = 'Balanced Wayfarer';
+  if (threefoldEnding === 'age_of_civilization') {
+    karmaTitle =
+      alignmentTag === 'tyrant' || alignmentTag === 'rogue'
+        ? 'Iron-Handed Sovereign'
+        : 'Sovereign of the Dawn Crown';
+  } else if (threefoldEnding === 'age_of_wildborn') {
+    karmaTitle =
+      alignmentTag === 'tyrant' || alignmentTag === 'rogue'
+        ? 'Dread Warchief of Cinders'
+        : 'Champion of Free Warrens';
+  } else if (threefoldEnding === 'age_of_balance') {
+    karmaTitle =
+      alignmentTag === 'tyrant' || alignmentTag === 'rogue'
+        ? 'Scarred Keeper of the Flame'
+        : 'Restorer of the First Flame';
+  } else if (alignmentTag === 'tyrant') {
+    karmaTitle = 'Accursed Butcher';
+  } else if (alignmentTag === 'rogue') {
+    karmaTitle = 'Shadowed Marauder';
+  } else if (alignmentTag === 'paragon') {
+    karmaTitle = 'Paragon of the Living Realm';
+  }
+
+  const kingdomScore =
+    (factions?.hearthwardens ?? 0) + (factions?.dawnblade ?? 0) + (factions?.guild ?? 0) + c.settlementsProtected * 25;
+  const monsterScore = (factions?.monster_horde ?? 0) * 2 + c.warrensDefended * 30;
+  const wildsScore = (factions?.verdant_circle ?? 0) * 2 + c.wildsSaved * 30;
+
+  let recommendedEnding: ThreefoldEndingId = 'age_of_balance';
+  if (kingdomScore >= monsterScore + 35 && kingdomScore >= wildsScore + 25) {
+    recommendedEnding = 'age_of_civilization';
+  } else if (monsterScore >= kingdomScore + 35 && monsterScore >= wildsScore + 25) {
+    recommendedEnding = 'age_of_wildborn';
+  }
+
+  const shopPriceMult =
+    alignmentTag === 'tyrant' ? 1.4 : alignmentTag === 'rogue' ? 1.2 : alignmentTag === 'paragon' ? 0.9 : 1.0;
+  const guardAlertLevel: ConsequenceProfile['guardAlertLevel'] =
+    c.innocentsSlain >= 2 ? 'hostile' : c.innocentsSlain >= 1 || c.livestockPoached >= 2 ? 'watchful' : 'welcoming';
+
+  const consequenceLines: string[] = [];
+  if (c.innocentsSlain > 0) {
+    consequenceLines.push(`${c.innocentsSlain} villager(s) slain — townspeople flinch and merchants raise prices.`);
+  }
+  if (c.livestockPoached > 0) {
+    consequenceLines.push(`${c.livestockPoached} town-owned livestock poached — watchmen keep closer tabs.`);
+  }
+  if (c.settlementsProtected > 0) {
+    consequenceLines.push(`${c.settlementsProtected} settlement defense(s) honored across the kingdom.`);
+  }
+  if (c.warrensDefended > 0) {
+    consequenceLines.push(`${c.warrensDefended} warren defense(s) celebrated by the Ironfang Horde.`);
+  }
+  if (c.wildsSaved > 0) {
+    consequenceLines.push(`${c.wildsSaved} wildland crisis(es) healed — groves remember your care.`);
+  }
+  if (c.duelsWon > 0) {
+    consequenceLines.push(`${c.duelsWon} honor duel(s) won without breaking peace.`);
+  }
+  if (consequenceLines.length === 0) {
+    consequenceLines.push('Your ledger is clean — every choice ahead will etch your name into the living world.');
+  }
+
+  return {
+    honorScore,
+    alignmentTag,
+    karmaTitle,
+    shopPriceMult,
+    guardAlertLevel,
+    recommendedEnding,
+    consequenceLines,
+  };
+}
+
+export interface PostEndingWorldEffects {
+  active: boolean;
+  endingId: ThreefoldEndingId | null;
+  headline: string;
+  worldSummary: string;
+  caravanMultiplier: number;
+  hostileSpawnMult: number;
+  regenBonusMult: number;
+  bloodMoonDampened: boolean;
+  monsterAggroTruce: boolean;
+  shadowedReign: boolean;
+}
+
+export function getPostEndingWorldState(
+  endingId: ThreefoldEndingId | null | undefined,
+  consequences: WorldConsequences | undefined
+): PostEndingWorldEffects {
+  if (!endingId) {
+    return {
+      active: false,
+      endingId: null,
+      headline: 'The War of Three Worlds Continues',
+      worldSummary: 'Civilization, Wildborn dens, and the Wilds await your decisive path.',
+      caravanMultiplier: 1.0,
+      hostileSpawnMult: 1.0,
+      regenBonusMult: 1.0,
+      bloodMoonDampened: false,
+      monsterAggroTruce: false,
+      shadowedReign: false,
+    };
+  }
+  const c = consequences ?? createDefaultWorldConsequences();
+  const shadowed = c.innocentsSlain >= 2;
+  if (endingId === 'age_of_civilization') {
+    return {
+      active: true,
+      endingId,
+      headline: shadowed ? 'Age of Civilization (Iron Reign)' : 'Age of Civilization',
+      worldSummary: shadowed
+        ? 'Settlement walls tower and caravans prosper (+45%), though whispered fear lingers over villagers lost along your rise.'
+        : 'Kingdom roads gleam with bustling trade caravans (+45%), fortified gates deter raiders (-35% hostiles), and order holds steady.',
+      caravanMultiplier: 1.45,
+      hostileSpawnMult: 0.65,
+      regenBonusMult: 1.15,
+      bloodMoonDampened: false,
+      monsterAggroTruce: false,
+      shadowedReign: shadowed,
+    };
+  }
+  if (endingId === 'age_of_wildborn') {
+    return {
+      active: true,
+      endingId,
+      headline: shadowed ? 'Age of the Wildborn (Blood & Claw)' : 'Age of the Wildborn',
+      worldSummary: shadowed
+        ? 'Warrens claim the frontier unchallenged while villages bar their shutters against your dreaded name.'
+        : 'Ancient warrens flourish across the frontier, free monsters honor a realm-wide truce, and wild stamina/mana surge (+35%).',
+      caravanMultiplier: shadowed ? 0.75 : 0.9,
+      hostileSpawnMult: 0.7,
+      regenBonusMult: 1.35,
+      bloodMoonDampened: false,
+      monsterAggroTruce: true,
+      shadowedReign: shadowed,
+    };
+  }
+  return {
+    active: true,
+    endingId: 'age_of_balance',
+    headline: shadowed ? 'Age of Balance (Scarred Peace)' : 'Age of Balance',
+    worldSummary: shadowed
+      ? 'The First Flame burns whole again, dampening Blood Moons and guarding roads, though old scars remain in town memory.'
+      : 'Order, Instinct, and Balance breathe in harmony. Blood Moons weaken, roads thrive (+30%), and free monsters walk in peace.',
+    caravanMultiplier: 1.3,
+    hostileSpawnMult: 0.55,
+    regenBonusMult: 1.25,
+    bloodMoonDampened: true,
+    monsterAggroTruce: true,
+    shadowedReign: shadowed,
+  };
+}
+

@@ -4,9 +4,11 @@ import {
   CharacterSave,
   FactionId,
   SettlementEconomy,
+  ThreefoldEndingId,
   TownInfo,
   TownSpecialization,
   WeatherType,
+  WorldConsequences,
 } from '../types/game';
 import {
   canFitItemInPack,
@@ -25,6 +27,7 @@ import {
   quoteSaleBatch,
 } from '../engine/economy';
 import { formatCurrency } from '../engine/currency';
+import { getConsequenceProfile } from '../engine/isekaiSaga';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { CoinAmount } from './CoinAmount';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
@@ -59,6 +62,8 @@ interface MarketStallModalProps {
   onBuyItem: (itemId: string, count: number) => { ok: boolean; message: string };
   onSellItem: (itemId: string, count: number) => { ok: boolean; message: string };
   onSellEquip: (kind: 'weapon' | 'shield' | 'armor', equipId: string) => { ok: boolean; message: string };
+  consequences?: WorldConsequences;
+  threefoldEnding?: ThreefoldEndingId | null;
   onClose: () => void;
 }
 
@@ -84,6 +89,8 @@ export function MarketStallModal({
   onBuyItem,
   onSellItem,
   onSellEquip,
+  consequences,
+  threefoldEnding,
   onClose,
 }: MarketStallModalProps) {
   const { town, settlement, towns, weather, factionId, isRemoteStall } = marketContext;
@@ -91,6 +98,7 @@ export function MarketStallModal({
   const rep = character.factions[factionId] ?? 0;
   const standing = getFactionStanding(rep);
   const unfriendly = rep < 0;
+  const shopPriceMult = getConsequenceProfile(consequences, character.factions, threefoldEnding).shopPriceMult;
 
   const [mode, setMode] = useState<StallMode>('sell');
   const [filter, setFilter] = useState<StallFilter>('all');
@@ -131,17 +139,19 @@ export function MarketStallModal({
       .filter((id) => matchesStallFilter(MARKET_ITEM_META[id].category, filter))
       .map((id) => {
         const quote = quoteItemInSettlement(id, settlement, towns, town, weather, character, factionId);
+        const unitBuyPrice = Math.max(1, Math.round(quote.buyPrice * shopPriceMult));
         return {
           id,
           name: ITEM_CATALOG[id]?.name ?? id,
           desc: ITEM_CATALOG[id]?.description ?? '',
           meta: MARKET_ITEM_META[id],
           quote,
+          unitBuyPrice,
         };
       })
       .filter((e) => e.quote.stock > 0 || e.quote.demandTag === 'Shortage')
       .sort((a, b) => b.quote.stock - a.quote.stock || a.name.localeCompare(b.name));
-  }, [character, factionId, filter, settlement, town, towns, weather]);
+  }, [character, factionId, filter, settlement, shopPriceMult, town, towns, weather]);
 
   // Resolve active Sell Target (falls back safely if item count dropped to 0)
   const resolvedSell: SelectedSellTarget | null = useMemo(() => {
@@ -234,13 +244,13 @@ export function MarketStallModal({
   const maxBuyAffordable = activeBuyEntry
     ? Math.min(
         activeBuyEntry.quote.stock,
-        Math.max(1, Math.floor(character.gold / Math.max(1, activeBuyEntry.quote.buyPrice)))
+        Math.max(1, Math.floor(character.gold / Math.max(1, activeBuyEntry.unitBuyPrice)))
       )
     : 1;
   const clampedBuyQty = activeBuyEntry
     ? Math.max(1, Math.min(qty, Math.max(1, activeBuyEntry.quote.stock)))
     : 1;
-  const totalBuyCost = activeBuyEntry ? activeBuyEntry.quote.buyPrice * clampedBuyQty : 0;
+  const totalBuyCost = activeBuyEntry ? activeBuyEntry.unitBuyPrice * clampedBuyQty : 0;
   const buyFitsPack = activeBuyEntry ? canFitItemInPack(character, activeBuyEntry.id) : true;
 
   return (
@@ -557,7 +567,7 @@ export function MarketStallModal({
                       </div>
                     </div>
                     <div className="text-xs font-semibold font-mono-tabular text-[#f0cf7b] shrink-0">
-                      {entry.quote.stock <= 0 ? 'Out' : formatCurrency(entry.quote.buyPrice)}
+                      {entry.quote.stock <= 0 ? 'Out' : formatCurrency(entry.unitBuyPrice)}
                     </div>
                   </button>
                 );
@@ -768,7 +778,7 @@ export function MarketStallModal({
                   <div className="bg-[#17120e] border border-[#3a2d1e] p-3 space-y-1.5 text-xs font-mono-tabular">
                     <div className="flex justify-between">
                       <span className="text-[#bfa989]">Unit Price</span>
-                      <CoinAmount copper={activeBuyEntry.quote.buyPrice} />
+                      <CoinAmount copper={activeBuyEntry.unitBuyPrice} />
                     </div>
                     <div className="flex justify-between">
                       <span className="text-[#bfa989]">Local Supply</span>

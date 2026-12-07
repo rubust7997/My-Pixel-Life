@@ -1,4 +1,5 @@
-import { FactionId, Quest, QuestCategory } from '../types/game';
+import { FactionId, PlayableOriginKind, Quest, QuestCategory, RaceId } from '../types/game';
+import { getOriginKindForRace } from './catalog';
 
 interface QuestTemplate {
   title: string;
@@ -15,6 +16,9 @@ interface QuestTemplate {
   repAmount: number;
   soulShards?: number;
   noScaleCount?: boolean;
+  allowedOrigins?: PlayableOriginKind[];
+  excludedOrigins?: PlayableOriginKind[];
+  allowedRaces?: RaceId[];
 }
 
 const OFFLINE_TEMPLATES: QuestTemplate[] = [
@@ -31,6 +35,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 95,
     faction: 'guild',
     repAmount: 18,
+    excludedOrigins: ['animal'],
   },
   {
     title: 'Goblin Road-Tax Sweep',
@@ -44,6 +49,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 120,
     faction: 'guild',
     repAmount: 22,
+    allowedOrigins: ['humanoid'],
   },
   {
     title: 'Silencing the Bone Bowmen',
@@ -97,6 +103,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     faction: 'guild',
     repAmount: 28,
     noScaleCount: true,
+    excludedOrigins: ['animal'],
   },
   {
     title: 'Frontier Courier Check-In',
@@ -112,6 +119,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     faction: 'guild',
     repAmount: 22,
     noScaleCount: true,
+    excludedOrigins: ['animal'],
   },
 
   // ---- THE HEARTHWARDENS (Defense, Timber, Homesteads) ----
@@ -140,6 +148,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 78,
     faction: 'hearthwardens',
     repAmount: 18,
+    excludedOrigins: ['animal'],
   },
   {
     title: 'Riverbank Clay & Bricks',
@@ -153,6 +162,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 95,
     faction: 'hearthwardens',
     repAmount: 18,
+    excludedOrigins: ['animal'],
   },
   {
     title: 'Sharpen the Perimeter',
@@ -166,6 +176,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 92,
     faction: 'hearthwardens',
     repAmount: 20,
+    excludedOrigins: ['animal'],
   },
   {
     title: 'Fortify with Stone',
@@ -179,6 +190,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 120,
     faction: 'hearthwardens',
     repAmount: 24,
+    excludedOrigins: ['animal'],
   },
   {
     title: 'Light Against the Fog',
@@ -192,6 +204,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 90,
     faction: 'hearthwardens',
     repAmount: 18,
+    excludedOrigins: ['animal'],
   },
 
   // ---- ORDER OF THE DAWNBLADE (Paladin Hunts & Boss Purges) ----
@@ -253,7 +266,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     noScaleCount: true,
   },
 
-  // ---- IRONHAMMER SYNDICATE (Mining, Orcs, Forging) ----
+  // ---- IRONHAMMER SYNDICATE (Mining, Forging, Dwarf Specialties) ----
   {
     title: 'Crag Iron Shipment',
     giverName: 'Master Smith Halvar',
@@ -266,6 +279,21 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 120,
     faction: 'iron_syndicate',
     repAmount: 24,
+    excludedOrigins: ['animal'],
+  },
+  {
+    title: 'Kraghammer Deep-Vein Rite',
+    giverName: 'Master Smith Halvar',
+    description: 'A true dwarf tastes good iron in the dust! Haul Raw Iron Ore and earn Syndicate acclaim.',
+    category: 'side',
+    objectiveType: 'gather',
+    targetKey: 'iron_ore',
+    baseCount: 8,
+    baseGold: 74,
+    baseXp: 145,
+    faction: 'iron_syndicate',
+    repAmount: 28,
+    allowedRaces: ['dwarf', 'kobold'],
   },
   {
     title: 'Copper Seams & Kiln Fuel',
@@ -279,6 +307,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 102,
     faction: 'iron_syndicate',
     repAmount: 20,
+    excludedOrigins: ['animal'],
   },
   {
     title: 'Break the Orc Raiders',
@@ -292,6 +321,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 190,
     faction: 'iron_syndicate',
     repAmount: 28,
+    allowedOrigins: ['humanoid'],
   },
   {
     title: 'Artisan Commission',
@@ -306,6 +336,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     faction: 'iron_syndicate',
     repAmount: 24,
     noScaleCount: true,
+    excludedOrigins: ['animal'],
   },
   {
     title: 'Topple an Ossuary Colossus',
@@ -323,7 +354,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     noScaleCount: true,
   },
 
-  // ---- THE VERDANT CIRCLE (Herbs, Mythical Wilds, Exploration) ----
+  // ---- THE VERDANT CIRCLE (Herbs, Mythical Wilds, Elf & Animal Trials) ----
   {
     title: 'Sunleaf Harvest',
     giverName: 'Druidess Elowen',
@@ -336,6 +367,20 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 105,
     faction: 'verdant_circle',
     repAmount: 22,
+  },
+  {
+    title: 'Sylvan Song of the Canopy',
+    giverName: 'Thornspeaker Sylvar',
+    description: 'Gather Sunleaf Herbs & soothe troubled woodland spirits to keep the ancient groves humming.',
+    category: 'side',
+    objectiveType: 'gather',
+    targetKey: 'sunleaf_herb',
+    baseCount: 6,
+    baseGold: 60,
+    baseXp: 130,
+    faction: 'verdant_circle',
+    repAmount: 26,
+    allowedRaces: ['elf', 'deer'],
   },
   {
     title: 'Wild Berry Foraging',
@@ -379,7 +424,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     noScaleCount: true,
   },
 
-  // ---- ARCANE COLLEGIUM (Runestones, Slimes, Mythic Lore) ----
+  // ---- ARCANE COLLEGIUM & ASHBORN EMBER ----
   {
     title: 'Runestones for the Collegium',
     giverName: 'Archivist Vesper',
@@ -393,6 +438,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     soulShards: 2,
     faction: 'arcane_collegium',
     repAmount: 28,
+    excludedOrigins: ['animal'],
   },
   {
     title: 'Aether Slime Samples',
@@ -406,6 +452,20 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 150,
     faction: 'arcane_collegium',
     repAmount: 24,
+  },
+  {
+    title: 'Cinders of the Ashborn Hearth',
+    giverName: 'Magister Caelum',
+    description: 'Mine Black Coal Seams to stoke volcanic alloys and warded ember-braziers.',
+    category: 'side',
+    objectiveType: 'gather',
+    targetKey: 'coal_ore',
+    baseCount: 5,
+    baseGold: 66,
+    baseXp: 135,
+    faction: 'arcane_collegium',
+    repAmount: 26,
+    allowedRaces: ['ashborn', 'dwarf'],
   },
   {
     title: 'Study the Solar Phoenix',
@@ -425,7 +485,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
   {
     title: 'Frostwing Ley Survey',
     giverName: 'Magister Caelum',
-    description: 'Defeat a Frostfang Wyvern or Suncrest Griffin to study highland storm-aether.',
+    description: 'Defeat a Frostfang Wyvern to study highland storm-aether.',
     category: 'bounty',
     objectiveType: 'kill',
     targetKey: 'frost_wyvern',
@@ -436,7 +496,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     repAmount: 30,
   },
 
-  // ---- THE SHADOW VEIL (Mimics, Spiders, Contraband, Night Runs) ----
+  // ---- THE SHADOW VEIL ----
   {
     title: 'Crack the Fanged Chests',
     giverName: 'Broker Nyx',
@@ -449,6 +509,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 215,
     faction: 'shadow_veil',
     repAmount: 30,
+    excludedOrigins: ['animal'],
   },
   {
     title: 'Silk of the Crypt Weavers',
@@ -476,9 +537,10 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     faction: 'shadow_veil',
     repAmount: 26,
     noScaleCount: true,
+    excludedOrigins: ['animal'],
   },
 
-  // ---- THE ASHEN ORDER (Glowcaps, Rival Mages, Bones) ----
+  // ---- THE ASHEN ORDER (Glowcaps, Rival Mages, Skeleton Rites) ----
   {
     title: 'Glowcaps of the Mire',
     giverName: 'Brother Vesper',
@@ -495,7 +557,7 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
   {
     title: 'Tithe of Barrow Bones',
     giverName: 'Brother Vesper',
-    description: 'Bring Bone Shards for reinforcing the ancient barrow wards.',
+    description: 'Bring Bleached Bone Shards to reinforce the ancient barrow wards and osseous frames.',
     category: 'faction',
     objectiveType: 'gather',
     targetKey: 'bone_shard',
@@ -504,6 +566,21 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 125,
     faction: 'ashen_order',
     repAmount: 24,
+    excludedOrigins: ['animal'],
+  },
+  {
+    title: 'Sovereign Marrow Rite',
+    giverName: 'Brother Vesper',
+    description: 'Collect Night-Moss Herbs to sustain unliving bones without bowing to necromancers.',
+    category: 'side',
+    objectiveType: 'gather',
+    targetKey: 'shadow_herb',
+    baseCount: 5,
+    baseGold: 68,
+    baseXp: 145,
+    faction: 'ashen_order',
+    repAmount: 28,
+    allowedRaces: ['skeleton', 'slime'],
   },
   {
     title: 'Sever Rogue Necromancers',
@@ -520,11 +597,11 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     repAmount: 35,
   },
 
-  // ---- THE IRONFANG HORDE (Monster Settlement Quests!) ----
+  // ---- THE IRONFANG HORDE (Monster Lineage & Warren Quests) ----
   {
     title: 'Meat for Grotfang Feast',
     giverName: 'Warchief Skritch',
-    description: 'Hunt wild game and gather Raw Meat for the free warren’s bonfire stew!',
+    description: 'Hunt wild game and gather Raw Meat for the free warren’s bonfire feast!',
     category: 'faction',
     objectiveType: 'gather',
     targetKey: 'raw_meat',
@@ -533,6 +610,20 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 120,
     faction: 'monster_horde',
     repAmount: 26,
+  },
+  {
+    title: 'Stags for the Warchief’s Spit',
+    giverName: 'Chieftain Grokk Ironjaw',
+    description: 'Bring whole Stag Carcasses straight to the Ironfang war-fire—true warriors share fresh game!',
+    category: 'side',
+    objectiveType: 'gather',
+    targetKey: 'deer_carcass',
+    baseCount: 2,
+    baseGold: 84,
+    baseXp: 165,
+    faction: 'monster_horde',
+    repAmount: 30,
+    allowedRaces: ['orc', 'goblin', 'wolf', 'bear'],
   },
   {
     title: 'Crush the Pale Bone-Rattlers',
@@ -546,11 +637,12 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 140,
     faction: 'monster_horde',
     repAmount: 28,
+    excludedOrigins: ['animal'],
   },
   {
     title: 'Shiny Scrap & Stones',
     giverName: 'Tinker-Boss Zikkit',
-    description: 'Haul Stone or Copper Ore to bolster the kobold workshops at the Monster Settlements.',
+    description: 'Haul Stone blocks to bolster the kobold workshops at the Monster Settlements.',
     category: 'faction',
     objectiveType: 'gather',
     targetKey: 'stone',
@@ -559,6 +651,21 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     baseXp: 110,
     faction: 'monster_horde',
     repAmount: 24,
+    excludedOrigins: ['animal'],
+  },
+  {
+    title: 'Warren Gel Condensed',
+    giverName: 'Elder Bloop the Azure',
+    description: 'Absorb and gather Azure Mana Gel for Slimebrook’s luminous ley-pool.',
+    category: 'side',
+    objectiveType: 'gather',
+    targetKey: 'mana_gel',
+    baseCount: 4,
+    baseGold: 72,
+    baseXp: 145,
+    faction: 'monster_horde',
+    repAmount: 28,
+    allowedRaces: ['slime'],
   },
   {
     title: 'Defy the Demon General',
@@ -588,14 +695,128 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     faction: 'monster_horde',
     repAmount: 22,
     noScaleCount: true,
+    excludedOrigins: ['animal'],
+  },
+
+  // ---- WILD ANIMAL INSTINCT QUESTS (Path C Species-Authentic) ----
+  {
+    title: 'Wolf Pack Hunt: Venison & Marrow',
+    giverName: 'Instinct of the Pack',
+    description: 'Follow the forest wind to claim Raw Cuts of fresh prey for your winter strength.',
+    category: 'side',
+    objectiveType: 'gather',
+    targetKey: 'raw_meat',
+    baseCount: 4,
+    baseGold: 0,
+    baseXp: 135,
+    soulShards: 2,
+    faction: 'verdant_circle',
+    repAmount: 26,
+    allowedRaces: ['wolf'],
+  },
+  {
+    title: 'Bear’s Honeycomb & River Feast',
+    giverName: 'Call of the Pine Den',
+    description: 'Forage Wild Berries or wild forest spoils so thick winter fur holds warm through any gale.',
+    category: 'side',
+    objectiveType: 'gather',
+    targetKey: 'berries',
+    baseCount: 6,
+    baseGold: 0,
+    baseXp: 125,
+    soulShards: 2,
+    faction: 'verdant_circle',
+    repAmount: 24,
+    allowedRaces: ['bear'],
+  },
+  {
+    title: 'Stag’s Sacred Grove Grazing',
+    giverName: 'Spirit of the Antler',
+    description: 'Seek sunlit meadow Sunleaf Herbs far from blight and clear paths for wandering herds.',
+    category: 'side',
+    objectiveType: 'gather',
+    targetKey: 'sunleaf_herb',
+    baseCount: 5,
+    baseGold: 0,
+    baseXp: 130,
+    soulShards: 2,
+    faction: 'verdant_circle',
+    repAmount: 28,
+    allowedRaces: ['deer'],
+  },
+  {
+    title: 'Corvid Glint & Sky-Omen',
+    giverName: 'Echo of the Canopy',
+    description: 'Collect fallen Runestone Shards glittering among ruins and watch where ambushers creep.',
+    category: 'side',
+    objectiveType: 'gather',
+    targetKey: 'runestone',
+    baseCount: 2,
+    baseGold: 0,
+    baseXp: 145,
+    soulShards: 3,
+    faction: 'verdant_circle',
+    repAmount: 28,
+    allowedRaces: ['crow'],
+  },
+  {
+    title: 'Territorial Vigil Under Stars',
+    giverName: 'Voice of the Living Forest',
+    description: 'Endure a full night cycle patrolling your wild territory under moon and canopy.',
+    category: 'side',
+    objectiveType: 'survive_night',
+    targetKey: 'night',
+    baseCount: 1,
+    baseGold: 0,
+    baseXp: 165,
+    soulShards: 2,
+    faction: 'verdant_circle',
+    repAmount: 28,
+    noScaleCount: true,
+    allowedOrigins: ['animal'],
+  },
+  {
+    title: 'Save the Displaced Glades',
+    giverName: 'Voice of the Living Forest',
+    description: 'Step into an active Frontier Event (like The Burning Forest) to shelter wild creatures from chaos.',
+    category: 'event',
+    objectiveType: 'event',
+    targetKey: 'any_event',
+    baseCount: 1,
+    baseGold: 0,
+    baseXp: 240,
+    soulShards: 4,
+    faction: 'verdant_circle',
+    repAmount: 36,
+    noScaleCount: true,
+    allowedOrigins: ['animal'],
   },
 ];
 
-function materializeTemplate(tpl: QuestTemplate, day: number, playerLevel: number, salt: number): Quest {
+function templateMatchesRace(tpl: QuestTemplate, playerRace?: RaceId): boolean {
+  if (!playerRace) {
+    // Preserve default full pool when no race filter provided
+    return !tpl.allowedOrigins?.includes('animal') && !tpl.allowedRaces;
+  }
+  const origin = getOriginKindForRace(playerRace);
+  if (tpl.allowedRaces && !tpl.allowedRaces.includes(playerRace)) return false;
+  if (tpl.allowedOrigins && !tpl.allowedOrigins.includes(origin)) return false;
+  if (tpl.excludedOrigins && tpl.excludedOrigins.includes(origin)) return false;
+  return true;
+}
+
+function materializeTemplate(
+  tpl: QuestTemplate,
+  day: number,
+  playerLevel: number,
+  salt: number,
+  playerRace?: RaceId
+): Quest {
   const scale = 1 + Math.floor((day + playerLevel) / 4) * 0.25;
   const targetCount = tpl.noScaleCount
     ? tpl.baseCount
     : Math.max(1, Math.round(tpl.baseCount * (tpl.objectiveType === 'survive_night' ? 1 : scale)));
+  const isAnimal = playerRace ? getOriginKindForRace(playerRace) === 'animal' : false;
   return {
     id: `q_off_${Date.now().toString(36)}_${salt}_${Math.random().toString(36).slice(2, 5)}`,
     title: tpl.title,
@@ -608,22 +829,43 @@ function materializeTemplate(tpl: QuestTemplate, day: number, playerLevel: numbe
     targetKey: tpl.targetKey,
     targetCount,
     progress: 0,
-    rewardGold: Math.max(1000, Math.round(tpl.baseGold * 48 * scale)),
-    rewardXp: Math.round(tpl.baseXp * scale),
-    rewardSoulShards: tpl.soulShards,
+    rewardGold: isAnimal || tpl.baseGold === 0 ? 0 : Math.max(1000, Math.round(tpl.baseGold * 48 * scale)),
+    rewardXp: Math.round(tpl.baseXp * scale * (isAnimal ? 1.18 : 1)),
+    rewardSoulShards: tpl.soulShards ?? (isAnimal ? 1 : undefined),
     rewardRep: { faction: tpl.faction, amount: tpl.repAmount },
     completed: false,
     claimed: false,
   };
 }
 
-export function generateOfflineQuests(day: number, playerLevel: number, count = 3): Quest[] {
-  const pool = [...OFFLINE_TEMPLATES];
+export function generateOfflineQuests(
+  day: number,
+  playerLevel: number,
+  count = 3,
+  playerRace?: RaceId
+): Quest[] {
+  const matching = OFFLINE_TEMPLATES.filter((t) => templateMatchesRace(t, playerRace));
+  const raceSpecials = playerRace
+    ? matching.filter((t) => t.allowedRaces?.includes(playerRace) || t.allowedOrigins?.includes(getOriginKindForRace(playerRace)))
+    : [];
+  const generalPool = matching.filter((t) => !raceSpecials.includes(t));
+
   const out: Quest[] = [];
-  for (let i = 0; i < count && pool.length > 0; i++) {
-    const idx = Math.floor(Math.random() * pool.length);
-    const tpl = pool.splice(idx, 1)[0];
-    out.push(materializeTemplate(tpl, day, playerLevel, i));
+  const workingSpecials = [...raceSpecials];
+  const workingGeneral = [...generalPool];
+
+  // Ensure at least one species/origin-tailored quest surfaces when available!
+  if (workingSpecials.length > 0 && count > 0) {
+    const idx = Math.floor(Math.random() * workingSpecials.length);
+    const tpl = workingSpecials.splice(idx, 1)[0];
+    out.push(materializeTemplate(tpl, day, playerLevel, 0, playerRace));
+  }
+
+  const combined = [...workingSpecials, ...workingGeneral];
+  for (let i = out.length; i < count && combined.length > 0; i++) {
+    const idx = Math.floor(Math.random() * combined.length);
+    const tpl = combined.splice(idx, 1)[0];
+    out.push(materializeTemplate(tpl, day, playerLevel, i, playerRace));
   }
   return out;
 }
@@ -632,14 +874,19 @@ export function generateFactionQuest(
   factionId: FactionId,
   day: number,
   playerLevel: number,
-  excludeTitles: string[] = []
+  excludeTitles: string[] = [],
+  playerRace?: RaceId
 ): Quest {
-  const matching = OFFLINE_TEMPLATES.filter((t) => t.faction === factionId);
-  const fresh = matching.filter((t) => !excludeTitles.includes(t.title));
-  const pool = fresh.length > 0 ? fresh : matching.length > 0 ? matching : OFFLINE_TEMPLATES;
+  const matching = OFFLINE_TEMPLATES.filter(
+    (t) => t.faction === factionId && templateMatchesRace(t, playerRace)
+  );
+  const fallbackFaction = OFFLINE_TEMPLATES.filter((t) => t.faction === factionId);
+  const basePool = matching.length > 0 ? matching : fallbackFaction;
+  const fresh = basePool.filter((t) => !excludeTitles.includes(t.title));
+  const pool = fresh.length > 0 ? fresh : basePool.length > 0 ? basePool : OFFLINE_TEMPLATES;
   const tpl = pool[Math.floor(Math.random() * pool.length)];
   return {
-    ...materializeTemplate(tpl, day, playerLevel, Math.floor(Math.random() * 999)),
+    ...materializeTemplate(tpl, day, playerLevel, Math.floor(Math.random() * 999), playerRace),
     category: 'faction',
     factionId,
   };
@@ -648,3 +895,4 @@ export function generateFactionQuest(
 export function getQuestTemplateCount(): number {
   return OFFLINE_TEMPLATES.length;
 }
+

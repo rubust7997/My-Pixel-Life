@@ -3,6 +3,7 @@ import {
   ActiveWorldEvent,
   AdoptionPendingState,
   AnimalKind,
+  AnimalSkillId,
   ArmorDef,
   ArmorSlot,
   BiomeType,
@@ -21,6 +22,7 @@ import {
   FloorMapData,
   FoodQuality,
   HotbarSlot,
+  LanguageId,
   MessengerBirdFlight,
   MountId,
   NpcRelationship,
@@ -45,6 +47,7 @@ import {
   SpellDef,
   StrongholdMarker,
   SupplyRequest,
+  ThreefoldEndingId,
   TileOverride,
   TileType,
   TownInfo,
@@ -56,6 +59,7 @@ import {
   WeatherType,
   WorkstationKind,
   WorldAnimal,
+  WorldConsequences,
   WorldDrop,
   WorldEventKind,
   WorldMount,
@@ -92,16 +96,20 @@ import {
   getCaravanVirtualBlock,
 } from './caravanSimulation';
 import {
+  ANIMAL_SKILLS,
   BACKPACK_DEFS,
   BESTIARY_DEFS,
   canDualWieldWeapon,
   canFitItemInPack,
   canFitRectInPack,
+  canRaceEatItem,
   computeArmorStats,
   DEFAULT_PROFESSIONS,
   detectFightingStyle,
+  evaluateFoodForRace,
   FACTION_META,
   FISH_SPECIES,
+  getAnimalSkillsForRace,
   getArmorGridSize,
   getCarryCapacity,
   getDiscoveredStarterRecipes,
@@ -128,14 +136,20 @@ import {
   WILDLIFE_BESTIARY_DEFS,
 } from './catalog';
 import {
+  createDefaultWorldConsequences,
   createWorldEventInstance,
   ensureMainQuestActive,
   FACTION_DETAILS,
+  FIRST_FLAME_ASPECTS,
+  getCampaignChapters,
+  getConsequenceProfile,
   getDemonKingPhaseInfo,
   getFactionOathBonuses,
   getIsekaiHeroTitle,
   getMonsterSettlementForRegion,
   getOriginKind,
+  getPostEndingWorldState,
+  getWorldEventPerspective,
   isAnimalRace,
   isCivilizedSettlementHostile,
   isEnemyPeacefulTowardPlayer,
@@ -144,8 +158,15 @@ import {
   isUndeadOrDemon,
   MAIN_QUEST_CHAPTERS,
   pickRandomWorldEventKind,
+  THREEFOLD_ENDINGS,
   WORLD_EVENT_BLUEPRINTS,
 } from './isekaiSaga';
+import {
+  getComprehensionTier,
+  getFluencyGainForInteraction,
+  LANGUAGE_META,
+  normalizeLanguageMap,
+} from './languages';
 import { generateFactionQuest } from './questGen';
 import {
   appraiseEquipmentValue,
@@ -411,11 +432,17 @@ export interface HudSnapshot {
     completed: boolean;
   } | null;
   originKind: PlayableOriginKind;
+  isAnimal: boolean;
   heroTitle: string;
   monsterTownHint: string | null;
   demonKingDefeatedCount: number;
   forageCooldown: number;
   canForageLand: boolean;
+  animalDualFavor?: { kingdom: number; monster: number };
+  animalSkillCooldowns?: Record<string, number>;
+  firstFlameShards?: { order: number; instinct: number; balance: number };
+  threefoldEnding?: ThreefoldEndingId | null;
+  consequences?: WorldConsequences;
 }
 
 export interface SimulationCallbacks {
@@ -491,9 +518,16 @@ export class GameSimulation {
   private wildlifeHabitatTimer = 14.0;
   private animalBreedTickTimer = 6.0;
   private husbandryTickTimer = 9.0;
+  private isUpdatingAnimals = false;
+  public animalSkillCooldowns: Record<string, number> = {};
+  private animalBuffTimers = { howl: 0, brace: 0, camo: 0, gust: 0 };
   private caravanStageTimer = 2.5;
   private elderDiplomacyTimer = 22.0;
   public messengerBirds: MessengerBirdFlight[] = [];
+
+  public isAnimalPlayer(): boolean {
+    return isAnimalRace(this.character.race);
+  }
 
   public get tileHp() {
     return this.worldStore.tileHp;
@@ -703,14 +737,115 @@ export class GameSimulation {
       ...(this.character.professions ?? {}),
     };
     if (!this.character.professionXp) this.character.professionXp = {};
-    if (!this.character.discoveredRecipes || this.character.discoveredRecipes.length === 0) {
+    const animalForm = isAnimalRace(this.character.race);
+    this.character.languages = normalizeLanguageMap(this.character.race, this.character.languages);
+    if (!this.character.firstFlameShards) {
+      this.character.firstFlameShards = { order: 0, instinct: 0, balance: 0 };
+    }
+    if (animalForm) {
+      this.character.stats.maxMana = 0;
+      this.character.stats.arcana = 0;
+      this.character.stats.forging = 0;
+      this.character.spells = [];
+      this.character.equippedSpellId = '';
+      this.character.shields = [];
+      this.character.armors = [];
+      this.character.equippedShieldId = null;
+      this.character.equippedOffhandWeaponId = null;
+      this.character.equippedArmor = {
+        helm: null,
+        chest: null,
+        legs: null,
+        boots: null,
+        belt: null,
+        ring: null,
+        ring2: null,
+      };
+      this.character.discoveredRecipes = [];
+      const naturalWep = this.character.weapons.find((w) => w.id.startsWith('w_natural_'));
+      if (naturalWep) {
+        this.character.weapons = [naturalWep];
+        this.character.equippedWeaponId = naturalWep.id;
+      }
+      const speciesSkills = getAnimalSkillsForRace(this.character.race);
+      if (!this.character.animalSkillLevels) this.character.animalSkillLevels = {};
+      for (const sk of speciesSkills) {
+        if (!this.character.animalSkillLevels[sk.id]) {
+          this.character.animalSkillLevels[sk.id] = 1;
+        }
+      }
+      if (!this.character.animalDualFavor) {
+        this.character.animalDualFavor = { kingdom: 10, monster: 10 };
+      }
+      this.character.hotbar = this.character.hotbar.map((sl) => {
+        if (!sl) return null;
+        if (sl.kind === 'spell' || sl.kind === 'shield') return null;
+        if (sl.kind === 'weapon' && !sl.refId.startsWith('w_natural_')) {
+          return naturalWep ? { kind: 'weapon', refId: naturalWep.id } : null;
+        }
+        return sl;
+      });
+      const boundSkillIds = new Set(
+        this.character.hotbar
+          .filter((s): s is Extract<HotbarSlot, { kind: 'animal_skill' }> => Boolean(s && s.kind === 'animal_skill'))
+          .map((s) => s.skillId)
+      );
+      for (const sk of speciesSkills) {
+        if (!boundSkillIds.has(sk.id)) {
+          const emptyIdx = this.character.hotbar.findIndex((s) => s === null);
+          if (emptyIdx >= 0) {
+            this.character.hotbar[emptyIdx] = { kind: 'animal_skill', skillId: sk.id };
+            boundSkillIds.add(sk.id);
+          }
+        }
+      }
+    } else if (!this.character.discoveredRecipes || this.character.discoveredRecipes.length === 0) {
       this.character.discoveredRecipes = getDiscoveredStarterRecipes();
     }
+
+    const originKind = getOriginKind(this.character.race);
+    const campaignChapters = getCampaignChapters(originKind);
+    const firstChapter = campaignChapters[0];
+    this.worldSave.quests = ensureMainQuestActive(
+      this.worldSave.quests,
+      this.worldSave.mainQuestChapter ?? 1,
+      this.worldSave.demonKingDefeatedCount ?? 0,
+      originKind
+    );
+    if (firstChapter && originKind !== 'humanoid') {
+      const staleStarter = this.worldSave.quests.find(
+        (q) =>
+          q.id === 'mq_1_awakening' &&
+          !q.claimed &&
+          !q.completed &&
+          q.progress === 0 &&
+          q.title === MAIN_QUEST_CHAPTERS[0]?.title
+      );
+      if (staleStarter) {
+        staleStarter.title = firstChapter.title;
+        staleStarter.actLabel = firstChapter.actLabel;
+        staleStarter.giverName = firstChapter.giverName;
+        staleStarter.description = firstChapter.description;
+        staleStarter.hintText = firstChapter.hintText;
+        staleStarter.rewardGold = firstChapter.rewardGold;
+        staleStarter.rewardRep = { ...firstChapter.rewardRep };
+      }
+    }
+
     if (!this.worldSave.apiaryReadyDay) this.worldSave.apiaryReadyDay = {};
     if (!this.worldSave.snareTrapReadyDay) this.worldSave.snareTrapReadyDay = {};
     if (!this.worldSave.npcRelations) this.worldSave.npcRelations = {};
     if (this.worldSave.spouseNpcId === undefined) this.worldSave.spouseNpcId = null;
     if (!Array.isArray(this.worldSave.children)) this.worldSave.children = [];
+    if (!this.worldSave.consequences) {
+      this.worldSave.consequences = createDefaultWorldConsequences();
+    }
+    if (!Array.isArray(this.worldSave.territoryClaimedRegions)) {
+      this.worldSave.territoryClaimedRegions = [this.worldSave.activeRegionId ?? 'heartlands'];
+    }
+    if (!Array.isArray(this.worldSave.migrationRoutesMarked)) {
+      this.worldSave.migrationRoutesMarked = [];
+    }
     this.activeDuel = null;
     for (const item of this.character.inventory) {
       const catDef = ITEM_CATALOG[item.id];
@@ -722,7 +857,7 @@ export class GameSimulation {
     const eff = this.getEffectiveStats();
     this.player.hp = eff.maxHp;
     this.player.stamina = this.character.stats.maxStamina;
-    this.player.mana = this.character.stats.maxMana;
+    this.player.mana = animalForm ? 0 : this.character.stats.maxMana;
     this.player.hunger = 95;
     this.player.warmth = 95;
     this.player.wetness = 0;
@@ -1163,6 +1298,16 @@ export class GameSimulation {
         `Crossed into ${regionDef.name} — ${regionDef.subtitle}.`,
         'god'
       );
+      if (this.isAnimalPlayer()) {
+        if (!Array.isArray(this.worldSave.migrationRoutesMarked)) {
+          this.worldSave.migrationRoutesMarked = [];
+        }
+        if (!this.worldSave.migrationRoutesMarked.includes(targetRegionId)) {
+          this.worldSave.migrationRoutesMarked.push(targetRegionId);
+          this.adjustAnimalDualFavor(6, 6, `Mapped Safe Migration Route to ${regionDef.name}`);
+          this.addFirstFlameProgress('balance', 1);
+        }
+      }
     } else {
       this.callbacks.onChronicle('Region Travel', `Arrived in ${regionDef.name}.`, 'system');
     }
@@ -1455,10 +1600,25 @@ export class GameSimulation {
     const itemId = meta.itemId;
     if (!itemId) return;
     const item = this.character.inventory.find((i) => i.id === itemId);
-    if (!item || item.count <= 0 || item.category !== 'consumable') return;
+    if (!item || item.count <= 0) return;
+
+    if (itemId.startsWith('primer_') && item.category === 'consumable') {
+      const langId = itemId.replace('primer_', '') as LanguageId;
+      if (LANGUAGE_META[langId]) {
+        if (!this.consumeItem(itemId, 1)) return;
+        this.learnLanguage(langId, 22, item.name);
+        sfx.levelUp();
+        this.emitHud();
+        return;
+      }
+    }
 
     const unlockIds = item.unlocksRecipeIds ?? ITEM_CATALOG[item.id]?.unlocksRecipeIds;
-    if (unlockIds && unlockIds.length > 0) {
+    if (unlockIds && unlockIds.length > 0 && item.category === 'consumable') {
+      if (this.isAnimalPlayer()) {
+        this.spawnFloatingText(this.player.x, this.player.y - 20, 'Animals cannot study smithing/craft codices', '#e8a86b', 0.95);
+        return;
+      }
       if (!this.character.discoveredRecipes) {
         this.character.discoveredRecipes = getDiscoveredStarterRecipes();
       }
@@ -1473,50 +1633,76 @@ export class GameSimulation {
       return;
     }
 
+    const dietEval = evaluateFoodForRace(this.character.race, itemId);
+    if (!dietEval.allowed) {
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 20,
+        dietEval.refuseReason ?? `${item.name} disagrees with your nature`,
+        '#e8a86b',
+        1.0
+      );
+      return;
+    }
+
     const freshness = item.freshness ?? 100;
     const eff = this.getEffectiveStats();
     if (!this.consumeItem(itemId, 1)) return;
 
-    if (itemId === 'spoiled_food') {
-      this.player.hunger = Math.min(100, this.player.hunger + (item.restoreFood ?? 10));
-      this.player.hp = Math.max(1, this.player.hp - 6);
-      this.spawnFloatingText(this.player.x, this.player.y - 18, 'Spoiled Food! -6 HP', '#e05545');
-      sfx.hit(false);
-      this.emitHud();
-      return;
-    }
-
     const freshMult = item.perishDays ? (freshness < 35 ? 0.55 : freshness < 65 ? 0.8 : 1.0) : 1.0;
     const qualMult = getQualityStatMultiplier(item.quality);
-    const isWildFood =
-      itemId === 'raw_meat' || itemId === 'berries' || itemId === 'glowcap_mushroom' || itemId === 'raw_fish';
-    const originFoodMult =
-      isWildFood && (isAnimalRace(this.character.race) || isMonsterRace(this.character.race)) ? 1.45 : 1.0;
-    const totalMult = freshMult * qualMult * originFoodMult;
-    if (item.healHp) {
-      const gain = item.healHp > 0 ? Math.max(1, Math.round(item.healHp * totalMult)) : item.healHp;
+    const totalMult = freshMult * qualMult;
+    if (dietEval.hpDelta !== 0) {
+      const gain = dietEval.hpDelta > 0 ? Math.max(1, Math.round(dietEval.hpDelta * totalMult)) : dietEval.hpDelta;
       this.player.hp = Math.max(1, Math.min(eff.maxHp, this.player.hp + gain));
     }
-    if (item.restoreFood) {
-      this.player.hunger = Math.min(100, this.player.hunger + Math.max(1, Math.round(item.restoreFood * totalMult)));
+    if (dietEval.foodDelta > 0) {
+      this.player.hunger = Math.min(100, this.player.hunger + Math.max(1, Math.round(dietEval.foodDelta * totalMult)));
     }
-    const stamGain = item.restoreStamina ?? ITEM_CATALOG[item.id]?.restoreStamina;
-    if (stamGain) {
-      this.player.stamina = Math.min(this.character.stats.maxStamina, this.player.stamina + Math.max(1, Math.round(stamGain * qualMult)));
+    if (dietEval.staminaDelta > 0) {
+      this.player.stamina = Math.min(
+        this.character.stats.maxStamina,
+        this.player.stamina + Math.max(1, Math.round(dietEval.staminaDelta * qualMult))
+      );
     }
-    if (item.restoreMana) {
-      this.player.mana = Math.min(this.character.stats.maxMana, this.player.mana + Math.round(item.restoreMana * qualMult));
+    if (dietEval.manaDelta > 0 && !this.isAnimalPlayer()) {
+      this.player.mana = Math.min(
+        this.character.stats.maxMana,
+        this.player.mana + Math.round(dietEval.manaDelta * qualMult)
+      );
     }
-    if (item.restoreWarmth) {
-      this.player.warmth = Math.min(100, this.player.warmth + Math.round(item.restoreWarmth * qualMult));
+    if (dietEval.warmthDelta !== 0) {
+      this.player.warmth = Math.max(0, Math.min(100, this.player.warmth + Math.round(dietEval.warmthDelta * qualMult)));
     }
     if (itemId === 'warmth_balm') {
       this.player.wetness = Math.max(0, this.player.wetness - 65);
     }
+    if (dietEval.bonusBoneScrap) {
+      if (canFitItemInPack(this.character, 'bone_shard')) {
+        this.addItem('bone_shard', 1);
+      } else {
+        this.spawnDrop(this.player.x, this.player.y, 'bone_shard', 1);
+      }
+    }
     const staleNote = item.perishDays && freshness < 40 ? ' (Stale)' : '';
     const qualNote = item.quality && item.quality !== 'common' ? ` [${item.quality.charAt(0).toUpperCase() + item.quality.slice(1)}]` : '';
-    this.spawnFloatingText(this.player.x, this.player.y - 18, `Finished ${item.name}${qualNote}${staleNote}`, '#63e6be');
-    sfx.catchFish();
+    if (dietEval.hpDelta < 0) {
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 18,
+        `${item.name}: ${dietEval.hpDelta} HP`,
+        '#e05545'
+      );
+      sfx.hit(false);
+    } else {
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 18,
+        dietEval.flavorNote ?? `Finished ${item.name}${qualNote}${staleNote}`,
+        '#63e6be'
+      );
+      sfx.catchFish();
+    }
     this.emitHud();
   }
 
@@ -1526,11 +1712,29 @@ export class GameSimulation {
       return false;
     }
     const item = this.character.inventory.find((i) => i.id === itemId);
-    if (!item || item.count <= 0 || item.category !== 'consumable') return false;
+    if (!item || item.count <= 0) return false;
 
     const unlockIds = item.unlocksRecipeIds ?? ITEM_CATALOG[item.id]?.unlocksRecipeIds;
-    const isCodex = Boolean(unlockIds && unlockIds.length > 0);
+    const isCodex = item.category === 'consumable' && Boolean(unlockIds && unlockIds.length > 0);
+    const isPrimer =
+      item.category === 'consumable' &&
+      itemId.startsWith('primer_') &&
+      Boolean(LANGUAGE_META[itemId.replace('primer_', '') as LanguageId]);
+
+    if (isPrimer) {
+      const langId = itemId.replace('primer_', '') as LanguageId;
+      const curFluency = this.character.languages?.[langId] ?? 0;
+      if (LANGUAGE_META[langId] && curFluency >= 100) {
+        this.spawnFloatingText(this.player.x, this.player.y - 18, `Already Fluent in ${LANGUAGE_META[langId].shortName}!`, '#87d699', 0.95);
+        return false;
+      }
+    }
+
     if (isCodex) {
+      if (this.isAnimalPlayer()) {
+        this.spawnFloatingText(this.player.x, this.player.y - 18, 'Wild animals cannot study craft codices', '#e8a86b', 0.95);
+        return false;
+      }
       if (!this.character.discoveredRecipes) {
         this.character.discoveredRecipes = getDiscoveredStarterRecipes();
       }
@@ -1541,12 +1745,23 @@ export class GameSimulation {
       }
     }
 
+    let dietEval: ReturnType<typeof evaluateFoodForRace> | null = null;
+    if (!isCodex && !isPrimer) {
+      dietEval = evaluateFoodForRace(this.character.race, itemId);
+      if (!dietEval.allowed) {
+        if (dietEval.refuseReason) {
+          this.spawnFloatingText(this.player.x, this.player.y - 20, dietEval.refuseReason, '#f29d38', 1.0);
+        }
+        return false;
+      }
+    }
+
     const meta = getConsumableTimingMeta(itemId, item.name, {
-      isRecipeBook: isCodex,
-      restoreMana: item.restoreMana,
-      healHp: item.healHp,
-      restoreFood: item.restoreFood,
-      restoreWarmth: item.restoreWarmth,
+      isRecipeBook: isCodex || isPrimer,
+      restoreMana: dietEval?.manaDelta ?? item.restoreMana,
+      healHp: dietEval?.hpDelta ?? item.healHp,
+      restoreFood: dietEval?.foodDelta ?? item.restoreFood,
+      restoreWarmth: dietEval?.warmthDelta ?? item.restoreWarmth,
     });
 
     this.timedAction = {
@@ -1569,51 +1784,58 @@ export class GameSimulation {
   public quickUseProvision(): boolean {
     if (this.paused || this.isDead) return false;
     const eff = this.getEffectiveStats();
-    const candidates = this.character.inventory.filter(
-      (i) =>
-        i.count > 0 &&
-        i.category === 'consumable' &&
-        i.id !== 'spoiled_food' &&
-        !(i.unlocksRecipeIds && i.unlocksRecipeIds.length > 0) &&
-        !(ITEM_CATALOG[i.id]?.unlocksRecipeIds && ITEM_CATALOG[i.id].unlocksRecipeIds!.length > 0)
-    );
+    const candidates = this.character.inventory
+      .filter(
+        (i) =>
+          i.count > 0 &&
+          i.id !== 'spoiled_food' &&
+          !(i.unlocksRecipeIds && i.unlocksRecipeIds.length > 0) &&
+          !(ITEM_CATALOG[i.id]?.unlocksRecipeIds && ITEM_CATALOG[i.id].unlocksRecipeIds!.length > 0)
+      )
+      .map((item) => ({ item, evalRes: evaluateFoodForRace(this.character.race, item.id) }))
+      .filter((entry) => entry.evalRes.allowed);
+
     if (candidates.length === 0) {
-      this.spawnFloatingText(this.player.x, this.player.y - 20, 'No remedies or provisions in pack', '#bfa989', 0.9);
+      this.spawnFloatingText(this.player.x, this.player.y - 20, 'No suitable remedies or rations in pack', '#bfa989', 0.9);
       return false;
     }
 
-    let chosen = null as (typeof candidates)[number] | null;
+    let chosen = null as (typeof candidates)[number]['item'] | null;
     if (this.player.hp < eff.maxHp * 0.78) {
-      const healers = candidates.filter((i) => (i.healHp ?? 0) > 0).sort((a, b) => (b.healHp ?? 0) - (a.healHp ?? 0));
-      chosen = healers[0] ?? null;
+      const healers = candidates
+        .filter((e) => e.evalRes.hpDelta > 0)
+        .sort((a, b) => b.evalRes.hpDelta - a.evalRes.hpDelta);
+      chosen = healers[0]?.item ?? null;
     }
-    if (!chosen && this.player.mana < this.character.stats.maxMana * 0.45) {
+    if (!chosen && !this.isAnimalPlayer() && this.player.mana < this.character.stats.maxMana * 0.45) {
       const manaVials = candidates
-        .filter((i) => (i.restoreMana ?? 0) > 0)
-        .sort((a, b) => (b.restoreMana ?? 0) - (a.restoreMana ?? 0));
-      chosen = manaVials[0] ?? null;
+        .filter((e) => e.evalRes.manaDelta > 0)
+        .sort((a, b) => b.evalRes.manaDelta - a.evalRes.manaDelta);
+      chosen = manaVials[0]?.item ?? null;
     }
     if (!chosen && this.player.hunger < 78) {
       const foods = candidates
-        .filter((i) => (i.restoreFood ?? 0) > 0)
-        .sort((a, b) => (b.restoreFood ?? 0) - (a.restoreFood ?? 0));
-      chosen = foods[0] ?? null;
+        .filter((e) => e.evalRes.foodDelta > 0)
+        .sort((a, b) => b.evalRes.foodDelta - a.evalRes.foodDelta);
+      chosen = foods[0]?.item ?? null;
     }
     if (!chosen && this.player.warmth < 45) {
       const warmers = candidates
-        .filter((i) => (i.restoreWarmth ?? 0) > 0)
-        .sort((a, b) => (b.restoreWarmth ?? 0) - (a.restoreWarmth ?? 0));
-      chosen = warmers[0] ?? null;
+        .filter((e) => e.evalRes.warmthDelta > 0)
+        .sort((a, b) => b.evalRes.warmthDelta - a.evalRes.warmthDelta);
+      chosen = warmers[0]?.item ?? null;
     }
     if (!chosen && this.player.hp < eff.maxHp - 3) {
-      const healers = candidates.filter((i) => (i.healHp ?? 0) > 0).sort((a, b) => (b.healHp ?? 0) - (a.healHp ?? 0));
-      chosen = healers[0] ?? null;
+      const healers = candidates
+        .filter((e) => e.evalRes.hpDelta > 0)
+        .sort((a, b) => b.evalRes.hpDelta - a.evalRes.hpDelta);
+      chosen = healers[0]?.item ?? null;
     }
     if (!chosen && this.player.hunger < 92) {
       const foods = candidates
-        .filter((i) => (i.restoreFood ?? 0) > 0)
-        .sort((a, b) => (b.restoreFood ?? 0) - (a.restoreFood ?? 0));
-      chosen = foods[0] ?? null;
+        .filter((e) => e.evalRes.foodDelta > 0)
+        .sort((a, b) => b.evalRes.foodDelta - a.evalRes.foodDelta);
+      chosen = foods[0]?.item ?? null;
     }
     if (!chosen) {
       this.spawnFloatingText(this.player.x, this.player.y - 20, 'Vitals healthy — no remedy used', '#bfa989', 0.9);
@@ -1688,19 +1910,25 @@ export class GameSimulation {
 
     const oath = getFactionOathBonuses(this.character.allegianceFaction, this.character.factions);
     const raceDef = RACES[this.character.race] ?? RACES.human;
-    const rawMaxHp = s.maxHp + armorHp;
+    const isAnimal = isAnimalRace(this.character.race);
+    const endingBonus = this.worldSave.threefoldEnding ? 3 : 0;
+    const howlBonus = isAnimal && this.animalBuffTimers.howl > 0 ? 4 : 0;
+    const braceBonus = isAnimal && this.animalBuffTimers.brace > 0 ? 7 : 0;
+    const camoBonus = isAnimal && this.animalBuffTimers.camo > 0 ? 9 : 0;
+    const gustBonus = isAnimal && this.animalBuffTimers.gust > 0 ? 32 : 0;
+    const rawMaxHp = s.maxHp + armorHp + (this.worldSave.threefoldEnding ? 25 : 0);
 
     return {
       maxHp: Math.round(rawMaxHp * oath.maxHpMult),
-      defense: s.defense + armorDef + (activeShield?.armorBonus ?? 0) + mount.armorBonus + oath.defenseFlat,
-      arcana: s.arcana + armorArcana + staffArcana,
-      stealth: s.stealth + armorStealth + mount.stealthBonus,
-      mountSpeed: mount.speedBonus,
-      speedBonus: armorSpeed + (raceDef.speedBonus ?? 0),
+      defense: s.defense + armorDef + (activeShield?.armorBonus ?? 0) + mount.armorBonus + oath.defenseFlat + braceBonus + endingBonus,
+      arcana: isAnimal ? 0 : s.arcana + armorArcana + staffArcana + endingBonus,
+      stealth: s.stealth + armorStealth + mount.stealthBonus + camoBonus + endingBonus,
+      mountSpeed: isAnimal ? 0 : mount.speedBonus,
+      speedBonus: armorSpeed + (raceDef.speedBonus ?? 0) + (this.animalBuffTimers.howl > 0 ? 18 : 0) + gustBonus,
       carryBonus: armorCarry,
-      might: s.might + armorMight,
-      agility: s.agility + armorAgility,
-      warmthBonus: armorWarmth + (raceDef.coldResistBonus ?? 0),
+      might: s.might + armorMight + howlBonus + endingBonus,
+      agility: s.agility + armorAgility + howlBonus + (this.animalBuffTimers.gust > 0 ? 3 : 0) + endingBonus,
+      warmthBonus: armorWarmth + (raceDef.coldResistBonus ?? 0) + (braceBonus > 0 ? 14 : 0),
       twoHanded,
       dualWielding,
     };
@@ -2161,10 +2389,15 @@ export class GameSimulation {
       this.character.stats.xpToNext = Math.round(this.character.stats.xpToNext * 1.35);
       this.character.stats.maxHp += 12;
       this.character.stats.maxStamina += 6;
-      this.character.stats.maxMana += 8;
+      if (!this.isAnimalPlayer()) {
+        this.character.stats.maxMana += 8;
+        this.player.mana = this.character.stats.maxMana;
+      } else {
+        this.character.stats.maxMana = 0;
+        this.player.mana = 0;
+      }
       this.player.hp = this.getEffectiveStats().maxHp;
       this.player.stamina = this.character.stats.maxStamina;
-      this.player.mana = this.character.stats.maxMana;
       sfx.levelUp();
       this.spawnFloatingText(this.player.x, this.player.y - 24, `LEVEL ${this.character.stats.level}! (+3 SP)`, '#f7d66d', 1.35);
       this.callbacks.onChronicle('Aurelion', `Level ${this.character.stats.level} reached! Spend +3 Skill Points in Character & Skills.`, 'god');
@@ -2808,6 +3041,21 @@ export class GameSimulation {
     const inter = this.getNearestInteractTile();
     if (inter) {
       if (inter.stationKind) {
+        if (
+          this.isAnimalPlayer() &&
+          inter.stationKind !== 'guild_board' &&
+          inter.stationKind !== 'mirror' &&
+          inter.stationKind !== 'beast_groomer'
+        ) {
+          this.spawnFloatingText(
+            inter.x,
+            inter.y - 18,
+            'Wild animals use natural forage & Instinct Skills — no forged tools or stations!',
+            '#e8a86b',
+            0.95
+          );
+          return;
+        }
         if (inter.tile === 'apiary') {
           const season = getSeasonForDay(this.worldSave.day);
           const nowDay = this.worldSave.day + this.worldSave.timeOfDay;
@@ -3072,18 +3320,34 @@ export class GameSimulation {
     const ty = Math.floor(worldY / TILE_SIZE);
     const distToCursor = Math.hypot(worldX - this.player.x, worldY - this.player.y);
 
+    if (slot && slot.kind === 'animal_skill') {
+      this.performAnimalSkill(slot.skillId, worldX, worldY);
+      return;
+    }
+
     // Handle Item Slot (Build / Tool / Seed / Food)
     if (slot && slot.kind === 'item') {
       const item = this.character.inventory.find((i) => i.id === slot.itemId);
       if (!item || item.count <= 0) return;
 
-      // Consumable food/potion
-      if (item.category === 'consumable') {
+      // Consumable food/potion/primer/race-edible carcass or reagent
+      if (item.category === 'consumable' || canRaceEatItem(this.character.race, item.id)) {
         this.useConsumableItem(item.id);
         return;
       }
       if (this.timedAction) {
         this.cancelTimedAction(false);
+      }
+
+      if (this.isAnimalPlayer()) {
+        this.spawnFloatingText(
+          this.player.x,
+          this.player.y - 22,
+          'Wild beasts use natural fangs, claws & Forage [Z] — no forged tools or structures!',
+          '#e8a86b',
+          0.95
+        );
+        return;
       }
 
       // Hoe -> tend existing crop or till soil
@@ -3349,6 +3613,10 @@ export class GameSimulation {
 
     // Handle Spell Slot
     if (slot && slot.kind === 'spell') {
+      if (this.isAnimalPlayer()) {
+        this.spawnFloatingText(this.player.x, this.player.y - 22, 'Wild animals cannot cast spells — use Instinct Skills!', '#e8a86b', 0.95);
+        return;
+      }
       const spell = this.character.spells.find((s) => s.id === slot.refId);
       if (spell) {
         this.castSpell(spell, worldX, worldY);
@@ -3363,6 +3631,10 @@ export class GameSimulation {
         : this.character.weapons.find((w) => w.id === this.character.equippedWeaponId);
 
     if (weapon) {
+      if (this.isAnimalPlayer() && !weapon.id.startsWith('w_natural_')) {
+        this.spawnFloatingText(this.player.x, this.player.y - 22, 'Animal form fights with natural limbs only!', '#e8a86b', 0.95);
+        return;
+      }
       this.performWeaponAttack(weapon, worldX, worldY);
     }
   }
@@ -3531,6 +3803,10 @@ export class GameSimulation {
   }
 
   public castSpell(spell: SpellDef, worldX: number, worldY: number) {
+    if (this.isAnimalPlayer()) {
+      this.spawnFloatingText(this.player.x, this.player.y - 20, 'Wild beasts cannot weave magic — use Instinct Skills!', '#e8a86b', 0.95);
+      return;
+    }
     if (this.player.attackCooldown > 0) return;
     const oath = getFactionOathBonuses(this.character.allegianceFaction, this.character.factions);
     const actualManaCost = Math.max(1, Math.round(spell.manaCost * oath.spellManaCostMult));
@@ -4500,6 +4776,17 @@ export class GameSimulation {
                                   ? 22
                                   : 18;
         this.addXp(Math.round(baseXp * (1 + (en.level - 1) * 0.14) * (en.isElite ? 1.45 : 1)));
+        if (this.isAnimalPlayer()) {
+          const nearCivilized = this.towns.some((t) => Math.hypot(t.tx * TILE_SIZE - en.x, t.ty * TILE_SIZE - en.y) <= 360);
+          const nearWarren = this.worldStore.monsterSettlements.some(
+            (w) => Math.hypot(w.tx * TILE_SIZE - en.x, w.ty * TILE_SIZE - en.y) <= 360
+          );
+          if (nearCivilized && !isHordeMonsterKind(en.kind)) {
+            this.adjustAnimalDualFavor(2, 0);
+          } else if (nearWarren && (en.kind === 'bandit_raider' || isUndeadOrDemon(en.kind))) {
+            this.adjustAnimalDualFavor(0, 2);
+          }
+        }
         this.advanceQuestProgress('kill', en.kind, 1);
         if (en.isBoss) {
           this.advanceQuestProgress('slay_boss', en.kind, 1);
@@ -4507,10 +4794,17 @@ export class GameSimulation {
 
         if (en.kind === 'demon_king') {
           this.worldSave.demonKingDefeatedCount = (this.worldSave.demonKingDefeatedCount ?? 0) + 1;
+          this.ensureWorldConsequences().demonKingSlain += 1;
           this.character.factions.dawnblade = (this.character.factions.dawnblade ?? 0) + 50;
           this.character.factions.guild = (this.character.factions.guild ?? 0) + 50;
           this.character.factions.hearthwardens = (this.character.factions.hearthwardens ?? 0) + 50;
           this.character.factions.monster_horde = (this.character.factions.monster_horde ?? 0) + 25;
+          const okOrigin = getOriginKind(this.character.race);
+          this.addFirstFlameProgress(okOrigin === 'monster' ? 'instinct' : okOrigin === 'animal' ? 'balance' : 'order', 1);
+          this.addFirstFlameProgress('balance', 1);
+          if (this.isAnimalPlayer()) {
+            this.adjustAnimalDualFavor(18, 18, 'Vanquished Malgorth for both worlds');
+          }
           sfx.levelUp();
           this.camera.shake = 1.4;
           this.spawnParticles(en.x, en.y, '#ffd166', 42, 240);
@@ -4518,7 +4812,7 @@ export class GameSimulation {
           this.spawnFloatingText(en.x, en.y - 44, 'DEMON KING VANQUISHED!', '#ffe082', 1.65);
           this.callbacks.onChronicle(
             'Aurelion, Ember Patron',
-            `The Obsidian Crown shatters! ${this.character.name} has vanquished Demon King Malgorth (Victory #${this.worldSave.demonKingDefeatedCount})! Every province hails your legend (+50 Guild/Hearthwardens/Dawnblade, +25 Horde Rep).`,
+            `The Obsidian Crown shatters! ${this.character.name} has vanquished Demon King Malgorth (Victory #${this.worldSave.demonKingDefeatedCount})! Open Journal → Saga to choose the Fate of the First Flame.`,
             'god'
           );
           this.emitHud();
@@ -4599,6 +4893,15 @@ export class GameSimulation {
         this.playerNoiseTimer = Math.max(0, this.playerNoiseTimer - dt);
         if (this.playerNoiseTimer <= 0) this.playerNoiseRadius = 48;
       }
+      for (const skId of Object.keys(this.animalSkillCooldowns)) {
+        const nextCd = Math.max(0, (this.animalSkillCooldowns[skId] ?? 0) - dt);
+        if (nextCd <= 0) delete this.animalSkillCooldowns[skId];
+        else this.animalSkillCooldowns[skId] = nextCd;
+      }
+      this.animalBuffTimers.howl = Math.max(0, this.animalBuffTimers.howl - dt);
+      this.animalBuffTimers.brace = Math.max(0, this.animalBuffTimers.brace - dt);
+      this.animalBuffTimers.camo = Math.max(0, this.animalBuffTimers.camo - dt);
+      this.animalBuffTimers.gust = Math.max(0, this.animalBuffTimers.gust - dt);
       this.updateClockAndWeather(dt);
       this.updatePlayer(dt, canvas);
       this.updateCrops(dt);
@@ -4863,8 +5166,10 @@ export class GameSimulation {
       this.worldSave.weatherTimer = 95 + Math.random() * 65;
       const roll = Math.random();
       const canSnowSeason = currentSeason === 'autumn' || currentSeason === 'winter';
+      const postWorld = getPostEndingWorldState(this.worldSave.threefoldEnding, this.worldSave.consequences);
+      const bloodMoonChance = postWorld.bloodMoonDampened ? 0.06 : 0.22;
       let nextW: WeatherType = 'clear';
-      if (phase === 'Night' && roll < 0.22) nextW = 'blood_moon';
+      if (phase === 'Night' && roll < bloodMoonChance) nextW = 'blood_moon';
       else if (roll < 0.44) nextW = 'rain';
       else if (roll < 0.72) nextW = 'fog';
       else if (canSnowSeason && roll < 0.88) nextW = 'frost_gale';
@@ -5196,9 +5501,20 @@ export class GameSimulation {
     }
 
     // Regen & Survival meters (wetness, ambient temperature, shelter, insulation)
-    const stamRegen = this.character.allegianceFaction === 'verdant_circle' ? 23 : 19;
+    const postWorld = getPostEndingWorldState(this.worldSave.threefoldEnding, this.worldSave.consequences);
+    const stamRegen = (this.character.allegianceFaction === 'verdant_circle' ? 23 : 19) * postWorld.regenBonusMult;
     p.stamina = Math.min(this.character.stats.maxStamina, p.stamina + (p.blocking ? 6 : stamRegen) * dt);
-    p.mana = Math.min(this.character.stats.maxMana, p.mana + (4.5 + this.character.stats.arcana * 0.25) * dt);
+    if (this.isAnimalPlayer()) {
+      p.mana = 0;
+      if (this.animalBuffTimers.camo > 0) {
+        p.hp = Math.min(eff.maxHp, p.hp + 2.2 * dt);
+      }
+    } else {
+      p.mana = Math.min(
+        this.character.stats.maxMana,
+        p.mana + (4.5 + this.character.stats.arcana * 0.25) * postWorld.regenBonusMult * dt
+      );
+    }
     const hungerDrain = this.character.race === 'skeleton' ? 0.045 : 0.14;
     p.hunger = Math.max(0, p.hunger - hungerDrain * dt);
 
@@ -8598,25 +8914,31 @@ export class GameSimulation {
     const phase = this.getPhase();
     const isBloodMoon = this.worldSave.weather === 'blood_moon';
     const isNight = phase === 'Night' || phase === 'Dusk' || isBloodMoon;
-    // Relaxing daytime & normal night exploration; Blood Moon unleashes full danger
-    const maxEnemies = isBloodMoon
+    const postWorld = getPostEndingWorldState(this.worldSave.threefoldEnding, this.worldSave.consequences);
+    // Relaxing daytime & normal night exploration; Blood Moon unleashes full danger (dampened after Age of Balance)
+    const baseMaxEnemies = isBloodMoon
       ? Math.min(32, 10 + this.worldSave.day * 3)
       : isNight && phase === 'Night'
         ? 2
         : 0;
+    const maxEnemies =
+      baseMaxEnemies <= 0
+        ? 0
+        : isBloodMoon && postWorld.bloodMoonDampened
+          ? Math.max(3, Math.round(baseMaxEnemies * 0.45))
+          : Math.max(1, Math.round(baseMaxEnemies * postWorld.hostileSpawnMult));
 
     if (this.currentZone.kind === 'overworld') {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0 && this.enemies.length < maxEnemies) {
-        this.spawnTimer = isBloodMoon
-          ? Math.max(2.0, 5.2 - this.worldSave.day * 0.28)
-          : 26;
+        const baseSpawnInterval = isBloodMoon ? Math.max(2.0, 5.2 - this.worldSave.day * 0.28) : 26;
+        this.spawnTimer = baseSpawnInterval / Math.max(0.4, postWorld.hostileSpawnMult);
         this.spawnWaveEnemy(isNight, isBloodMoon);
       }
       if (isBloodMoon) {
         this.bloodMoonRaidTimer -= dt;
         if (this.bloodMoonRaidTimer <= 0 && this.enemies.length < maxEnemies) {
-          this.bloodMoonRaidTimer = 22;
+          this.bloodMoonRaidTimer = postWorld.bloodMoonDampened ? 42 : 22;
           this.spawnBloodMoonRaid();
         }
       }
@@ -8691,13 +9013,15 @@ export class GameSimulation {
       const baseHear = this.player.stealthing ? 18 : 48;
       const noiseHear = this.playerNoiseTimer > 0 ? this.playerNoiseRadius : baseHear;
       const hearRadius = Math.max(baseHear, noiseHear);
-      const covenAllied = isEnemyPeacefulTowardPlayer({
-        enemyKind: en.kind,
-        enemyAggroed: en.aggroedByPlayer,
-        playerRace: this.character.race,
-        allegiance: this.character.allegianceFaction,
-        factions: this.character.factions,
-      });
+      const covenAllied =
+        isEnemyPeacefulTowardPlayer({
+          enemyKind: en.kind,
+          enemyAggroed: en.aggroedByPlayer,
+          playerRace: this.character.race,
+          allegiance: this.character.allegianceFaction,
+          factions: this.character.factions,
+        }) ||
+        (postWorld.monsterAggroTruce && !en.aggroedByPlayer && isHordeMonsterKind(en.kind));
 
       const seesPlayer =
         !covenAllied &&
@@ -9603,6 +9927,8 @@ export class GameSimulation {
       }
     }
 
+    const originKind = getOriginKind(this.character.race);
+    const perspective = getWorldEventPerspective(kind, originKind);
     const ev = createWorldEventInstance({
       kind,
       regionId: this.activeRegionId,
@@ -9610,6 +9936,7 @@ export class GameSimulation {
       centerTy: cy,
       day: this.worldSave.day,
       playerLevel: this.character.stats.level,
+      originKind,
     });
     this.worldSave.activeWorldEvent = ev;
     this.worldEventTimer = 185 + Math.random() * 60;
@@ -9646,8 +9973,10 @@ export class GameSimulation {
         demon_general: { name: 'Abyssal Lieutenant', hp: 310, speed: 84, dmg: 32, range: 225 },
         demon_king: { name: 'Demon King Malgorth', hp: 1450, speed: 88, dmg: 44, range: 260 },
       };
+      const spawnGroups: Array<{ kind: EnemyKind; count: number; elite?: boolean; boss?: boolean; customName?: string }> =
+        perspective.spawnOverride ?? bp.spawns;
       let spawnIdx = 0;
-      for (const group of bp.spawns) {
+      for (const group of spawnGroups) {
         const st = baseTable[group.kind];
         for (let c = 0; c < group.count; c++) {
           const ang = spawnIdx * 1.4;
@@ -9668,9 +9997,11 @@ export class GameSimulation {
               ? (this.worldSave.demonKingDefeatedCount ?? 0) > 0
                 ? `Ascended Malgorth (Cycle ${(this.worldSave.demonKingDefeatedCount ?? 0) + 1})`
                 : 'Demon King Malgorth'
-              : group.elite
-                ? `Dread ${st.name}`
-                : st.name,
+              : group.customName
+                ? group.customName
+                : group.elite
+                  ? `Dread ${st.name}`
+                  : st.name,
             bossTitle: isDk ? 'Sovereign of the Ashen Eclipse' : group.kind === 'demon_general' ? 'Vanguard of Malgorth' : undefined,
             bossPhase: isDk ? 1 : undefined,
             eventId: ev.id,
@@ -9702,13 +10033,13 @@ export class GameSimulation {
       const dir = formatCompassDirection(cx - ptx, cy - pty);
       const distM = Math.round(Math.hypot(cx - ptx, cy - pty));
       this.camera.shake = Math.max(this.camera.shake, kind === 'demon_king_awakening' ? 1.2 : 0.45);
-      this.spawnFloatingText(this.player.x, this.player.y - 34, `${bp.title} (${dir} ${distM}m)!`, kind === 'demon_king_awakening' ? '#ff6b52' : '#f7d66d', 1.3);
-      this.callbacks.onChronicle(bp.subtitle, `${bp.title} triggered ${distM}m ${dir}! ${bp.description}`, 'omen');
+      this.spawnFloatingText(this.player.x, this.player.y - 34, `${perspective.title} (${dir} ${distM}m)!`, kind === 'demon_king_awakening' ? '#ff6b52' : '#f7d66d', 1.3);
+      this.callbacks.onChronicle(perspective.subtitle, `${perspective.title} triggered ${distM}m ${dir}! ${perspective.description}`, 'omen');
     } else {
       // Blessing / Festival event: grant immediate drops, vitality boost, and resolve!
       const eff = this.getEffectiveStats();
       this.player.stamina = this.character.stats.maxStamina;
-      this.player.mana = this.character.stats.maxMana;
+      this.player.mana = this.isAnimalPlayer() ? 0 : this.character.stats.maxMana;
       this.player.warmth = Math.min(100, this.player.warmth + 25);
       this.player.hp = Math.min(eff.maxHp, this.player.hp + Math.round(eff.maxHp * 0.25));
       for (const drop of bp.dropItems ?? []) {
@@ -9716,7 +10047,7 @@ export class GameSimulation {
       }
       this.spawnParticles(this.player.x, this.player.y, '#ffe082', 26, 150);
       sfx.levelUp();
-      this.callbacks.onChronicle(bp.subtitle, `${bp.title}! ${bp.description}`, 'god');
+      this.callbacks.onChronicle(perspective.subtitle, `${perspective.title}! ${perspective.description}`, 'god');
       this.completeActiveWorldEvent(true);
     }
     this.emitHud();
@@ -9745,13 +10076,42 @@ export class GameSimulation {
         this.character.factions[ev.rewardRep.faction] =
           (this.character.factions[ev.rewardRep.faction] ?? 0) + ev.rewardRep.amount;
       }
+      const conseq = this.ensureWorldConsequences();
+      if (ev.kind === 'burning_forest' || ev.kind === 'fae_bloom' || ev.kind === 'meteor_blessing') {
+        conseq.wildsSaved += 1;
+      } else if (ev.kind === 'orc_warparty' || ev.kind === 'goblin_ambush') {
+        if (isMonsterRace(this.character.race)) conseq.warrensDefended += 1;
+        else conseq.settlementsProtected += 1;
+      } else {
+        conseq.settlementsProtected += 1;
+      }
+      if (this.isAnimalPlayer()) {
+        if (ev.kind === 'burning_forest') {
+          this.adjustAnimalDualFavor(8, 8, 'Rescued the Burning Forest');
+        } else if (ev.kind === 'merchant_distress' || ev.kind === 'goblin_ambush') {
+          this.adjustAnimalDualFavor(10, 0, 'Aided Kingdom Travelers');
+        } else if (ev.kind === 'fae_bloom' || ev.kind === 'orc_warparty') {
+          this.adjustAnimalDualFavor(0, 8, 'Preserved Wild Balance');
+        } else {
+          this.adjustAnimalDualFavor(5, 5, ev.title);
+        }
+      }
+      if (ev.kind === 'burning_forest') {
+        const ok = getOriginKind(this.character.race);
+        this.addFirstFlameProgress(ok === 'monster' ? 'instinct' : ok === 'animal' ? 'balance' : 'order', 1);
+      } else if (ev.kind === 'crimson_rift' || ev.kind === 'blood_eclipse') {
+        this.addFirstFlameProgress(getOriginKind(this.character.race) === 'monster' ? 'instinct' : 'order', 1);
+      } else if (ev.kind === 'fae_bloom' || ev.kind === 'meteor_blessing') {
+        this.addFirstFlameProgress('balance', 1);
+      }
       this.addXp(ev.rewardXp);
       this.advanceQuestProgress('event', ev.kind, 1);
       sfx.levelUp();
+      const goldNote = ev.rewardGold > 0 ? `+${formatCurrency(ev.rewardGold)}` : `+${ev.rewardXp} XP`;
       this.spawnFloatingText(
         this.player.x,
         this.player.y - 36,
-        `Event Cleared! +${formatCurrency(ev.rewardGold)}`,
+        `Event Cleared! ${goldNote}`,
         '#7be0a5',
         1.25
       );
@@ -9760,7 +10120,7 @@ export class GameSimulation {
         : '';
       this.callbacks.onChronicle(
         'Event Resolved',
-        `${ev.title} resolved! Earned ${formatCurrency(ev.rewardGold)}, +${ev.rewardXp} XP${repSummary}${ev.rewardSoulShards ? `, +${ev.rewardSoulShards} Soul Shards` : ''}.`,
+        `${ev.title} resolved! Earned ${ev.rewardGold > 0 ? `${formatCurrency(ev.rewardGold)}, ` : ''}+${ev.rewardXp} XP${repSummary}${ev.rewardSoulShards ? `, +${ev.rewardSoulShards} Soul Shards` : ''}.`,
         'god'
       );
     } else {
@@ -9792,7 +10152,13 @@ export class GameSimulation {
       return null;
     }
     const existingTitles = this.worldSave.quests.filter((q) => !q.claimed).map((q) => q.title);
-    const q = generateFactionQuest(factionId, this.worldSave.day, this.character.stats.level, existingTitles);
+    const q = generateFactionQuest(
+      factionId,
+      this.worldSave.day,
+      this.character.stats.level,
+      existingTitles,
+      this.character.race
+    );
     this.worldSave.quests.push(q);
     this.spawnFloatingText(this.player.x, this.player.y - 26, `Contract Accepted: ${q.title}`, '#f0cf7b', 1.05);
     this.callbacks.onChronicle(
@@ -9832,9 +10198,10 @@ export class GameSimulation {
       return { ok: false, message: 'Quest is not ready to claim.' };
     }
     const oath = getFactionOathBonuses(this.character.allegianceFaction, this.character.factions);
-    const goldGain = Math.round(q.rewardGold * oath.questRewardMult);
+    const goldGain = this.isAnimalPlayer() ? 0 : Math.round(q.rewardGold * oath.questRewardMult);
     const xpGain = Math.round(q.rewardXp * oath.questRewardMult);
     q.claimed = true;
+    this.ensureWorldConsequences().questsCompletedTotal += 1;
     this.character.gold += goldGain;
     if (q.rewardSoulShards) {
       this.character.soulShards += q.rewardSoulShards;
@@ -9843,7 +10210,7 @@ export class GameSimulation {
       this.character.factions[q.rewardRep.faction] =
         (this.character.factions[q.rewardRep.faction] ?? 0) + q.rewardRep.amount;
     }
-    if (q.rewardItem) {
+    if (q.rewardItem && !this.isAnimalPlayer()) {
       if (canFitItemInPack(this.character, q.rewardItem.id)) {
         this.addItem(q.rewardItem.id, q.rewardItem.count);
       } else {
@@ -9854,14 +10221,21 @@ export class GameSimulation {
     sfx.levelUp();
 
     if (q.category === 'main') {
+      const originKind = getOriginKind(this.character.race);
+      if ((q.chapterNum ?? 1) === 4 || (q.chapterNum ?? 1) === 6 || (q.chapterNum ?? 1) === 8) {
+        const flameAspect = originKind === 'monster' ? 'instinct' : originKind === 'animal' ? 'balance' : 'order';
+        this.addFirstFlameProgress(flameAspect, 1);
+      }
       const nextChap = Math.max(this.worldSave.mainQuestChapter ?? 1, (q.chapterNum ?? 1) + 1);
       this.worldSave.mainQuestChapter = nextChap;
       this.worldSave.quests = ensureMainQuestActive(
         this.worldSave.quests,
         nextChap,
-        this.worldSave.demonKingDefeatedCount ?? 0
+        this.worldSave.demonKingDefeatedCount ?? 0,
+        originKind
       );
-      const nextDef = MAIN_QUEST_CHAPTERS.find((c) => c.chapter === nextChap);
+      const chapters = getCampaignChapters(originKind);
+      const nextDef = chapters.find((c) => c.chapter === nextChap);
       if (nextDef) {
         this.callbacks.onChronicle(
           'Main Saga Advances',
@@ -9874,7 +10248,7 @@ export class GameSimulation {
     return {
       ok: true,
       isMain: q.category === 'main',
-      message: `Claimed ${q.title}: +${formatCurrency(goldGain)}, +${xpGain} XP${q.rewardSoulShards ? `, +${q.rewardSoulShards} Soul Shards` : ''}.`,
+      message: `Claimed ${q.title}: ${goldGain > 0 ? `+${formatCurrency(goldGain)}, ` : ''}+${xpGain} XP${q.rewardSoulShards ? `, +${q.rewardSoulShards} Soul Shards` : ''}.`,
     };
   }
 
@@ -9914,24 +10288,24 @@ export class GameSimulation {
     }
 
     // Hostile civilized town guard deterrence for Monster origins with negative standing
-    if (isMonsterRace(this.character.race)) {
+    if (isMonsterRace(this.character.race) || isAnimalRace(this.character.race)) {
       const nearTown = this.towns.find((t) => Math.hypot(t.tx - ptx, t.ty - pty) <= 10.5);
       if (nearTown) {
         const tf = this.getTownFaction(nearTown);
-        if (isCivilizedSettlementHostile(this.character.race, tf, this.character.factions)) {
+        if (isCivilizedSettlementHostile(this.character.race, tf, this.character.factions, this.character.animalDualFavor)) {
           if (this.hostileTownWarnTimer <= 0) {
             this.hostileTownWarnTimer = 9;
             this.spawnFloatingText(
               this.player.x,
               this.player.y - 32,
-              `${nearTown.name} despises monsters! Seek a Monster Warren!`,
+              `${nearTown.name} despises outsiders!`,
               '#ff6b52',
               1.1
             );
             const warren = getMonsterSettlementForRegion(this.activeRegionId);
             this.callbacks.onChronicle(
               `${nearTown.name} Watch`,
-              `Guards shout: "A monster inside the walls! Drive it back!" (Improve ${FACTION_DETAILS[tf]?.shortName ?? tf} Rep >= 0, or trade safely at ${warren.name}.)`,
+              `Guards shout: "Keep clear of the gate!" (Raise standing >= 0, or visit ${warren.name}.)`,
               'omen'
             );
           }
@@ -12090,6 +12464,14 @@ export class GameSimulation {
     if (npc.hp <= 0) {
       npc.hp = 0;
       npc.dead = true;
+      const c = this.ensureWorldConsequences();
+      c.innocentsSlain += 1;
+      c.crimesCommitted += 1;
+      this.callbacks.onChronicle(
+        'Dark Deed Recorded',
+        `Slaying ${npc.name} stains your reputation across the realm (${c.innocentsSlain} innocent(s) slain).`,
+        'omen'
+      );
       this.spawnDrop(npc.x, npc.y, 'gold_coin', 1500);
       this.spawnDrop(npc.x, npc.y, 'bread', 1);
       this.character.factions[npc.factionId] = Math.min(-35, (this.character.factions[npc.factionId] ?? 0) - 60);
@@ -12431,6 +12813,7 @@ export class GameSimulation {
           }
         : null,
       originKind: getOriginKind(this.character.race),
+      isAnimal: this.isAnimalPlayer(),
       heroTitle: getIsekaiHeroTitle(
         this.character.race,
         this.worldSave.mainQuestChapter ?? 1,
@@ -12441,6 +12824,13 @@ export class GameSimulation {
       demonKingDefeatedCount: this.worldSave.demonKingDefeatedCount ?? 0,
       forageCooldown: this.forageCooldown,
       canForageLand: Boolean(raceDef.canForageLand),
+      animalDualFavor: this.character.animalDualFavor ? { ...this.character.animalDualFavor } : undefined,
+      animalSkillCooldowns: { ...this.animalSkillCooldowns },
+      firstFlameShards: this.character.firstFlameShards
+        ? { ...this.character.firstFlameShards }
+        : { order: 0, instinct: 0, balance: 0 },
+      threefoldEnding: this.worldSave.threefoldEnding ?? this.character.threefoldEnding ?? null,
+      consequences: { ...this.ensureWorldConsequences() },
     });
   }
 
@@ -13436,8 +13826,15 @@ export class GameSimulation {
 
     if (an.hp <= 0) {
       an.dead = true;
-      const idx = this.animals.indexOf(an);
-      if (idx >= 0) this.animals.splice(idx, 1);
+      if (killer.kind === 'player' && an.townOwned && an.townName) {
+        const c = this.ensureWorldConsequences();
+        c.livestockPoached += 1;
+        c.crimesCommitted += 1;
+      }
+      if (!this.isUpdatingAnimals) {
+        const idx = this.animals.indexOf(an);
+        if (idx >= 0) this.animals.splice(idx, 1);
+      }
 
       const lootList: Array<{ itemId: string; count: number }> = [];
       if (an.kind === 'cow') {
@@ -13704,39 +14101,42 @@ export class GameSimulation {
     const isNight = this.worldSave.timeOfDay < 0.24 || this.worldSave.timeOfDay > 0.78;
     const activeNodes = this.nodes;
 
-    for (let i = this.animals.length - 1; i >= 0; i--) {
-      const an = this.animals[i];
-      if (an.dead) {
-        this.animals.splice(i, 1);
-        continue;
-      }
+    const snapshot = [...this.animals];
+    let pendingHusbandryCull = false;
+    this.isUpdatingAnimals = true;
+    try {
+      for (let i = snapshot.length - 1; i >= 0; i--) {
+        const an = snapshot[i];
+        if (!an || an.dead) {
+          continue;
+        }
 
-      if ((an.breedCooldown ?? 0) > 0) {
-        an.breedCooldown = Math.max(0, (an.breedCooldown ?? 0) - dt);
-      }
-      if (an.ageStage === 'young') {
-        an.growthTimer = (an.growthTimer ?? 65) - dt;
-        if (an.growthTimer <= 0) {
-          an.ageStage = 'adult';
-          an.growthTimer = 0;
-          if (an.townOwned && an.sex) {
-            const adultInfo = this.getDomesticDisplayInfo(an.kind, an.sex, 'adult');
-            an.name = adultInfo.name;
-            an.maxHp = adultInfo.hp;
-            an.hp = adultInfo.hp;
-          } else {
-            an.maxHp = Math.max(an.maxHp, Math.round(an.maxHp / 0.65));
-            an.hp = an.maxHp;
-            an.name = an.name.replace(/^Young\s+/i, 'Frontier ');
-          }
-          if (Math.hypot(an.x - this.player.x, an.y - this.player.y) < 300) {
-            this.spawnFloatingText(an.x, an.y - 16, `${an.name} Matured!`, '#9cc963', 0.78);
-          }
-          if (an.townOwned) {
-            this.runVillageHusbandryCycle(false);
+        if ((an.breedCooldown ?? 0) > 0) {
+          an.breedCooldown = Math.max(0, (an.breedCooldown ?? 0) - dt);
+        }
+        if (an.ageStage === 'young') {
+          an.growthTimer = (an.growthTimer ?? 65) - dt;
+          if (an.growthTimer <= 0) {
+            an.ageStage = 'adult';
+            an.growthTimer = 0;
+            if (an.townOwned && an.sex) {
+              const adultInfo = this.getDomesticDisplayInfo(an.kind, an.sex, 'adult');
+              an.name = adultInfo.name;
+              an.maxHp = adultInfo.hp;
+              an.hp = adultInfo.hp;
+            } else {
+              an.maxHp = Math.max(an.maxHp, Math.round(an.maxHp / 0.65));
+              an.hp = an.maxHp;
+              an.name = an.name.replace(/^Young\s+/i, 'Frontier ');
+            }
+            if (Math.hypot(an.x - this.player.x, an.y - this.player.y) < 300) {
+              this.spawnFloatingText(an.x, an.y - 16, `${an.name} Matured!`, '#9cc963', 0.78);
+            }
+            if (an.townOwned) {
+              pendingHusbandryCull = true;
+            }
           }
         }
-      }
 
       const distPlayer = Math.hypot(an.x - this.player.x, an.y - this.player.y);
       if (distPlayer > 1200) continue;
@@ -14056,6 +14456,13 @@ export class GameSimulation {
       } else {
         an.z = an.flying ? Math.max(0, (an.z ?? 0) - dt * 12) : 0;
       }
+      }
+    } finally {
+      this.isUpdatingAnimals = false;
+    }
+    this.animals = this.animals.filter((a) => Boolean(a) && !a.dead);
+    if (pendingHusbandryCull) {
+      this.runVillageHusbandryCycle(false);
     }
   }
 
@@ -14466,7 +14873,12 @@ export class GameSimulation {
     const quote = quoteItemInSettlement(itemId, settlement, towns, town, this.worldSave.weather, this.character, npc.factionId);
     if (quote.lockedReason) return { ok: false, message: quote.lockedReason };
     if (quote.stock < count) return { ok: false, message: `Only ${quote.stock} left in town stock.` };
-    const totalCost = quote.buyPrice * count;
+    const priceMult = getConsequenceProfile(
+      this.worldSave.consequences,
+      this.character.factions,
+      this.worldSave.threefoldEnding
+    ).shopPriceMult;
+    const totalCost = Math.max(1, Math.round(quote.buyPrice * priceMult)) * count;
     if (this.character.gold < totalCost) return { ok: false, message: `Requires ${formatCurrency(totalCost)}.` };
     if (!canFitItemInPack(this.character, itemId)) {
       return { ok: false, message: 'Pack Full! Drop items or buy a larger pack.' };
@@ -14700,7 +15112,12 @@ export class GameSimulation {
     const quote = quoteItemInSettlement(itemId, settlement, towns, town, weather, this.character, factionId);
     if (quote.lockedReason) return { ok: false, message: quote.lockedReason };
     if (quote.stock < count) return { ok: false, message: `Only ${quote.stock} left at this stall.` };
-    const totalCost = quote.buyPrice * count;
+    const priceMult = getConsequenceProfile(
+      this.worldSave.consequences,
+      this.character.factions,
+      this.worldSave.threefoldEnding
+    ).shopPriceMult;
+    const totalCost = Math.max(1, Math.round(quote.buyPrice * priceMult)) * count;
     if (this.character.gold < totalCost) return { ok: false, message: `Requires ${formatCurrency(totalCost)}.` };
     if (!canFitItemInPack(this.character, itemId)) {
       return { ok: false, message: 'Pack Full! Drop items or buy a larger pack.' };
@@ -15439,12 +15856,13 @@ export class GameSimulation {
       }
     }
 
+    const postWorld = getPostEndingWorldState(this.worldSave.threefoldEnding, this.worldSave.consequences);
     const weatherMult =
-      this.worldSave.weather === 'blood_moon' || this.worldSave.weather === 'frost_gale'
+      (this.worldSave.weather === 'blood_moon' || this.worldSave.weather === 'frost_gale'
         ? 0.78
         : this.worldSave.weather === 'fog'
           ? 0.88
-          : 1.0;
+          : 1.0) * postWorld.caravanMultiplier;
 
     for (const c of caravans) {
       const nearPlayer =
@@ -16270,6 +16688,7 @@ export class GameSimulation {
       day: this.worldSave.day,
       playerName: this.character.name,
       playerGender: this.character.gender ?? 'male',
+      playerRace: this.character.race,
       currentSpouseNpcId: this.worldSave.spouseNpcId ?? null,
       childrenCount: this.getChildren().length,
       hasEnclosedHouse: homeStatus.hasHouse,
@@ -16510,6 +16929,7 @@ export class GameSimulation {
       this.player.hp = Math.max(this.player.hp, Math.round(eff.maxHp * 0.55));
       if (winner === 'player') {
         rel.duelsWon += 1;
+        this.ensureWorldConsequences().duelsWon += 1;
         rel.affinity = Math.max(-100, Math.min(100, rel.affinity + (duel.honorMode === 'friendly' ? 8 : 6)));
         rel.status = computeRelationStatus(rel.affinity, rel.romance, rel.married);
         this.addXp(25);
@@ -16603,5 +17023,282 @@ export class GameSimulation {
         ch.vy = 0;
       }
     }
+  }
+
+  public performAnimalSkill(skillId: AnimalSkillId, worldX: number, worldY: number): boolean {
+    if (!this.isAnimalPlayer() || this.paused || this.isDead) return false;
+    const def = ANIMAL_SKILLS[skillId];
+    if (!def || def.species !== this.character.race) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, 'Instinct skill belongs to another species', '#e8a86b', 0.9);
+      return false;
+    }
+    const cd = this.animalSkillCooldowns[skillId] ?? 0;
+    if (cd > 0) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, `${def.name}: ${cd.toFixed(1)}s`, '#f2cf78', 0.85);
+      return false;
+    }
+    if (this.player.stamina < def.staminaCost) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, 'Low Stamina!', '#e8a86b', 0.9);
+      return false;
+    }
+    const rank = Math.max(1, Math.min(5, this.character.animalSkillLevels?.[skillId] ?? 1));
+    this.player.stamina -= def.staminaCost;
+    this.animalSkillCooldowns[skillId] = Math.max(1.5, Number((def.cooldownSec * (1 - (rank - 1) * 0.08)).toFixed(1)));
+    this.player.attackCooldown = 0.24;
+    this.player.swingTimer = 0.18;
+    this.player.swingDuration = 0.18;
+    const eff = this.getEffectiveStats();
+    const ang = Math.atan2(worldY - this.player.y, worldX - this.player.x);
+    this.player.facing = Math.cos(ang) >= 0 ? 1 : -1;
+    const baseNat = (RACES[this.character.race]?.naturalAttackDamage ?? 22) + eff.might * 0.8 + eff.agility * 0.6;
+    const rankMult = 1 + (rank - 1) * 0.18;
+    const dmg = Math.round(baseNat * rankMult);
+    this.emitPlayerNoise(140, 1.4);
+
+    if (def.kind === 'lunge' || def.kind === 'dive' || def.kind === 'evade') {
+      const distMove = def.kind === 'evade' ? 92 : 76;
+      const steps = 4;
+      for (let s = 0; s < steps; s++) {
+        this.tryMoveEntity(this.player, Math.cos(ang) * (distMove / steps), Math.sin(ang) * (distMove / steps), 10);
+      }
+      this.player.dodgeIframes = Math.max(this.player.dodgeIframes, def.kind === 'evade' ? 0.55 : 0.35);
+      if (skillId === 'crow_gust') {
+        this.animalBuffTimers.gust = 10;
+      }
+      let hitCount = 0;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const en = this.enemies[i];
+        if (!en) continue;
+        if (Math.hypot(en.x - this.player.x, en.y - this.player.y) <= 72) {
+          en.staggerTimer = Math.max(en.staggerTimer, 1.0);
+          const kMult = skillId === 'crow_gust' ? 220 : 140;
+          this.damageEnemy(
+            en,
+            def.kind === 'evade' ? Math.round(dmg * 0.7) : Math.round(dmg * 1.25),
+            def.kind === 'lunge' || def.kind === 'dive',
+            Math.cos(ang) * kMult,
+            Math.sin(ang) * kMult,
+            'player'
+          );
+          hitCount++;
+        }
+      }
+      sfx.swing(true);
+      this.spawnParticles(this.player.x, this.player.y, def.kind === 'dive' ? '#8cd4e8' : '#7be0a5', 14, 120);
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 24,
+        hitCount > 0 ? `${def.name}!` : def.name,
+        '#7be0a5',
+        1.05
+      );
+    } else if (def.kind === 'cleave') {
+      const radius = 84;
+      let hits = 0;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const en = this.enemies[i];
+        if (!en) continue;
+        const d = Math.hypot(en.x - this.player.x, en.y - this.player.y);
+        if (d <= radius) {
+          const eAng = Math.atan2(en.y - this.player.y, en.x - this.player.x);
+          en.staggerTimer = Math.max(en.staggerTimer, 0.9);
+          this.damageEnemy(
+            en,
+            Math.round(dmg * 1.3),
+            hits === 0,
+            Math.cos(eAng) * 210,
+            Math.sin(eAng) * 210,
+            'player',
+            { isArmorBreaker: true }
+          );
+          hits++;
+        }
+      }
+      sfx.swing(false);
+      this.camera.shake = Math.max(this.camera.shake, 0.35);
+      this.spawnParticles(this.player.x + Math.cos(ang) * 24, this.player.y + Math.sin(ang) * 24, '#f2cf78', 16, 130);
+      this.spawnFloatingText(this.player.x, this.player.y - 24, `${def.name}${hits > 0 ? ` ×${hits}` : ''}!`, '#f2cf78', 1.1);
+    } else if (def.kind === 'aoe_buff') {
+      if (skillId === 'wolf_howl') this.animalBuffTimers.howl = 14;
+      const radius = 160;
+      let rattled = 0;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const en = this.enemies[i];
+        if (!en) continue;
+        const d = Math.hypot(en.x - this.player.x, en.y - this.player.y);
+        if (d <= radius) {
+          const eAng = Math.atan2(en.y - this.player.y, en.x - this.player.x);
+          en.staggerTimer = Math.max(en.staggerTimer, 1.8);
+          this.damageEnemy(en, Math.round(dmg * 0.65), false, Math.cos(eAng) * 190, Math.sin(eAng) * 190, 'player');
+          rattled++;
+        }
+      }
+      sfx.levelUp();
+      this.spawnParticles(this.player.x, this.player.y, '#8cd4e8', 22, 145);
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 26,
+        skillId === 'wolf_howl' ? `${def.name}! (+Might/Agi)` : `${def.name}! (${rattled} rattled)`,
+        '#8cd4e8',
+        1.15
+      );
+    } else if (def.kind === 'stealth') {
+      if (skillId === 'bear_brace') this.animalBuffTimers.brace = 14;
+      if (skillId === 'deer_camo') {
+        this.animalBuffTimers.camo = 12;
+        this.player.stealthing = true;
+      }
+      const healAmt = 14 + rank * 6;
+      this.player.hp = Math.min(eff.maxHp, this.player.hp + healAmt);
+      sfx.catchFish();
+      this.spawnParticles(this.player.x, this.player.y, '#87d699', 16, 85);
+      this.spawnFloatingText(this.player.x, this.player.y - 24, `${def.name}! (+${healAmt} HP)`, '#87d699', 1.1);
+    }
+
+    this.emitHud();
+    return true;
+  }
+
+  public upgradeAnimalSkill(skillId: AnimalSkillId): boolean {
+    if (!this.isAnimalPlayer()) return false;
+    const def = ANIMAL_SKILLS[skillId];
+    if (!def || def.species !== this.character.race) return false;
+    if (this.character.stats.skillPoints <= 0) return false;
+    if (!this.character.animalSkillLevels) this.character.animalSkillLevels = {};
+    const cur = this.character.animalSkillLevels[skillId] ?? 1;
+    if (cur >= 5) return false;
+    this.character.stats.skillPoints -= 1;
+    this.character.animalSkillLevels[skillId] = cur + 1;
+    sfx.levelUp();
+    this.spawnFloatingText(this.player.x, this.player.y - 24, `${def.name} Lv.${cur + 1}!`, '#7be0a5', 1.1);
+    this.emitHud();
+    return true;
+  }
+
+  public learnLanguage(langId: LanguageId, delta: number, sourceLabel?: string): { newFluency: number; gained: number } {
+    this.character.languages = normalizeLanguageMap(this.character.race, this.character.languages);
+    const prev = this.character.languages[langId] ?? 0;
+    const next = Math.max(0, Math.min(100, Math.round(prev + Math.max(0, delta))));
+    this.character.languages[langId] = next;
+    const gained = next - prev;
+    if (gained > 0) {
+      const meta = LANGUAGE_META[langId];
+      const tier = getComprehensionTier(next);
+      this.addXp(Math.max(8, Math.round(gained * 0.9)));
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 26,
+        `${meta.shortName} ${next}% (+${gained}%)`,
+        tier.color,
+        1.05
+      );
+      if (
+        (prev < 25 && next >= 25) ||
+        (prev < 50 && next >= 50) ||
+        (prev < 85 && next >= 85) ||
+        (prev < 100 && next >= 100)
+      ) {
+        this.callbacks.onChronicle(
+          `${meta.name} (${next}%)`,
+          `Reached ${tier.label} comprehension in ${meta.name}${sourceLabel ? ` via ${sourceLabel}` : ''}!`,
+          'system'
+        );
+      }
+      this.emitHud();
+    }
+    return { newFluency: next, gained };
+  }
+
+  public adjustAnimalDualFavor(kingdomDelta: number, monsterDelta: number, reason?: string) {
+    if (!this.isAnimalPlayer()) return;
+    const cur = this.character.animalDualFavor ?? { kingdom: 10, monster: 10 };
+    const nextKingdom = Math.max(0, Math.min(100, Math.round(cur.kingdom + kingdomDelta)));
+    const nextMonster = Math.max(0, Math.min(100, Math.round(cur.monster + monsterDelta)));
+    this.character.animalDualFavor = { kingdom: nextKingdom, monster: nextMonster };
+    if (kingdomDelta !== 0) {
+      this.character.factions.hearthwardens = Math.max(
+        -25,
+        Math.min(100, (this.character.factions.hearthwardens ?? 0) + Math.round(kingdomDelta * 0.5))
+      );
+    }
+    if (monsterDelta !== 0) {
+      this.character.factions.monster_horde = Math.max(
+        -25,
+        Math.min(100, (this.character.factions.monster_horde ?? 0) + Math.round(monsterDelta * 0.5))
+      );
+    }
+    if (reason && (kingdomDelta !== 0 || monsterDelta !== 0)) {
+      const parts: string[] = [];
+      if (kingdomDelta !== 0) parts.push(`${kingdomDelta > 0 ? '+' : ''}${kingdomDelta} Kingdom`);
+      if (monsterDelta !== 0) parts.push(`${monsterDelta > 0 ? '+' : ''}${monsterDelta} Wildborn`);
+      this.callbacks.onChronicle('Animal Standing', `${reason} (${parts.join(' · ')})`, 'system');
+    }
+  }
+
+  public addFirstFlameProgress(aspect: 'order' | 'instinct' | 'balance', amount = 1) {
+    if (!this.character.firstFlameShards) {
+      this.character.firstFlameShards = { order: 0, instinct: 0, balance: 0 };
+    }
+    const prev = this.character.firstFlameShards[aspect] ?? 0;
+    const next = Math.max(0, Math.min(3, prev + amount));
+    this.character.firstFlameShards[aspect] = next;
+    if (next > prev) {
+      const meta = FIRST_FLAME_ASPECTS[aspect];
+      this.callbacks.onChronicle(
+        `First Flame · ${meta.name}`,
+        `Attuned ${meta.name} Resonance (${next}/3) — ${meta.summary}`,
+        'god'
+      );
+    }
+  }
+
+  private ensureWorldConsequences(): WorldConsequences {
+    if (!this.worldSave.consequences) {
+      this.worldSave.consequences = createDefaultWorldConsequences();
+    }
+    return this.worldSave.consequences;
+  }
+
+  public resolveThreefoldEnding(endingId: ThreefoldEndingId): { ok: boolean; message: string } {
+    if ((this.worldSave.demonKingDefeatedCount ?? 0) < 1 && (this.worldSave.mainQuestChapter ?? 1) < 8) {
+      return { ok: false, message: 'Complete Chapter VIII and overcome Demon King Malgorth first.' };
+    }
+    const meta = THREEFOLD_ENDINGS[endingId];
+    if (!meta) return { ok: false, message: 'Unknown ending.' };
+    const conseq = this.ensureWorldConsequences();
+    conseq.swornPath = endingId;
+    conseq.postEndingDay = this.worldSave.day;
+    this.worldSave.threefoldEnding = endingId;
+    this.character.threefoldEnding = endingId;
+    this.character.title = meta.rewardTitle;
+
+    if (endingId === 'age_of_civilization') {
+      this.character.factions.hearthwardens = (this.character.factions.hearthwardens ?? 0) + 35;
+      this.character.factions.dawnblade = (this.character.factions.dawnblade ?? 0) + 35;
+      this.character.factions.guild = (this.character.factions.guild ?? 0) + 25;
+      this.character.factions.monster_horde = (this.character.factions.monster_horde ?? 0) - 20;
+    } else if (endingId === 'age_of_wildborn') {
+      this.character.factions.monster_horde = (this.character.factions.monster_horde ?? 0) + 45;
+      this.character.factions.verdant_circle = (this.character.factions.verdant_circle ?? 0) + 25;
+      this.character.factions.hearthwardens = (this.character.factions.hearthwardens ?? 0) - 15;
+    } else {
+      this.character.factions.hearthwardens = (this.character.factions.hearthwardens ?? 0) + 25;
+      this.character.factions.monster_horde = (this.character.factions.monster_horde ?? 0) + 25;
+      this.character.factions.verdant_circle = (this.character.factions.verdant_circle ?? 0) + 35;
+      this.character.factions.arcane_collegium = (this.character.factions.arcane_collegium ?? 0) + 25;
+    }
+
+    const postWorld = getPostEndingWorldState(endingId, conseq);
+    this.addXp(350);
+    sfx.levelUp();
+    this.spawnParticles(this.player.x, this.player.y, meta.accentColor, 34, 170);
+    this.spawnFloatingText(this.player.x, this.player.y - 34, postWorld.headline, meta.accentColor, 1.4);
+    this.callbacks.onChronicle(
+      postWorld.headline,
+      `${meta.subtitle}: ${postWorld.worldSummary} Earned title "${meta.rewardTitle}".`,
+      'god'
+    );
+    this.emitHud();
+    return { ok: true, message: `${postWorld.headline} inaugurated! The living world now answers your choice.` };
   }
 }

@@ -16,6 +16,9 @@ import {
   createWorldEventInstance,
   ensureMainQuestActive,
   FACTION_DETAILS,
+  FIRST_FLAME_ASPECTS,
+  getAnimalFactionStanding,
+  getCampaignChapters,
   getDemonKingPhaseInfo,
   getFactionOathBonuses,
   getFactionRankTitle,
@@ -23,6 +26,7 @@ import {
   getIsekaiHeroTitle,
   getMonsterSettlementForRegion,
   getOriginKind,
+  getWorldEventPerspective,
   HUMANOID_RACE_IDS,
   isAnimalRace,
   isCivilizedSettlementHostile,
@@ -31,6 +35,8 @@ import {
   MAIN_QUEST_CHAPTERS,
   MONSTER_RACE_IDS,
   pickRandomWorldEventKind,
+  THREEFOLD_CAMPAIGNS,
+  THREEFOLD_ENDINGS,
   WORLD_EVENT_BLUEPRINTS,
 } from './isekaiSaga';
 import {
@@ -254,9 +260,9 @@ test('questGen has 40+ templates and generates valid offline & faction quests fo
   }
 });
 
-test('all 10 world event blueprints reference valid EnemyKinds and ITEM_CATALOG drop items', () => {
+test('all 11 world event blueprints reference valid EnemyKinds and ITEM_CATALOG drop items', () => {
   const keys = Object.keys(WORLD_EVENT_BLUEPRINTS) as Array<keyof typeof WORLD_EVENT_BLUEPRINTS>;
-  assert.equal(keys.length, 10);
+  assert.equal(keys.length, 11);
 
   for (const kind of keys) {
     const bp = WORLD_EVENT_BLUEPRINTS[kind];
@@ -306,4 +312,71 @@ test('all 5 provinces stamp 1 monster settlement with 5 monster_horde NPCs while
     }
   }
   assert.equal(totalTowns, 13, 'store.towns total across all 5 provinces must remain strictly 13');
+});
+
+test('Threefold War campaigns, Burning Forest three perspectives, First Flame aspects, and Animal dual favor stay consistent', () => {
+  assert.equal(THREEFOLD_CAMPAIGNS.humanoid.length, 8);
+  assert.equal(THREEFOLD_CAMPAIGNS.monster.length, 8);
+  assert.equal(THREEFOLD_CAMPAIGNS.animal.length, 8);
+  assert.notEqual(getCampaignChapters('humanoid')[0].title, getCampaignChapters('monster')[0].title);
+  assert.notEqual(getCampaignChapters('monster')[0].title, getCampaignChapters('animal')[0].title);
+
+  // One event, three different quests: Burning Forest
+  const heroEv = createWorldEventInstance({
+    kind: 'burning_forest',
+    regionId: 'heartlands',
+    centerTx: 100,
+    centerTy: 100,
+    day: 2,
+    playerLevel: 3,
+    originKind: 'humanoid',
+  });
+  const monsterEv = createWorldEventInstance({
+    kind: 'burning_forest',
+    regionId: 'heartlands',
+    centerTx: 100,
+    centerTy: 100,
+    day: 2,
+    playerLevel: 3,
+    originKind: 'monster',
+  });
+  const animalEv = createWorldEventInstance({
+    kind: 'burning_forest',
+    regionId: 'heartlands',
+    centerTx: 100,
+    centerTy: 100,
+    day: 2,
+    playerLevel: 3,
+    originKind: 'animal',
+  });
+  assert.equal(heroEv.rewardRep?.faction, 'hearthwardens');
+  assert.equal(monsterEv.rewardRep?.faction, 'monster_horde');
+  assert.equal(animalEv.rewardRep?.faction, 'verdant_circle');
+  assert.equal(animalEv.rewardGold, 0);
+  assert.notEqual(
+    getWorldEventPerspective('burning_forest', 'humanoid').objectiveLabel,
+    getWorldEventPerspective('burning_forest', 'monster').objectiveLabel
+  );
+  assert.notEqual(
+    getWorldEventPerspective('burning_forest', 'monster').objectiveLabel,
+    getWorldEventPerspective('burning_forest', 'animal').objectiveLabel
+  );
+
+  // Dual standing 0-100 without lock-in
+  const dual = getAnimalFactionStanding(
+    { hearthwardens: 55, guild: 45, dawnblade: 40, monster_horde: 70, verdant_circle: 60 },
+    { kingdom: 25, monster: 25 }
+  );
+  assert.ok(dual.kingdomRep >= 75 && dual.kingdomRep <= 100);
+  assert.ok(dual.monsterRep >= 75 && dual.monsterRep <= 100);
+  assert.equal(dual.kingdomPerks.filter((p) => p.unlocked).length >= 3, true);
+  assert.equal(dual.monsterPerks.filter((p) => p.unlocked).length >= 3, true);
+
+  // First Flame aspects & Threefold endings
+  assert.equal(FIRST_FLAME_ASPECTS.order.name, 'Order');
+  assert.equal(FIRST_FLAME_ASPECTS.instinct.name, 'Instinct');
+  assert.equal(FIRST_FLAME_ASPECTS.balance.name, 'Balance');
+  assert.ok(THREEFOLD_ENDINGS.age_of_civilization);
+  assert.ok(THREEFOLD_ENDINGS.age_of_wildborn);
+  assert.ok(THREEFOLD_ENDINGS.age_of_balance);
 });

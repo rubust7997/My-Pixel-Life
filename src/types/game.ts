@@ -422,10 +422,42 @@ export interface InventoryItem {
   unlocksRecipeIds?: string[];
 }
 
+export type LanguageId = 'common' | 'elvish' | 'dwarvish' | 'wildborn' | 'ashen' | 'beast';
+
+export type ThreefoldEndingId = 'age_of_civilization' | 'age_of_wildborn' | 'age_of_balance';
+
+export type AnimalSkillId =
+  | 'wolf_pounce'
+  | 'wolf_howl'
+  | 'wolf_rend'
+  | 'bear_maul'
+  | 'bear_roar'
+  | 'bear_brace'
+  | 'deer_dash'
+  | 'deer_sweep'
+  | 'deer_camo'
+  | 'crow_dive'
+  | 'crow_shriek'
+  | 'crow_gust';
+
+export interface AnimalSkillDef {
+  id: AnimalSkillId;
+  name: string;
+  species: 'wolf' | 'bear' | 'deer' | 'crow';
+  summary: string;
+  staminaCost: number;
+  cooldownSec: number;
+  kind: 'lunge' | 'aoe_buff' | 'cleave' | 'evade' | 'stealth' | 'dive';
+  powerMult?: number;
+  rangePx?: number;
+  spriteKey?: string;
+}
+
 export type HotbarSlot =
   | { kind: 'weapon'; refId: string }
   | { kind: 'shield'; refId: string }
   | { kind: 'spell'; refId: string }
+  | { kind: 'animal_skill'; skillId: AnimalSkillId }
   | { kind: 'item'; itemId: string }
   | null;
 
@@ -547,6 +579,11 @@ export interface CharacterSave {
   guildPoints: number;
   factions: Record<FactionId, number>;
   allegianceFaction?: FactionId | null;
+  languages?: Partial<Record<LanguageId, number>>;
+  animalSkillLevels?: Partial<Record<AnimalSkillId, number>>;
+  animalDualFavor?: { kingdom: number; monster: number };
+  firstFlameShards?: { order: number; instinct: number; balance: number };
+  threefoldEnding?: ThreefoldEndingId | null;
   createdAt: number;
 }
 
@@ -887,6 +924,7 @@ export type WorldEventKind =
   | 'orc_warparty'
   | 'crimson_rift'
   | 'merchant_distress'
+  | 'burning_forest'
   | 'meteor_blessing'
   | 'blood_eclipse'
   | 'fae_bloom'
@@ -1312,6 +1350,30 @@ export interface ActiveDuelState {
   wagerGold: number;
 }
 
+export type DietKind =
+  | 'omnivore'
+  | 'herbivore'
+  | 'carnivore'
+  | 'scavenger'
+  | 'slime_absorb'
+  | 'undead_ascetic';
+
+export interface WorldConsequences {
+  innocentsSlain: number;
+  livestockPoached: number;
+  settlementsProtected: number;
+  warrensDefended: number;
+  wildsSaved: number;
+  duelsWon: number;
+  duelsLost: number;
+  questsCompletedTotal: number;
+  cropsPlanted: number;
+  treesFelled: number;
+  demonKingSlain: number;
+  swornPath?: ThreefoldEndingId | null;
+  postEndingDay?: number | null;
+}
+
 export interface WorldSave {
   id: string;
   name: string;
@@ -1360,6 +1422,11 @@ export interface WorldSave {
   demonKingDefeatedCount?: number;
   activeWorldEvent?: ActiveWorldEvent | null;
   completedEvents?: CompletedWorldEventRecord[];
+  firstFlameTruthRevealed?: boolean;
+  threefoldEnding?: ThreefoldEndingId | null;
+  consequences?: WorldConsequences;
+  territoryClaimedRegions?: RegionId[];
+  migrationRoutesMarked?: RegionId[];
   killsTotal: number;
   updatedAt: number;
 }
@@ -1409,6 +1476,12 @@ export interface DMDialogueResponse {
     affinity: number;
     romance: number;
     statusLabel?: string;
+  };
+  languageMeta?: {
+    languageId: LanguageId;
+    languageName: string;
+    fluency: number;
+    obscured: boolean;
   };
 }
 

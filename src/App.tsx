@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AnimalSkillId,
   ArmorDef,
   ArmorSlot,
   BackpackId,
@@ -13,6 +14,7 @@ import {
   FactionId,
   FamilyChild,
   HotbarSlot,
+  LanguageId,
   PixelGrid16,
   PlayerStats,
   Quest,
@@ -21,6 +23,7 @@ import {
   ShieldDef,
   SpellDef,
   StrongholdMarker,
+  ThreefoldEndingId,
   VillageBuilding,
   WeaponDef,
   WorkstationKind,
@@ -40,6 +43,7 @@ import {
   DISCOVERABLE_RECIPE_HINTS,
   FACTION_META,
   FOOD_QUALITY_META,
+  getAnimalSkillsForRace,
   getProfessionLevel,
   getRandomFishSpecies,
   getArmorGridSize,
@@ -259,11 +263,16 @@ export default function App() {
     eventDirection: null,
     activeMainQuest: null,
     originKind: 'humanoid',
+    isAnimal: false,
     heroTitle: 'Summoned Traveler',
     monsterTownHint: null,
     demonKingDefeatedCount: 0,
     forageCooldown: 0,
     canForageLand: false,
+    animalDualFavor: { kingdom: 10, monster: 10 },
+    animalSkillCooldowns: {},
+    firstFlameShards: { order: 0, instinct: 0, balance: 0 },
+    threefoldEnding: null,
   });
 
   const [, setUiRevision] = useState(0);
@@ -416,6 +425,22 @@ export default function App() {
             setActiveChild(child);
           },
           onOpenWorkstation: (kind, tile) => {
+            if (
+              simRef.current &&
+              isAnimalRace(simRef.current.character.race) &&
+              kind !== 'guild_board' &&
+              kind !== 'mirror' &&
+              kind !== 'beast_groomer' &&
+              kind !== 'raven_coop'
+            ) {
+              simRef.current.paused = false;
+              addChronicle(
+                'Wild Instincts',
+                'Wild animals use Instinct Skills & Forage rather than mortal crafting benches.',
+                'system'
+              );
+              return;
+            }
             if (simRef.current) simRef.current.paused = true;
             if (kind === 'guild_board') {
               setActiveStationTile(null);
@@ -663,7 +688,10 @@ export default function App() {
         sim.emitHud();
         return;
       }
-      if (k === 'k') { setActiveModal('craft'); return; }
+      if (k === 'k') {
+        setActiveModal(isAnimalRace(sim.character.race) ? 'character' : 'craft');
+        return;
+      }
       if (k === 'g') { setActiveModal('garrison'); return; }
       if (k === 'm') { setActiveModal('quests'); return; }
       if (k === 'i') { setActiveModal('character'); return; }
@@ -700,6 +728,15 @@ export default function App() {
       if (k === 'e') { sim.handleInteract(); return; }
       if (k === ' ') { e.preventDefault(); sim.handleDash(); return; }
       if (k === 'r') {
+        if (isAnimalRace(sim.character.race)) {
+          const skillSlot = sim.character.hotbar.find((sl) => sl?.kind === 'animal_skill');
+          const fallbackSkill = getAnimalSkillsForRace(sim.character.race)[0]?.id;
+          const skillId = skillSlot?.kind === 'animal_skill' ? skillSlot.skillId : fallbackSkill;
+          if (skillId) {
+            sim.performAnimalSkill(skillId, sim.mouse.worldX, sim.mouse.worldY);
+          }
+          return;
+        }
         const sp = sim.character.spells.find((s) => s.id === sim.character.equippedSpellId) || sim.character.spells[0];
         if (sp) sim.castSpell(sp, sim.mouse.worldX, sim.mouse.worldY);
         return;
@@ -1077,6 +1114,14 @@ export default function App() {
 
   const craftRecipeById = (recipeId: string, fromStation?: WorkstationKind, batchCount = 1): boolean => {
     if (!sim) return false;
+    if (isAnimalRace(sim.character.race)) {
+      addChronicle(
+        'Wild Beast Form',
+        'Wild animals live off natural foraging and cannot craft at mortal benches.',
+        'system'
+      );
+      return false;
+    }
     const rec = CRAFTING_RECIPES.find((r) => r.id === recipeId);
     if (!rec) return false;
     const effectiveStation = fromStation === 'hearth' ? 'campfire' : fromStation;
@@ -1499,6 +1544,10 @@ export default function App() {
             return true;
           }}
           onForgeWeapon={(w, cost, equipSlot = 'main') => {
+            if (isAnimalRace(sim.character.race)) {
+              addChronicle('Wild Beast Form', 'Wild animals cannot forge humanoid weapons.', 'system');
+              return false;
+            }
             if (
               (w.material === 'runesteel' || w.material === 'blightbone') &&
               !(sim.character.knownBlueprints ?? []).includes('bp_runesteel')
@@ -1561,6 +1610,10 @@ export default function App() {
             return true;
           }}
           onCraftShield={(sh, cost) => {
+            if (isAnimalRace(sim.character.race)) {
+              addChronicle('Wild Beast Form', 'Wild animals cannot craft or wield shields.', 'system');
+              return false;
+            }
             if (
               (sh.material === 'runesteel' || sh.material === 'blightbone') &&
               !(sim.character.knownBlueprints ?? []).includes('bp_runesteel')
@@ -1610,6 +1663,10 @@ export default function App() {
             return true;
           }}
           onForgeArmor={(ar, cost) => {
+            if (isAnimalRace(sim.character.race)) {
+              addChronicle('Wild Beast Form', 'Wild animals cannot forge or wear armor.', 'system');
+              return false;
+            }
             if (
               (ar.material === 'runesteel' || ar.material === 'blightbone') &&
               !(sim.character.knownBlueprints ?? []).includes('bp_runesteel')
@@ -1657,6 +1714,10 @@ export default function App() {
             return true;
           }}
           onWeaveSpell={(sp, cost) => {
+            if (isAnimalRace(sim.character.race)) {
+              addChronicle('Wild Beast Form', 'Wild animals possess no mana and cannot weave mortal spells.', 'system');
+              return false;
+            }
             if (
               sp.modifiers.length >= 2 &&
               !(sim.character.knownBlueprints ?? []).includes('bp_arcane_alchemy')
@@ -1697,6 +1758,9 @@ export default function App() {
           onAllocateSkill={(
             stat: keyof Pick<PlayerStats, 'might' | 'agility' | 'arcana' | 'stealth' | 'defense' | 'forging' | 'gathering'>
           ) => {
+            if (isAnimalRace(sim.character.race) && (stat === 'arcana' || stat === 'forging')) {
+              return;
+            }
             if (sim.character.stats.skillPoints <= 0) return;
             sim.character.stats.skillPoints -= 1;
             sim.character.stats[stat] = (sim.character.stats[stat] ?? (stat === 'gathering' ? 2 : 0)) + 1;
@@ -1748,6 +1812,10 @@ export default function App() {
             setUiRevision((v) => v + 1);
           }}
           onEquipSpell={(id) => {
+            if (isAnimalRace(sim.character.race)) {
+              addChronicle('Wild Beast Form', 'Wild animals rely on Instinct Skills rather than mortal spells.', 'system');
+              return;
+            }
             sim.character.equippedSpellId = id;
             sim.character.hotbar[3] = { kind: 'spell', refId: id };
             persistCurrentProgress();
@@ -1774,6 +1842,12 @@ export default function App() {
             sim.emitHud();
             setUiRevision((v) => v + 1);
           }}
+          onUpgradeAnimalSkill={(skillId: AnimalSkillId) => {
+            if (sim.upgradeAnimalSkill(skillId)) {
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
+          }}
           onClose={() => setActiveModal(null)}
         />
       )}
@@ -1786,6 +1860,9 @@ export default function App() {
           initialTemplateId={modularForgeCfg.templateId}
           stationTitle={modularForgeCfg.stationTitle}
           onForge={(preview, customName, equipNow) => {
+            if (isAnimalRace(sim.character.race)) {
+              return { ok: false, message: 'Wild animals cannot forge mortal weapons, shields, or armor.' };
+            }
             for (const req of preview.requiredTotals) {
               if (sim.getItemCount(req.id) < req.count) {
                 return {
@@ -1984,6 +2061,8 @@ export default function App() {
         <MarketStallModal
           character={sim.character}
           marketContext={sim.getNearestMarketContext()}
+          consequences={sim.worldSave.consequences}
+          threefoldEnding={sim.worldSave.threefoldEnding}
           onBuyItem={(itemId, count) => {
             const res = sim.buyItemAtMarketStall(itemId, count);
             if (res.ok) {
@@ -2290,8 +2369,17 @@ export default function App() {
           heroClass={hud?.detectedClass}
           heroTitle={hud?.heroTitle}
           killsTotal={hud?.killsTotal}
+          originKind={hud?.originKind ?? 'humanoid'}
           mainQuestChapter={sim.worldSave.mainQuestChapter ?? 1}
           demonKingDefeatedCount={sim.worldSave.demonKingDefeatedCount ?? 0}
+          firstFlameShards={
+            hud?.firstFlameShards ??
+            sim.character.firstFlameShards ?? { order: 0, instinct: 0, balance: 0 }
+          }
+          threefoldEnding={hud?.threefoldEnding ?? sim.worldSave.threefoldEnding ?? null}
+          consequences={hud?.consequences ?? sim.worldSave.consequences}
+          factions={sim.character.factions}
+          languages={sim.character.languages}
           activeWorldEvent={sim.worldSave.activeWorldEvent ?? null}
           completedEvents={sim.worldSave.completedEvents ?? []}
           onTriggerWorldEvent={(kind) => {
@@ -2305,6 +2393,14 @@ export default function App() {
             persistCurrentProgress();
             sim.emitHud();
             setUiRevision((v) => v + 1);
+          }}
+          onResolveThreefoldEnding={(endingId: ThreefoldEndingId) => {
+            const res = sim.resolveThreefoldEnding(endingId);
+            if (res.ok) {
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
+            return res;
           }}
           showHillStairIndicators={gameOptions.showHillStairIndicators}
           onToggleHillStairIndicators={toggleHillStairIndicators}
@@ -2326,7 +2422,7 @@ export default function App() {
             setUiRevision((v) => v + 1);
           }}
           onGenerateOfflineQuest={() => {
-            const [newQuest] = generateOfflineQuests(sim.worldSave.day, sim.character.stats.level, 1);
+            const [newQuest] = generateOfflineQuests(sim.worldSave.day, sim.character.stats.level, 1, sim.character.race);
             if (newQuest) {
               sim.worldSave.quests.unshift(newQuest);
               sfx.build();
@@ -2583,6 +2679,18 @@ export default function App() {
             }}
             onIntimacyStarted={() => {
               setActiveNpc(null);
+            }}
+            playerTitle={hud?.heroTitle}
+            threefoldEnding={hud?.threefoldEnding ?? sim.worldSave.threefoldEnding ?? null}
+            consequences={hud?.consequences ?? sim.worldSave.consequences}
+            animalDualFavor={hud?.animalDualFavor ?? sim.character.animalDualFavor}
+            onPracticeLanguage={(langId: LanguageId, delta: number, sourceLabel?: string) => {
+              const res = sim.learnLanguage(langId, delta, sourceLabel);
+              if (res.gained > 0) {
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
             }}
             onClose={() => setActiveNpc(null)}
           />

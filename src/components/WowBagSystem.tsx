@@ -23,12 +23,14 @@ import {
   CharacterSave,
   HotbarSlot,
   InventoryItem,
+  RaceId,
   ShieldDef,
   WeaponDef,
 } from '../types/game';
 import {
   BACKPACK_DEFS,
   canDualWieldWeapon,
+  evaluateFoodForRace,
   FOOD_QUALITY_META,
   getArmorWeight,
   getBackpackDef,
@@ -167,8 +169,9 @@ export function collectUnequippedBagEntries(character: CharacterSave): WowBagEnt
 
   for (const it of character.inventory) {
     if (it.count <= 0) continue;
+    const dietEval = evaluateFoodForRace(character.race, it.id);
     const filterGroup: Exclude<BagFilter, 'all'> =
-      it.category === 'consumable' || it.category === 'seed'
+      it.category === 'consumable' || it.category === 'seed' || (dietEval.allowed && dietEval.isDietaryItem)
         ? 'food'
         : it.category === 'structure'
           ? 'build'
@@ -289,16 +292,35 @@ function renderEntryIcon(entry: WowBagEntry, size = 28) {
   return <Package className="w-4 h-4 text-[#bfa989]" />;
 }
 
-function isUsableItem(item?: InventoryItem): boolean {
+function isUsableItem(item?: InventoryItem, race: RaceId = 'human'): boolean {
   if (!item) return false;
+  if (item.unlocksRecipeIds && item.unlocksRecipeIds.length > 0) return true;
+  if (item.id.startsWith('primer_')) return true;
+  const dietEval = evaluateFoodForRace(race, item.id);
+  if (dietEval.allowed) return true;
   return Boolean(
-    item.healHp ||
-      item.restoreFood ||
-      item.restoreStamina ||
-      item.restoreMana ||
-      item.restoreWarmth ||
-      (item.unlocksRecipeIds && item.unlocksRecipeIds.length > 0)
+    item.category === 'consumable' &&
+      (item.healHp ||
+        item.restoreFood ||
+        item.restoreStamina ||
+        item.restoreMana ||
+        item.restoreWarmth)
   );
+}
+
+function getUseVerbForItem(item?: InventoryItem, race: RaceId = 'human'): string {
+  if (!item) return 'Use';
+  if (item.unlocksRecipeIds?.length || item.id.startsWith('primer_')) return 'Study';
+  if (race === 'skeleton' && (item.id === 'bone_shard' || item.id === 'shadow_herb' || item.id === 'phoenix_ash')) {
+    return 'Mend';
+  }
+  if (race === 'slime') return 'Absorb';
+  if ((race === 'wolf' || race === 'bear' || race === 'orc') && item.id.endsWith('_carcass')) {
+    return 'Devour';
+  }
+  const dietEval = evaluateFoodForRace(race, item.id);
+  if (dietEval.allowed && dietEval.isDietaryItem && dietEval.foodDelta > 0) return 'Eat';
+  return 'Use';
 }
 
 /* =========================== HUD BAG BAR =========================== */
@@ -583,7 +605,7 @@ export function WowBagWindows({
       setHoveredEntry(null);
       return;
     }
-    if (entry.kind === 'item' && entry.item && isUsableItem(entry.item)) {
+    if (entry.kind === 'item' && entry.item && isUsableItem(entry.item, character.race)) {
       onUseConsumable(entry.item.id);
       if (entry.item.count <= 1) {
         setSelectedKey(null);
@@ -853,10 +875,16 @@ export function WowBagWindows({
           </div>
 
           <div className="text-[10px] text-[#86e09c]/90">
-            {tooltipEntry.kind === 'item'
-              ? isUsableItem(tooltipEntry.item)
-                ? 'Right-click to use · Drag to Hotbar 1–9'
-                : 'Drag to reorder or bind to Hotbar'
+            {tooltipEntry.kind === 'item' && tooltipEntry.item
+              ? (() => {
+                  const usable = isUsableItem(tooltipEntry.item, character.race);
+                  if (usable) {
+                    const verb = getUseVerbForItem(tooltipEntry.item, character.race);
+                    return `Right-click to ${verb.toLowerCase()} · Drag to Hotbar 1–9`;
+                  }
+                  const refuse = evaluateFoodForRace(character.race, tooltipEntry.item.id).refuseReason;
+                  return refuse ?? 'Drag to reorder or bind to Hotbar';
+                })()
               : 'Right-click to equip · Drag to Hotbar'}
           </div>
         </div>
@@ -1040,13 +1068,13 @@ export function WowBagWindows({
                     </button>
                   )
                 )}
-                {selectedEntry.kind === 'item' && isUsableItem(selectedEntry.item) && (
+                {selectedEntry.kind === 'item' && isUsableItem(selectedEntry.item, character.race) && (
                   <button
                     type="button"
                     onClick={() => handleQuickAction(selectedEntry)}
                     className="rpg-btn-emerald px-2 py-1 text-[10px] cursor-pointer whitespace-nowrap"
                   >
-                    {selectedEntry.item?.unlocksRecipeIds?.length ? 'Study' : 'Use'}
+                    {getUseVerbForItem(selectedEntry.item, character.race)}
                   </button>
                 )}
                 {selectedEntry.hotbarSlot && (

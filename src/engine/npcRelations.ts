@@ -90,6 +90,80 @@ export function canRomanceNpc(
   return true;
 }
 
+const MORTAL_HUMANOID_RACES = new Set<RaceId>(['human', 'elf', 'dwarf', 'ashborn']);
+const WARREN_GOBLINOID_RACES = new Set<RaceId>(['goblin', 'orc', 'kobold']);
+const ANIMAL_RACES = new Set<RaceId>(['wolf', 'bear', 'deer', 'crow']);
+
+export interface FamilyCompatibilityResult {
+  canMarry: boolean;
+  biologicallyCompatible: boolean;
+  canAdopt: boolean;
+  label: string;
+  reason: string;
+}
+
+export function areRacesBiologicallyCompatible(
+  playerRace: RaceId = 'human',
+  npcRace: RaceId = 'human'
+): FamilyCompatibilityResult {
+  if (ANIMAL_RACES.has(playerRace) || ANIMAL_RACES.has(npcRace)) {
+    return {
+      canMarry: false,
+      biologicallyCompatible: false,
+      canAdopt: false,
+      label: 'Wild Instinct Barrier',
+      reason: 'Wild animal spirits live by territory and instinct rather than village marriage vows.',
+    };
+  }
+  if (playerRace === 'skeleton' || npcRace === 'skeleton') {
+    return {
+      canMarry: true,
+      biologicallyCompatible: false,
+      canAdopt: true,
+      label: 'Undead Vow (Adopt Only)',
+      reason: 'An undead Risen Skeleton cannot sire or bear biological children — petition for Adoption after marrying!',
+    };
+  }
+  if (playerRace === 'slime' || npcRace === 'slime') {
+    return {
+      canMarry: true,
+      biologicallyCompatible: false,
+      canAdopt: true,
+      label: 'Ooze Lineage (Adopt Only)',
+      reason: 'Azure Slimes differ biologically from mortal folk and cannot conceive naturally — raise an adopted child instead!',
+    };
+  }
+  const pHuman = MORTAL_HUMANOID_RACES.has(playerRace);
+  const nHuman = MORTAL_HUMANOID_RACES.has(npcRace);
+  if (pHuman && nHuman) {
+    return {
+      canMarry: true,
+      biologicallyCompatible: true,
+      canAdopt: true,
+      label: 'Biologically Compatible',
+      reason: 'Mortal humanoid bloodlines are naturally compatible for marriage and family.',
+    };
+  }
+  const pWarren = WARREN_GOBLINOID_RACES.has(playerRace);
+  const nWarren = WARREN_GOBLINOID_RACES.has(npcRace);
+  if (pWarren && nWarren) {
+    return {
+      canMarry: true,
+      biologicallyCompatible: true,
+      canAdopt: true,
+      label: 'Warren Blood-Compatible',
+      reason: 'Warren lineages are biologically compatible for marriage and children.',
+    };
+  }
+  return {
+    canMarry: true,
+    biologicallyCompatible: false,
+    canAdopt: true,
+    label: 'Cross-Realm Bond (Adopt Only)',
+    reason: 'Cross-realm humanoid and warren kin cannot conceive naturally — share vows and adopt an orphan into your hearth instead.',
+  };
+}
+
 export const MAX_DAILY_MEANINGFUL_CHATS = 4;
 export const MAX_DAILY_ROMANCE_GAIN = 22;
 export const PREGNANCY_DAYS = 3;
@@ -298,6 +372,7 @@ export interface SocialExecutionParams {
   day: number;
   playerName: string;
   playerGender?: CharacterGender;
+  playerRace?: RaceId;
   currentSpouseNpcId?: string | null;
   childrenCount?: number;
   hasEnclosedHouse?: boolean;
@@ -341,6 +416,7 @@ export function executeSocialInteraction(
     day,
     playerName,
     playerGender,
+    playerRace = 'human',
     currentSpouseNpcId,
     childrenCount = 0,
     hasEnclosedHouse = true,
@@ -349,6 +425,8 @@ export function executeSocialInteraction(
     hasPendingAdoption = false,
     rng = Math.random,
   } = params;
+
+  const familyCompat = areRacesBiologicallyCompatible(playerRace, npc.race ?? 'human');
 
   const npcGender = resolveNpcGender(npc.id, npc.name, npc.gender);
   const pGender = resolvePlayerGender(playerGender);
@@ -476,6 +554,20 @@ export function executeSocialInteraction(
         reply: `Whoa now, ${playerName}! Let us court properly, speak vows, and build a shared home first before talking about children.`,
       };
     }
+    if (!familyCompat.biologicallyCompatible) {
+      return {
+        ok: false,
+        reason: familyCompat.reason,
+        affinityDelta: 0,
+        romanceDelta: 0,
+        prevStatus,
+        newStatus: prevStatus,
+        mood: 'Gentle',
+        reply: familyCompat.canAdopt
+          ? `Our bodies follow different bloodlines, ${playerName}, so natural conception isn’t possible between us — yet we can gladly Adopt a Child into our hearth instead!`
+          : familyCompat.reason,
+      };
+    }
     if (hasActivePregnancy) {
       return {
         ok: false,
@@ -554,6 +646,18 @@ export function executeSocialInteraction(
   }
 
   if (action === 'adopt_child') {
+    if (!familyCompat.canAdopt) {
+      return {
+        ok: false,
+        reason: familyCompat.reason,
+        affinityDelta: 0,
+        romanceDelta: 0,
+        prevStatus,
+        newStatus: prevStatus,
+        mood: 'Thoughtful',
+        reply: familyCompat.reason,
+      };
+    }
     if (!relation.married) {
       return {
         ok: false,
@@ -617,6 +721,18 @@ export function executeSocialInteraction(
   if (action === 'marry') {
     if (relation.married) {
       return finalize(4, 5, `We are already bound by hearth and vow, ${playerName}! Still, I’d say yes all over again.`, 'Adoring');
+    }
+    if (!familyCompat.canMarry) {
+      return {
+        ok: false,
+        reason: familyCompat.reason,
+        affinityDelta: 0,
+        romanceDelta: 0,
+        prevStatus,
+        newStatus: prevStatus,
+        mood: 'Solemn',
+        reply: familyCompat.reason,
+      };
     }
     if (isPatron) {
       return {
@@ -704,6 +820,18 @@ export function executeSocialInteraction(
   if (action === 'propose') {
     if (relation.married) {
       return finalize(4, 4, `Forever already started, love — though I still smile whenever you ask.`, 'Affectionate');
+    }
+    if (!familyCompat.canMarry) {
+      return {
+        ok: false,
+        reason: familyCompat.reason,
+        affinityDelta: 0,
+        romanceDelta: 0,
+        prevStatus,
+        newStatus: prevStatus,
+        mood: 'Thoughtful',
+        reply: familyCompat.reason,
+      };
     }
     if (isPatron) {
       return {
@@ -1097,9 +1225,13 @@ export function createFamilyChild(params: {
   const rng = params.rng ?? Math.random;
   const gender: CharacterGender = rng() < 0.5 ? 'female' : 'male';
   const spouseRace: RaceId = params.spouse.race ?? 'human';
+  const adoptPool: RaceId[] =
+    WARREN_GOBLINOID_RACES.has(params.player.race) && WARREN_GOBLINOID_RACES.has(spouseRace)
+      ? ['goblin', 'orc', 'kobold']
+      : ['human', 'elf', 'dwarf', 'ashborn'];
   const race: RaceId =
     params.kind === 'adopt'
-      ? (['human', 'elf', 'dwarf', 'ashborn'][Math.floor(rng() * 4)] as RaceId)
+      ? adoptPool[Math.floor(rng() * adoptPool.length)]
       : rng() < 0.5
         ? params.player.race
         : spouseRace;

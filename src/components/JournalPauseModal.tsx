@@ -5,14 +5,27 @@ import {
   AdoptionPendingState,
   ChronicleEntry,
   CompletedWorldEventRecord,
+  FactionId,
   FamilyChild,
+  LanguageId,
   NpcRelationship,
+  PlayableOriginKind,
   PregnancyState,
   Quest,
+  ThreefoldEndingId,
+  WorldConsequences,
   WorldEventKind,
 } from '../types/game';
 import { getChildStageLabel, RELATION_STATUS_META } from '../engine/npcRelations';
-import { FACTION_DETAILS, MAIN_QUEST_CHAPTERS } from '../engine/isekaiSaga';
+import {
+  FACTION_DETAILS,
+  FIRST_FLAME_ASPECTS,
+  getCampaignChapters,
+  getConsequenceProfile,
+  getPostEndingWorldState,
+  THREEFOLD_ENDINGS,
+} from '../engine/isekaiSaga';
+import { ALL_LANGUAGE_IDS, getComprehensionTier, LANGUAGE_META } from '../engine/languages';
 import { CoinAmount } from './CoinAmount';
 import {
   PixelCornerRivets,
@@ -41,12 +54,19 @@ interface JournalPauseModalProps {
   heroClass?: string;
   heroTitle?: string;
   killsTotal?: number;
+  originKind?: PlayableOriginKind;
   mainQuestChapter?: number;
   demonKingDefeatedCount?: number;
+  firstFlameShards?: { order: number; instinct: number; balance: number };
+  threefoldEnding?: ThreefoldEndingId | null;
+  consequences?: WorldConsequences;
+  factions?: Partial<Record<FactionId, number>>;
+  languages?: Partial<Record<LanguageId, number>>;
   activeWorldEvent?: ActiveWorldEvent | null;
   completedEvents?: CompletedWorldEventRecord[];
   onTriggerWorldEvent?: (kind?: WorldEventKind) => void;
   onSummonDemonKing?: () => void;
+  onResolveThreefoldEnding?: (endingId: ThreefoldEndingId) => { ok: boolean; message: string };
   showHillStairIndicators?: boolean;
   onToggleHillStairIndicators?: () => void;
   muted?: boolean;
@@ -83,12 +103,19 @@ export function JournalPauseModal({
   heroClass,
   heroTitle,
   killsTotal,
+  originKind = 'humanoid',
   mainQuestChapter = 1,
   demonKingDefeatedCount = 0,
+  firstFlameShards = { order: 0, instinct: 0, balance: 0 },
+  threefoldEnding = null,
+  consequences,
+  factions,
+  languages,
   activeWorldEvent = null,
   completedEvents = [],
   onTriggerWorldEvent,
   onSummonDemonKing,
+  onResolveThreefoldEnding,
   showHillStairIndicators = true,
   onToggleHillStairIndicators,
   muted = false,
@@ -104,6 +131,17 @@ export function JournalPauseModal({
 }: JournalPauseModalProps) {
   const [tab, setTab] = useState<TomeTab>('active');
   const [selectedQuestId, setSelectedQuestId] = useState<string | null>(null);
+  const [endingNotice, setEndingNotice] = useState<string | null>(null);
+
+  const campaignChapters = useMemo(() => getCampaignChapters(originKind), [originKind]);
+  const conseqProfile = useMemo(
+    () => getConsequenceProfile(consequences, factions, threefoldEnding),
+    [consequences, factions, threefoldEnding]
+  );
+  const postWorld = useMemo(
+    () => getPostEndingWorldState(threefoldEnding, consequences),
+    [threefoldEnding, consequences]
+  );
 
   const activeQuests = useMemo(
     () =>
@@ -123,15 +161,15 @@ export function JournalPauseModal({
   );
 
   const completedSagaCount = Math.min(
-    MAIN_QUEST_CHAPTERS.length,
-    MAIN_QUEST_CHAPTERS.filter((ch) => {
+    campaignChapters.length,
+    campaignChapters.filter((ch) => {
       const q = quests.find((item) => item.id === ch.id);
       return q ? q.claimed : ch.chapter < mainQuestChapter;
     }).length
   );
   const activeChapterDef =
-    MAIN_QUEST_CHAPTERS.find((c) => c.chapter === mainQuestChapter) ??
-    MAIN_QUEST_CHAPTERS[MAIN_QUEST_CHAPTERS.length - 1];
+    campaignChapters.find((c) => c.chapter === mainQuestChapter) ??
+    campaignChapters[campaignChapters.length - 1];
 
   const formatTimer = (sec: number) => {
     const clamped = Math.max(0, Math.ceil(sec));
@@ -275,7 +313,7 @@ export function JournalPauseModal({
             <div className="flex flex-wrap items-center gap-1 border-b border-[#8c6b3f]/55 pb-2 shrink-0">
               {(
                 [
-                  { id: 'saga', label: `Saga (${completedSagaCount}/${MAIN_QUEST_CHAPTERS.length})` },
+                  { id: 'saga', label: `Saga (${completedSagaCount}/${campaignChapters.length})` },
                   { id: 'active', label: `Active (${activeQuests.length})` },
                   { id: 'claimed', label: `Claimed (${claimedQuests.length})` },
                   { id: 'events', label: activeWorldEvent ? 'Events • Live' : `Events (${completedEvents.length})` },
@@ -308,16 +346,22 @@ export function JournalPauseModal({
                 <div className="py-2 space-y-3 text-[#2d1e12]">
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[#4a321c] font-semibold">
-                      <span>Chronicle of the Demon Sovereign</span>
                       <span>
-                        {completedSagaCount} / {MAIN_QUEST_CHAPTERS.length} Chapters
+                        {originKind === 'monster'
+                          ? 'Threefold War · Path B (Wildborn)'
+                          : originKind === 'animal'
+                            ? 'Threefold War · Path C (The Wilds)'
+                            : 'Threefold War · Path A (Civilization)'}
+                      </span>
+                      <span>
+                        {completedSagaCount} / {campaignChapters.length} Chapters
                       </span>
                     </div>
                     <div className="h-2.5 bg-[#c2a779] border border-[#5c4022] p-[1px]">
                       <div
                         className="h-full"
                         style={{
-                          width: `${Math.round((completedSagaCount / Math.max(1, MAIN_QUEST_CHAPTERS.length)) * 100)}%`,
+                          width: `${Math.round((completedSagaCount / Math.max(1, campaignChapters.length)) * 100)}%`,
                           background: 'linear-gradient(90deg, #7d1917 0%, #c9882c 100%)',
                         }}
                       />
@@ -333,8 +377,28 @@ export function JournalPauseModal({
                     </div>
                   </div>
 
+                  {/* The First Flame Resonance */}
+                  <div className="p-2 bg-[#c9b082]/45 border border-[#7c5c32] space-y-1.5">
+                    <div className="text-[10px] font-display font-bold uppercase tracking-wider text-[#5c2b10]">
+                      The First Flame · Three Fractured Aspects
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono-tabular">
+                      {(['order', 'instinct', 'balance'] as const).map((aspectKey) => {
+                        const asp = FIRST_FLAME_ASPECTS[aspectKey];
+                        const val = firstFlameShards?.[aspectKey] ?? 0;
+                        return (
+                          <div key={aspectKey} className="bg-[#f5e7c6]/60 border border-[#8c6b3f] px-2 py-1">
+                            <div className="font-bold text-[#2b170c]">{asp.name}</div>
+                            <div className="text-[#5c4329]">{asp.pillar}</div>
+                            <div className="font-bold text-[#6e1a17]">{val}/3</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <div className="divide-y divide-[#8c6b3f]/35 border-t border-b border-[#8c6b3f]/45">
-                    {MAIN_QUEST_CHAPTERS.map((ch) => {
+                    {campaignChapters.map((ch) => {
                       const matchingQuest = quests.find((q) => q.id === ch.id);
                       const isClaimed = matchingQuest ? matchingQuest.claimed : ch.chapter < mainQuestChapter;
                       const isReady = Boolean(matchingQuest && matchingQuest.completed && !matchingQuest.claimed);
@@ -392,6 +456,106 @@ export function JournalPauseModal({
                         </button>
                       );
                     })}
+                  </div>
+
+                  {/* Threefold War Endings */}
+                  {onResolveThreefoldEnding && (
+                    <div className="p-2.5 bg-[#c9b082]/45 border border-[#7c5c32] space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-display font-bold uppercase tracking-wider text-[#5c2b10]">
+                          Destiny of the Realm · Three Endings
+                        </span>
+                        {threefoldEnding && (
+                          <span className="text-[10px] font-mono-tabular font-bold text-[#1f5e32]">
+                            {THREEFOLD_ENDINGS[threefoldEnding].title}
+                          </span>
+                        )}
+                      </div>
+                      <div className="space-y-1">
+                        {(['age_of_civilization', 'age_of_wildborn', 'age_of_balance'] as const).map((eid) => {
+                          const meta = THREEFOLD_ENDINGS[eid];
+                          const chosen = threefoldEnding === eid;
+                          return (
+                            <div
+                              key={eid}
+                              className="flex items-center justify-between gap-2 bg-[#f5e7c6]/55 border border-[#8c6b3f] px-2 py-1.5 text-[11px]"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-display font-bold text-[#24150a] truncate">{meta.title}</div>
+                                <div className="text-[10px] text-[#5c4329] truncate">{meta.subtitle}</div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = onResolveThreefoldEnding(eid);
+                                  setEndingNotice(res.message);
+                                }}
+                                className={`px-2 py-1 text-[10px] font-semibold whitespace-nowrap shrink-0 cursor-pointer border ${
+                                  chosen
+                                    ? 'bg-[#2c5c34] border-[#1b3a20] text-[#f5eed4]'
+                                    : 'bg-[#3b2214] hover:bg-[#522f1c] border-[#8c6534] text-[#f5e3ba]'
+                                }`}
+                              >
+                                {chosen ? 'Chosen' : 'Inaugurate'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {endingNotice && (
+                        <div className="text-[10px] font-mono-tabular text-[#5c2b10] font-semibold">
+                          {endingNotice}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Living World Consequences & Post-Ending World State */}
+                  <div className="p-2.5 bg-[#c9b082]/45 border border-[#7c5c32] space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] font-display font-bold uppercase tracking-wider text-[#5c2b10]">
+                        Living World Consequences
+                      </span>
+                      <span className="text-[10px] font-mono-tabular font-bold text-[#6e1a17]">
+                        {conseqProfile.karmaTitle} (Honor {conseqProfile.honorScore})
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono-tabular">
+                      <div className="bg-[#f5e7c6]/60 border border-[#8c6b3f] px-2 py-1">
+                        <div className="text-[#5c4329]">Shop Rates</div>
+                        <div className="font-bold text-[#2b170c]">{Math.round(conseqProfile.shopPriceMult * 100)}%</div>
+                      </div>
+                      <div className="bg-[#f5e7c6]/60 border border-[#8c6b3f] px-2 py-1">
+                        <div className="text-[#5c4329]">Town Watch</div>
+                        <div className="font-bold text-[#2b170c] capitalize">{conseqProfile.guardAlertLevel}</div>
+                      </div>
+                      <div className="bg-[#f5e7c6]/60 border border-[#8c6b3f] px-2 py-1">
+                        <div className="text-[#5c4329]">Leaning Fate</div>
+                        <div className="font-bold text-[#2b170c] truncate">
+                          {THREEFOLD_ENDINGS[conseqProfile.recommendedEnding].title.replace('The Age of ', '')}
+                        </div>
+                      </div>
+                    </div>
+                    <ul className="space-y-0.5 text-[10px] text-[#352212] leading-snug">
+                      {conseqProfile.consequenceLines.map((line, idx) => (
+                        <li key={idx}>• {line}</li>
+                      ))}
+                    </ul>
+                    {postWorld.active && (
+                      <div className="mt-1 pt-1.5 border-t border-[#7c5c32]/50 space-y-1">
+                        <div className="text-[10px] font-display font-bold text-[#1f5e32]">
+                          Active Post-Ending World: {postWorld.headline}
+                        </div>
+                        <p className="text-[10px] text-[#2b170c] leading-snug">{postWorld.worldSummary}</p>
+                        <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] font-mono-tabular text-[#4a321c]">
+                          <span>Caravans {Math.round(postWorld.caravanMultiplier * 100)}%</span>
+                          <span>Hostiles {Math.round(postWorld.hostileSpawnMult * 100)}%</span>
+                          <span>Regen {Math.round(postWorld.regenBonusMult * 100)}%</span>
+                          {postWorld.monsterAggroTruce && <span>Warren Truce Active</span>}
+                          {postWorld.bloodMoonDampened && <span>Blood Moons Dampened</span>}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {onSummonDemonKing && (
@@ -466,7 +630,18 @@ export function JournalPauseModal({
                   )}
 
                   {onTriggerWorldEvent && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onTriggerWorldEvent('burning_forest');
+                          onClose();
+                        }}
+                        className="px-2.5 py-2 bg-[#4d2810] hover:bg-[#663616] border border-[#b06c28] text-[#fcebd2] text-[11px] font-display font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Flame className="w-3.5 h-3.5 text-[#f7a84a]" />
+                        Burning Forest
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -684,6 +859,34 @@ export function JournalPauseModal({
                       </div>
                     )}
                   </div>
+
+                  {languages && (
+                    <div>
+                      <div className="font-display text-xs font-bold text-[#3b2214] mb-1">
+                        Known Tongues (6 Realms)
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {ALL_LANGUAGE_IDS.map((lid) => {
+                          const meta = LANGUAGE_META[lid];
+                          const val = Math.max(0, Math.min(100, Math.round(languages[lid] ?? 0)));
+                          const tier = getComprehensionTier(val);
+                          return (
+                            <div key={lid} className="p-1.5 bg-[#cfb485]/35 border border-[#8c6b3f]/45 text-[11px]">
+                              <div className="flex items-center justify-between gap-1 font-mono-tabular">
+                                <span className="font-bold text-[#24150a] truncate">{meta.name}</span>
+                                <span className="text-[#5c3b1e] shrink-0">
+                                  {val}% · {tier.label}
+                                </span>
+                              </div>
+                              <div className="h-1.5 bg-[#b89b6a] border border-[#6e522e] mt-1">
+                                <div className="h-full bg-[#3d6b42]" style={{ width: `${val}%` }} />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : tab === 'chronicle' ? (
                 chronicles.length === 0 ? (

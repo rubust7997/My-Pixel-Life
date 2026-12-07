@@ -32,16 +32,20 @@ import {
   DMDialogueResponse,
   FactionId,
   FamilyChild,
+  LanguageId,
   NpcRelationship,
   PregnancyState,
   Quest,
   SettlementEconomy,
+  ThreefoldEndingId,
   TownInfo,
   TownSpecialization,
   WeatherType,
+  WorldConsequences,
   WorldNPC,
 } from '../types/game';
 import {
+  areRacesBiologicallyCompatible,
   clampAffinity,
   clampRomance,
   computeRelationStatus,
@@ -50,6 +54,7 @@ import {
   SocialActionId,
   SocialExecutionResult,
 } from '../engine/npcRelations';
+import { getConsequenceProfile } from '../engine/isekaiSaga';
 import {
   BACKPACK_DEFS,
   canFitItemInPack,
@@ -81,6 +86,13 @@ import {
   getQuestionDeckForNpc,
   getTeachableRecipesForNpc,
 } from '../engine/offlineDM';
+import {
+  getComprehensionTier,
+  getFluencyGainForInteraction,
+  getNpcSpokenLanguage,
+  LANGUAGE_META,
+  normalizeLanguageMap,
+} from '../engine/languages';
 import { formatCurrency } from '../engine/currency';
 import { PaperDollPortrait, PixelCanvasIcon } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
@@ -168,6 +180,11 @@ interface DialogueModalProps {
   onDialogueDelta?: (npc: WorldNPC, affinityDelta: number, romanceDelta: number) => void;
   onDuelStarted?: () => void;
   onIntimacyStarted?: () => void;
+  onPracticeLanguage?: (langId: LanguageId, delta: number, sourceLabel?: string) => { newFluency: number; gained: number };
+  playerTitle?: string;
+  threefoldEnding?: ThreefoldEndingId | null;
+  consequences?: WorldConsequences;
+  animalDualFavor?: { kingdom: number; monster: number };
   onClose: () => void;
 }
 
@@ -216,6 +233,11 @@ export function DialogueModal({
   onDialogueDelta,
   onDuelStarted,
   onIntimacyStarted,
+  onPracticeLanguage,
+  playerTitle,
+  threefoldEnding = null,
+  consequences,
+  animalDualFavor,
   onClose,
 }: DialogueModalProps) {
   const factionMeta = FACTION_META[npc.factionId] ?? FACTION_META.hearthwardens;
@@ -268,6 +290,20 @@ export function DialogueModal({
       }
   );
   const [giftPickerOpen, setGiftPickerOpen] = useState(false);
+  const [localLanguages, setLocalLanguages] = useState<Record<LanguageId, number>>(() =>
+    normalizeLanguageMap(character.race, character.languages)
+  );
+  const [practiceUses, setPracticeUses] = useState(0);
+
+  useEffect(() => {
+    setLocalLanguages(normalizeLanguageMap(character.race, character.languages));
+    setPracticeUses(0);
+  }, [character.id, npc.id]);
+
+  const spokenLangId = getNpcSpokenLanguage(npc);
+  const spokenLangMeta = LANGUAGE_META[spokenLangId];
+  const currentFluency = localLanguages[spokenLangId] ?? (npc.faction === 'patron' ? 10 : 100);
+  const compTier = getComprehensionTier(currentFluency);
 
   const childrenNames = useMemo(() => childrenList.map((c) => c.name), [childrenList]);
 
@@ -299,6 +335,7 @@ export function DialogueModal({
       isElder: npc.isElder,
       npcSchedulePhase: npc.schedulePhase,
       faction: npc.faction,
+      factionId: npc.factionId,
       factionName: factionMeta.name,
       factionStanding: standing,
       factionRep,
@@ -308,7 +345,9 @@ export function DialogueModal({
       playerName,
       playerGender: character.gender ?? 'male',
       playerRace: character.race,
+      playerTitle,
       playerClass: character.specializedClass ?? undefined,
+      playerLanguages: localLanguages,
       playerHpPct,
       playerLevel,
       season: seasonLabel,
@@ -319,6 +358,9 @@ export function DialogueModal({
       childrenNames,
       townPeerNames,
       relationsMap,
+      threefoldEnding,
+      consequences,
+      animalDualFavor: animalDualFavor ?? character.animalDualFavor,
       worldContext,
     }),
     [
@@ -332,6 +374,7 @@ export function DialogueModal({
       npc.isElder,
       npc.schedulePhase,
       npc.faction,
+      npc.factionId,
       npc.canTrade,
       npc.canRecruit,
       npc.recruited,
@@ -344,6 +387,8 @@ export function DialogueModal({
       character.gender,
       character.race,
       character.specializedClass,
+      character.animalDualFavor,
+      localLanguages,
       playerHpPct,
       discount.hostile,
       relState,
@@ -353,10 +398,14 @@ export function DialogueModal({
       relationsMap,
       professionCatalog.length,
       playerName,
+      playerTitle,
       playerLevel,
       seasonLabel,
       shortageNames,
       surplusNames,
+      threefoldEnding,
+      consequences,
+      animalDualFavor,
       worldContext,
     ]
   );
@@ -454,6 +503,13 @@ export function DialogueModal({
     if (dm.willingToJoin && npc.canRecruit && !npc.recruited && !discount.hostile) {
       setCanJoinNow(true);
     }
+    if (currentFluency < 100 && onPracticeLanguage) {
+      const gain = getFluencyGainForInteraction(currentFluency, 'chat');
+      if (gain > 0) {
+        const res = onPracticeLanguage(spokenLangId, gain, `${npc.name} conversation`);
+        setLocalLanguages((prev) => ({ ...prev, [spokenLangId]: res.newFluency }));
+      }
+    }
   };
 
   const triggerSocial = (action: SocialActionId, actionLabel: string) => {
@@ -520,8 +576,26 @@ export function DialogueModal({
   const affinityPct = Math.round(((relState.affinity + 100) / 200) * 100);
   const giftableItems = character.inventory.filter((it) => it.count > 0 && it.id !== 'gold_coin');
   const isPatron = npc.faction === 'patron';
-  const canMarry = !isPatron && !relState.married && (relState.status === 'betrothed' || (relState.affinity >= 60 && relState.romance >= 70));
-  const canPropose = !isPatron && !relState.married && relState.affinity >= 45 && relState.romance >= 50 && relState.status !== 'betrothed';
+  const bioCompat = useMemo(
+    () => areRacesBiologicallyCompatible(character.race, npc.race ?? 'human'),
+    [character.race, npc.race]
+  );
+  const conseqProfile = useMemo(
+    () => getConsequenceProfile(consequences, character.factions, threefoldEnding),
+    [consequences, character.factions, threefoldEnding]
+  );
+  const canMarry =
+    !isPatron &&
+    bioCompat.canMarry &&
+    !relState.married &&
+    (relState.status === 'betrothed' || (relState.affinity >= 60 && relState.romance >= 70));
+  const canPropose =
+    !isPatron &&
+    bioCompat.canMarry &&
+    !relState.married &&
+    relState.affinity >= 45 &&
+    relState.romance >= 50 &&
+    relState.status !== 'betrothed';
   const canHaveChildren = relState.married && childrenList.length < MAX_FAMILY_CHILDREN;
 
   const tradeCost = pendingTrade ? Math.max(1, Math.round(pendingTrade.costGold * discount.mult)) : 0;
@@ -572,6 +646,10 @@ export function DialogueModal({
                 {discount.mult < 1 && (
                   <span className="text-[#f0cf7b] font-mono-tabular">({discount.label})</span>
                 )}
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-tabular font-medium" style={{ color: compTier.color }}>
+                  Speaks {spokenLangMeta.shortName} · {currentFluency}% ({compTier.label})
+                </span>
                 <span aria-hidden="true">·</span>
                 <CoinAmount copper={playerGold} />
               </p>
@@ -639,6 +717,14 @@ export function DialogueModal({
               {(relState.status === 'betrothed' || relState.married) && homeStatus && (!homeStatus.hasHouse || !homeStatus.hasBed) && (
                 <span className="text-[11px] text-[#ea867e]">
                   Needs {!homeStatus.hasHouse ? 'Enclosed House' : 'Wooden Bed'}
+                </span>
+              )}
+              {!isPatron && !bioCompat.biologicallyCompatible && (
+                <span
+                  title={bioCompat.reason}
+                  className="text-[11px] text-[#f0cf7b]"
+                >
+                  {bioCompat.label}
                 </span>
               )}
             </div>
@@ -767,16 +853,24 @@ export function DialogueModal({
                     <>
                       <button
                         type="button"
+                        disabled={!bioCompat.biologicallyCompatible}
+                        title={bioCompat.biologicallyCompatible ? 'Conceive a child together' : bioCompat.reason}
                         onClick={() => triggerSocial('try_for_child', 'Welcome a Child')}
-                        className="rpg-btn-emerald px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                        className={`px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                          bioCompat.biologicallyCompatible
+                            ? 'rpg-btn-emerald cursor-pointer'
+                            : 'rpg-btn opacity-45 text-[#9e8969] cursor-not-allowed'
+                        }`}
                       >
                         <Baby className="w-3 h-3" />
-                        Have Child
+                        {bioCompat.biologicallyCompatible ? 'Have Child' : 'Incompatible Lineage'}
                       </button>
                       <button
                         type="button"
+                        disabled={!bioCompat.canAdopt}
+                        title={bioCompat.canAdopt ? 'Petition to adopt an orphan into your hearth' : bioCompat.reason}
                         onClick={() => triggerSocial('adopt_child', 'Adopt a Child')}
-                        className="rpg-btn px-2 py-1 text-[11px] text-[#96e3ab] border-[#437851] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                        className="rpg-btn px-2 py-1 text-[11px] text-[#96e3ab] border-[#437851] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <Baby className="w-3 h-3" />
                         Adopt Child
@@ -1014,8 +1108,8 @@ export function DialogueModal({
                   const availableStock = quote ? quote.stock : 99;
                   const count = quote ? Math.max(1, Math.min(entry.defaultCount, availableStock)) : entry.defaultCount;
                   const unitCost = quote
-                    ? quote.buyPrice
-                    : Math.max(1, Math.round(entry.baseCost * (discount.hostile ? 1 : discount.mult)));
+                    ? Math.max(1, Math.round(quote.buyPrice * conseqProfile.shopPriceMult))
+                    : Math.max(1, Math.round(entry.baseCost * (discount.hostile ? 1 : discount.mult) * conseqProfile.shopPriceMult));
                   const cost = unitCost * count;
 
                   const packLock =
@@ -1460,6 +1554,30 @@ export function DialogueModal({
             <Sparkles className="w-3 h-3 text-[#f0cf7b]" />
             Ask for Quest
           </button>
+          {currentFluency < 100 && practiceUses < 2 && onPracticeLanguage && (
+            <button
+              type="button"
+              onClick={() => {
+                const gain = getFluencyGainForInteraction(currentFluency, 'practice');
+                const res = onPracticeLanguage(spokenLangId, gain, `practicing with ${npc.name}`);
+                setLocalLanguages((prev) => ({ ...prev, [spokenLangId]: res.newFluency }));
+                setPracticeUses((u) => u + 1);
+                setTurns((prev) => [
+                  ...prev,
+                  { speaker: playerName, text: `[Practiced ${spokenLangMeta.name} phrases]` },
+                  {
+                    speaker: npc.name,
+                    text: `${npc.name.split(' ')[0]} slows down and repeats clear ${spokenLangMeta.shortName} words for you (+${res.gained}% fluency → ${res.newFluency}%).`,
+                    mood: 'Patient',
+                  },
+                ]);
+              }}
+              className="rpg-btn-gold px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              Practice {spokenLangMeta.shortName} ({currentFluency}%)
+            </button>
+          )}
           {(npc.isElder || npc.occupation === 'elder') && onOpenMessenger && (
             <button
               type="button"

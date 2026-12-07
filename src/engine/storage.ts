@@ -1,16 +1,67 @@
-import { CharacterSave, WorldSave } from '../types/game';
-import { createDefaultCharacter } from './catalog';
+import { AnimalSkillId, CharacterSave, HotbarSlot, WorldSave } from '../types/game';
+import { createDefaultCharacter, getAnimalSkillsForRace } from './catalog';
 import { getDefaultWeaponSprite } from './customDefaults';
 import { isValidDollViewGrid, isValidSpriteGrid, SPRITE_KNUCKLES } from './pixelArt';
 import { generateOfflineQuests } from './questGen';
-import { ensureMainQuestActive } from './isekaiSaga';
+import { ensureMainQuestActive, isAnimalRace } from './isekaiSaga';
+import { normalizeLanguageMap } from './languages';
 
 const CHAR_STORAGE_KEY = 'mypixellife_characters_v1';
 const WORLD_STORAGE_KEY = 'mypixellife_worlds_v1';
 
-function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
+export function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
   const gender = raw.gender === 'female' ? 'female' : 'male';
-  const base = createDefaultCharacter(raw.name || 'Alden', raw.title || 'Hearthbound', raw.race || 'human', gender);
+  const race = raw.race || 'human';
+  const base = createDefaultCharacter(raw.name || 'Alden', raw.title || 'Hearthbound', race, gender);
+  const animalForm = isAnimalRace(race);
+  const speciesSkills = getAnimalSkillsForRace(race);
+  const sanitizedHotbar: (HotbarSlot | null)[] = Array.isArray(raw.hotbar) ? [...raw.hotbar] : [...base.hotbar];
+  if (animalForm) {
+    const blockedTools = new Set([
+      'axe',
+      'pickaxe',
+      'shovel',
+      'hoe',
+      'fishing_rod',
+      'sickle',
+      'repair_hammer',
+      'repair_kit',
+    ]);
+    for (let i = 0; i < sanitizedHotbar.length; i++) {
+      const sl = sanitizedHotbar[i];
+      if (!sl) continue;
+      if (sl.kind === 'spell' || sl.kind === 'shield') {
+        sanitizedHotbar[i] = null;
+      } else if (sl.kind === 'weapon' && !sl.refId.startsWith('w_natural_')) {
+        sanitizedHotbar[i] = { kind: 'weapon', refId: base.weapons[0]?.id ?? `w_natural_${race}` };
+      } else if (sl.kind === 'item' && blockedTools.has(sl.itemId)) {
+        sanitizedHotbar[i] = null;
+      }
+    }
+    const existingSkillIds = new Set(
+      sanitizedHotbar
+        .filter((s): s is Extract<HotbarSlot, { kind: 'animal_skill' }> => Boolean(s && s.kind === 'animal_skill'))
+        .map((s) => s.skillId)
+    );
+    for (const sk of speciesSkills) {
+      if (!existingSkillIds.has(sk.id)) {
+        const emptyIdx = sanitizedHotbar.findIndex((s) => s === null);
+        if (emptyIdx >= 0) {
+          sanitizedHotbar[emptyIdx] = { kind: 'animal_skill', skillId: sk.id };
+          existingSkillIds.add(sk.id);
+        }
+      }
+    }
+  }
+  const mergedAnimalSkills: Partial<Record<AnimalSkillId, number>> | undefined = animalForm
+    ? Object.fromEntries(
+        speciesSkills.map((sk) => [
+          sk.id,
+          Math.max(1, Math.min(5, Math.round(raw.animalSkillLevels?.[sk.id] ?? 1))),
+        ])
+      )
+    : undefined;
+
   return {
     ...base,
     ...raw,
@@ -27,7 +78,9 @@ function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
       ...base.stats,
       ...(raw.stats || {}),
       skillPoints: raw.stats?.skillPoints ?? 3,
-      forging: raw.stats?.forging ?? base.stats.forging,
+      maxMana: animalForm ? 0 : (raw.stats?.maxMana ?? base.stats.maxMana),
+      arcana: animalForm ? 0 : (raw.stats?.arcana ?? base.stats.arcana),
+      forging: animalForm ? 0 : (raw.stats?.forging ?? base.stats.forging),
       gathering: raw.stats?.gathering ?? base.stats.gathering,
     },
     combatStyle: {
@@ -35,6 +88,12 @@ function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
       ...(raw.combatStyle || {}),
     },
     weapons: (() => {
+      if (animalForm) {
+        const naturals = (Array.isArray(raw.weapons) ? raw.weapons : []).filter((w) =>
+          w.id.startsWith('w_natural_')
+        );
+        return naturals.length > 0 ? naturals : base.weapons;
+      }
       const list = Array.isArray(raw.weapons) && raw.weapons.length > 0 ? raw.weapons : base.weapons;
       const defaultKnuckles = getDefaultWeaponSprite('knuckles');
       const hasCustomDefault =
@@ -50,44 +109,81 @@ function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
           : w
       );
     })(),
-    shields: Array.isArray(raw.shields) && raw.shields.length > 0 ? raw.shields : base.shields,
-    armors: Array.isArray(raw.armors) && raw.armors.length > 0 ? raw.armors : base.armors,
-    spells: Array.isArray(raw.spells) && raw.spells.length > 0 ? raw.spells : base.spells,
-    unlockedMounts:
-      Array.isArray(raw.unlockedMounts) && raw.unlockedMounts.length > 0
+    shields: animalForm ? [] : Array.isArray(raw.shields) && raw.shields.length > 0 ? raw.shields : base.shields,
+    armors: animalForm ? [] : Array.isArray(raw.armors) && raw.armors.length > 0 ? raw.armors : base.armors,
+    spells: animalForm ? [] : Array.isArray(raw.spells) && raw.spells.length > 0 ? raw.spells : base.spells,
+    equippedWeaponId: animalForm
+      ? base.weapons[0]?.id ?? `w_natural_${race}`
+      : (raw.equippedWeaponId ?? base.equippedWeaponId),
+    equippedShieldId: animalForm ? null : (raw.equippedShieldId ?? base.equippedShieldId),
+    equippedSpellId: animalForm ? '' : (raw.equippedSpellId ?? base.equippedSpellId),
+    unlockedMounts: animalForm
+      ? []
+      : Array.isArray(raw.unlockedMounts) && raw.unlockedMounts.length > 0
         ? raw.unlockedMounts
         : base.unlockedMounts,
-    activeMount: raw.activeMount ?? 'none',
+    activeMount: animalForm ? 'none' : (raw.activeMount ?? 'none'),
     mountSprites: raw.mountSprites ? { ...raw.mountSprites } : {},
-    equippedOffhandWeaponId: raw.equippedOffhandWeaponId ?? null,
-    equippedArmor: {
-      helm: raw.equippedArmor?.helm ?? base.equippedArmor.helm,
-      chest: raw.equippedArmor?.chest ?? base.equippedArmor.chest,
-      legs: raw.equippedArmor?.legs ?? base.equippedArmor.legs,
-      boots: raw.equippedArmor?.boots !== undefined ? raw.equippedArmor.boots : null,
-      belt: raw.equippedArmor?.belt !== undefined ? raw.equippedArmor.belt : null,
-      ring: raw.equippedArmor?.ring !== undefined ? raw.equippedArmor.ring : null,
-      ring2: raw.equippedArmor?.ring2 !== undefined ? raw.equippedArmor.ring2 : null,
-    },
+    equippedOffhandWeaponId: animalForm ? null : (raw.equippedOffhandWeaponId ?? null),
+    equippedArmor: animalForm
+      ? {
+          helm: null,
+          chest: null,
+          legs: null,
+          boots: null,
+          belt: null,
+          ring: null,
+          ring2: null,
+        }
+      : {
+          helm: raw.equippedArmor?.helm ?? base.equippedArmor.helm,
+          chest: raw.equippedArmor?.chest ?? base.equippedArmor.chest,
+          legs: raw.equippedArmor?.legs ?? base.equippedArmor.legs,
+          boots: raw.equippedArmor?.boots !== undefined ? raw.equippedArmor.boots : null,
+          belt: raw.equippedArmor?.belt !== undefined ? raw.equippedArmor.belt : null,
+          ring: raw.equippedArmor?.ring !== undefined ? raw.equippedArmor.ring : null,
+          ring2: raw.equippedArmor?.ring2 !== undefined ? raw.equippedArmor.ring2 : null,
+        },
+    hotbar: sanitizedHotbar,
     factions: {
       ...base.factions,
       ...(raw.factions || {}),
     },
     bestiary: raw.bestiary ?? {},
-    knownBlueprints: Array.isArray(raw.knownBlueprints) ? raw.knownBlueprints : base.knownBlueprints,
+    knownBlueprints: animalForm
+      ? []
+      : Array.isArray(raw.knownBlueprints)
+        ? raw.knownBlueprints
+        : base.knownBlueprints,
     professions: {
       ...base.professions,
       ...(raw.professions || {}),
     } as CharacterSave['professions'],
     professionXp: { ...(raw.professionXp || {}) },
-    discoveredRecipes:
-      Array.isArray(raw.discoveredRecipes) && raw.discoveredRecipes.length > 0
+    discoveredRecipes: animalForm
+      ? []
+      : Array.isArray(raw.discoveredRecipes) && raw.discoveredRecipes.length > 0
         ? raw.discoveredRecipes
         : base.discoveredRecipes,
     guildPoints: raw.guildPoints ?? 10,
-    allegianceFaction: raw.allegianceFaction ?? null,
-    gold:
-      (raw.currencyVersion ?? 0) < 2
+    allegianceFaction: raw.allegianceFaction ?? base.allegianceFaction ?? null,
+    languages: normalizeLanguageMap(race, raw.languages),
+    animalSkillLevels: mergedAnimalSkills,
+    animalDualFavor: animalForm
+      ? {
+          kingdom: Math.max(0, Math.min(100, raw.animalDualFavor?.kingdom ?? base.animalDualFavor?.kingdom ?? 10)),
+          monster: Math.max(0, Math.min(100, raw.animalDualFavor?.monster ?? base.animalDualFavor?.monster ?? 10)),
+        }
+      : raw.animalDualFavor,
+    firstFlameShards: {
+      order: Math.max(0, Math.min(3, raw.firstFlameShards?.order ?? 0)),
+      instinct: Math.max(0, Math.min(3, raw.firstFlameShards?.instinct ?? 0)),
+      balance: Math.max(0, Math.min(3, raw.firstFlameShards?.balance ?? 0)),
+    },
+    threefoldEnding: raw.threefoldEnding ?? null,
+    gold: animalForm
+      ? 0
+      : (raw.currencyVersion ?? 0) < 2
         ? Math.max(0, Math.round((raw.gold ?? 18) * 100))
         : (raw.gold ?? base.gold),
     currencyVersion: 3,

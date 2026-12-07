@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { CoinAmount } from './CoinAmount';
 import {
+  AnimalSkillId,
   ArmorClassTier,
   ArmorDef,
   ArmorSlot,
@@ -28,6 +29,7 @@ import {
   CharacterSave,
   DetectedClass,
   HotbarSlot,
+  LanguageId,
   PlayerStats,
   ProfessionSkillKey,
   ShieldDef,
@@ -35,14 +37,17 @@ import {
   WeaponDef,
 } from '../types/game';
 import {
+  ANIMAL_SKILLS,
   BACKPACK_DEFS,
   detectFightingStyle,
   FACTION_META,
+  getAnimalSkillsForRace,
   getArmorWeight,
   getBackpackDef,
   getCarryCapacity,
   getForgingPixelBudget,
   getProfessionLevel,
+  getRaceDietProfile,
   getShieldWeight,
   getTotalCarriedWeight,
   getWeaponWeight,
@@ -60,7 +65,13 @@ import {
   inferArmorPieceClass,
 } from '../engine/modularForge';
 import { ITEM_SPRITES } from '../engine/pixelArt';
-import { isAnimalRace } from '../engine/isekaiSaga';
+import { getAnimalFactionStanding, isAnimalRace } from '../engine/isekaiSaga';
+import {
+  ALL_LANGUAGE_IDS,
+  getComprehensionTier,
+  LANGUAGE_META,
+  normalizeLanguageMap,
+} from '../engine/languages';
 import { LayeredHeroIcon, PixelCanvasIcon } from './PixelCanvasIcon';
 import { PixelCornerRivets, PixelFiligreeRule } from './MedievalChrome';
 
@@ -100,6 +111,7 @@ interface CharacterEquipModalProps {
   onEquipSpell: (id: string) => void;
   onEquipBackpack?: (backpackId: BackpackId) => void;
   onAssignHotbar: (slotIdx: number, slot: HotbarSlot) => void;
+  onUpgradeAnimalSkill?: (skillId: AnimalSkillId) => void;
   onClose: () => void;
 }
 
@@ -137,6 +149,7 @@ export function CharacterEquipModal({
   onEquipSpell,
   onEquipBackpack,
   onAssignHotbar,
+  onUpgradeAnimalSkill,
   onClose,
 }: CharacterEquipModalProps) {
   const [activeTab, setActiveTab] = useState<'sheet' | 'skills'>('sheet');
@@ -149,8 +162,31 @@ export function CharacterEquipModal({
   );
 
   const race = RACES[character.race] || RACES.human;
-  const detectedClass = detectFightingStyle(character.combatStyle);
-  const canSpecialize = character.stats.level >= 10 && !character.specializedClass;
+  const dietProfile = getRaceDietProfile(character.race);
+  const isAnimal = isAnimalRace(character.race);
+  const animalSkills = useMemo(
+    () => (isAnimal ? getAnimalSkillsForRace(character.race) : []),
+    [isAnimal, character.race]
+  );
+  const animalDual = useMemo(
+    () => (isAnimal ? getAnimalFactionStanding(character.factions, character.animalDualFavor) : null),
+    [isAnimal, character.factions, character.animalDualFavor]
+  );
+  const playerLanguages = useMemo(() => {
+    const normalized = normalizeLanguageMap(character.race, character.languages);
+    return ALL_LANGUAGE_IDS.map((id: LanguageId) => {
+      const fluency = normalized[id] ?? 0;
+      return {
+        id,
+        meta: LANGUAGE_META[id],
+        fluency,
+        tier: getComprehensionTier(fluency),
+      };
+    });
+  }, [character.race, character.languages]);
+
+  const detectedClass = isAnimal ? 'Wild Instinct' : detectFightingStyle(character.combatStyle);
+  const canSpecialize = !isAnimal && character.stats.level >= 10 && !character.specializedClass;
   const pixelBudget = getForgingPixelBudget(character.stats.forging);
 
   const equippedWeapon = character.weapons.find((w) => w.id === character.equippedWeaponId) ?? null;
@@ -339,63 +375,81 @@ export function CharacterEquipModal({
     );
   };
 
-  const attributeBreakdown: {
-    key: keyof Pick<PlayerStats, 'might' | 'agility' | 'arcana' | 'stealth' | 'defense' | 'forging' | 'gathering'>;
-    label: string;
-    base: number;
-    effective: number;
-    desc: string;
-  }[] = [
-    {
-      key: 'might',
-      label: 'Might',
-      base: character.stats.might,
-      effective: effMight,
-      desc: 'Melee & bow DMG · +5 lbs Carry Cap',
-    },
-    {
-      key: 'agility',
-      label: 'Agility',
-      base: character.stats.agility,
-      effective: effAgility,
-      desc: 'Swing speed & swift stride',
-    },
-    {
-      key: 'arcana',
-      label: 'Arcana',
-      base: character.stats.arcana,
-      effective: effectiveStats.arcana,
-      desc: 'Spell power & mana regen',
-    },
-    {
-      key: 'stealth',
-      label: 'Stealth',
-      base: character.stats.stealth,
-      effective: effectiveStats.stealth,
-      desc: 'Ambush crit & lower detection',
-    },
-    {
-      key: 'defense',
-      label: 'Defense',
-      base: character.stats.defense,
-      effective: effectiveStats.defense,
-      desc: 'Damage mitigation & poise',
-    },
-    {
-      key: 'forging',
-      label: 'Forging',
-      base: character.stats.forging,
-      effective: character.stats.forging,
-      desc: `Template quality & ${pixelBudget}px studio`,
-    },
-    {
-      key: 'gathering',
-      label: 'Gathering',
-      base: character.stats.gathering ?? 2,
-      effective: character.stats.gathering ?? 2,
-      desc: 'Harvest speed & bonus yields',
-    },
-  ];
+  const attributeBreakdown = useMemo(() => {
+    const all: {
+      key: keyof Pick<PlayerStats, 'might' | 'agility' | 'arcana' | 'stealth' | 'defense' | 'forging' | 'gathering'>;
+      label: string;
+      base: number;
+      effective: number;
+      desc: string;
+    }[] = [
+      {
+        key: 'might',
+        label: 'Might',
+        base: character.stats.might,
+        effective: effMight,
+        desc: isAnimal ? 'Natural strike DMG · +5 lbs Carry Cap' : 'Melee & bow DMG · +5 lbs Carry Cap',
+      },
+      {
+        key: 'agility',
+        label: 'Agility',
+        base: character.stats.agility,
+        effective: effAgility,
+        desc: 'Swing speed & swift stride',
+      },
+      {
+        key: 'arcana',
+        label: 'Arcana',
+        base: character.stats.arcana,
+        effective: effectiveStats.arcana,
+        desc: 'Spell power & mana regen',
+      },
+      {
+        key: 'stealth',
+        label: 'Stealth',
+        base: character.stats.stealth,
+        effective: effectiveStats.stealth,
+        desc: 'Ambush crit & lower detection',
+      },
+      {
+        key: 'defense',
+        label: 'Defense',
+        base: character.stats.defense,
+        effective: effectiveStats.defense,
+        desc: 'Damage mitigation & poise',
+      },
+      {
+        key: 'forging',
+        label: 'Forging',
+        base: character.stats.forging,
+        effective: character.stats.forging,
+        desc: `Template quality & ${pixelBudget}px studio`,
+      },
+      {
+        key: 'gathering',
+        label: 'Gathering',
+        base: character.stats.gathering ?? 2,
+        effective: character.stats.gathering ?? 2,
+        desc: isAnimal ? 'Foraging yields & scent tracking' : 'Harvest speed & bonus yields',
+      },
+    ];
+    return isAnimal ? all.filter((row) => row.key !== 'arcana' && row.key !== 'forging') : all;
+  }, [
+    character.stats.might,
+    character.stats.agility,
+    character.stats.arcana,
+    character.stats.stealth,
+    character.stats.defense,
+    character.stats.forging,
+    character.stats.gathering,
+    effMight,
+    effAgility,
+    effectiveStats.arcana,
+    effectiveStats.stealth,
+    effectiveStats.defense,
+    pixelBudget,
+    isAnimal,
+  ]);
 
   const hotbarBindSpec = useMemo<HotbarSlot | null>(() => {
     if (!inspectedTarget) return null;
@@ -443,9 +497,11 @@ export function CharacterEquipModal({
                 )}
                 <span className="text-[#634f38]">·</span>
                 <span className="text-[#f2cf78]">
-                  {armorProfile.overallClass === 'unarmored'
-                    ? 'Unarmored'
-                    : `${ARMOR_CLASS_META[armorProfile.overallClass].label} Armor`}
+                  {isAnimal
+                    ? 'Wild Instincts (No Mana / No Forged Gear)'
+                    : armorProfile.overallClass === 'unarmored'
+                      ? 'Unarmored'
+                      : `${ARMOR_CLASS_META[armorProfile.overallClass].label} Armor`}
                 </span>
                 <span className="text-[#634f38]">·</span>
                 <CoinAmount copper={character.gold} />
@@ -520,120 +576,139 @@ export function CharacterEquipModal({
                     <span className="text-[10px] text-[#9d8868]">Click slot to inspect</span>
                   </div>
 
-                  {isAnimalRace(character.race) && (
-                    <div className="bg-[#23180e] border border-[#8c622d] px-2.5 py-2 text-[11px] leading-snug text-[#f0c78b]">
-                      <span className="font-display font-bold text-[#ffe0a6]">Wild Beast Form:</span>{' '}
-                      You fight with scaling natural attacks and live off the land using{' '}
-                      <span className="font-mono-tabular font-semibold text-[#a3e072]">Forage (Z)</span>.
-                      Forged humanoid weapons, shields, and armor cannot be equipped.
+                  {isAnimal ? (
+                    <>
+                      <div className="bg-[#23180e] border border-[#8c622d] px-2.5 py-2 text-[11px] leading-snug text-[#f0c78b]">
+                        <span className="font-display font-bold text-[#ffe0a6]">Wild Beast Form:</span>{' '}
+                        You fight with scaling natural attacks &amp; species Instinct Skills (No Mana), and live off the land using{' '}
+                        <span className="font-mono-tabular font-semibold text-[#a3e072]">Forage (Z)</span>.
+                        Forged humanoid weapons, shields, armor, and tools cannot be equipped.
+                      </div>
+
+                      <div className="bg-[#0c0907] border border-[#3a2c1d] p-3.5 flex items-center justify-center gap-4">
+                        <div
+                          title="Wild Form Preview"
+                          className="w-20 h-20 bg-[#140f0b] border border-[#5e472d] flex items-center justify-center"
+                        >
+                          <LayeredHeroIcon character={character} size={64} />
+                        </div>
+                        {renderPaperSlot(
+                          'Natural Attack',
+                          'weapon',
+                          equippedWeapon?.sprite ?? null,
+                          equippedWeapon?.name ?? race.naturalAttackName ?? 'Natural Strike',
+                          equippedWeapon ? `${equippedWeapon.damage} DMG` : 'Natural',
+                          'w-20 h-20'
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    /* Armored Paper-Doll Silhouette */
+                    <div className="bg-[#0c0907] border border-[#3a2c1d] p-3.5 flex flex-col items-center gap-3">
+                      <div className="flex items-center justify-center gap-3">
+                        {renderPaperSlot(
+                          'Helm',
+                          'helm',
+                          equippedHelm?.sprite ?? null,
+                          equippedHelm?.name ?? null,
+                          equippedHelm ? `+${equippedHelm.defense} Def` : 'None',
+                          'w-14 h-14'
+                        )}
+                        <div
+                          title="Live Equipped Paper-Doll Preview"
+                          className="w-16 h-16 bg-[#140f0b] border border-[#5e472d] flex items-center justify-center"
+                        >
+                          <LayeredHeroIcon character={character} size={52} />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-center gap-2.5">
+                        {renderPaperSlot(
+                          'Main Hand',
+                          'weapon',
+                          equippedWeapon?.sprite ?? null,
+                          equippedWeapon?.name ?? null,
+                          equippedWeapon ? `${equippedWeapon.damage} DMG${mainIsTwoHanded ? ' · 2H' : ''}` : 'None',
+                          'w-16 h-16'
+                        )}
+                        {renderPaperSlot(
+                          'Chest',
+                          'chest',
+                          equippedChest?.sprite ?? null,
+                          equippedChest?.name ?? null,
+                          equippedChest ? `+${equippedChest.defense} Def` : 'None',
+                          'w-16 h-16'
+                        )}
+                        {renderPaperSlot(
+                          equippedOffhandWeapon ? 'Dual Hand' : 'Offhand',
+                          'offhand',
+                          equippedShield?.sprite ?? equippedOffhandWeapon?.sprite ?? null,
+                          equippedShield?.name ?? equippedOffhandWeapon?.name ?? null,
+                          equippedShield
+                            ? `${Math.round(equippedShield.blockMitigation * 100)}% Block`
+                            : equippedOffhandWeapon
+                              ? `${equippedOffhandWeapon.damage} DMG Dual`
+                              : 'Shield / 1H Weapon',
+                          'w-16 h-16',
+                          mainIsTwoHanded ? 'Blocked: 2-Handed weapon equipped' : null
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-center gap-2.5">
+                        {renderPaperSlot(
+                          'Ring I',
+                          'ring',
+                          equippedRing1?.sprite ?? null,
+                          equippedRing1?.name ?? null,
+                          equippedRing1 ? `+${equippedRing1.defense} Def` : 'None',
+                          'w-14 h-12'
+                        )}
+                        {renderPaperSlot(
+                          'Belt',
+                          'belt',
+                          equippedBelt?.sprite ?? null,
+                          equippedBelt?.name ?? null,
+                          equippedBelt ? `+${equippedBelt.carryBonus ?? 0} lbs` : 'None',
+                          'w-16 h-12'
+                        )}
+                        {renderPaperSlot(
+                          'Ring II',
+                          'ring2',
+                          equippedRing2?.sprite ?? null,
+                          equippedRing2?.name ?? null,
+                          equippedRing2 ? `+${equippedRing2.defense} Def` : 'None',
+                          'w-14 h-12'
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-center gap-2.5">
+                        {renderPaperSlot(
+                          'Greaves',
+                          'legs',
+                          equippedLegs?.sprite ?? null,
+                          equippedLegs?.name ?? null,
+                          equippedLegs ? `+${equippedLegs.defense} Def` : 'None',
+                          'w-16 h-14'
+                        )}
+                        {renderPaperSlot(
+                          'Boots',
+                          'boots',
+                          equippedBoots?.sprite ?? null,
+                          equippedBoots?.name ?? null,
+                          equippedBoots ? `+${equippedBoots.speedBonus ?? 0} Spd` : 'None',
+                          'w-16 h-14'
+                        )}
+                      </div>
+
+                      {(equippedOffhandWeapon || mainIsTwoHanded) && (
+                        <div className="text-[10px] font-mono-tabular text-[#f2cf78] text-center">
+                          {equippedOffhandWeapon
+                            ? 'Dual Wield: +25% Speed · +45% Offhand Hit'
+                            : 'Two-Handed Grip (Offhand locked)'}
+                        </div>
+                      )}
                     </div>
                   )}
-
-                  {/* Armored Paper-Doll Silhouette */}
-                  <div className="bg-[#0c0907] border border-[#3a2c1d] p-3.5 flex flex-col items-center gap-3">
-                    <div className="flex items-center justify-center gap-3">
-                      {renderPaperSlot(
-                        'Helm',
-                        'helm',
-                        equippedHelm?.sprite ?? null,
-                        equippedHelm?.name ?? null,
-                        equippedHelm ? `+${equippedHelm.defense} Def` : 'None',
-                        'w-14 h-14'
-                      )}
-                      <div
-                        title="Live Equipped Paper-Doll Preview"
-                        className="w-16 h-16 bg-[#140f0b] border border-[#5e472d] flex items-center justify-center"
-                      >
-                        <LayeredHeroIcon character={character} size={52} />
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-center gap-2.5">
-                      {renderPaperSlot(
-                        'Main Hand',
-                        'weapon',
-                        equippedWeapon?.sprite ?? null,
-                        equippedWeapon?.name ?? null,
-                        equippedWeapon ? `${equippedWeapon.damage} DMG${mainIsTwoHanded ? ' · 2H' : ''}` : 'None',
-                        'w-16 h-16'
-                      )}
-                      {renderPaperSlot(
-                        'Chest',
-                        'chest',
-                        equippedChest?.sprite ?? null,
-                        equippedChest?.name ?? null,
-                        equippedChest ? `+${equippedChest.defense} Def` : 'None',
-                        'w-16 h-16'
-                      )}
-                      {renderPaperSlot(
-                        equippedOffhandWeapon ? 'Dual Hand' : 'Offhand',
-                        'offhand',
-                        equippedShield?.sprite ?? equippedOffhandWeapon?.sprite ?? null,
-                        equippedShield?.name ?? equippedOffhandWeapon?.name ?? null,
-                        equippedShield
-                          ? `${Math.round(equippedShield.blockMitigation * 100)}% Block`
-                          : equippedOffhandWeapon
-                            ? `${equippedOffhandWeapon.damage} DMG Dual`
-                            : 'Shield / 1H Weapon',
-                        'w-16 h-16',
-                        mainIsTwoHanded ? 'Blocked: 2-Handed weapon equipped' : null
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-center gap-2.5">
-                      {renderPaperSlot(
-                        'Ring I',
-                        'ring',
-                        equippedRing1?.sprite ?? null,
-                        equippedRing1?.name ?? null,
-                        equippedRing1 ? `+${equippedRing1.defense} Def` : 'None',
-                        'w-14 h-12'
-                      )}
-                      {renderPaperSlot(
-                        'Belt',
-                        'belt',
-                        equippedBelt?.sprite ?? null,
-                        equippedBelt?.name ?? null,
-                        equippedBelt ? `+${equippedBelt.carryBonus ?? 0} lbs` : 'None',
-                        'w-16 h-12'
-                      )}
-                      {renderPaperSlot(
-                        'Ring II',
-                        'ring2',
-                        equippedRing2?.sprite ?? null,
-                        equippedRing2?.name ?? null,
-                        equippedRing2 ? `+${equippedRing2.defense} Def` : 'None',
-                        'w-14 h-12'
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-center gap-2.5">
-                      {renderPaperSlot(
-                        'Greaves',
-                        'legs',
-                        equippedLegs?.sprite ?? null,
-                        equippedLegs?.name ?? null,
-                        equippedLegs ? `+${equippedLegs.defense} Def` : 'None',
-                        'w-16 h-14'
-                      )}
-                      {renderPaperSlot(
-                        'Boots',
-                        'boots',
-                        equippedBoots?.sprite ?? null,
-                        equippedBoots?.name ?? null,
-                        equippedBoots ? `+${equippedBoots.speedBonus ?? 0} Spd` : 'None',
-                        'w-16 h-14'
-                      )}
-                    </div>
-
-                    {(equippedOffhandWeapon || mainIsTwoHanded) && (
-                      <div className="text-[10px] font-mono-tabular text-[#f2cf78] text-center">
-                        {equippedOffhandWeapon
-                          ? 'Dual Wield: +25% Speed · +45% Offhand Hit'
-                          : 'Two-Handed Grip (Offhand locked)'}
-                      </div>
-                    )}
-                  </div>
 
                   {/* Equipped Primary Bag Switcher */}
                   <div className="pt-2 border-t border-[#3a2c1d] space-y-1.5">
@@ -682,96 +757,213 @@ export function CharacterEquipModal({
                   </div>
                 </div>
 
-                {/* Attuned Spell & Steed */}
-                <div className="rpg-inset p-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-display font-semibold text-[#e6c989] inline-flex items-center gap-1.5">
-                      <Wand2 className="w-3.5 h-3.5 text-[#c99df2]" />
-                      Attuned Spell (R)
-                    </span>
-                    <span className="text-[10px] font-mono-tabular text-[#cfa6ff]">
-                      {equippedSpell ? `${equippedSpell.damage} DMG` : 'None'}
-                    </span>
+                {/* Attuned Spell & Steed — OR Natural Instinct Skills for Animals */}
+                {isAnimal ? (
+                  <div className="rpg-inset p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-display font-semibold text-[#e6c989] inline-flex items-center gap-1.5">
+                        <Zap className="w-3.5 h-3.5 text-[#7be0a5]" />
+                        Natural Instinct Skills (Stamina)
+                      </span>
+                      <span className="text-[10px] font-mono-tabular text-[#86e09c]">
+                        {character.stats.skillPoints} SP
+                      </span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {animalSkills.map((sk) => {
+                        const rank = Math.max(1, Math.min(5, character.animalSkillLevels?.[sk.id] ?? 1));
+                        const boundIdx = character.hotbar.findIndex(
+                          (sl) => sl?.kind === 'animal_skill' && sl.skillId === sk.id
+                        );
+                        return (
+                          <div key={sk.id} className="bg-[#0d0a07] border border-[#2e2317] p-2 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-[#f5ead4] truncate">
+                                {sk.name}{' '}
+                                <span className="font-mono-tabular text-[#f2cf78]">Lv.{rank}/5</span>
+                              </span>
+                              <span className="text-[10px] font-mono-tabular text-[#86e09c] shrink-0">
+                                {sk.staminaCost} ST · {sk.cooldownSec}s
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-[#a89275] leading-snug">{sk.summary}</p>
+                            <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5">
+                              {onUpgradeAnimalSkill && (
+                                <button
+                                  type="button"
+                                  disabled={rank >= 5 || character.stats.skillPoints <= 0}
+                                  onClick={() => onUpgradeAnimalSkill(sk.id)}
+                                  className={`px-2 py-0.5 text-[10px] font-semibold border whitespace-nowrap shrink-0 ${
+                                    rank < 5 && character.stats.skillPoints > 0
+                                      ? 'bg-[#2a2112] border-[#c99e56] text-[#f5d88f] hover:bg-[#3d2f18] cursor-pointer'
+                                      : 'bg-[#14100c] border-[#292016] text-[#5e4d39] cursor-not-allowed'
+                                  }`}
+                                >
+                                  {rank >= 5 ? 'Max Lv.5' : '+ Upgrade (1 SP)'}
+                                </button>
+                              )}
+                              <div className="flex items-center gap-0.5">
+                                {[1, 2, 3, 4].map((slotNum) => {
+                                  const slotIdx = slotNum;
+                                  const isHere = boundIdx === slotIdx;
+                                  return (
+                                    <button
+                                      key={slotNum}
+                                      type="button"
+                                      onClick={() => onAssignHotbar(slotIdx, { kind: 'animal_skill', skillId: sk.id })}
+                                      title={`Bind ${sk.name} to Hotbar ${slotIdx + 1}`}
+                                      className={`px-1.5 py-0.5 text-[10px] font-mono-tabular border cursor-pointer ${
+                                        isHere
+                                          ? 'bg-[#16291c] border-[#5ec47a] text-[#9ae6b4] font-bold'
+                                          : 'bg-[#14100c] border-[#3a2c1d] text-[#cbb692] hover:border-[#c99e56]'
+                                      }`}
+                                    >
+                                      {slotIdx + 1}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {character.spells.map((sp) => {
-                      const active = sp.id === character.equippedSpellId;
-                      return (
-                        <button
-                          key={sp.id}
-                          type="button"
-                          onClick={() => {
-                            onEquipSpell(sp.id);
-                            setInspectedKey(`spell:${sp.id}`);
-                          }}
-                          className={`inline-flex items-center gap-1.5 px-2 py-1 border text-[11px] cursor-pointer ${
-                            active
-                              ? 'bg-[#2a1d3d] border-[#a875e6] text-[#f0e0ff]'
-                              : 'bg-[#14100c] border-[#3a2c1d] text-[#cbb692] hover:border-[#8e63bf]'
-                          }`}
-                        >
-                          <PixelCanvasIcon grid={sp.sprite} size={16} />
-                          <span className="truncate max-w-[105px]">{sp.name}</span>
-                        </button>
-                      );
-                    })}
+                ) : (
+                  <div className="rpg-inset p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-display font-semibold text-[#e6c989] inline-flex items-center gap-1.5">
+                        <Wand2 className="w-3.5 h-3.5 text-[#c99df2]" />
+                        Attuned Spell (R)
+                      </span>
+                      <span className="text-[10px] font-mono-tabular text-[#cfa6ff]">
+                        {equippedSpell ? `${equippedSpell.damage} DMG` : 'None'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {character.spells.map((sp) => {
+                        const active = sp.id === character.equippedSpellId;
+                        return (
+                          <button
+                            key={sp.id}
+                            type="button"
+                            onClick={() => {
+                              onEquipSpell(sp.id);
+                              setInspectedKey(`spell:${sp.id}`);
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-2 py-1 border text-[11px] cursor-pointer ${
+                              active
+                                ? 'bg-[#2a1d3d] border-[#a875e6] text-[#f0e0ff]'
+                                : 'bg-[#14100c] border-[#3a2c1d] text-[#cbb692] hover:border-[#8e63bf]'
+                            }`}
+                          >
+                            <PixelCanvasIcon grid={sp.sprite} size={16} />
+                            <span className="truncate max-w-[105px]">{sp.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="pt-2 border-t border-[#3a2c1d] flex items-center justify-between text-[11px]">
+                      <span className="text-[#a89275]">Active Mount (V)</span>
+                      <span className="text-[#f2cf78] font-semibold">
+                        {MOUNTS[character.activeMount]?.name ?? 'On Foot'}
+                      </span>
+                    </div>
                   </div>
-                  <div className="pt-2 border-t border-[#3a2c1d] flex items-center justify-between text-[11px]">
-                    <span className="text-[#a89275]">Active Mount (V)</span>
-                    <span className="text-[#f2cf78] font-semibold">
-                      {MOUNTS[character.activeMount]?.name ?? 'On Foot'}
-                    </span>
-                  </div>
-                </div>
+                )}
               </div>
 
               {/* CENTER (5 cols): Full Diablo × Dungeon Siege Character Stats Sheet */}
               <div className="lg:col-span-5 space-y-3">
-                {/* Armor Class & Weight Profile */}
-                <div className="rpg-inset p-3.5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-display font-semibold text-[#e6c989] uppercase tracking-wider">
-                      Armor Class Profile
-                    </span>
-                    <span
-                      className={`font-display text-sm font-bold uppercase tracking-wide ${
-                        armorProfile.overallClass === 'unarmored'
-                          ? 'text-[#a89275]'
-                          : ARMOR_CLASS_META[armorProfile.overallClass].color
-                      }`}
-                    >
-                      {armorProfile.overallClass === 'unarmored'
-                        ? 'Unarmored'
-                        : ARMOR_CLASS_META[armorProfile.overallClass].label}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-5 gap-1">
-                    {ARMOR_CLASS_ORDER.map((tier) => {
-                      const active = armorProfile.overallClass === tier;
-                      return (
-                        <div
-                          key={tier}
-                          className={`text-center py-1 text-[10px] font-mono-tabular uppercase border ${
-                            active
-                              ? 'bg-[#362617] border-[#d6ab5e] text-[#f5e7c6] font-bold'
-                              : 'bg-[#0c0907] border-[#2e2317] text-[#6d5d48]'
-                          }`}
-                        >
-                          {tier}
+                {/* Armor Class & Weight Profile — OR Dual Faction Standing for Animals */}
+                {isAnimal && animalDual ? (
+                  <div className="rpg-inset p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-display font-semibold text-[#e6c989] uppercase tracking-wider">
+                        The Wilds · Dual Faction Standing
+                      </span>
+                      <span className="text-[10px] font-mono-tabular text-[#9d8868]">0 – 100 Scale</span>
+                    </div>
+                    <div className="space-y-2 text-xs">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between font-mono-tabular">
+                          <span className="text-[#f2cf78] font-semibold">Kingdom Standing</span>
+                          <span className="text-[#f5ead4]">
+                            {animalDual.kingdomRep}/100 · {animalDual.kingdomTier}
+                          </span>
                         </div>
-                      );
-                    })}
+                        <div className="h-2 bg-[#0b0806] border border-[#3a2c1d] overflow-hidden">
+                          <div
+                            className="h-full bg-[#e0b85c]"
+                            style={{ width: `${animalDual.kingdomRep}%` }}
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between font-mono-tabular">
+                          <span className="text-[#a3d95b] font-semibold">Wildborn Standing</span>
+                          <span className="text-[#f5ead4]">
+                            {animalDual.monsterRep}/100 · {animalDual.monsterTier}
+                          </span>
+                        </div>
+                        <div className="h-2 bg-[#0b0806] border border-[#3a2c1d] overflow-hidden">
+                          <div
+                            className="h-full bg-[#7be0a5]"
+                            style={{ width: `${animalDual.monsterRep}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-[#a89275] leading-snug">
+                      Build trust with settlements and monster warrens alike without permanent lock-in. Open Factions (J) for threshold perks.
+                    </p>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular text-[#cbb692]">
-                    <span>Armor Def: <strong className="text-[#f5ead4]">+{armorProfile.totalArmorDef}</strong> ({estMitigationPct}% red.)</span>
-                    <span>Harness Wt: <strong className="text-[#f5ead4]">{armorProfile.totalArmorWeight} lbs</strong></span>
+                ) : (
+                  <div className="rpg-inset p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-display font-semibold text-[#e6c989] uppercase tracking-wider">
+                        Armor Class Profile
+                      </span>
+                      <span
+                        className={`font-display text-sm font-bold uppercase tracking-wide ${
+                          armorProfile.overallClass === 'unarmored'
+                            ? 'text-[#a89275]'
+                            : ARMOR_CLASS_META[armorProfile.overallClass].color
+                        }`}
+                      >
+                        {armorProfile.overallClass === 'unarmored'
+                          ? 'Unarmored'
+                          : ARMOR_CLASS_META[armorProfile.overallClass].label}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {ARMOR_CLASS_ORDER.map((tier) => {
+                        const active = armorProfile.overallClass === tier;
+                        return (
+                          <div
+                            key={tier}
+                            className={`text-center py-1 text-[10px] font-mono-tabular uppercase border ${
+                              active
+                                ? 'bg-[#362617] border-[#d6ab5e] text-[#f5e7c6] font-bold'
+                                : 'bg-[#0c0907] border-[#2e2317] text-[#6d5d48]'
+                            }`}
+                          >
+                            {tier}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular text-[#cbb692]">
+                      <span>Armor Def: <strong className="text-[#f5ead4]">+{armorProfile.totalArmorDef}</strong> ({estMitigationPct}% red.)</span>
+                      <span>Harness Wt: <strong className="text-[#f5ead4]">{armorProfile.totalArmorWeight} lbs</strong></span>
+                    </div>
+                    <p className="text-[10px] text-[#a89275] leading-snug">
+                      {armorProfile.overallClass === 'unarmored'
+                        ? 'Wearing no body armor. Equip forged leather, cloth, mail, or plate to set your Armor Class.'
+                        : ARMOR_CLASS_META[armorProfile.overallClass].summary}
+                    </p>
                   </div>
-                  <p className="text-[10px] text-[#a89275] leading-snug">
-                    {armorProfile.overallClass === 'unarmored'
-                      ? 'Wearing no body armor. Equip forged leather, cloth, mail, or plate to set your Armor Class.'
-                      : ARMOR_CLASS_META[armorProfile.overallClass].summary}
-                  </p>
-                </div>
+                )}
 
                 {/* Core Attributes Table (Base + Gear Bonus) */}
                 <div className="rpg-inset p-3.5 space-y-2">
@@ -867,20 +1059,24 @@ export function CharacterEquipModal({
                       <span className="text-[#a89275]">Reach</span>
                       <span className="text-[#dfd3bc]">{equippedWeapon ? `${equippedWeapon.range}px` : '34px'}</span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-[#a89275]">Block / Parry</span>
-                      <span className="text-[#dfd3bc]">
-                        {equippedShield
-                          ? `${Math.round(equippedShield.blockMitigation * 100)}% · ${equippedShield.parryWindow}s`
-                          : 'No Shield'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-[#a89275]">Spell Power</span>
-                      <span className="text-[#cfa6ff]">
-                        {equippedSpell ? `${equippedSpell.damage + Math.round(effectiveStats.arcana * 1.6)} DMG` : '—'}
-                      </span>
-                    </div>
+                    {!isAnimal && (
+                      <>
+                        <div className="flex justify-between">
+                          <span className="text-[#a89275]">Block / Parry</span>
+                          <span className="text-[#dfd3bc]">
+                            {equippedShield
+                              ? `${Math.round(equippedShield.blockMitigation * 100)}% · ${equippedShield.parryWindow}s`
+                              : 'No Shield'}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#a89275]">Spell Power</span>
+                          <span className="text-[#cfa6ff]">
+                            {equippedSpell ? `${equippedSpell.damage + Math.round(effectiveStats.arcana * 1.6)} DMG` : '—'}
+                          </span>
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   {/* Vitals & Survival */}
@@ -894,12 +1090,14 @@ export function CharacterEquipModal({
                       </span>
                       <span className="text-[#f59c95] font-semibold">{effectiveStats.maxHp}</span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-[#a89275] inline-flex items-center gap-1">
-                        <Sparkles className="w-2.5 h-2.5 text-[#6eb5ff]" /> Max Mana
-                      </span>
-                      <span className="text-[#89cff0] font-semibold">{character.stats.maxMana}</span>
-                    </div>
+                    {!isAnimal && (
+                      <div className="flex justify-between">
+                        <span className="text-[#a89275] inline-flex items-center gap-1">
+                          <Sparkles className="w-2.5 h-2.5 text-[#6eb5ff]" /> Max Mana
+                        </span>
+                        <span className="text-[#89cff0] font-semibold">{character.stats.maxMana}</span>
+                      </div>
+                    )}
                     <div className="flex justify-between">
                       <span className="text-[#a89275] inline-flex items-center gap-1">
                         <Zap className="w-2.5 h-2.5 text-[#86e09c]" /> Max Stamina
@@ -939,6 +1137,14 @@ export function CharacterEquipModal({
                       <span className="text-[#e6c989]">
                         {character.stats.xp}/{character.stats.xpToNext}
                       </span>
+                    </div>
+                    <div className="pt-1.5 mt-1 border-t border-[#2e2317] font-sans">
+                      <div className="text-[10px] font-semibold text-[#e6c989]">
+                        Diet: {dietProfile.label}
+                      </div>
+                      <p className="text-[10px] text-[#9d8868] leading-snug mt-0.5">
+                        {dietProfile.summary}
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -1374,109 +1580,193 @@ export function CharacterEquipModal({
                   ))}
                 </div>
 
-                <div className="pt-3 border-t border-[#3a2c1d] space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-display text-sm font-semibold text-[#f5e7c6]">
-                      Trade &amp; Craft Mastery
-                    </span>
-                    <span className="text-[11px] font-mono-tabular text-[#a89275]">
-                      {(character.discoveredRecipes ?? []).length} recipes known
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                    {(Object.keys(PROFESSION_META) as ProfessionSkillKey[]).map((key) => {
-                      const lvl = getProfessionLevel(character, key);
-                      const xp = character.professionXp?.[key] ?? 0;
-                      const pct = Math.min(100, ((xp % 50) / 50) * 100);
-                      return (
-                        <div
-                          key={key}
-                          title={PROFESSION_META[key].desc}
-                          className="bg-[#0d0a07] border border-[#33271a] px-2.5 py-2 space-y-1"
-                        >
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-semibold text-[#e6d5b8] truncate">
-                              {PROFESSION_META[key].label}
-                            </span>
-                            <span className="font-mono-tabular text-[#f2cf78] font-bold shrink-0">
-                              Lv.{lvl}
-                            </span>
-                          </div>
-                          <div className="h-1 bg-[#1f1811] overflow-hidden">
-                            <div className="h-full bg-[#5ec47a]" style={{ width: `${pct}%` }} />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              <div className="lg:col-span-6 rpg-inset p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-display text-sm font-semibold text-[#f5e7c6] inline-flex items-center gap-1.5">
-                    <Award className="w-4 h-4 text-[#f0cf7b]" />
-                    Class &amp; Lv.10 Specialization
-                  </span>
-                  <span className="text-xs text-[#86e09c] font-medium">Detected: {detectedClass}</span>
-                </div>
-                <p className="text-xs text-[#bfa989] leading-relaxed">
-                  Combat style tracks sword hits ({character.combatStyle.bladeHits}), stealth daggers (
-                  {character.combatStyle.daggerStealthHits}), bow shots ({character.combatStyle.bowShots}), spells (
-                  {character.combatStyle.spellCasts}), and shield blocks ({character.combatStyle.shieldBlocks}).
-                </p>
-
-                {character.specializedClass ? (
-                  <div className="bg-[#241a10] border border-[#c99e56] p-3 text-xs">
-                    <div className="font-display text-[#f5d88f] font-bold">
-                      Ascended: {character.specializedClass}
+                {isAnimal ? (
+                  <div className="pt-3 border-t border-[#3a2c1d] space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-display text-sm font-semibold text-[#f5e7c6]">
+                        Natural Instinct Skills
+                      </span>
+                      <span className="text-[11px] font-mono-tabular text-[#86e09c]">
+                        Stamina Powered · Max Lv.5
+                      </span>
                     </div>
-                    <div className="text-[#cbb692] mt-1">
-                      {
-                        Object.values(LEVEL10_SPECIALIZATIONS).find(
-                          (s) => s.title === character.specializedClass
-                        )?.bonusDesc
-                      }
+                    <div className="space-y-1.5">
+                      {animalSkills.map((sk) => {
+                        const rank = Math.max(1, Math.min(5, character.animalSkillLevels?.[sk.id] ?? 1));
+                        return (
+                          <div
+                            key={sk.id}
+                            className="flex items-center justify-between gap-2 bg-[#0d0a07] border border-[#33271a] px-3 py-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-[#f2e6cf]">
+                                {sk.name} · <span className="font-mono-tabular text-[#f2cf78]">Lv.{rank}/5</span>
+                              </div>
+                              <div className="text-[10px] text-[#9d8868] truncate">{sk.summary}</div>
+                            </div>
+                            {onUpgradeAnimalSkill && (
+                              <button
+                                type="button"
+                                disabled={rank >= 5 || character.stats.skillPoints <= 0}
+                                onClick={() => onUpgradeAnimalSkill(sk.id)}
+                                className={`px-2 py-1 border text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                                  rank < 5 && character.stats.skillPoints > 0
+                                    ? 'bg-[#362617] border-[#c99e56] text-[#f5d88f] hover:bg-[#c99e56] hover:text-[#120d08] cursor-pointer'
+                                    : 'bg-[#14100c] border-[#292016] text-[#524535] cursor-not-allowed'
+                                }`}
+                              >
+                                {rank >= 5 ? 'Max' : '+1 SP'}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-2">
-                    <div className="text-xs text-[#d6c8b0]">
-                      {canSpecialize
-                        ? `Level ${character.stats.level} reached! Choose your specialization:`
-                        : `Reach Level 10 (currently Lv.${character.stats.level}) to specialize. Recommended: ${LEVEL10_SPECIALIZATIONS[detectedClass].title}`}
+                  <div className="pt-3 border-t border-[#3a2c1d] space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-display text-sm font-semibold text-[#f5e7c6]">
+                        Trade &amp; Craft Mastery
+                      </span>
+                      <span className="text-[11px] font-mono-tabular text-[#a89275]">
+                        {(character.discoveredRecipes ?? []).length} recipes known
+                      </span>
                     </div>
-                    <div className="grid grid-cols-1 gap-1.5 max-h-72 overflow-y-auto pr-1">
-                      {(Object.keys(LEVEL10_SPECIALIZATIONS) as DetectedClass[]).map((cls) => {
-                        const spec = LEVEL10_SPECIALIZATIONS[cls];
-                        const isDetected = cls === detectedClass;
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {(Object.keys(PROFESSION_META) as ProfessionSkillKey[]).map((key) => {
+                        const lvl = getProfessionLevel(character, key);
+                        const xp = character.professionXp?.[key] ?? 0;
+                        const pct = Math.min(100, ((xp % 50) / 50) * 100);
                         return (
-                          <button
-                            key={cls}
-                            type="button"
-                            disabled={!canSpecialize}
-                            onClick={() => onChooseSpecialization(spec.title, cls)}
-                            className={`text-left px-3 py-2 border text-xs transition-colors ${
-                              canSpecialize
-                                ? isDetected
-                                  ? 'bg-[#362617] border-[#d6ab5e] text-[#f5ead4] hover:bg-[#47321e] cursor-pointer'
-                                  : 'bg-[#14100c] border-[#3a2c1d] text-[#d6c8b0] hover:border-[#c99e56] cursor-pointer'
-                                : 'bg-[#0e0b08] border-[#261d14] text-[#6d5d48] cursor-not-allowed'
-                            }`}
+                          <div
+                            key={key}
+                            title={PROFESSION_META[key].desc}
+                            className="bg-[#0d0a07] border border-[#33271a] px-2.5 py-2 space-y-1"
                           >
-                            <div className="font-semibold flex items-center justify-between">
-                              <span>{spec.title}</span>
-                              <span className="text-[11px] text-[#f2cf78]">
-                                {isDetected ? 'Matches Style' : cls}
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold text-[#e6d5b8] truncate">
+                                {PROFESSION_META[key].label}
+                              </span>
+                              <span className="font-mono-tabular text-[#f2cf78] font-bold shrink-0">
+                                Lv.{lvl}
                               </span>
                             </div>
-                            <div className="text-[11px] opacity-80">{spec.bonusDesc}</div>
-                          </button>
+                            <div className="h-1 bg-[#1f1811] overflow-hidden">
+                              <div className="h-full bg-[#5ec47a]" style={{ width: `${pct}%` }} />
+                            </div>
+                          </div>
                         );
                       })}
                     </div>
                   </div>
                 )}
+              </div>
+
+              <div className="lg:col-span-6 space-y-4">
+                {!isAnimal && (
+                  <div className="rpg-inset p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-display text-sm font-semibold text-[#f5e7c6] inline-flex items-center gap-1.5">
+                        <Award className="w-4 h-4 text-[#f0cf7b]" />
+                        Class &amp; Lv.10 Specialization
+                      </span>
+                      <span className="text-xs text-[#86e09c] font-medium">Detected: {detectedClass}</span>
+                    </div>
+                    <p className="text-xs text-[#bfa989] leading-relaxed">
+                      Combat style tracks sword hits ({character.combatStyle.bladeHits}), stealth daggers (
+                      {character.combatStyle.daggerStealthHits}), bow shots ({character.combatStyle.bowShots}), spells (
+                      {character.combatStyle.spellCasts}), and shield blocks ({character.combatStyle.shieldBlocks}).
+                    </p>
+
+                    {character.specializedClass ? (
+                      <div className="bg-[#241a10] border border-[#c99e56] p-3 text-xs">
+                        <div className="font-display text-[#f5d88f] font-bold">
+                          Ascended: {character.specializedClass}
+                        </div>
+                        <div className="text-[#cbb692] mt-1">
+                          {
+                            Object.values(LEVEL10_SPECIALIZATIONS).find(
+                              (s) => s.title === character.specializedClass
+                            )?.bonusDesc
+                          }
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="text-xs text-[#d6c8b0]">
+                          {canSpecialize
+                            ? `Level ${character.stats.level} reached! Choose your specialization:`
+                            : `Reach Level 10 (currently Lv.${character.stats.level}) to specialize. Recommended: ${detectedClass === 'Wild Instinct' ? 'Wild Stalker' : LEVEL10_SPECIALIZATIONS[detectedClass].title}`}
+                        </div>
+                        <div className="grid grid-cols-1 gap-1.5 max-h-56 overflow-y-auto pr-1">
+                          {(Object.keys(LEVEL10_SPECIALIZATIONS) as DetectedClass[]).map((cls) => {
+                            const spec = LEVEL10_SPECIALIZATIONS[cls];
+                            const isDetected = cls === detectedClass;
+                            return (
+                              <button
+                                key={cls}
+                                type="button"
+                                disabled={!canSpecialize}
+                                onClick={() => onChooseSpecialization(spec.title, cls)}
+                                className={`text-left px-3 py-2 border text-xs transition-colors ${
+                                  canSpecialize
+                                    ? isDetected
+                                      ? 'bg-[#362617] border-[#d6ab5e] text-[#f5ead4] hover:bg-[#47321e] cursor-pointer'
+                                      : 'bg-[#14100c] border-[#3a2c1d] text-[#d6c8b0] hover:border-[#c99e56] cursor-pointer'
+                                    : 'bg-[#0e0b08] border-[#261d14] text-[#6d5d48] cursor-not-allowed'
+                                }`}
+                              >
+                                <div className="font-semibold flex items-center justify-between">
+                                  <span>{spec.title}</span>
+                                  <span className="text-[11px] text-[#f2cf78]">
+                                    {isDetected ? 'Matches Style' : cls}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] opacity-80">{spec.bonusDesc}</div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Known Tongues (6 Realms) — Universal Language Barrier Progress */}
+                <div className="rpg-inset p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-display text-sm font-semibold text-[#f5e7c6]">
+                      Known Tongues (6 Realms)
+                    </span>
+                    <span className="text-[11px] text-[#9d8868]">Universal Proficiency</span>
+                  </div>
+                  <p className="text-[11px] text-[#bfa989] leading-snug">
+                    Converse with foreign speakers, practice phrases in dialogue, or read Language Primers to master every tongue to 100%.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {playerLanguages.map(({ id, meta, fluency, tier }) => (
+                      <div key={id} className="bg-[#0d0a07] border border-[#33271a] px-2.5 py-2 space-y-1">
+                        <div className="flex items-center justify-between gap-1.5 text-xs">
+                          <span className="font-semibold text-[#f2e6cf] truncate">{meta.name}</span>
+                          <span className="font-mono-tabular font-bold shrink-0" style={{ color: tier.color }}>
+                            {fluency}%
+                          </span>
+                        </div>
+                        <div className="h-1.5 bg-[#1b1510] overflow-hidden">
+                          <div
+                            className="h-full transition-all"
+                            style={{ width: `${fluency}%`, backgroundColor: meta.accentColor }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-1 text-[10px] text-[#9d8868]">
+                          <span style={{ color: tier.color }}>{tier.label}</span>
+                          <span className="truncate">{meta.primerName}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
             </div>
           )}

@@ -10,7 +10,9 @@ import {
   ALL_FACTION_IDS,
   FACTION_DETAILS,
   FactionGroup,
+  getAnimalFactionStanding,
   getFactionRankTitle,
+  isAnimalRace,
 } from '../engine/isekaiSaga';
 import { PixelCornerRivets, PixelFiligreeRule, PixelHudIcon, PixelWaxSeal } from './MedievalChrome';
 
@@ -125,6 +127,80 @@ export function GuildFactionModal({
         </div>
 
         <div className="p-4 md:p-5 space-y-5">
+          {isAnimalRace(character.race) && (() => {
+            const dual = getAnimalFactionStanding(character.factions, character.animalDualFavor);
+            return (
+              <div className="rpg-inset p-4 space-y-3 border border-[#8a6a38]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-sm font-bold text-[#f5e7c6]">
+                      The Wilds · Dual Faction Standing (0 – 100)
+                    </h3>
+                    <p className="text-[11px] text-[#bfa989] mt-0.5">
+                      As a creature of the Wilds, you belong to neither side—yet both Kingdoms and Monster Warrens respect your favor without permanent lock-in.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  <div className="bg-[#120e0b] border border-[#4a3925] p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-mono-tabular">
+                      <span className="font-display font-bold text-[#f2cf78]">
+                        Kingdom Standing · {dual.kingdomTier}
+                      </span>
+                      <span className="text-[#f6ecd7] font-bold">{dual.kingdomRep} / 100</span>
+                    </div>
+                    <div className="h-2.5 bg-[#090705] border border-[#4a3925]">
+                      <div
+                        className="h-full"
+                        style={{
+                          width: `${dual.kingdomRep}%`,
+                          background: 'linear-gradient(90deg, #8a6220 0%, #f2cf78 100%)',
+                        }}
+                      />
+                    </div>
+                    <div className="space-y-1 pt-1">
+                      {dual.kingdomPerks.map((p) => (
+                        <div key={p.threshold} className="text-[11px] flex items-start justify-between gap-2">
+                          <span className={p.unlocked ? 'text-[#87d699] font-semibold' : 'text-[#7d6c56]'}>
+                            [{p.threshold}] {p.title}
+                          </span>
+                          <span className="text-[10px] text-[#a89275] text-right">{p.desc}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="bg-[#120e0b] border border-[#4a3925] p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-mono-tabular">
+                      <span className="font-display font-bold text-[#a3d95b]">
+                        Monster Standing · {dual.monsterTier}
+                      </span>
+                      <span className="text-[#f6ecd7] font-bold">{dual.monsterRep} / 100</span>
+                    </div>
+                    <div className="h-2.5 bg-[#090705] border border-[#4a3925]">
+                      <div
+                        className="h-full"
+                        style={{
+                          width: `${dual.monsterRep}%`,
+                          background: 'linear-gradient(90deg, #3b5916 0%, #a3d95b 100%)',
+                        }}
+                      />
+                    </div>
+                    <div className="space-y-1 pt-1">
+                      {dual.monsterPerks.map((p) => (
+                        <div key={p.threshold} className="text-[11px] flex items-start justify-between gap-2">
+                          <span className={p.unlocked ? 'text-[#a3d95b] font-semibold' : 'text-[#7d6c56]'}>
+                            [{p.threshold}] {p.title}
+                          </span>
+                          <span className="text-[10px] text-[#a89275] text-right">{p.desc}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* 9 Faction Standing Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {visibleFactions.map((f) => {
