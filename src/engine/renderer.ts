@@ -51,12 +51,16 @@ import {
   CliffDir,
   drawAutotiledWaterShoreline,
   drawBiomeEdgeBlending,
+  drawCliffDynamicAccent,
   drawDriftingCloudShadows,
   drawHillElevationOverlay,
   drawHillStairIndicators,
+  drawWaterTileAnimatedOverlay,
   ElevationLevel,
   NearestCliffStair,
 } from './terrainLandscape';
+
+export const WORLD_RENDER_ZOOM = 1.45;
 
 export interface RenderState {
   time: number;
@@ -156,6 +160,35 @@ let lightCanvas: HTMLCanvasElement | null = null;
 let lightCtx: CanvasRenderingContext2D | null = null;
 let lastLightmapUpdate = Number.NEGATIVE_INFINITY;
 const lightStampCache = new Map<number, HTMLCanvasElement>();
+const tintGlowStampCache = new Map<string, HTMLCanvasElement>();
+
+function getTintGlowStamp(radius: number, tone: 'ember' | 'arcane'): HTMLCanvasElement {
+  const key = `${tone}_${radius}`;
+  let stamp = tintGlowStampCache.get(key);
+  if (stamp) return stamp;
+
+  stamp = document.createElement('canvas');
+  stamp.width = radius * 2 + 2;
+  stamp.height = radius * 2 + 2;
+  const sctx = stamp.getContext('2d');
+  if (sctx) {
+    const c = radius + 1;
+    const grad = sctx.createRadialGradient(c, c, 2, c, c, radius);
+    if (tone === 'arcane') {
+      grad.addColorStop(0, 'rgba(116, 212, 255, 0.24)');
+      grad.addColorStop(0.45, 'rgba(104, 168, 245, 0.09)');
+      grad.addColorStop(1, 'rgba(72, 130, 220, 0)');
+    } else {
+      grad.addColorStop(0, 'rgba(255, 174, 72, 0.26)');
+      grad.addColorStop(0.42, 'rgba(228, 108, 36, 0.11)');
+      grad.addColorStop(1, 'rgba(160, 48, 12, 0)');
+    }
+    sctx.fillStyle = grad;
+    sctx.fillRect(0, 0, stamp.width, stamp.height);
+  }
+  tintGlowStampCache.set(key, stamp);
+  return stamp;
+}
 
 function getLightStamp(radius: number): HTMLCanvasElement {
   let stamp = lightStampCache.get(radius);
@@ -3295,16 +3328,41 @@ function getCachedResourceNodeCanvas(
       cHi: string,
       cOutline: string
     ) => {
-      for (let y = cy - ry - 1; y <= cy + ry + 1; y++) {
-        for (let x = cx - rx - 1; x <= cx + rx + 1; x++) {
-          const d = Math.hypot((x - cx) / Math.max(2, rx), (y - cy) / Math.max(2, ry)) + (rng() - 0.5) * 0.14;
+      const lobeOffsets = [
+        [0, 0, 1.0, 1.0],
+        [-rx * 0.42, ry * 0.14, 0.72, 0.74],
+        [rx * 0.42, ry * 0.14, 0.72, 0.74],
+        [0, -ry * 0.34, 0.76, 0.7],
+      ];
+      for (let y = cy - ry - 2; y <= cy + ry + 2; y++) {
+        for (let x = cx - rx - 2; x <= cx + rx + 2; x++) {
+          let bestD = 99;
+          for (let li = 0; li < lobeOffsets.length; li++) {
+            const [ox, oy, sx, sy] = lobeOffsets[li];
+            const dLobe = Math.hypot((x - (cx + ox)) / Math.max(2, rx * sx), (y - (cy + oy)) / Math.max(2, ry * sy));
+            if (dLobe < bestD) bestD = dLobe;
+          }
+          const edgeNoise = (rng() - 0.5) * 0.14;
+          const d = bestD + edgeNoise;
           if (d <= 1.0) {
-            if (snowy && y < cy - ry * 0.2 && d > 0.25 && rng() > 0.22) {
-              px(x, y, y < cy - ry * 0.55 ? '#f2f8fc' : '#cbe0ed');
-            } else if (d > 0.87) px(x, y, cOutline);
-            else if (x < cx - 1 && y < cy && d < 0.72) px(x, y, cHi);
-            else if (y > cy + ry * 0.35) px(x, y, cDark);
-            else px(x, y, rng() > 0.75 ? cHi : cMid);
+            if (snowy && y < cy - ry * 0.16 && d > 0.22 && rng() > 0.2) {
+              px(x, y, y < cy - ry * 0.56 ? '#f4f9fd' : '#cbe0ed');
+            } else if (d > 0.89) {
+              px(x, y, cOutline);
+            } else if (y > cy + ry * 0.32 || (d > 0.74 && y > cy)) {
+              px(x, y, cDark);
+            } else {
+              const speckle = rng();
+              if (x < cx - 1 && y < cy + 1 && d < 0.74) {
+                px(x, y, speckle > 0.28 ? cHi : cMid);
+              } else if (speckle > 0.8) {
+                px(x, y, cHi);
+              } else if (speckle < 0.18) {
+                px(x, y, cDark);
+              } else {
+                px(x, y, cMid);
+              }
+            }
           }
         }
       }
@@ -3313,11 +3371,12 @@ function getCachedResourceNodeCanvas(
     if (isTree) {
       const cx = Math.floor(dims.w / 2);
       const groundY = dims.h - 4;
-      const shadowRx = Math.round(dims.rx * 1.15);
+      const shadowRx = Math.round(dims.rx * 1.24);
       // Soft ellipse ground shadow
-      for (let y = groundY - 2; y <= groundY + 2; y++) {
+      for (let y = groundY - 2; y <= groundY + 3; y++) {
         for (let x = cx - shadowRx; x <= cx + shadowRx; x++) {
-          if (Math.hypot((x - cx) / shadowRx, (y - groundY) / 2.5) <= 1) px(x, y, 'rgba(0,0,0,0.34)');
+          const sd = Math.hypot((x - cx) / shadowRx, (y - groundY) / 2.8);
+          if (sd <= 1) px(x, y, sd < 0.65 ? 'rgba(0,0,0,0.36)' : 'rgba(0,0,0,0.2)');
         }
       }
 
@@ -3346,14 +3405,25 @@ function getCachedResourceNodeCanvas(
       const halfBaseW = sizeVariant === 'ancient' ? 4 : sizeVariant === 'tall' ? 3 : sizeVariant === 'sapling' ? 1 : 2;
       const topTrunkY = groundY - dims.trunkH - Math.round(dims.ry * 0.5);
       for (let y = topTrunkY; y <= groundY; y++) {
-        const flare = y >= groundY - 3 ? 1 : 0;
+        const distFromGround = groundY - y;
+        const flare = distFromGround <= 1 ? 2 : distFromGround <= 4 ? 1 : 0;
         const w = halfBaseW + flare;
         for (let x = cx - w; x <= cx + w; x++) {
-          let col = x === cx - w || x === cx + w ? barkDark : x < cx ? barkHi : barkMid;
-          if (type === 'birch_tree' && (y + x) % 5 === 0 && x > cx - w && x < cx + w) {
+          // Tapered notch between left/right flared root buttresses right on ground row
+          if (distFromGround === 0 && halfBaseW >= 2 && Math.abs(x - cx) <= 1 && rng() > 0.45) continue;
+          let col =
+            x === cx - w || x === cx + w || y === groundY
+              ? barkDark
+              : x < cx
+                ? (y % 3 === 0 && x === cx - w + 1 ? barkHi : barkMid)
+                : (y % 4 === 0 && x === cx + w - 1 ? barkDark : barkMid);
+          if (x === cx - Math.max(1, halfBaseW - 1) && y < groundY - 1) col = barkHi;
+          if (type === 'birch_tree' && (y * 3 + x) % 5 === 0 && x > cx - w && x < cx + w) {
             col = '#2b2724'; // black birch bark lenticels
-          } else if (type === 'charred_oak' && y % 6 === 0 && x === cx) {
-            col = '#c94c24'; // glowing ember crack
+          } else if (type === 'charred_oak' && y % 5 === 0 && x === cx) {
+            col = '#e05b2b'; // glowing ember crack
+          } else if (halfBaseW >= 2 && y === topTrunkY + Math.round(dims.trunkH * 0.55) && x === cx) {
+            col = barkDark; // bark knot hollow
           }
           px(x, y, col);
         }
@@ -3373,8 +3443,8 @@ function getCachedResourceNodeCanvas(
         paintTreeCanopy(cx, topY - 3, rx, ry, '#234727', '#38753b', '#5da657', '#121c12');
         if (!snowy) {
           for (const [ax, ay] of [[cx - 5, topY - 3], [cx + 4, topY - 1], [cx - 2, topY + 3], [cx + 6, topY - 4]]) {
-            px(ax, ay, '#eb4b3b');
-            px(ax + 1, ay, '#b8251a');
+            px(ax, ay, '#ff8e7a');
+            px(ax + 1, ay, '#e03c2f');
             px(ax, ay + 1, '#b8251a');
           }
         }
@@ -3406,7 +3476,7 @@ function getCachedResourceNodeCanvas(
           }
         }
       } else {
-        // Tiered conifer: pine_tree or frost_cedar
+        // Tiered conifer: pine_tree or frost_cedar with scalloped bough skirt
         const isFrost = type === 'frost_cedar';
         const tiers = sizeVariant === 'ancient' ? 4 : sizeVariant === 'sapling' ? 2 : 3;
         const tierStep = Math.max(5, Math.round((dims.trunkH + 8) / tiers));
@@ -3417,18 +3487,20 @@ function getCachedResourceNodeCanvas(
           for (let dy = 0; dy < tierH; dy++) {
             const span = Math.max(1, Math.round((dy / Math.max(1, tierH - 1)) * halfW));
             for (let dx = -span; dx <= span; dx++) {
+              const isBottomFringe = dy === tierH - 1 && Math.abs(dx) % 2 === 1 && Math.abs(dx) < span;
+              if (isBottomFringe && rng() > 0.4) continue;
               const edge = Math.abs(dx) === span || dy === tierH - 1;
-              const frostTip = (snowy || isFrost) && dy <= 2 && rng() > 0.28;
+              const frostTip = (snowy || isFrost) && dy <= 2 && rng() > 0.25;
               px(
                 cx + dx,
                 tTopY + dy,
                 frostTip
-                  ? '#e6f3fa'
+                  ? '#eef7fc'
                   : edge
                     ? isFrost ? '#112229' : '#0f1c16'
                     : dx < 0
-                      ? isFrost ? '#3a6f7d' : '#2f5e48'
-                      : isFrost ? '#234a54' : '#1b3b2d'
+                      ? (dy % 2 === 0 ? (isFrost ? '#488594' : '#3b7358') : (isFrost ? '#3a6f7d' : '#2f5e48'))
+                      : (dy === tierH - 2 ? (isFrost ? '#1a3840' : '#132b20') : (isFrost ? '#234a54' : '#1b3b2d'))
               );
             }
           }
@@ -3600,17 +3672,23 @@ function drawResourceNode(
   if (fadeCanopy) {
     ctx.globalAlpha = 0.56;
   }
-  ctx.translate(px + shake, py);
+  const pivotX = dims.w * 0.5;
+  const pivotY = dims.h - 4;
+  ctx.translate(px + shake + pivotX, py + pivotY);
+  if (isTree && node.hitFlash <= 0) {
+    const sway = Math.sin(time * 1.45 + node.tx * 0.73 + node.ty * 0.51) * 0.032;
+    ctx.transform(1, 0, sway, 1, 0, 0);
+  }
 
   const spriteCanvas = getCachedResourceNodeCanvas(node.type, sizeVariant, snowy);
-  ctx.drawImage(spriteCanvas, 0, isTree ? 0 : -2);
+  ctx.drawImage(spriteCanvas, -pivotX, -pivotY + (isTree ? 0 : -2));
 
   if (node.quality === 'pristine' || node.quality === 'rich') {
     const twinkle = Math.sin(time * 5 + node.tx * 2 + node.ty) > 0.25;
     if (twinkle) {
       ctx.fillStyle = node.quality === 'pristine' ? '#7df9ff' : '#f7d66d';
-      const sx = Math.round(dims.w * 0.7);
-      const sy = Math.round(dims.h * 0.22);
+      const sx = Math.round(dims.w * 0.7) - pivotX;
+      const sy = Math.round(dims.h * 0.22) - pivotY;
       ctx.fillRect(sx, sy, 2, 2);
       ctx.fillRect(sx - 1, sy + 1, 4, 1);
       ctx.fillRect(sx, sy - 1, 1, 4);
@@ -3619,9 +3697,95 @@ function drawResourceNode(
 
   if (node.hitFlash > 0) {
     ctx.fillStyle = 'rgba(255,255,255,0.4)';
-    ctx.fillRect(4, 2, dims.w - 8, dims.h - 6);
+    ctx.fillRect(4 - pivotX, 2 - pivotY, dims.w - 8, dims.h - 6);
   }
   ctx.restore();
+}
+
+const BLOCK_TILES = 8;
+const BLOCK_PX = BLOCK_TILES * TILE_SIZE;
+const MAX_BAKED_BLOCKS = 180;
+
+const TILE_NUMERIC_IDS = new Map<TileType, number>();
+let nextTileNumericId = 1;
+function getTileNumericId(tile: TileType): number {
+  let id = TILE_NUMERIC_IDS.get(tile);
+  if (id === undefined) {
+    id = nextTileNumericId++;
+    TILE_NUMERIC_IDS.set(tile, id);
+  }
+  return id;
+}
+
+const ANIMATED_NON_WATER_TILES = new Set<TileType>([
+  'irrigated_trench',
+  'campfire',
+  'torch_post',
+  'candelabra',
+  'iron_lantern',
+  'hearth',
+  'smelter',
+  'bakery_oven',
+  'mill',
+  'dungeon_entrance',
+  'stronghold_banner',
+  'town_gate',
+  'region_gate',
+]);
+
+interface AnimatedWaterTile {
+  tx: number;
+  ty: number;
+  nLand: boolean;
+  sLand: boolean;
+  wLand: boolean;
+  eLand: boolean;
+}
+
+interface AnimatedCliffTile {
+  tx: number;
+  ty: number;
+  drop: number;
+  isWaterfall: boolean;
+  isMagma: boolean;
+  wx: number;
+  ww: number;
+}
+
+interface BakedTerrainBlock {
+  key: string;
+  hash: number;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  animatedTiles: Array<{ tx: number; ty: number; tile: TileType }>;
+  animatedWater: AnimatedWaterTile[];
+  animatedCliffs: AnimatedCliffTile[];
+}
+
+const bakedBlockCache = new Map<string, BakedTerrainBlock>();
+
+// Preallocated flat viewport buffers to eliminate per-frame string/object churn
+let vpBufMinTx = 0;
+let vpBufMinTy = 0;
+let vpBufW = 0;
+let vpBufH = 0;
+let vpTiles: TileType[] = [];
+let vpTileIds = new Int32Array(0);
+let vpElevs = new Uint8Array(0);
+let vpStairs = new Uint8Array(0); // bits 0-3 = N/S/W/E bool, bits 4-7 = N/S/W/E computed flag
+
+function ensureVpBufferSize(minTx: number, maxTx: number, minTy: number, maxTy: number) {
+  vpBufMinTx = minTx;
+  vpBufMinTy = minTy;
+  vpBufW = Math.max(1, maxTx - minTx + 1);
+  vpBufH = Math.max(1, maxTy - minTy + 1);
+  const needed = vpBufW * vpBufH;
+  if (vpTileIds.length < needed) {
+    vpTiles = new Array<TileType>(needed);
+    vpTileIds = new Int32Array(needed);
+    vpElevs = new Uint8Array(needed);
+    vpStairs = new Uint8Array(needed);
+  }
 }
 
 export function renderGameWorld(
@@ -3634,101 +3798,351 @@ export function renderGameWorld(
   ctx.fillStyle = '#090b0f';
   ctx.fillRect(0, 0, width, height);
 
+  const zoom = WORLD_RENDER_ZOOM;
+  const viewW = width / zoom;
+  const viewH = height / zoom;
+
   const shakeX = state.camera.shake > 0 ? (Math.random() - 0.5) * state.camera.shake * 8 : 0;
   const shakeY = state.camera.shake > 0 ? (Math.random() - 0.5) * state.camera.shake * 8 : 0;
-  const camX = Math.round(state.camera.x - width / 2 + shakeX);
-  const camY = Math.round(state.camera.y - height / 2 + shakeY);
+  const camX = Math.round(state.camera.x - viewW / 2 + shakeX);
+  const camY = Math.round(state.camera.y - viewH / 2 + shakeY);
 
   const startTx = Math.floor(camX / TILE_SIZE) - 1;
-  const endTx = Math.ceil((camX + width) / TILE_SIZE) + 1;
+  const endTx = Math.ceil((camX + viewW) / TILE_SIZE) + 1;
   const startTy = Math.floor(camY / TILE_SIZE) - 1;
-  const endTy = Math.ceil((camY + height) / TILE_SIZE) + 1;
+  const endTy = Math.ceil((camY + viewH) / TILE_SIZE) + 1;
   const isInViewport = (x: number, y: number, padding = 48) =>
     x >= camX - padding &&
-    x <= camX + width + padding &&
+    x <= camX + viewW + padding &&
     y >= camY - padding &&
-    y <= camY + height + padding;
+    y <= camY + viewH + padding;
   const getNpcRenderPosition = (npc: WorldNPC) => ({
     x: npc.x + (npc.vx ?? 0) * (state.npcInterpolationTime ?? 0),
     y: npc.y + (npc.vy ?? 0) * (state.npcInterpolationTime ?? 0),
   });
 
-  ctx.save();
-  ctx.translate(-camX, -camY);
-
   const isOverworld = !state.zoneKind || state.zoneKind === 'overworld';
   const regionId: RegionId = state.regionId ?? 'heartlands';
+  const zKind = state.zoneKind ?? 'overworld';
+  const zw = state.zoneBounds?.width ?? 0;
+  const zh = state.zoneBounds?.height ?? 0;
 
-  // 1. Render Terrain & Structures
-  for (let ty = startTy; ty <= endTy; ty++) {
-    for (let tx = startTx; tx <= endTx; tx++) {
+  // Populate flat O(1) viewport grid spanning all visible 8x8 blocks plus a 2-tile halo
+  const bMinX = Math.floor(startTx / BLOCK_TILES);
+  const bMaxX = Math.floor(endTx / BLOCK_TILES);
+  const bMinY = Math.floor(startTy / BLOCK_TILES);
+  const bMaxY = Math.floor(endTy / BLOCK_TILES);
+  const snapMinTx = Math.min(startTx - 2, bMinX * BLOCK_TILES - 2);
+  const snapMaxTx = Math.max(endTx + 2, (bMaxX + 1) * BLOCK_TILES + 1);
+  const snapMinTy = Math.min(startTy - 2, bMinY * BLOCK_TILES - 2);
+  const snapMaxTy = Math.max(endTy + 2, (bMaxY + 1) * BLOCK_TILES + 1);
+
+  ensureVpBufferSize(snapMinTx, snapMaxTx, snapMinTy, snapMaxTy);
+  const rawGetElev = state.getElevation;
+  for (let ty = snapMinTy; ty <= snapMaxTy; ty++) {
+    const rowOff = (ty - vpBufMinTy) * vpBufW;
+    const outBoundsY = state.zoneBounds && (ty < 0 || ty >= zh);
+    for (let tx = snapMinTx; tx <= snapMaxTx; tx++) {
+      const idx = rowOff + (tx - vpBufMinTx);
+      const outBounds = outBoundsY || (state.zoneBounds && (tx < 0 || tx >= zw));
+      const tile: TileType = outBounds ? 'stone_wall' : state.getTile(tx, ty);
+      vpTiles[idx] = tile;
+      vpTileIds[idx] = outBounds ? -1 : getTileNumericId(tile);
+      vpElevs[idx] = isOverworld && rawGetElev ? rawGetElev(tx, ty) : 0;
+      vpStairs[idx] = 0;
+    }
+  }
+
+  const fastGetTile = (tx: number, ty: number): TileType => {
+    const lx = tx - vpBufMinTx;
+    const ly = ty - vpBufMinTy;
+    if (lx >= 0 && lx < vpBufW && ly >= 0 && ly < vpBufH) {
+      return vpTiles[ly * vpBufW + lx];
+    }
+    return state.getTile(tx, ty);
+  };
+
+  const fastGetElev = (tx: number, ty: number): ElevationLevel => {
+    if (!isOverworld || !rawGetElev) return 0;
+    const lx = tx - vpBufMinTx;
+    const ly = ty - vpBufMinTy;
+    if (lx >= 0 && lx < vpBufW && ly >= 0 && ly < vpBufH) {
+      return vpElevs[ly * vpBufW + lx] as ElevationLevel;
+    }
+    return rawGetElev(tx, ty);
+  };
+
+  const rawHasCliffStair = state.hasCliffStair;
+  const fastHasCliffStair = (tx: number, ty: number, dir: CliffDir): boolean => {
+    if (!isOverworld || !rawHasCliffStair) return false;
+    const lx = tx - vpBufMinTx;
+    const ly = ty - vpBufMinTy;
+    const bitIdx = dir === 'N' ? 0 : dir === 'S' ? 1 : dir === 'W' ? 2 : 3;
+    if (lx >= 0 && lx < vpBufW && ly >= 0 && ly < vpBufH) {
+      const idx = ly * vpBufW + lx;
+      const mask = vpStairs[idx];
+      const computedBit = 16 << bitIdx;
+      if (mask & computedBit) {
+        return (mask & (1 << bitIdx)) !== 0;
+      }
+      const res = rawHasCliffStair(tx, ty, dir);
+      vpStairs[idx] = mask | computedBit | (res ? 1 << bitIdx : 0);
+      return res;
+    }
+    return rawHasCliffStair(tx, ty, dir);
+  };
+
+  const rawIsHillRamp = state.isHillRamp;
+  const fastIsHillRamp = (tx: number, ty: number): boolean => {
+    if (!isOverworld || !rawIsHillRamp) return false;
+    return (
+      fastHasCliffStair(tx, ty, 'S') ||
+      fastHasCliffStair(tx, ty, 'N') ||
+      fastHasCliffStair(tx, ty, 'W') ||
+      fastHasCliffStair(tx, ty, 'E')
+    );
+  };
+
+  ctx.save();
+  ctx.scale(zoom, zoom);
+  ctx.translate(-camX, -camY);
+
+  // 1 & 1b. Cached 8x8 Terrain/Biome/Shore/Cliff Blocks + Lightweight Dynamic Overlays
+  const visibleBlocks: BakedTerrainBlock[] = [];
+  for (let by = bMinY; by <= bMaxY; by++) {
+    for (let bx = bMinX; bx <= bMaxX; bx++) {
+      const bStartTx = bx * BLOCK_TILES;
+      const bStartTy = by * BLOCK_TILES;
+      const bEndTx = bStartTx + BLOCK_TILES - 1;
+      const bEndTy = bStartTy + BLOCK_TILES - 1;
+
       if (
         state.zoneBounds &&
-        (tx < 0 || ty < 0 || tx >= state.zoneBounds.width || ty >= state.zoneBounds.height)
+        (bEndTx < 0 || bEndTy < 0 || bStartTx >= zw || bStartTy >= zh)
       ) {
         continue;
       }
-      const tile = state.getTile(tx, ty);
-      const px = tx * TILE_SIZE;
-      const py = ty * TILE_SIZE;
-      drawTile(ctx, tile, tx, ty, px, py, state.time, state.getTile, state.zoneKind);
 
-      if (isOverworld && state.tileHp) {
+      // Compute deterministic hash over the 12x12 neighborhood (1-tile paint halo + 1-tile neighbor check)
+      let hash = 2166136261;
+      for (let ty = bStartTy - 2; ty <= bEndTy + 2; ty++) {
+        const rowOff = (ty - vpBufMinTy) * vpBufW;
+        for (let tx = bStartTx - 2; tx <= bEndTx + 2; tx++) {
+          const idx = rowOff + (tx - vpBufMinTx);
+          const v = (vpTileIds[idx] & 0xffff) | ((vpElevs[idx] & 0x7) << 16);
+          hash = Math.imul(hash ^ v, 16777619);
+        }
+      }
+
+      const bKey = `${zKind}:${regionId}:${zw}x${zh}:${bx},${by}`;
+      let block = bakedBlockCache.get(bKey);
+      if (block) {
+        // Refresh LRU order
+        bakedBlockCache.delete(bKey);
+        bakedBlockCache.set(bKey, block);
+      }
+      if (!block || block.hash !== hash) {
+        if (!block) {
+          if (bakedBlockCache.size >= MAX_BAKED_BLOCKS) {
+            const oldest = bakedBlockCache.keys().next().value;
+            if (oldest !== undefined) bakedBlockCache.delete(oldest);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = BLOCK_PX;
+          canvas.height = BLOCK_PX;
+          const bctx = canvas.getContext('2d')!;
+          bctx.imageSmoothingEnabled = false;
+          block = {
+            key: bKey,
+            hash,
+            canvas,
+            ctx: bctx,
+            animatedTiles: [],
+            animatedWater: [],
+            animatedCliffs: [],
+          };
+          bakedBlockCache.set(bKey, block);
+        } else {
+          block.hash = hash;
+          block.animatedTiles.length = 0;
+          block.animatedWater.length = 0;
+          block.animatedCliffs.length = 0;
+        }
+
+        const bctx = block.ctx;
+        bctx.clearRect(0, 0, BLOCK_PX, BLOCK_PX);
+        bctx.save();
+        bctx.translate(-bStartTx * TILE_SIZE, -bStartTy * TILE_SIZE);
+
+        // Bake base tiles (with 1-tile halo so 5px wall shadows & side spills never clip seams)
+        for (let ty = bStartTy - 1; ty <= bEndTy + 1; ty++) {
+          for (let tx = bStartTx - 1; tx <= bEndTx + 1; tx++) {
+            if (state.zoneBounds && (tx < 0 || ty < 0 || tx >= zw || ty >= zh)) {
+              continue;
+            }
+            const tile = fastGetTile(tx, ty);
+            drawTile(bctx, tile, tx, ty, tx * TILE_SIZE, ty * TILE_SIZE, 0, fastGetTile, state.zoneKind);
+          }
+        }
+
+        if (isOverworld) {
+          drawBiomeEdgeBlending(
+            bctx,
+            bStartTx - 1,
+            bEndTx + 1,
+            bStartTy - 1,
+            bEndTy + 1,
+            fastGetTile,
+            fastGetElev
+          );
+          drawAutotiledWaterShoreline(
+            bctx,
+            bStartTx - 1,
+            bEndTx + 1,
+            bStartTy - 1,
+            bEndTy + 1,
+            fastGetTile,
+            regionId,
+            0,
+            0.0,
+            fastGetElev
+          );
+          if (rawGetElev) {
+            drawHillElevationOverlay(
+              bctx,
+              bStartTx - 1,
+              bEndTx + 1,
+              bStartTy - 1,
+              bEndTy + 1,
+              fastGetTile,
+              fastGetElev,
+              fastIsHillRamp,
+              regionId,
+              0,
+              fastHasCliffStair
+            );
+          }
+        }
+        bctx.restore();
+
+        // Collect only animated elements inside [bStartTx..bEndTx] x [bStartTy..bEndTy]
+        for (let ty = bStartTy; ty <= bEndTy; ty++) {
+          for (let tx = bStartTx; tx <= bEndTx; tx++) {
+            if (state.zoneBounds && (tx < 0 || ty < 0 || tx >= zw || ty >= zh)) {
+              continue;
+            }
+            const tile = fastGetTile(tx, ty);
+            if (tile === 'water') {
+              const nT = fastGetTile(tx, ty - 1);
+              const sT = fastGetTile(tx, ty + 1);
+              const wT = fastGetTile(tx - 1, ty);
+              const eT = fastGetTile(tx + 1, ty);
+              block.animatedWater.push({
+                tx,
+                ty,
+                nLand: nT !== 'water' && nT !== 'wood_bridge',
+                sLand: sT !== 'water' && sT !== 'wood_bridge',
+                wLand: wT !== 'water' && wT !== 'wood_bridge',
+                eLand: eT !== 'water' && eT !== 'wood_bridge',
+              });
+            } else if (ANIMATED_NON_WATER_TILES.has(tile)) {
+              block.animatedTiles.push({ tx, ty, tile });
+            }
+
+            if (isOverworld && rawGetElev) {
+              const e = fastGetElev(tx, ty);
+              if (e > 0) {
+                const eS = fastGetElev(tx, ty + 1);
+                if (eS < e && tile !== 'stone_wall' && tile !== 'wood_wall' && tile !== 'brick_wall') {
+                  const hasW = fastGetElev(tx - 1, ty) < e;
+                  const hasE = fastGetElev(tx + 1, ty) < e;
+                  const stairS = fastHasCliffStair(tx, ty, 'S');
+                  const southTile = fastGetTile(tx, ty + 1);
+                  const isWaterfall = !stairS && southTile === 'water' && !hasW && !hasE;
+                  const isMagma = !stairS && regionId === 'ashen_marches' && southTile !== 'water';
+                  if (isWaterfall || isMagma) {
+                    const leftTrim = hasW ? 2 : 0;
+                    const rightTrim = hasE ? 2 : 0;
+                    block.animatedCliffs.push({
+                      tx,
+                      ty,
+                      drop: e - eS,
+                      isWaterfall,
+                      isMagma,
+                      wx: tx * TILE_SIZE + leftTrim,
+                      ww: TILE_SIZE - leftTrim - rightTrim,
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      ctx.drawImage(block.canvas, bStartTx * TILE_SIZE, bStartTy * TILE_SIZE);
+      visibleBlocks.push(block);
+    }
+  }
+
+  // Dynamic per-frame pass ONLY for animated tiles, water glints/foam, waterfalls/magma, damage, and crops
+  for (let i = 0; i < visibleBlocks.length; i++) {
+    const blk = visibleBlocks[i];
+    if (isOverworld) {
+      for (let wi = 0; wi < blk.animatedWater.length; wi++) {
+        const w = blk.animatedWater[wi];
+        drawWaterTileAnimatedOverlay(
+          ctx,
+          w.tx,
+          w.ty,
+          w.nLand,
+          w.sLand,
+          w.wLand,
+          w.eLand,
+          regionId,
+          state.time,
+          state.timeOfDay
+        );
+      }
+      for (let ci = 0; ci < blk.animatedCliffs.length; ci++) {
+        const c = blk.animatedCliffs[ci];
+        drawCliffDynamicAccent(
+          ctx,
+          c.tx,
+          c.ty,
+          c.drop,
+          c.isWaterfall,
+          c.isMagma,
+          c.ww,
+          c.wx,
+          regionId,
+          state.time
+        );
+      }
+    }
+    for (let ai = 0; ai < blk.animatedTiles.length; ai++) {
+      const a = blk.animatedTiles[ai];
+      drawTile(ctx, a.tile, a.tx, a.ty, a.tx * TILE_SIZE, a.ty * TILE_SIZE, state.time, fastGetTile, state.zoneKind);
+    }
+  }
+
+  if (isOverworld && state.tileHp && state.tileHp.size > 0) {
+    for (let ty = startTy; ty <= endTy; ty++) {
+      for (let tx = startTx; tx <= endTx; tx++) {
         const hpObj = state.tileHp.get(`${tx},${ty}`);
         if (hpObj && hpObj.hp < hpObj.maxHp) {
-          drawStructureDamageOverlay(ctx, tile, px, py, hpObj.hp, hpObj.maxHp, tx, ty);
+          drawStructureDamageOverlay(ctx, fastGetTile(tx, ty), tx * TILE_SIZE, ty * TILE_SIZE, hpObj.hp, hpObj.maxHp, tx, ty);
         }
       }
     }
   }
 
-  // 1b. Classic 2D JRPG Landscape Pass (Organic biome blending, autotiled shorelines, terraced cliffs, stairs & waterfalls)
-  if (isOverworld) {
-    drawBiomeEdgeBlending(
-      ctx,
-      startTx,
-      endTx,
-      startTy,
-      endTy,
-      state.getTile,
-      state.getElevation
-    );
-    drawAutotiledWaterShoreline(
-      ctx,
-      startTx,
-      endTx,
-      startTy,
-      endTy,
-      state.getTile,
-      regionId,
-      state.time,
-      state.timeOfDay,
-      state.getElevation
-    );
-    if (state.getElevation) {
-      drawHillElevationOverlay(
-        ctx,
-        startTx,
-        endTx,
-        startTy,
-        endTy,
-        state.getTile,
-        state.getElevation,
-        state.isHillRamp ?? (() => false),
-        regionId,
-        state.time,
-        state.hasCliffStair
-      );
-    }
-
-    // Crops drawn after terrain blending so shoots stay crisp above soil
-    if (state.crops.size > 0) {
-      for (let ty = startTy; ty <= endTy; ty++) {
-        for (let tx = startTx; tx <= endTx; tx++) {
-          const crop = state.crops.get(`${tx},${ty}`);
-          if (crop) {
-            drawCrop(ctx, crop, tx * TILE_SIZE, ty * TILE_SIZE);
-          }
+  if (isOverworld && state.crops.size > 0) {
+    for (let ty = startTy; ty <= endTy; ty++) {
+      for (let tx = startTx; tx <= endTx; tx++) {
+        const crop = state.crops.get(`${tx},${ty}`);
+        if (crop) {
+          drawCrop(ctx, crop, tx * TILE_SIZE, ty * TILE_SIZE);
         }
       }
     }
@@ -3756,7 +4170,7 @@ export function renderGameWorld(
         gx,
         gy,
         state.time,
-        state.getTile,
+        fastGetTile,
         state.zoneKind
       );
       ctx.globalAlpha = 1;
@@ -3767,7 +4181,7 @@ export function renderGameWorld(
   const visibleTrees: ResourceNode[] = [];
   const isNodeSnowy = (n: ResourceNode) => {
     if (state.weather === 'frost_gale') return true;
-    const tile = state.getTile(n.tx, n.ty);
+    const tile = fastGetTile(n.tx, n.ty);
     return tile === 'snow_ground' || tile === 'snow_path' || tile === 'frost_marsh' || tile === 'ice_sheet';
   };
   if (state.nodeMap) {
@@ -3778,9 +4192,9 @@ export function renderGameWorld(
         if (isTreeNodeType(node.type)) {
           visibleTrees.push(node);
         } else {
-          const nodeElev = isOverworld && state.getElevation ? state.getElevation(node.tx, node.ty) : 0;
+          const nodeElev = isOverworld && rawGetElev ? fastGetElev(node.tx, node.ty) : 0;
           const onSouthCliff =
-            nodeElev > 0 && state.getElevation ? state.getElevation(node.tx, node.ty + 1) < nodeElev : false;
+            nodeElev > 0 && rawGetElev ? fastGetElev(node.tx, node.ty + 1) < nodeElev : false;
           const lift = onSouthCliff ? 9 : nodeElev * 2;
           if (lift > 0) {
             ctx.save();
@@ -3808,15 +4222,30 @@ export function renderGameWorld(
   // 2b. Physical Ground Drop Sprites
   for (const drop of state.drops) {
     if (!isInViewport(drop.x, drop.y, 18)) continue;
-    const bob = Math.sin(state.time * 4.5 + drop.x * 0.1) * 2.5;
+    const bob = Math.sin(state.time * 4.2 + drop.x * 0.1) * 2.4;
     const sprite = getSpriteCanvas(NAMED_SPRITES[drop.spriteKey] || NAMED_SPRITES.gold_coin);
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.fillRect(Math.round(drop.x - 6), Math.round(drop.y + 6), 12, 3);
-    ctx.fillStyle = drop.kind === 'soul_shard' ? 'rgba(182, 120, 219, 0.25)' : 'rgba(247, 214, 109, 0.22)';
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
     ctx.beginPath();
-    ctx.arc(drop.x, drop.y + bob, 9, 0, Math.PI * 2);
+    ctx.ellipse(drop.x, drop.y + 8, 7, 2.5, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.drawImage(sprite, Math.round(drop.x - 8), Math.round(drop.y - 8 + bob), 16, 16);
+    const isSoul = drop.kind === 'soul_shard';
+    ctx.fillStyle = isSoul ? 'rgba(182, 120, 219, 0.28)' : 'rgba(247, 214, 109, 0.24)';
+    ctx.beginPath();
+    ctx.arc(drop.x, drop.y + bob, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = isSoul ? 'rgba(225, 190, 255, 0.22)' : 'rgba(255, 240, 178, 0.2)';
+    ctx.beginPath();
+    ctx.arc(drop.x, drop.y + bob, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.drawImage(sprite, Math.round(drop.x - 9), Math.round(drop.y - 9 + bob), 18, 18);
+    const glint = Math.sin(state.time * 6 + drop.x * 0.23 + drop.y * 0.17);
+    if (glint > 0.72) {
+      const gx = Math.round(drop.x + 4);
+      const gy = Math.round(drop.y - 5 + bob);
+      ctx.fillStyle = isSoul ? '#f3dcff' : '#fff7cc';
+      ctx.fillRect(gx - 2, gy, 5, 1);
+      ctx.fillRect(gx, gy - 2, 1, 5);
+    }
   }
 
   // 2c. Commandos-Style Vision Cones in Stealth Mode (Ground Projection)
@@ -3837,7 +4266,7 @@ export function renderGameWorld(
       const pts: Array<{ x: number; y: number }> = [];
       for (let r = 0; r <= rays; r++) {
         const a = look - halfAngle + (halfAngle * 2 * r) / rays;
-        const hit = castVisionRay(ox, oy, a, range, state.getTile, 8);
+        const hit = castVisionRay(ox, oy, a, range, fastGetTile, 8);
         pts.push({ x: hit.x, y: hit.y });
       }
       return pts;
@@ -3846,7 +4275,7 @@ export function renderGameWorld(
     for (const npc of state.npcs) {
       if (npc.recruited || npc.dead || npc.faction === 'patron') continue;
       const position = getNpcRenderPosition(npc);
-      if (Math.abs(position.x - state.player.x) > width * 0.75 || Math.abs(position.y - state.player.y) > height * 0.75) {
+      if (Math.abs(position.x - state.player.x) > viewW * 0.75 || Math.abs(position.y - state.player.y) > viewH * 0.75) {
         continue;
       }
       const params = getNpcVisionParams(npc);
@@ -3860,7 +4289,7 @@ export function renderGameWorld(
         range,
         state.player.x,
         state.player.y,
-        state.getTile
+        fastGetTile
       );
       stealthCones.push({
         ox: position.x,
@@ -3873,7 +4302,7 @@ export function renderGameWorld(
     }
 
     for (const en of state.enemies) {
-      if (Math.abs(en.x - state.player.x) > width * 0.75 || Math.abs(en.y - state.player.y) > height * 0.75) {
+      if (Math.abs(en.x - state.player.x) > viewW * 0.75 || Math.abs(en.y - state.player.y) > viewH * 0.75) {
         continue;
       }
       const params = getEnemyVisionParams(en);
@@ -3889,7 +4318,7 @@ export function renderGameWorld(
           range,
           state.player.x,
           state.player.y,
-          state.getTile
+          fastGetTile
         );
       stealthCones.push({
         ox: en.x,
@@ -4126,24 +4555,27 @@ export function renderGameWorld(
         const mSprite = getSpriteCanvas(
           isValidSpriteGrid(customMount) ? customMount : NAMED_SPRITES[m.mountId] || NAMED_SPRITES.ashwood_steed
         );
-        ctx.fillStyle = 'rgba(0,0,0,0.4)';
-        ctx.fillRect(m.x - 13, m.y + 10, 26, 6);
+        const idleBreath = Math.sin(state.time * 2.2 + m.x * 0.04) * 0.5;
+        ctx.fillStyle = 'rgba(0,0,0,0.42)';
+        ctx.beginPath();
+        ctx.ellipse(m.x, m.y + 12, 15, 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
         ctx.save();
-        ctx.translate(Math.round(m.x), Math.round(m.y));
+        ctx.translate(Math.round(m.x), Math.round(m.y + idleBreath));
         ctx.scale(m.facing, 1);
-        ctx.drawImage(mSprite, -18, -16, 36, 36);
+        ctx.drawImage(mSprite, -20, -19, 40, 40);
         ctx.restore();
 
         if (state.nearestMountId === m.id) {
           ctx.strokeStyle = '#f7d66d';
           ctx.lineWidth = 1.5;
-          ctx.strokeRect(m.x - 18, m.y - 16, 36, 34);
+          ctx.strokeRect(m.x - 20, m.y - 18, 40, 36);
           ctx.fillStyle = '#0d0f14';
-          ctx.fillRect(m.x - 50, m.y - 34, 100, 14);
+          ctx.fillRect(m.x - 50, m.y - 36, 100, 14);
           ctx.fillStyle = '#f7d66d';
           ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(m.ownerId ? `[V] Mount ${m.name.split(' ')[0]}` : `Stable: ${m.name}`, m.x, m.y - 24);
+          ctx.fillText(m.ownerId ? `[V] Mount ${m.name.split(' ')[0]}` : `Stable: ${m.name}`, m.x, m.y - 26);
         }
       },
     });
@@ -4455,6 +4887,13 @@ export function renderGameWorld(
           ctx.fillStyle = '#598c4e';
           ctx.fillRect(col.x - 13, colHpY + 1, Math.round(26 * (col.hp / col.maxHp)), 2);
         }
+        if (col.stance === 'follow_hero') {
+          const markY = isColDwarf ? col.y - 23 : col.y - 38;
+          ctx.fillStyle = '#141013';
+          ctx.fillRect(Math.round(col.x) - 3, Math.round(markY) - 3, 6, 6);
+          ctx.fillStyle = '#f2cf78';
+          ctx.fillRect(Math.round(col.x) - 2, Math.round(markY) - 2, 4, 4);
+        }
       },
     });
   }
@@ -4565,7 +5004,9 @@ export function renderGameWorld(
         });
         const isRemoteDwarf = rp.race === 'dwarf';
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
-        ctx.fillRect(rp.x - 10, rp.y + 10, 20, 5);
+        ctx.beginPath();
+        ctx.ellipse(rp.x, rp.y + 12, isRemoteDwarf ? 9 : 11, 3.8, 0, 0, Math.PI * 2);
+        ctx.fill();
         ctx.save();
         if (rp.stealthing) ctx.globalAlpha = 0.55;
         ctx.translate(Math.round(rp.x), Math.round(rp.y));
@@ -4574,6 +5015,7 @@ export function renderGameWorld(
           view: rp.facing < 0 ? 'left' : 'right',
           swingTimer: rp.swingTimer,
           blocking: rp.blocking,
+          time: state.time,
         });
         ctx.restore();
         ctx.fillStyle = '#f7d66d';
@@ -4601,8 +5043,18 @@ export function renderGameWorld(
       const isPlayerDwarf = p.race === 'dwarf';
       const view: PaperDollView = p.facingView ?? (p.facing < 0 ? 'left' : 'right');
 
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      ctx.fillRect(p.x - 10, p.y + 10, 20, 5);
+      ctx.fillStyle = 'rgba(0,0,0,0.44)';
+      ctx.beginPath();
+      ctx.ellipse(
+        p.x,
+        p.y + (isMounted ? 13 : 12),
+        isMounted ? 16 : isPlayerDwarf ? 9.5 : 11,
+        isMounted ? 4.8 : 3.8,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
 
       const timedActionOpt = p.timedAction
         ? {
@@ -4625,11 +5077,26 @@ export function renderGameWorld(
         const mSprite = getSpriteCanvas(
           isValidSpriteGrid(customMount) ? customMount : NAMED_SPRITES[p.activeMount]
         );
+        const mountBob = p.isMoving
+          ? Math.abs(Math.sin(p.walkPhase * 11)) * 2.2
+          : Math.sin(state.time * 2.3) * 0.5;
+        const mountTilt = p.isMoving ? Math.cos(p.walkPhase * 11) * 0.045 : 0;
+        if (p.isMoving) {
+          for (let di = 0; di < 2; di++) {
+            const age = (state.time * 4.5 + di * 0.5) % 1;
+            const dx = -p.facing * (12 + age * 14);
+            const dy = 11 - age * 4;
+            ctx.fillStyle = `rgba(196, 178, 146, ${(1 - age) * 0.42})`;
+            ctx.fillRect(Math.round(dx), Math.round(dy), 3, 2);
+          }
+        }
         ctx.save();
+        ctx.translate(0, -Math.round(mountBob));
         ctx.scale(p.facing, 1);
-        ctx.drawImage(mSprite, -18, -10, 36, 36);
+        ctx.rotate(mountTilt);
+        ctx.drawImage(mSprite, -21, -14, 42, 42);
         ctx.restore();
-        ctx.translate(0, -10);
+        ctx.translate(0, -11 - Math.round(mountBob * 0.85));
         drawPaperDoll(ctx, spec, {
           view,
           baseViewGrids: p.paperDollViews,
@@ -4708,18 +5175,29 @@ export function renderGameWorld(
         ctx.stroke();
       }
 
-      // Weapon swing visual (thrust for spear/knuckles/dagger, wide arc for sword/axe/mace, plus dual-wield offhand)
+      // Weapon swing visual (thrust trail for spear/knuckles/dagger, layered arc for sword/axe/mace, plus dual-wield offhand)
       if (p.swingTimer > 0) {
         const progress = 1 - p.swingTimer / Math.max(0.05, p.swingDuration);
+        const fade = Math.max(0.15, 1 - Math.abs(progress - 0.5) * 1.4);
         const wKind = p.weaponKind ?? 'sword';
         const wSprite = getSpriteCanvas(isValidSpriteGrid(p.weaponSprite) ? p.weaponSprite : NAMED_SPRITES.sword);
         const swingCenterY = isPlayerDwarf ? p.y + 3 : p.y;
-        const wDrawSize = isPlayerDwarf ? 15 : 22;
+        const wDrawSize = isPlayerDwarf ? 16 : 24;
 
         if (wKind === 'spear' || wKind === 'knuckles' || wKind === 'dagger') {
           const reachDist =
             (wKind === 'spear' ? 16 + Math.sin(progress * Math.PI) * 26 : 14 + Math.sin(progress * Math.PI) * 14) *
             (isPlayerDwarf ? 0.72 : 1);
+          // Thrust streak lines
+          ctx.save();
+          ctx.strokeStyle = `rgba(255, 240, 196, ${0.55 * fade})`;
+          ctx.lineWidth = wKind === 'spear' ? 2.5 : 2;
+          ctx.beginPath();
+          ctx.moveTo(p.x + Math.cos(p.aimAngle) * (reachDist * 0.35), swingCenterY + Math.sin(p.aimAngle) * (reachDist * 0.35));
+          ctx.lineTo(p.x + Math.cos(p.aimAngle) * (reachDist + 6), swingCenterY + Math.sin(p.aimAngle) * (reachDist + 6));
+          ctx.stroke();
+          ctx.restore();
+
           ctx.save();
           ctx.translate(p.x + Math.cos(p.aimAngle) * reachDist, swingCenterY + Math.sin(p.aimAngle) * reachDist);
           ctx.rotate(p.aimAngle + Math.PI / 4);
@@ -4728,18 +5206,33 @@ export function renderGameWorld(
         } else {
           const swingOffset = (progress - 0.5) * (wKind === 'axe' || wKind === 'mace' ? 1.9 : 1.6);
           const angle = p.aimAngle + swingOffset;
-          const swingRadius = isPlayerDwarf ? 13 : 19;
+          const swingRadius = isPlayerDwarf ? 14 : 20;
+          const arcR = isPlayerDwarf ? 19 : 27;
+
+          // Multi-layered crescent slash trail
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.strokeStyle =
+            wKind === 'axe'
+              ? `rgba(224, 85, 69, ${0.38 * fade})`
+              : `rgba(247, 214, 109, ${0.38 * fade})`;
+          ctx.lineWidth = wKind === 'axe' || wKind === 'mace' ? 7 : 5.5;
+          ctx.beginPath();
+          ctx.arc(p.x, swingCenterY, arcR, p.aimAngle - 0.95, angle + 0.12);
+          ctx.stroke();
+
+          ctx.strokeStyle = `rgba(255, 248, 224, ${0.82 * fade})`;
+          ctx.lineWidth = wKind === 'axe' || wKind === 'mace' ? 2.2 : 1.8;
+          ctx.beginPath();
+          ctx.arc(p.x, swingCenterY, arcR + 1.5, Math.max(p.aimAngle - 0.9, angle - 0.85), angle + 0.14);
+          ctx.stroke();
+          ctx.restore();
+
           ctx.save();
           ctx.translate(p.x + Math.cos(angle) * swingRadius, swingCenterY + Math.sin(angle) * swingRadius);
           ctx.rotate(angle + Math.PI / 4);
           ctx.drawImage(wSprite, -wDrawSize / 2, -wDrawSize / 2, wDrawSize, wDrawSize);
           ctx.restore();
-
-          ctx.strokeStyle = wKind === 'axe' ? 'rgba(224, 85, 69, 0.55)' : 'rgba(247, 214, 109, 0.55)';
-          ctx.lineWidth = wKind === 'axe' || wKind === 'mace' ? 4 : 3;
-          ctx.beginPath();
-          ctx.arc(p.x, swingCenterY, isPlayerDwarf ? 18 : 26, p.aimAngle - 0.9, p.aimAngle + 0.9);
-          ctx.stroke();
         }
 
         // Dual-wield offhand counter-slash
@@ -4748,24 +5241,32 @@ export function renderGameWorld(
           const oKind = p.offhandWeaponKind ?? 'dagger';
           const oOffset = (0.5 - progress) * (oKind === 'axe' || oKind === 'mace' ? 1.7 : 1.45);
           const oAngle = p.aimAngle + oOffset;
-          const oSize = isPlayerDwarf ? 13 : 20;
+          const oSize = isPlayerDwarf ? 14 : 21;
           ctx.save();
-          ctx.translate(p.x + Math.cos(oAngle) * (isPlayerDwarf ? 11 : 16), swingCenterY + Math.sin(oAngle) * (isPlayerDwarf ? 11 : 16));
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = `rgba(116, 218, 247, ${0.42 * fade})`;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(p.x, swingCenterY, isPlayerDwarf ? 15 : 22, p.aimAngle - 0.72, p.aimAngle + 0.72);
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(232, 250, 255, ${0.78 * fade})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(p.x, swingCenterY, isPlayerDwarf ? 16 : 23, p.aimAngle - 0.55, p.aimAngle + 0.55);
+          ctx.stroke();
+          ctx.restore();
+          ctx.save();
+          ctx.translate(p.x + Math.cos(oAngle) * (isPlayerDwarf ? 11 : 17), swingCenterY + Math.sin(oAngle) * (isPlayerDwarf ? 11 : 17));
           ctx.rotate(oAngle + Math.PI / 4);
           ctx.drawImage(owSprite, -oSize / 2, -oSize / 2, oSize, oSize);
           ctx.restore();
-          ctx.strokeStyle = 'rgba(130, 224, 245, 0.48)';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(p.x, swingCenterY, isPlayerDwarf ? 15 : 21, p.aimAngle - 0.7, p.aimAngle + 0.7);
-          ctx.stroke();
         }
       }
 
       if (p.blocking) {
         const blockCenterY = isPlayerDwarf ? p.y + 3 : p.y;
-        const blockDist = isPlayerDwarf ? 9 : 14;
-        const blockSize = isPlayerDwarf ? 12 : 18;
+        const blockDist = isPlayerDwarf ? 10 : 15;
+        const blockSize = isPlayerDwarf ? 14 : 20;
         const bx = p.x + Math.cos(p.aimAngle) * blockDist;
         const by = blockCenterY + Math.sin(p.aimAngle) * blockDist;
         if (isValidSpriteGrid(p.shieldSprite)) {
@@ -4787,11 +5288,20 @@ export function renderGameWorld(
           ctx.restore();
         }
         if (p.parryWindow > 0) {
-          ctx.strokeStyle = '#f7d66d';
+          const parryR = isPlayerDwarf ? 14 : 21;
+          ctx.strokeStyle = 'rgba(247, 214, 109, 0.88)';
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(p.x, blockCenterY, isPlayerDwarf ? 13 : 20, 0, Math.PI * 2);
+          ctx.arc(p.x, blockCenterY, parryR, 0, Math.PI * 2);
           ctx.stroke();
+          ctx.fillStyle = '#fff5cc';
+          for (let si = 0; si < 4; si++) {
+            const sa = state.time * 6 + (si * Math.PI) / 2;
+            const sx = Math.round(p.x + Math.cos(sa) * parryR);
+            const sy = Math.round(blockCenterY + Math.sin(sa) * parryR);
+            ctx.fillRect(sx - 1, sy, 3, 1);
+            ctx.fillRect(sx, sy - 1, 1, 3);
+          }
         }
       }
     },
@@ -4977,11 +5487,11 @@ export function renderGameWorld(
 
     lctx.globalCompositeOperation = 'destination-out';
     const cutLight = (wx: number, wy: number, radius: number) => {
-      const sx = (wx - camX) / 2;
-      const sy = (wy - camY) / 2;
+      const sx = ((wx - camX) * zoom) / 2;
+      const sy = ((wy - camY) * zoom) / 2;
       // Lightmap pixels are half-resolution; rounding to two pixels keeps the
       // stamp cache small while preserving the original soft light falloff.
-      const sr = Math.max(1, Math.round(radius / 4) * 2);
+      const sr = Math.max(1, Math.round((radius * zoom) / 4) * 2);
       if (sx + sr < 0 || sy + sr < 0 || sx - sr > lc.width || sy - sr > lc.height) return;
       const stamp = getLightStamp(sr);
       lctx.drawImage(stamp, sx - sr - 1, sy - sr - 1);
@@ -5004,11 +5514,11 @@ export function renderGameWorld(
       for (let tx = startTx - 6; tx <= endTx + 6; tx++) {
         if (
           state.zoneBounds &&
-          (tx < 0 || ty < 0 || tx >= state.zoneBounds.width || ty >= state.zoneBounds.height)
+          (tx < 0 || ty < 0 || tx >= zw || ty >= zh)
         ) {
           continue;
         }
-        const t = state.getTile(tx, ty);
+        const t = fastGetTile(tx, ty);
         if (t === 'hearth') {
           cutLight(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 260 + Math.sin(state.time * 6) * 8);
         } else if (t === 'campfire') {
@@ -5054,6 +5564,54 @@ export function renderGameWorld(
     lastLightmapUpdate = state.time;
   }
   if (lctx) ctx.drawImage(lc, 0, 0, width, height);
+
+  // 6b. Warm Amber Firelight & Arcane Waystone Radiance Pools (darkness/twilight/dungeon atmosphere)
+  {
+    const isDarkAtmosphere =
+      state.zoneKind === 'dungeon' ||
+      state.weather === 'blood_moon' ||
+      state.weather === 'fog' ||
+      state.timeOfDay > 0.5 ||
+      state.timeOfDay < 0.08;
+    if (isDarkAtmosphere) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const drawWarmPool = (wx: number, wy: number, radius: number, tone: 'ember' | 'arcane') => {
+        const sx = (wx - camX) * zoom;
+        const sy = (wy - camY) * zoom;
+        const r = Math.max(24, Math.round((radius * zoom) / 16) * 16);
+        if (sx + r < 0 || sy + r < 0 || sx - r > width || sy - r > height) return;
+        const stamp = getTintGlowStamp(r, tone);
+        ctx.drawImage(stamp, Math.round(sx - r - 1), Math.round(sy - r - 1));
+      };
+
+      for (let ty = startTy - 4; ty <= endTy + 4; ty++) {
+        for (let tx = startTx - 4; tx <= endTx + 4; tx++) {
+          if (
+            state.zoneBounds &&
+            (tx < 0 || ty < 0 || tx >= zw || ty >= zh)
+          ) {
+            continue;
+          }
+          const t = fastGetTile(tx, ty);
+          if (t === 'hearth') {
+            drawWarmPool(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 176, 'ember');
+          } else if (
+            t === 'campfire' ||
+            t === 'bakery_oven' ||
+            t === 'torch_post' ||
+            t === 'iron_lantern' ||
+            t === 'candelabra'
+          ) {
+            drawWarmPool(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 128, 'ember');
+          } else if (t === 'region_gate') {
+            drawWarmPool(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, 112, 'arcane');
+          }
+        }
+      }
+      ctx.restore();
+    }
+  }
 
   // 7. Persistent Weather Overlay (Overworld only: Rain / Fog / Frost / Blood Moon)
   if (!state.zoneKind || state.zoneKind === 'overworld') {
@@ -5176,6 +5734,7 @@ export function renderGameWorld(
 
   // 8. Stealth Tactical Cone Outlines & Floating Combat Text (above darkness for readability)
   ctx.save();
+  ctx.scale(zoom, zoom);
   ctx.translate(-camX, -camY);
   if (state.player.stealthing && stealthCones.length > 0) {
     for (const cone of stealthCones) {
@@ -5196,28 +5755,28 @@ export function renderGameWorld(
       ctx,
       camX,
       camY,
-      width,
-      height,
+      viewW,
+      viewH,
       state.time,
       state.timeOfDay,
       state.weather,
       regionId
     );
-    if (state.showHillStairIndicators !== false && state.getElevation && state.hasCliffStair) {
+    if (state.showHillStairIndicators !== false && rawGetElev && rawHasCliffStair) {
       drawHillStairIndicators(
         ctx,
         startTx,
         endTx,
         startTy,
         endTy,
-        state.getElevation,
-        state.hasCliffStair,
+        fastGetElev,
+        fastHasCliffStair,
         state.player.x,
         state.player.y,
         state.time,
         state.timeOfDay,
         state.cliffStairHint,
-        state.getTile
+        fastGetTile
       );
     }
   }
@@ -5245,7 +5804,7 @@ export function renderGameWorld(
   if (!state.zoneKind || state.zoneKind === 'overworld') {
     for (let ty = startTy - 1; ty <= endTy + 1; ty++) {
       for (let tx = startTx - 1; tx <= endTx + 1; tx++) {
-        const tileKind = state.getTile(tx, ty);
+        const tileKind = fastGetTile(tx, ty);
         if (tileKind === 'hearth' || tileKind === 'region_gate') {
           const cx = tx * TILE_SIZE + 16;
           const cy = ty * TILE_SIZE + 18;

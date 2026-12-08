@@ -1306,6 +1306,119 @@ function drawCliffWaterfall(
 }
 
 /**
+ * Lightweight per-frame animated overlay for cached water tiles (lapping shoreline foam
+ * and daytime deep-water sparkle) without re-drawing static banks, shelves, or reeds.
+ */
+export function drawWaterTileAnimatedOverlay(
+  ctx: CanvasRenderingContext2D,
+  tx: number,
+  ty: number,
+  nLand: boolean,
+  sLand: boolean,
+  wLand: boolean,
+  eLand: boolean,
+  regionId: RegionId,
+  time: number,
+  timeOfDay: number
+) {
+  const pal = getProvinceCliffPalette(regionId);
+  const px = tx * TILE_PX;
+  const py = ty * TILE_PX;
+
+  // Base subtle animated wave ripples (replaces drawTile water flicker cleanly)
+  const wave = Math.sin(time * 2.4 + tx * 0.8 + ty * 0.6);
+  const wShift = Math.round(wave * 2);
+  if (!nLand && !sLand && !wLand && !eLand) {
+    ctx.fillStyle = wave > 0.15 ? '#2b587a' : '#1b3b54';
+    ctx.fillRect(px + 4, py + 7 + wShift, 9, 1);
+    ctx.fillRect(px + 17, py + 21 - wShift, 8, 1);
+    ctx.fillStyle = '#4888b3';
+    ctx.fillRect(px + 6 + (wShift > 0 ? 2 : 0), py + 7 + wShift, 3, 1);
+    ctx.fillRect(px + 19, py + 21 - wShift, 2, 1);
+
+    if (timeOfDay > 0.22 && timeOfDay < 0.78) {
+      const glintPhase = (tx * 17 + ty * 31 + Math.floor(time * 2.6)) % 19;
+      if (glintPhase === 0) {
+        ctx.fillStyle = 'rgba(214, 245, 255, 0.56)';
+        const gx = px + 10 + ((tx * 7) & 11);
+        const gy = py + 10 + ((ty * 5) & 11);
+        ctx.fillRect(gx, gy, 3, 1);
+        ctx.fillRect(gx + 1, gy - 1, 1, 3);
+      }
+    }
+    return;
+  }
+
+  const foamPulse = Math.floor((time * 2.2) % 4);
+  const foamShift = ((tx + ty + foamPulse) & 3) >= 2 ? 1 : 0;
+  ctx.fillStyle = pal.waterFoam;
+  ctx.globalAlpha = 0.48;
+  if (nLand) {
+    const fy = py + 6 + foamShift;
+    ctx.fillRect(px + 2, fy, 7, 1);
+    ctx.fillRect(px + 13, fy + (foamShift ? 0 : 1), 8, 1);
+    ctx.fillRect(px + 24, fy, 6, 1);
+  }
+  if (sLand) {
+    const fy = py + 26 - foamShift;
+    ctx.fillRect(px + 3, fy, 7, 1);
+    ctx.fillRect(px + 15, fy, 6, 1);
+    ctx.fillRect(px + 24, fy, 5, 1);
+  }
+  if (wLand) {
+    const fx = px + 4 + foamShift;
+    ctx.fillRect(fx, py + 4, 1, 7);
+    ctx.fillRect(fx, py + 15, 1, 8);
+  }
+  if (eLand) {
+    const fx = px + 27 - foamShift;
+    ctx.fillRect(fx, py + 6, 1, 7);
+    ctx.fillRect(fx, py + 18, 1, 8);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/**
+ * Lightweight per-frame animated overlay for south-facing waterfalls and pulsing Ashen magma veins.
+ */
+export function drawCliffDynamicAccent(
+  ctx: CanvasRenderingContext2D,
+  tx: number,
+  ty: number,
+  drop: number,
+  isWaterfall: boolean,
+  isMagma: boolean,
+  ww: number,
+  wx: number,
+  regionId: RegionId,
+  time: number
+) {
+  const pal = getProvinceCliffPalette(regionId);
+  const px = tx * TILE_PX;
+  const py = ty * TILE_PX;
+  const wallH = drop >= 2 ? 20 : 15;
+  const wallTopY = py + TILE_PX - wallH;
+
+  if (isWaterfall) {
+    drawCliffWaterfall(ctx, px, py, wallTopY, wallH, pal, tx, time);
+    return;
+  }
+
+  if (isMagma) {
+    const h1 = terrainHash(tx, ty, 1901);
+    const pulse = 0.6 + 0.4 * Math.sin(time * 3.1 + tx * 1.7 + ty);
+    const fx = wx + 6 + Math.floor(h1 * 34);
+    if (fx < wx + ww - 5) {
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = pal.accentB;
+      ctx.fillRect(fx, wallTopY + 5, 1, 4);
+      ctx.fillRect(fx + 2, wallTopY + 7, 1, 1);
+      ctx.globalAlpha = 1;
+    }
+  }
+}
+
+/**
  * Main Final Fantasy / Chrono Trigger 2D tiered hill renderer pass.
  * Draws elevation sunlight lift, cliff-foot AO shadows & scree, striated rounded
  * terraced cliffs, province accents (vines, icicles, moss, sandstone strata, magma),

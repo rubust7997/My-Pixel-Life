@@ -9,11 +9,6 @@ import {
   Home,
   Droplets,
   Thermometer,
-  Compass,
-  Skull,
-  Flame,
-  ScrollText,
-  Leaf,
 } from 'lucide-react';
 import { CharacterSave, ChronicleEntry, HotbarSlot } from '../types/game';
 import { HudSnapshot } from '../engine/simulation';
@@ -196,7 +191,7 @@ export function GameHUD({
               <div className="rpg-hud-plate border-[#8f2420] w-full px-3.5 py-2 space-y-1 shadow-[0_6px_22px_rgba(0,0,0,0.85)]">
                 <div className="flex items-baseline justify-between gap-2">
                   <div className="min-w-0 flex items-center gap-1.5 truncate">
-                    <Skull className="w-3.5 h-3.5 text-[#f06e62] shrink-0" />
+                    <PixelHudIcon name="bestiary" size={14} className="shrink-0" />
                     <span className="font-display text-xs sm:text-sm font-bold text-[#fbe4c4] truncate">
                       {b.name}
                     </span>
@@ -252,7 +247,7 @@ export function GameHUD({
                 className={`rpg-hud-plate px-3 py-1.5 w-full max-w-[390px] flex items-center justify-between gap-2.5 text-[11px] font-mono-tabular ${toneColor}`}
               >
                 <div className="min-w-0 flex items-center gap-1.5 truncate">
-                  <Flame className="w-3.5 h-3.5 shrink-0" />
+                  <PixelHudIcon name="flame" size={14} className="shrink-0" />
                   <span className="font-display font-bold truncate text-[#f7ebd2]">{ev.title}</span>
                   <span className="text-[#6e5a42]" aria-hidden="true">·</span>
                   <span className="shrink-0">
@@ -440,6 +435,26 @@ export function GameHUD({
                 </>
               )}
             </div>
+
+            {hud.survivalBuffs.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                {hud.survivalBuffs.map((buff) => (
+                  <span
+                    key={buff.id}
+                    title={`${buff.label}: ${buff.summary}`}
+                    className={`rpg-inset px-1.5 py-0.5 text-[10px] font-mono-tabular leading-none ${
+                      buff.id === 'well_rested'
+                        ? 'text-[#9bd4f5] border-[#3d6480]'
+                        : buff.id === 'tavern_revelry'
+                          ? 'text-[#f2cf78] border-[#785c2d]'
+                          : 'text-[#f09b63] border-[#7a4526]'
+                    }`}
+                  >
+                    {buff.label} {formatCountdown(buff.remainingSec)}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -451,7 +466,7 @@ export function GameHUD({
             title="Open Chronicle & Saga Tome (M)"
             className="pointer-events-auto rpg-hud-plate px-2.5 py-1 flex items-center gap-2 text-[11px] max-w-full cursor-pointer hover:border-[#cfa15a] transition-colors"
           >
-            <ScrollText className="w-3 h-3 text-[#e6be6c] shrink-0" />
+            <PixelHudIcon name="scroll" size={13} className="shrink-0" />
             <span className="font-display font-semibold text-[#f3e3be] truncate">
               {hud.activeMainQuest.title}
             </span>
@@ -477,9 +492,9 @@ export function GameHUD({
                   type="button"
                   onClick={() => onOpenModal('atlas')}
                   title={`${hud.regionName} — Open Realm Atlas (N)`}
-                  className="font-display text-[#9bd4f5] hover:text-[#d5f0ff] inline-flex items-center gap-1 cursor-pointer"
+                  className="font-display text-[#9bd4f5] hover:text-[#d5f0ff] inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Compass className="w-3 h-3" />
+                  <PixelHudIcon name="atlas" size={13} />
                   <span>{hud.regionName}</span>
                 </button>
                 <span className="text-[#634f38]" aria-hidden="true">·</span>
@@ -530,7 +545,15 @@ export function GameHUD({
                   </>
                 )}
                 <span className="text-[#634f38]" aria-hidden="true">·</span>
-                <span>Allies {hud.colonistCount}</span>
+                <button
+                  type="button"
+                  onClick={() => onOpenModal('garrison')}
+                  title="Open Stronghold Garrison & Escort Orders (G)"
+                  className="hover:text-[#f5ead4] underline decoration-[#6e5a42]/60 underline-offset-2 cursor-pointer"
+                >
+                  Allies {hud.colonistCount}
+                  {hud.followerCount > 0 ? ` (${hud.followerCount} Escort)` : ''}
+                </button>
                 <span className="text-[#634f38]" aria-hidden="true">·</span>
                 <span className={hud.enemyCount > 0 ? 'text-[#f07167] font-semibold' : ''}>
                   Threats {hud.enemyCount}
@@ -905,7 +928,7 @@ export function GameHUD({
                   title="Open Realm Atlas & Fast Travel (N)"
                   className="rpg-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-[#9bd4f5] cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Compass className="w-3.5 h-3.5" />
+                  <PixelHudIcon name="atlas" size={14} />
                   <span>Atlas (N)</span>
                 </button>
                 <button
@@ -914,6 +937,7 @@ export function GameHUD({
                   title="Drink healing remedy, mana vial, or eat food quickly (Q)"
                   className="rpg-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-[#9fe0b0] cursor-pointer whitespace-nowrap shrink-0"
                 >
+                  <PixelHudIcon name="remedy" size={14} />
                   <span>Remedy (Q)</span>
                 </button>
                 {hud.canForageLand && onForage && (
@@ -922,13 +946,13 @@ export function GameHUD({
                     onClick={onForage}
                     disabled={hud.forageCooldown > 0}
                     title="Forage wild berries, herbs, mushrooms, or small prey from the land (Z)"
-                    className={`rpg-btn inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 ${
+                    className={`rpg-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 ${
                       hud.forageCooldown > 0
                         ? 'text-[#7c705e] opacity-65 cursor-not-allowed'
                         : 'text-[#a3e072] cursor-pointer'
                     }`}
                   >
-                    <Leaf className="w-3 h-3" />
+                    <PixelHudIcon name="forage" size={14} />
                     <span>
                       {hud.forageCooldown > 0
                         ? `Forage (${Math.ceil(hud.forageCooldown)}s)`

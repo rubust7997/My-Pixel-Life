@@ -3,7 +3,7 @@ import { Compass, MapPin, Mountain, Snowflake, Sparkles, Trees, Flame, Droplets,
 import { RegionId } from '../types/game';
 import { REGION_DEFS, REGION_ORDER } from '../engine/regions';
 import { getMonsterSettlementForRegion } from '../engine/isekaiSaga';
-import { PixelCornerRivets, PixelFiligreeRule } from './MedievalChrome';
+import { PixelCornerRivets, PixelFiligreeRule, PixelHudIcon } from './MedievalChrome';
 
 interface WorldAtlasModalProps {
   activeRegionId: RegionId;
@@ -69,7 +69,7 @@ export function WorldAtlasModal({
         <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[#4d3a24] bg-[#16110c]">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rpg-slot flex items-center justify-center shrink-0">
-              <Compass className="w-5 h-5 text-[#f0cf7b]" />
+              <PixelHudIcon name="atlas" size={22} />
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-lg font-bold text-[#f5ead4] tracking-wide truncate">
@@ -119,12 +119,78 @@ export function WorldAtlasModal({
                 E
               </span>
 
-              {/* Road & Gate Connections */}
+              {/* Cartographic Inked Terrain, Rivers, Mountain Ridges, Compass Rose & Waystone Roads */}
               <svg
                 viewBox="0 0 100 100"
                 className="absolute inset-0 w-full h-full pointer-events-none"
                 aria-hidden="true"
               >
+                {/* Aged cartography border & rhumb lines */}
+                <rect x="3" y="3" width="94" height="94" fill="none" stroke="#6b5234" strokeWidth="0.4" opacity="0.55" />
+                <rect x="4.5" y="4.5" width="91" height="91" fill="none" stroke="#473521" strokeWidth="0.25" opacity="0.5" />
+                <line x1="16" y1="84" x2="88" y2="12" stroke="#523f29" strokeWidth="0.22" opacity="0.35" />
+                <line x1="16" y1="84" x2="16" y2="10" stroke="#523f29" strokeWidth="0.22" opacity="0.3" />
+                <line x1="16" y1="84" x2="90" y2="84" stroke="#523f29" strokeWidth="0.22" opacity="0.3" />
+
+                {/* Subtle province terrain contour ellipses */}
+                <ellipse cx="50" cy="50" rx="22" ry="18" fill="none" stroke="#5e4b30" strokeWidth="0.3" strokeDasharray="0.9 1.1" opacity="0.45" />
+                <ellipse cx="22" cy="24" rx="15" ry="12" fill="none" stroke="#6c8aa3" strokeWidth="0.35" opacity="0.4" />
+                <ellipse cx="78" cy="26" rx="14" ry="11" fill="none" stroke="#547a5e" strokeWidth="0.35" opacity="0.42" />
+                <ellipse cx="24" cy="76" rx="14" ry="11" fill="none" stroke="#8a7243" strokeWidth="0.35" opacity="0.4" />
+                <ellipse cx="76" cy="76" rx="15" ry="12" fill="none" stroke="#8f4635" strokeWidth="0.35" opacity="0.45" />
+
+                {/* Winding River spanning from Frostfang foothills past Heartlands */}
+                <path
+                  d="M 16 14 Q 34 26, 40 42 T 56 58 T 74 64"
+                  fill="none"
+                  stroke="#3b5e7a"
+                  strokeWidth="0.85"
+                  opacity="0.6"
+                />
+                <path
+                  d="M 16 14 Q 34 26, 40 42 T 56 58 T 74 64"
+                  fill="none"
+                  stroke="#70a3c4"
+                  strokeWidth="0.3"
+                  opacity="0.45"
+                />
+
+                {/* Frostfang Alpine Peaks (NW) */}
+                <g stroke="#8daec9" strokeWidth="0.45" fill="none" opacity="0.65">
+                  <polyline points="8,20 12,13 16,20" />
+                  <polyline points="14,19 19,11 24,19" />
+                  <polyline points="22,20 26,14 30,20" />
+                </g>
+
+                {/* Thornmire Marsh Reeds (NE) */}
+                <g stroke="#5e996b" strokeWidth="0.4" fill="none" opacity="0.62">
+                  <path d="M 73 16 Q 76 14, 79 16 M 81 18 Q 84 16, 87 18" />
+                  <line x1="84" y1="21" x2="84" y2="17" />
+                  <line x1="86" y1="21" x2="87" y2="17.5" />
+                </g>
+
+                {/* Suncrest Terrace Ridges (SW) */}
+                <g stroke="#bda266" strokeWidth="0.4" fill="none" opacity="0.58">
+                  <polyline points="10,71 14,66 18,71" />
+                  <polyline points="17,71 21,67 25,71" />
+                </g>
+
+                {/* Ashen Volcanic Spire (SE) */}
+                <g stroke="#b8593f" strokeWidth="0.45" fill="none" opacity="0.65">
+                  <polyline points="72,88 77,80 82,88" />
+                  <path d="M 76 80 Q 77 77, 79 76" stroke="#d97b48" strokeWidth="0.35" />
+                </g>
+
+                {/* Engraved Cartographer's Compass Rose (Bottom Left Margin) */}
+                <g transform="translate(12, 88)" opacity="0.72">
+                  <circle cx="0" cy="0" r="4.8" fill="none" stroke="#8f6c3a" strokeWidth="0.35" />
+                  <polygon points="0,-5.4 1,-1.1 0,0 -1,-1.1" fill="#e8c46b" />
+                  <polygon points="0,5.4 1,1.1 0,0 -1,1.1" fill="#705531" />
+                  <polygon points="-5.4,0 -1.1,-1 0,0 -1.1,1" fill="#9c783d" />
+                  <polygon points="5.4,0 1.1,-1 0,0 1.1,1" fill="#9c783d" />
+                </g>
+
+                {/* Waystone Road & Gate Connections */}
                 {REGION_LINKS.map(([aId, bId]) => {
                   const a = REGION_DEFS[aId].mapCoords;
                   const b = REGION_DEFS[bId].mapCoords;
@@ -137,9 +203,9 @@ export function WorldAtlasModal({
                       x2={b.x}
                       y2={b.y}
                       stroke={activeEdge ? '#e8c46b' : '#634d33'}
-                      strokeWidth={activeEdge ? 0.9 : 0.55}
+                      strokeWidth={activeEdge ? 0.95 : 0.6}
                       strokeDasharray="1.8 1.4"
-                      opacity={activeEdge ? 0.95 : 0.65}
+                      opacity={activeEdge ? 0.95 : 0.7}
                     />
                   );
                 })}

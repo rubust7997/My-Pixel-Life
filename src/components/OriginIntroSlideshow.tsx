@@ -14,11 +14,10 @@ import {
   PixelFiligreeRule,
   PixelWaxSeal,
 } from './MedievalChrome';
-import introFrameRebirthImg from '../assets/images/intro_frame_rebirth_pact_1796550306478.jpg';
-import introFrameDawnImg from '../assets/images/intro_frame_isekai_dawn_1796550305744.jpg';
-
-const INTRO_FRAME_TRUCK = '/assets/aistudio/image_2026-12-06_111357774_4cf4199f.png';
-const INTRO_FRAME_PACT = '/assets/aistudio/image_2026-12-06_111627013_ea13fae8.png';
+import introFrameCrossingImg from '../assets/images/intro_scene_crossing_1796718962103.jpg';
+import introFramePatronImg from '../assets/images/intro_scene_patron_1796718962646.jpg';
+import introFrameRebirthImg from '../assets/images/intro_scene_pact_1796718964069.jpg';
+import introFrameDawnImg from '../assets/images/intro_scene_dawn_1796718964571.jpg';
 
 interface OriginIntroSlideshowProps {
   characterName?: string;
@@ -145,17 +144,17 @@ export function OriginIntroSlideshow({
         phaseLabel: 'The Passing',
         title: 'Blinding Headlights',
         subtitle: 'Midnight Highway · The Last Second',
-        imageSrc: INTRO_FRAME_TRUCK,
+        imageSrc: introFrameCrossingImg,
         imageAlt:
-          'A dark silhouette standing frozen on a night road before the blazing headlights of an oncoming white box truck',
+          'A hooded silhouette standing frozen on a rain-slick forest road before the blazing headlights of an oncoming white box truck',
         accentTone: 'headlight',
         durationSec: SCENE_DURATIONS[0],
-        captionLine: 'One step onto wet asphalt. A roaring horn. Twin walls of white fire.',
+        captionLine: 'One step onto wet stone. A roaring horn. Twin walls of white fire.',
         paragraphs: [
           'It happened in the span of a single breath. One ordinary step onto a quiet midnight road, the sudden howl of a horn, and twin walls of white fire tearing through the dark.',
           hero
-            ? `Time locked in place as the massive white truck bore down, ${hero}. No room to leap, no voice left to shout—only dazzling glare swallowing the asphalt and the end of the world you knew.`
-            : 'Time locked in place as the massive white truck bore down. No room to leap, no voice left to shout—only dazzling glare swallowing the asphalt and the end of the world you knew.',
+            ? `Time locked in place as the massive white truck bore down, ${hero}. No room to leap, no voice left to shout—only dazzling glare swallowing the road and the end of the world you knew.`
+            : 'Time locked in place as the massive white truck bore down. No room to leap, no voice left to shout—only dazzling glare swallowing the road and the end of the world you knew.',
         ],
         blessing: 'A mortal road ends in white glare and thunder.',
       },
@@ -167,9 +166,9 @@ export function OriginIntroSlideshow({
         phaseLabel: 'The Vigil',
         title: 'A Hand of Living Flame',
         subtitle: 'Aurelion · Keeper of the Last Ember',
-        imageSrc: INTRO_FRAME_PACT,
+        imageSrc: introFramePatronImg,
         imageAlt:
-          'Beside the halted white truck on the night asphalt, a towering crimson-cloaked deity wreathed in swirling fire kneels and extends a glowing golden hand to the fallen protagonist',
+          'Beside the halted white truck on the night road, a solemn crimson-cloaked ember deity kneels beside the fallen traveler silhouette and extends a palm glowing with living golden flame',
         accentTone: 'ember',
         durationSec: SCENE_DURATIONS[1],
         captionLine: '“Your story is not ash yet. Take my hand, traveler.”',
@@ -514,40 +513,40 @@ export function OriginIntroSlideshow({
           ctx.globalAlpha = opacities[0];
 
           const flare = Math.pow(p0, 2.0);
-          // Volumetric headlight bloom around both truck lamps (x=69,193, y=164)
-          const lamps = [68, 194];
+          // Volumetric headlight bloom around both oncoming truck lamps (x=110,143, y=144)
+          const lamps = [110, 143];
           for (const lx of lamps) {
-            const r = 24 + flare * 68 + Math.sin(ambientT * 28 + lx) * 2.5 * motionScale;
-            const grad = ctx.createRadialGradient(lx, 165, 2, lx, 165, r);
+            const r = 18 + flare * 56 + Math.sin(ambientT * 28 + lx) * 2.2 * motionScale;
+            const grad = ctx.createRadialGradient(lx, 144, 2, lx, 144, r);
             grad.addColorStop(0, `rgba(255, 252, 224, ${(0.28 + flare * 0.56).toFixed(3)})`);
             grad.addColorStop(0.45, `rgba(255, 236, 158, ${(0.12 + flare * 0.32).toFixed(3)})`);
             grad.addColorStop(1, 'rgba(255, 220, 120, 0)');
             ctx.fillStyle = grad;
             ctx.beginPath();
-            ctx.arc(lx, 165, r, 0, Math.PI * 2);
+            ctx.arc(lx, 144, r, 0, Math.PI * 2);
             ctx.fill();
           }
 
           // Pulsing amber cab clearance lights
           const markerPulse = 0.22 + 0.14 * Math.sin(ambientT * 9);
-          for (const mx of [70, 188]) {
-            const g = ctx.createRadialGradient(mx, 42, 1, mx, 42, 16);
+          for (const mx of [110, 144]) {
+            const g = ctx.createRadialGradient(mx, 118, 1, mx, 118, 12);
             g.addColorStop(0, `rgba(255, 178, 56, ${markerPulse.toFixed(3)})`);
             g.addColorStop(1, 'rgba(255, 140, 20, 0)');
             ctx.fillStyle = g;
-            ctx.fillRect(mx - 16, 26, 32, 32);
+            ctx.fillRect(mx - 12, 106, 24, 24);
           }
 
-          // Animated pixel headlight streak beams tearing rightwards as impact approaches
+          // Animated pixel headlight streak beams tearing forward as impact approaches
           if (!rm) {
             for (let b = 0; b < 5; b++) {
-              const angle = -0.26 + b * 0.13 + Math.sin(ambientT * 10 + b) * 0.02;
-              const len = 34 + flare * 60 + ((ambientT * 70 + b * 17) % 18);
-              ctx.strokeStyle = `rgba(255, 249, 205, ${(0.16 + flare * 0.42).toFixed(3)})`;
+              const angle = 0.72 + b * 0.14 + Math.sin(ambientT * 10 + b) * 0.02;
+              const len = 26 + flare * 52 + ((ambientT * 70 + b * 17) % 16);
+              ctx.strokeStyle = `rgba(255, 249, 205, ${(0.14 + flare * 0.36).toFixed(3)})`;
               ctx.lineWidth = 2;
               ctx.beginPath();
-              ctx.moveTo(198, 165);
-              ctx.lineTo(198 + Math.cos(angle) * len, 165 + Math.sin(angle) * len);
+              ctx.moveTo(143, 144);
+              ctx.lineTo(143 + Math.cos(angle) * len, 144 + Math.sin(angle) * len);
               ctx.stroke();
             }
           }
@@ -558,7 +557,7 @@ export function OriginIntroSlideshow({
             const seed = i * 97.3;
             const rx = ((seed * 3.1 - ambientT * (65 * motionScale)) % (W + 40) + (W + 40)) % (W + 40) - 20;
             const ry = ((seed * 5.7 + ambientT * (260 * motionScale)) % (H + 24)) - 12;
-            const inBeam = ry > 132 && ry < 208 && (rx < 105 || rx > 160);
+            const inBeam = ry > 136 && ry < 214 && rx > 86 && rx < 176;
             ctx.fillStyle = inBeam
               ? 'rgba(255, 246, 202, 0.55)'
               : 'rgba(182, 204, 232, 0.24)';
@@ -569,48 +568,45 @@ export function OriginIntroSlideshow({
           ctx.restore();
         }
 
-        // Scene II FX: Aurelion's breathing firelight, orbiting pixel fire-ring sparks, rising square embers
+        // Scene II FX: Aurelion's palm firelight, quiet headlamp shimmer, rising square embers
         if (opacities[1] > 0.02) {
           ctx.save();
           ctx.globalAlpha = opacities[1];
 
-          // Breathing amber-crimson aura around Aurelion's crown (x=154, y=104) & extended hand (x=122, y=156)
+          // Breathing amber-crimson aura around Aurelion's figure & extended burning palm (x=173, y=154)
           const pulse = 0.5 + 0.5 * Math.sin(ambientT * 4.5);
-          const auraHead = ctx.createRadialGradient(156, 102, 4, 156, 102, 74 + pulse * 14);
-          auraHead.addColorStop(0, `rgba(255, 198, 72, ${(0.18 + pulse * 0.1).toFixed(3)})`);
-          auraHead.addColorStop(0.5, `rgba(235, 84, 22, ${(0.11 + pulse * 0.06).toFixed(3)})`);
+          const auraHead = ctx.createRadialGradient(204, 144, 4, 204, 144, 58 + pulse * 12);
+          auraHead.addColorStop(0, `rgba(255, 198, 72, ${(0.12 + pulse * 0.08).toFixed(3)})`);
+          auraHead.addColorStop(0.5, `rgba(235, 84, 22, ${(0.08 + pulse * 0.05).toFixed(3)})`);
           auraHead.addColorStop(1, 'rgba(160, 24, 8, 0)');
           ctx.fillStyle = auraHead;
-          ctx.fillRect(60, 12, 190, 190);
+          ctx.fillRect(136, 76, 120, 140);
 
-          const auraHand = ctx.createRadialGradient(122, 158, 2, 122, 158, 34 + pulse * 9);
-          auraHand.addColorStop(0, `rgba(255, 240, 148, ${(0.28 + pulse * 0.14).toFixed(3)})`);
+          const auraHand = ctx.createRadialGradient(173, 154, 2, 173, 154, 30 + pulse * 8);
+          auraHand.addColorStop(0, `rgba(255, 240, 148, ${(0.3 + pulse * 0.14).toFixed(3)})`);
           auraHand.addColorStop(1, 'rgba(255, 140, 28, 0)');
           ctx.fillStyle = auraHand;
-          ctx.fillRect(76, 112, 92, 92);
+          ctx.fillRect(135, 116, 76, 76);
 
-          // Subtle rotating pixel sparks orbiting the two floating fire rings in Frame 2
-          const ringCenters: Array<[number, number, number, number]> = [
-            [205, 65, 13, 1.4],
-            [221, 136, 10, -1.8],
-          ];
-          for (const [cx, cy, rad, spd] of ringCenters) {
-            for (let s = 0; s < 5; s++) {
-              const a = ambientT * spd * motionScale + s * ((Math.PI * 2) / 5);
-              const sx = cx + Math.cos(a) * rad;
-              const sy = cy + Math.sin(a) * rad;
-              px(sx, sy, 2, 2, s % 2 === 0 ? 'rgba(255,222,102,0.85)' : 'rgba(255,112,26,0.8)');
-            }
+          // Soft idling headlamp shimmer on the halted truck
+          for (const lx of [96, 123]) {
+            const g = ctx.createRadialGradient(lx, 156, 1, lx, 156, 16 + pulse * 3);
+            g.addColorStop(0, `rgba(255, 240, 182, ${(0.14 + pulse * 0.06).toFixed(3)})`);
+            g.addColorStop(1, 'rgba(255, 210, 120, 0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(lx, 156, 18, 0, Math.PI * 2);
+            ctx.fill();
           }
 
-          // Rising crisp square pixel embers drifting upward across the night sky
-          const emberCount = rm ? 10 : 28;
+          // Rising crisp square pixel embers drifting upward from Aurelion's living flame
+          const emberCount = rm ? 10 : 26;
           for (let i = 0; i < emberCount; i++) {
-            const baseX = 112 + ((i * 37) % 136);
-            const driftX = Math.sin(ambientT * 1.9 + i * 1.3) * 9 * motionScale;
-            const ey = 216 - ((ambientT * (18 + (i % 5) * 6) * motionScale + i * 29) % 208);
+            const baseX = 152 + ((i * 29) % 58);
+            const driftX = Math.sin(ambientT * 1.9 + i * 1.3) * 8 * motionScale;
+            const ey = 166 - ((ambientT * (18 + (i % 5) * 6) * motionScale + i * 23) % 146);
             const size = i % 4 === 0 ? 3 : 2;
-            const alpha = clamp01(ey / 40) * (0.45 + 0.45 * Math.sin(ambientT * 6 + i));
+            const alpha = clamp01(ey / 38) * (0.42 + 0.45 * Math.sin(ambientT * 6 + i));
             const color =
               i % 3 === 0
                 ? `rgba(255, 232, 128, ${alpha.toFixed(2)})`
@@ -629,22 +625,30 @@ export function OriginIntroSlideshow({
           const energy = clamp01(0.25 + p2 * 0.95);
           const surge = 0.5 + 0.5 * Math.sin(ambientT * 6.5);
 
-          // Glowing golden burst at the clasped hands (center ~118, 152)
-          const claspGlow = ctx.createRadialGradient(118, 150, 2, 118, 150, 42 + energy * 28 + surge * 8);
-          claspGlow.addColorStop(0, `rgba(255, 250, 198, ${(0.28 + energy * 0.24).toFixed(3)})`);
-          claspGlow.addColorStop(0.45, `rgba(255, 188, 66, ${(0.15 + energy * 0.15).toFixed(3)})`);
+          // Glowing golden burst at the clasped hands (center ~176, 134) & offhand flame (226, 128)
+          const claspGlow = ctx.createRadialGradient(176, 134, 2, 176, 134, 38 + energy * 24 + surge * 8);
+          claspGlow.addColorStop(0, `rgba(255, 250, 198, ${(0.28 + energy * 0.22).toFixed(3)})`);
+          claspGlow.addColorStop(0.45, `rgba(255, 188, 66, ${(0.14 + energy * 0.14).toFixed(3)})`);
           claspGlow.addColorStop(1, 'rgba(255, 110, 20, 0)');
           ctx.fillStyle = claspGlow;
           ctx.beginPath();
-          ctx.arc(118, 150, 82, 0, Math.PI * 2);
+          ctx.arc(176, 134, 72, 0, Math.PI * 2);
           ctx.fill();
 
-          // Rotating golden pixel rune dots along the asphalt summoning ellipse
+          const offGlow = ctx.createRadialGradient(226, 128, 1, 226, 128, 22 + surge * 6);
+          offGlow.addColorStop(0, `rgba(255, 212, 102, ${(0.22 + surge * 0.12).toFixed(3)})`);
+          offGlow.addColorStop(1, 'rgba(255, 110, 20, 0)');
+          ctx.fillStyle = offGlow;
+          ctx.beginPath();
+          ctx.arc(226, 128, 28, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Rotating golden pixel rune dots along the cobblestone summoning ellipse (center 170, 196)
           const runeCount = rm ? 12 : 24;
           for (let i = 0; i < runeCount; i++) {
             const a = ambientT * 0.95 * motionScale + (i * Math.PI * 2) / runeCount;
-            const rx = 122 + Math.cos(a) * (70 + Math.sin(ambientT * 3 + i) * 2);
-            const ry = 198 + Math.sin(a) * 19;
+            const rx = 170 + Math.cos(a) * (74 + Math.sin(ambientT * 3 + i) * 2);
+            const ry = 196 + Math.sin(a) * 22;
             const bright = 0.4 + 0.55 * Math.sin(ambientT * 5 + i * 0.9);
             px(
               rx,
@@ -660,9 +664,9 @@ export function OriginIntroSlideshow({
           for (let i = 0; i < sparkCount; i++) {
             const cycle = ((ambientT * (0.28 + (i % 4) * 0.07) * motionScale + i * 0.13) % 1);
             const ang = cycle * Math.PI * 4 + i * 1.1;
-            const radius = 58 * (1 - cycle * 0.35) + (i % 3) * 10;
-            const sx = 122 + Math.cos(ang) * radius;
-            const sy = 204 - cycle * 194;
+            const radius = 52 * (1 - cycle * 0.35) + (i % 3) * 9;
+            const sx = 170 + Math.cos(ang) * radius;
+            const sy = 194 - cycle * 184;
             const alpha = Math.sin(cycle * Math.PI) * 0.9;
             const col =
               i % 3 === 0
@@ -681,22 +685,22 @@ export function OriginIntroSlideshow({
           ctx.save();
           ctx.globalAlpha = opacities[3];
 
-          // Gentle warm dawn rays sweeping from the upper horizon
+          // Gentle warm twilight rays sweeping from the upper valley horizon
           const dawnPulse = 0.5 + 0.5 * Math.sin(ambientT * 1.4);
-          const horizonGlow = ctx.createRadialGradient(132, 106, 6, 132, 106, 98);
-          horizonGlow.addColorStop(0, `rgba(255, 224, 140, ${(0.08 + dawnPulse * 0.07).toFixed(3)})`);
-          horizonGlow.addColorStop(0.55, `rgba(186, 128, 222, ${(0.04 + dawnPulse * 0.04).toFixed(3)})`);
+          const horizonGlow = ctx.createRadialGradient(128, 92, 6, 128, 92, 98);
+          horizonGlow.addColorStop(0, `rgba(255, 224, 140, ${(0.07 + dawnPulse * 0.06).toFixed(3)})`);
+          horizonGlow.addColorStop(0.55, `rgba(186, 128, 222, ${(0.04 + dawnPulse * 0.03).toFixed(3)})`);
           horizonGlow.addColorStop(1, 'rgba(30, 22, 58, 0)');
           ctx.fillStyle = horizonGlow;
-          ctx.fillRect(0, 0, W, 200);
+          ctx.fillRect(0, 0, W, 190);
 
-          // Shimmering arcane rune waystone pulse (right-mid ridge in Frame 4)
+          // Shimmering arcane rune waystone pulse (center-left cliff edge x=116, y=194 in Frame 4)
           const stonePulse = 0.5 + 0.5 * Math.sin(ambientT * 3.1);
-          const stoneGlow = ctx.createRadialGradient(212, 166, 1, 212, 166, 22 + stonePulse * 8);
-          stoneGlow.addColorStop(0, `rgba(130, 232, 255, ${(0.22 + stonePulse * 0.18).toFixed(3)})`);
+          const stoneGlow = ctx.createRadialGradient(116, 194, 1, 116, 194, 24 + stonePulse * 8);
+          stoneGlow.addColorStop(0, `rgba(130, 232, 255, ${(0.24 + stonePulse * 0.18).toFixed(3)})`);
           stoneGlow.addColorStop(1, 'rgba(110, 205, 255, 0)');
           ctx.fillStyle = stoneGlow;
-          ctx.fillRect(178, 132, 68, 68);
+          ctx.fillRect(82, 160, 68, 68);
 
           // Twinkling stars high in the indigo isekai sky
           const stars: Array<[number, number]> = [
@@ -708,12 +712,12 @@ export function OriginIntroSlideshow({
             px(sx, sy, 2, 2, `rgba(255, 246, 214, ${tw.toFixed(2)})`);
           }
 
-          // Trailing ember sparks drifting rightward off the reborn traveler's cloak shoulders
+          // Trailing ember sparks drifting leftward off the reborn traveler's cloak
           const cloakSparks = rm ? 6 : 16;
           for (let i = 0; i < cloakSparks; i++) {
             const phase = (ambientT * (0.24 + (i % 3) * 0.06) * motionScale + i * 0.17) % 1;
-            const sx = 64 + phase * 116;
-            const sy = 166 - phase * 42 + Math.sin(phase * 8 + i) * 7;
+            const sx = 66 - phase * 48;
+            const sy = 198 - phase * 24 + Math.sin(phase * 8 + i) * 6;
             const alpha = Math.sin(phase * Math.PI) * 0.85;
             px(
               sx,
@@ -884,7 +888,6 @@ export function OriginIntroSlideshow({
                         setFailedImages((prev) => ({ ...prev, [scene.id]: true }))
                       }
                       className="w-full h-full object-cover block select-none pointer-events-none"
-                      style={{ imageRendering: 'pixelated' }}
                     />
                   )}
                 </div>

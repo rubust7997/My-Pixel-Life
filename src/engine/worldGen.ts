@@ -271,7 +271,9 @@ export class InfiniteWorldStore {
   public seed: number;
   public regionId: RegionId = 'heartlands';
   public overrides = new Map<string, TileOverride>();
+  private overridesNum = new Map<number, TileOverride>();
   public snowTiles = new Map<string, { preTile: TileType; snowTile: TileType }>();
+  private snowTilesNum = new Map<number, { preTile: TileType; snowTile: TileType }>();
   public harvestedNodeIds = new Set<string>();
   public depletedNodes = new Map<string, number>();
   public currentWorldDay = 1;
@@ -280,7 +282,9 @@ export class InfiniteWorldStore {
   public chunkBiomes = new Map<string, BiomeType[]>();
   public chunkBaseTiles = new Map<string, TileType[]>();
   public chunkTiles = new Map<string, TileType[]>();
+  private chunkTilesNum = new Map<number, TileType[]>();
   private chunkElevations = new Map<string, Uint8Array>();
+  private chunkElevationsNum = new Map<number, Uint8Array>();
   private flattenZones: FlattenZone[] = [];
   public generatedChunks = new Set<string>();
   public generatedRegions = new Set<string>();
@@ -345,13 +349,16 @@ export class InfiniteWorldStore {
     }
     for (const ov of overrides) {
       this.overrides.set(`${ov.tx},${ov.ty}`, ov);
+      this.overridesNum.set((ov.tx + 131072) * 262144 + (ov.ty + 131072), ov);
     }
     for (const sb of snowPreTiles || []) {
       if (sb && typeof sb.tx === 'number' && typeof sb.ty === 'number') {
-        this.snowTiles.set(`${sb.tx},${sb.ty}`, {
+        const entry = {
           preTile: sb.tile,
           snowTile: sb.snowTile || 'snow_ground',
-        });
+        };
+        this.snowTiles.set(`${sb.tx},${sb.ty}`, entry);
+        this.snowTilesNum.set((sb.tx + 131072) * 262144 + (sb.ty + 131072), entry);
       }
     }
 
@@ -3884,9 +3891,10 @@ export class InfiniteWorldStore {
   }
 
   private getTileRawUnsafe(tx: number, ty: number): TileType {
-    const { cx, cy, idx } = this.getTileChunkCoords(tx, ty);
-    const arr = this.chunkTiles.get(this.getChunkKey(cx, cy));
-    return arr ? arr[idx] : 'grass';
+    const cx = tx >> 4;
+    const cy = ty >> 4;
+    const arr = this.chunkTilesNum.get((cx + 131072) * 262144 + (cy + 131072));
+    return arr ? arr[((ty & 15) << 4) | (tx & 15)] : 'grass';
   }
 
   private ensureChunkExistsBare(cx: number, cy: number) {
@@ -3912,6 +3920,7 @@ export class InfiniteWorldStore {
     this.chunkBiomes.set(key, biomes);
     this.chunkBaseTiles.set(key, baseTiles);
     this.chunkTiles.set(key, tiles);
+    this.chunkTilesNum.set((cx + 131072) * 262144 + (cy + 131072), tiles);
   }
 
   private rollNodeQuality(tx: number, ty: number): ResourceQuality {
@@ -5002,26 +5011,36 @@ export class InfiniteWorldStore {
     if (!isInsideRegionBounds(tx, ty, this.regionId, 0)) {
       return 'stone_wall';
     }
-    const key = `${tx},${ty}`;
-    const snow = this.snowTiles.get(key);
-    if (snow) return snow.snowTile;
-    const ov = this.overrides.get(key);
-    if (ov) return ov.tile;
-    const { cx, cy, idx } = this.getTileChunkCoords(tx, ty);
-    const arr = this.chunkTiles.get(this.getChunkKey(cx, cy));
-    if (arr) return arr[idx];
+    if (this.snowTilesNum.size > 0 || this.overridesNum.size > 0) {
+      const nKey = (tx + 131072) * 262144 + (ty + 131072);
+      if (this.snowTilesNum.size > 0) {
+        const snow = this.snowTilesNum.get(nKey);
+        if (snow) return snow.snowTile;
+      }
+      if (this.overridesNum.size > 0) {
+        const ov = this.overridesNum.get(nKey);
+        if (ov) return ov.tile;
+      }
+    }
+    const cx = tx >> 4;
+    const cy = ty >> 4;
+    const arr = this.chunkTilesNum.get((cx + 131072) * 262144 + (cy + 131072));
+    if (arr) return arr[((ty & 15) << 4) | (tx & 15)];
     return computeBiomeAndBaseTile(tx, ty, this.seed, this.regionId).tile;
   }
 
   public getPreSnowTile(tx: number, ty: number): TileType {
-    const key = `${tx},${ty}`;
-    const snow = this.snowTiles.get(key);
-    if (snow) return snow.preTile;
+    if (this.snowTilesNum.size > 0) {
+      const snow = this.snowTilesNum.get((tx + 131072) * 262144 + (ty + 131072));
+      if (snow) return snow.preTile;
+    }
     return this.getTile(tx, ty);
   }
 
   public isSnowCoveredTile(tx: number, ty: number): boolean {
-    if (this.snowTiles.has(`${tx},${ty}`)) return true;
+    if (this.snowTilesNum.size > 0 && this.snowTilesNum.has((tx + 131072) * 262144 + (ty + 131072))) {
+      return true;
+    }
     const tile = this.getTile(tx, ty);
     return tile === 'snow_ground' || tile === 'snow_path' || tile === 'frost_marsh' || tile === 'ice_sheet';
   }
@@ -5046,7 +5065,9 @@ export class InfiniteWorldStore {
         if (Math.hypot(dx, dy) > radius) continue;
         const nx = tx + dx;
         const ny = ty + dy;
-        const ov = this.overrides.get(`${nx},${ny}`);
+        const ov = this.overridesNum.size > 0
+          ? this.overridesNum.get((nx + 131072) * 262144 + (ny + 131072))
+          : undefined;
         const checkTile = ov ? ov.tile : this.getTileRawUnsafe(nx, ny);
         if (HEAT_MELT_TILES.has(checkTile)) return true;
       }
@@ -5056,17 +5077,20 @@ export class InfiniteWorldStore {
 
   public applySnowAt(tx: number, ty: number, allowWaterFreeze = false): boolean {
     if (!isInsideRegionBounds(tx, ty, this.regionId, 2)) return false;
-    const key = `${tx},${ty}`;
-    if (this.snowTiles.has(key)) return false;
+    const nKey = (tx + 131072) * 262144 + (ty + 131072);
+    if (this.snowTilesNum.has(nKey)) return false;
     if (this.isNearHeatSource(tx, ty, 3.6)) return false;
     const cur = this.getTile(tx, ty);
     const mapped = getSnowMappingForTile(cur, allowWaterFreeze);
     if (!mapped) return false;
-    this.snowTiles.set(key, { preTile: cur, snowTile: mapped });
+    const entry = { preTile: cur, snowTile: mapped };
+    this.snowTiles.set(`${tx},${ty}`, entry);
+    this.snowTilesNum.set(nKey, entry);
     return true;
   }
 
   public meltSnowAt(tx: number, ty: number): boolean {
+    this.snowTilesNum.delete((tx + 131072) * 262144 + (ty + 131072));
     return this.snowTiles.delete(`${tx},${ty}`);
   }
 
@@ -5088,7 +5112,10 @@ export class InfiniteWorldStore {
     for (const key of Array.from(this.snowTiles.keys())) {
       const [tx, ty] = key.split(',').map(Number);
       if (this.isNearHeatSource(tx, ty, 3.6)) {
-        if (this.snowTiles.delete(key)) melted += 1;
+        if (this.snowTiles.delete(key)) {
+          this.snowTilesNum.delete((tx + 131072) * 262144 + (ty + 131072));
+          melted += 1;
+        }
       }
     }
 
@@ -5100,7 +5127,13 @@ export class InfiniteWorldStore {
         const pickIdx = Math.floor(rng() * keys.length);
         const key = keys[pickIdx];
         keys.splice(pickIdx, 1);
-        if (this.snowTiles.delete(key)) melted += 1;
+        if (this.snowTiles.delete(key)) {
+          const comma = key.indexOf(',');
+          const stx = Number(key.slice(0, comma));
+          const sty = Number(key.slice(comma + 1));
+          this.snowTilesNum.delete((stx + 131072) * 262144 + (sty + 131072));
+          melted += 1;
+        }
       }
     }
 
@@ -5143,26 +5176,32 @@ export class InfiniteWorldStore {
   }
 
   private getChunkElevationArray(cx: number, cy: number): Uint8Array {
-    const key = this.getChunkKey(cx, cy);
-    let arr = this.chunkElevations.get(key);
+    const nKey = (cx + 131072) * 262144 + (cy + 131072);
+    let arr = this.chunkElevationsNum.get(nKey);
     if (!arr) {
-      arr = buildSmoothedChunkElevation(
-        cx,
-        cy,
-        CHUNK_SIZE,
-        this.seed,
-        this.regionId,
-        this.flattenZones
-      );
-      this.chunkElevations.set(key, arr);
+      const key = this.getChunkKey(cx, cy);
+      arr = this.chunkElevations.get(key);
+      if (!arr) {
+        arr = buildSmoothedChunkElevation(
+          cx,
+          cy,
+          CHUNK_SIZE,
+          this.seed,
+          this.regionId,
+          this.flattenZones
+        );
+        this.chunkElevations.set(key, arr);
+      }
+      this.chunkElevationsNum.set(nKey, arr);
     }
     return arr;
   }
 
   public getElevation(tx: number, ty: number): ElevationLevel {
     if (!isInsideRegionBounds(tx, ty, this.regionId, 3)) return 0;
-    const { cx, cy, idx } = this.getTileChunkCoords(tx, ty);
-    const raw = this.getChunkElevationArray(cx, cy)[idx] as ElevationLevel;
+    const cx = tx >> 4;
+    const cy = ty >> 4;
+    const raw = this.getChunkElevationArray(cx, cy)[((ty & 15) << 4) | (tx & 15)] as ElevationLevel;
     if (raw === 0) return 0;
     const tile = this.getTile(tx, ty);
     if (isLowlandForcedTile(tile)) return 0;
@@ -5204,11 +5243,14 @@ export class InfiniteWorldStore {
 
   public setTile(tx: number, ty: number, tile: TileType, hp?: number, maxHp?: number) {
     if (!isInsideRegionBounds(tx, ty, this.regionId, 2)) return;
+    const nKey = (tx + 131072) * 262144 + (ty + 131072);
     this.snowTiles.delete(`${tx},${ty}`);
+    this.snowTilesNum.delete(nKey);
     this.ensureChunkForTile(tx, ty);
     this.writeTileRaw(tx, ty, tile, hp, maxHp);
     const ov: TileOverride = { tx, ty, tile, hp, maxHp };
     this.overrides.set(`${tx},${ty}`, ov);
+    this.overridesNum.set(nKey, ov);
   }
 }
 

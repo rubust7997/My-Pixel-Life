@@ -12,6 +12,8 @@ import {
   ChestContainer,
   ChestItemEntry,
   Colonist,
+  ColonistRole,
+  ColonistStance,
   CraftHistory,
   CropPlot,
   Enemy,
@@ -47,6 +49,8 @@ import {
   SpellDef,
   StrongholdMarker,
   SupplyRequest,
+  SurvivalBuffId,
+  SurvivalBuffState,
   ThreefoldEndingId,
   TileOverride,
   TileType,
@@ -209,7 +213,7 @@ import {
 import { generateDialogue } from './offlineDM';
 import { NAMED_SPRITES } from './pixelArt';
 import { getRegionDef, isInsideRegionBounds, REGION_DEFS } from './regions';
-import { renderGameWorld, RenderState } from './renderer';
+import { renderGameWorld, RenderState, WORLD_RENDER_ZOOM } from './renderer';
 import {
   canNpcVisitTavern,
   collectTavernTaproomSpots,
@@ -248,6 +252,19 @@ import {
   isCliffMoveBlocked,
   NearestCliffStair,
 } from './terrainLandscape';
+import {
+  aggregateSurvivalBuffBonuses,
+  computeCompanionFollowSlot,
+  getActiveSurvivalBuffList,
+  getColonistStance,
+  grantSurvivalBuff,
+  rollRoadsideEncounter,
+  selectAmbientNpcRemark,
+  TAVERN_BUFF_ITEMS,
+  tendColonistWithSupplies,
+  tickColonistFieldRecovery,
+  tickSurvivalBuffs,
+} from './livingWorld';
 
 export const DAY_CYCLE_SECONDS = 600;
 
@@ -443,6 +460,8 @@ export interface HudSnapshot {
   firstFlameShards?: { order: number; instinct: number; balance: number };
   threefoldEnding?: ThreefoldEndingId | null;
   consequences?: WorldConsequences;
+  followerCount: number;
+  survivalBuffs: SurvivalBuffState[];
 }
 
 export interface SimulationCallbacks {
@@ -689,6 +708,9 @@ export class GameSimulation {
   private npcTavernCooldowns = new Map<string, number>();
   private townTavernDoorCache = new Map<string, { tx: number; ty: number }>();
   private tavernTaproomSpotsCache = new Map<string, TavernTaproomSpot[]>();
+  private survivalBuffs: Partial<Record<SurvivalBuffId, SurvivalBuffState>> = {};
+  private hearthWarmTimer = 0;
+  private roadsideEncounterTimer = 115;
 
   private emitPlayerNoise(radius: number, duration = 1.6) {
     if (this.player.stealthing) {
@@ -852,6 +874,14 @@ export class GameSimulation {
       if (catDef?.perishDays && item.freshness === undefined) {
         item.perishDays = catDef.perishDays;
         item.freshness = 100;
+      }
+    }
+    this.survivalBuffs = {};
+    if (this.worldSave.survivalBuffs) {
+      for (const [k, v] of Object.entries(this.worldSave.survivalBuffs)) {
+        if (v && v.remainingSec > 0) {
+          this.survivalBuffs[k as SurvivalBuffId] = { ...v };
+        }
       }
     }
     const eff = this.getEffectiveStats();
@@ -1695,6 +1725,9 @@ export class GameSimulation {
       );
       sfx.hit(false);
     } else {
+      if (TAVERN_BUFF_ITEMS.has(itemId)) {
+        grantSurvivalBuff(this.survivalBuffs, 'tavern_revelry');
+      }
       this.spawnFloatingText(
         this.player.x,
         this.player.y - 18,
@@ -1916,19 +1949,20 @@ export class GameSimulation {
     const braceBonus = isAnimal && this.animalBuffTimers.brace > 0 ? 7 : 0;
     const camoBonus = isAnimal && this.animalBuffTimers.camo > 0 ? 9 : 0;
     const gustBonus = isAnimal && this.animalBuffTimers.gust > 0 ? 32 : 0;
-    const rawMaxHp = s.maxHp + armorHp + (this.worldSave.threefoldEnding ? 25 : 0);
+    const buffBonuses = aggregateSurvivalBuffBonuses(this.survivalBuffs);
+    const rawMaxHp = s.maxHp + armorHp + (this.worldSave.threefoldEnding ? 25 : 0) + buffBonuses.maxHpBonus;
 
     return {
       maxHp: Math.round(rawMaxHp * oath.maxHpMult),
       defense: s.defense + armorDef + (activeShield?.armorBonus ?? 0) + mount.armorBonus + oath.defenseFlat + braceBonus + endingBonus,
-      arcana: isAnimal ? 0 : s.arcana + armorArcana + staffArcana + endingBonus,
+      arcana: isAnimal ? 0 : s.arcana + armorArcana + staffArcana + endingBonus + buffBonuses.arcanaBonus,
       stealth: s.stealth + armorStealth + mount.stealthBonus + camoBonus + endingBonus,
       mountSpeed: isAnimal ? 0 : mount.speedBonus,
       speedBonus: armorSpeed + (raceDef.speedBonus ?? 0) + (this.animalBuffTimers.howl > 0 ? 18 : 0) + gustBonus,
       carryBonus: armorCarry,
-      might: s.might + armorMight + howlBonus + endingBonus,
+      might: s.might + armorMight + howlBonus + endingBonus + buffBonuses.mightBonus,
       agility: s.agility + armorAgility + howlBonus + (this.animalBuffTimers.gust > 0 ? 3 : 0) + endingBonus,
-      warmthBonus: armorWarmth + (raceDef.coldResistBonus ?? 0) + (braceBonus > 0 ? 14 : 0),
+      warmthBonus: armorWarmth + (raceDef.coldResistBonus ?? 0) + (braceBonus > 0 ? 14 : 0) + buffBonuses.coldResistBonus,
       twoHanded,
       dualWielding,
     };
@@ -2381,7 +2415,9 @@ export class GameSimulation {
   }
 
   public addXp(amount: number) {
-    this.character.stats.xp += amount;
+    const xpMult = amount > 0 ? aggregateSurvivalBuffBonuses(this.survivalBuffs).xpMult : 1;
+    const scaled = amount > 0 ? Math.max(1, Math.round(amount * xpMult)) : amount;
+    this.character.stats.xp += scaled;
     while (this.character.stats.xp >= this.character.stats.xpToNext) {
       this.character.stats.xp -= this.character.stats.xpToNext;
       this.character.stats.level += 1;
@@ -2490,6 +2526,105 @@ export class GameSimulation {
     personalRel.status = computeRelationStatus(personalRel.affinity, personalRel.romance, personalRel.married);
     this.spawnFloatingText(npc.x, npc.y - 20, `${npc.name.split(' ')[0]} joined!`, '#63e6be', 1.15);
     this.callbacks.onChronicle(npc.name, `Pledged allegiance to your stronghold as a ${colonist.role}.`, 'npc');
+    return true;
+  }
+
+  public setColonistRole(colonistId: string, role: ColonistRole): boolean {
+    const col = this.colonists.find((c) => c.id === colonistId);
+    if (!col) return false;
+    col.role = role;
+    col.spriteKey = role;
+    this.emitHud();
+    return true;
+  }
+
+  public setColonistStance(colonistId: string, stance: ColonistStance, strongholdId?: string): boolean {
+    const col = this.colonists.find((c) => c.id === colonistId);
+    if (!col) return false;
+    col.stance = stance;
+    if (strongholdId !== undefined) {
+      col.strongholdId = strongholdId || undefined;
+    } else if (stance === 'guard_stronghold' && !col.strongholdId && this.strongholds.length > 0) {
+      let nearestSh = this.strongholds[0];
+      let bestDist = Infinity;
+      for (const sh of this.strongholds) {
+        const d = Math.hypot(sh.tx * TILE_SIZE + 16 - col.x, sh.ty * TILE_SIZE + 16 - col.y);
+        if (d < bestDist) {
+          bestDist = d;
+          nearestSh = sh;
+        }
+      }
+      col.strongholdId = nearestSh.id;
+    }
+    if (stance === 'follow_hero') {
+      const followers = this.colonists.filter((c) => getColonistStance(c) === 'follow_hero');
+      const idx = Math.max(0, followers.findIndex((c) => c.id === col.id));
+      const slot = computeCompanionFollowSlot(this.player.x, this.player.y, this.player.facing, idx, followers.length);
+      col.x = slot.x;
+      col.y = slot.y;
+      this.ensureNotStuck(col, 9);
+      this.spawnFloatingText(col.x, col.y - 20, `${col.name.split(' ')[0]} Following`, '#63e6be', 0.9);
+    } else if (stance === 'guard_stronghold') {
+      this.spawnFloatingText(col.x, col.y - 20, `${col.name.split(' ')[0]} Guarding Stronghold`, '#f7d66d', 0.9);
+    } else {
+      this.spawnFloatingText(col.x, col.y - 20, `${col.name.split(' ')[0]} Stationed at Hearth`, '#d4c3a3', 0.9);
+    }
+    this.emitHud();
+    return true;
+  }
+
+  public tendColonist(colonistId: string): { ok: boolean; message: string } {
+    const col = this.colonists.find((c) => c.id === colonistId);
+    if (!col) return { ok: false, message: 'Companion not found.' };
+    if (col.hp >= col.maxHp && col.hunger >= 95 && col.warmth >= 95 && col.morale >= 95) {
+      return { ok: true, message: `${col.name} is already hale, fed, and high in spirits.` };
+    }
+    let hpGain = 14;
+    let hungerGain = 20;
+    let warmthGain = 22;
+    let moraleGain = 10;
+    let usedSupply = 'camp encouragement';
+    if (this.consumeItem('healing_salve', 1)) {
+      hpGain = 55;
+      moraleGain = 16;
+      usedSupply = 'Healing Salve';
+    } else if (this.consumeItem('bread', 1)) {
+      hpGain = 24;
+      hungerGain = 52;
+      warmthGain = 24;
+      moraleGain = 14;
+      usedSupply = 'Bread Loaf';
+    } else if (this.consumeItem('berries', 1)) {
+      hpGain = 18;
+      hungerGain = 36;
+      warmthGain = 18;
+      moraleGain = 12;
+      usedSupply = 'Foraged Berries';
+    }
+    tendColonistWithSupplies(col, { hpGain, hungerGain, warmthGain, moraleGain });
+    sfx.catchFish();
+    this.spawnParticles(col.x, col.y - 8, '#63e6be', 6, 36);
+    this.spawnFloatingText(col.x, col.y - 20, `Tended (${usedSupply})`, '#63e6be', 0.85);
+    this.emitHud();
+    return {
+      ok: true,
+      message: `Tended ${col.name} using ${usedSupply} (HP ${Math.round(col.hp)}/${col.maxHp}).`,
+    };
+  }
+
+  public dismissColonist(colonistId: string): boolean {
+    const idx = this.colonists.findIndex((c) => c.id === colonistId);
+    if (idx < 0) return false;
+    const [col] = this.colonists.splice(idx, 1);
+    const matchingNpc = this.npcs.find((n) => n.name === col.name && n.recruited);
+    if (matchingNpc) {
+      matchingNpc.recruited = false;
+      matchingNpc.insideZoneId = undefined;
+      matchingNpc.x = col.x;
+      matchingNpc.y = col.y;
+    }
+    this.callbacks.onChronicle(col.name, 'Stepped down from active garrison duty.', 'npc');
+    this.emitHud();
     return true;
   }
 
@@ -4903,6 +5038,7 @@ export class GameSimulation {
       this.animalBuffTimers.camo = Math.max(0, this.animalBuffTimers.camo - dt);
       this.animalBuffTimers.gust = Math.max(0, this.animalBuffTimers.gust - dt);
       this.updateClockAndWeather(dt);
+      this.tickLivingWorldSystems(dt);
       this.updatePlayer(dt, canvas);
       this.updateCrops(dt);
       this.aiTickAccumulator += dt;
@@ -5026,6 +5162,9 @@ export class GameSimulation {
         }
       }
       this.decayInventoryFreshness(0.55);
+      if (sleepQuality >= 0.75) {
+        grantSurvivalBuff(this.survivalBuffs, 'well_rested', sleepQuality >= 1.0 ? 300 : 210);
+      }
     }
 
     for (const npc of this.npcs) {
@@ -5251,10 +5390,11 @@ export class GameSimulation {
 
     // Update aim angle toward mouse
     if (canvas) {
-      const camX = this.camera.x - canvas.width / 2;
-      const camY = this.camera.y - canvas.height / 2;
-      this.mouse.worldX = this.mouse.screenX + camX;
-      this.mouse.worldY = this.mouse.screenY + camY;
+      const zoom = WORLD_RENDER_ZOOM;
+      const camX = Math.round(this.camera.x - canvas.width / (2 * zoom));
+      const camY = Math.round(this.camera.y - canvas.height / (2 * zoom));
+      this.mouse.worldX = this.mouse.screenX / zoom + camX;
+      this.mouse.worldY = this.mouse.screenY / zoom + camY;
       p.aimAngle = Math.atan2(this.mouse.worldY - p.y, this.mouse.worldX - p.x);
       p.facing = Math.cos(p.aimAngle) >= 0 ? 1 : -1;
     }
@@ -5502,7 +5642,8 @@ export class GameSimulation {
 
     // Regen & Survival meters (wetness, ambient temperature, shelter, insulation)
     const postWorld = getPostEndingWorldState(this.worldSave.threefoldEnding, this.worldSave.consequences);
-    const stamRegen = (this.character.allegianceFaction === 'verdant_circle' ? 23 : 19) * postWorld.regenBonusMult;
+    const buffBonuses = aggregateSurvivalBuffBonuses(this.survivalBuffs);
+    const stamRegen = (this.character.allegianceFaction === 'verdant_circle' ? 23 : 19) * postWorld.regenBonusMult * buffBonuses.regenMult;
     p.stamina = Math.min(this.character.stats.maxStamina, p.stamina + (p.blocking ? 6 : stamRegen) * dt);
     if (this.isAnimalPlayer()) {
       p.mana = 0;
@@ -5512,10 +5653,13 @@ export class GameSimulation {
     } else {
       p.mana = Math.min(
         this.character.stats.maxMana,
-        p.mana + (4.5 + this.character.stats.arcana * 0.25) * postWorld.regenBonusMult * dt
+        p.mana + (4.5 + this.character.stats.arcana * 0.25) * postWorld.regenBonusMult * buffBonuses.regenMult * dt
       );
     }
-    const hungerDrain = this.character.race === 'skeleton' ? 0.045 : 0.14;
+    if (buffBonuses.hpRegenPerSec > 0 && p.hunger > 15 && p.warmth > 15) {
+      p.hp = Math.min(eff.maxHp, p.hp + buffBonuses.hpRegenPerSec * dt);
+    }
+    const hungerDrain = (this.character.race === 'skeleton' ? 0.045 : 0.14) * buffBonuses.hungerDrainMult;
     p.hunger = Math.max(0, p.hunger - hungerDrain * dt);
 
     const env = this.getEnvironmentSurvivalInfo();
@@ -6085,24 +6229,106 @@ export class GameSimulation {
     return this.findNearestEnemy(x, y, radius, (enemy) => enemy.hp > 0) !== null;
   }
 
+  private tickLivingWorldSystems(dt: number) {
+    tickSurvivalBuffs(this.survivalBuffs, dt);
+
+    const nearHeat = this.isNearHeat(this.player.x, this.player.y);
+    if (nearHeat) {
+      this.hearthWarmTimer += dt;
+      if (this.hearthWarmTimer >= 3.2) {
+        this.hearthWarmTimer = 0;
+        const hadBuff = Boolean(this.survivalBuffs.hearth_warmth);
+        grantSurvivalBuff(this.survivalBuffs, 'hearth_warmth');
+        if (!hadBuff) {
+          this.spawnFloatingText(this.player.x, this.player.y - 24, 'Hearth Warmth Granted', '#f7b267', 0.92);
+        }
+      }
+    } else {
+      this.hearthWarmTimer = Math.max(0, this.hearthWarmTimer - dt * 0.5);
+    }
+
+    if (
+      this.currentZone.kind === 'overworld' &&
+      !this.timedAction &&
+      this.getPhase() !== 'Night' &&
+      this.player.isMoving &&
+      this.worldSave.weather !== 'blood_moon'
+    ) {
+      this.roadsideEncounterTimer -= dt;
+      if (this.roadsideEncounterTimer <= 0) {
+        this.roadsideEncounterTimer = 115 + Math.random() * 75;
+        const tx = Math.floor(this.player.x / TILE_SIZE);
+        const ty = Math.floor(this.player.y / TILE_SIZE);
+        const onRoadOrWilds = !this.getTownForPoint(tx, ty, 14) && !this.hasEnemyWithin(this.player.x, this.player.y, 240);
+        if (onRoadOrWilds) {
+          const enc = rollRoadsideEncounter(this.activeRegionId, this.getPhase(), this.worldSave.weather);
+          if (enc.goldDelta > 0) this.character.gold += enc.goldDelta;
+          if (enc.xpDelta > 0) this.addXp(enc.xpDelta);
+          if (enc.karmaDelta > 0) {
+            this.character.factions.hearthwardens = (this.character.factions.hearthwardens ?? 0) + enc.karmaDelta;
+            const conseq = this.ensureWorldConsequences();
+            conseq.settlementsProtected += 1;
+          }
+          if (enc.grantBuff) {
+            grantSurvivalBuff(this.survivalBuffs, enc.grantBuff);
+          }
+          if (enc.rewardItemId && enc.rewardItemCount) {
+            this.addItem(enc.rewardItemId, enc.rewardItemCount);
+          }
+          this.spawnParticles(this.player.x, this.player.y - 10, '#f7d66d', 10, 50);
+          this.spawnFloatingText(this.player.x, this.player.y - 28, enc.floatingText, '#f7d66d', 1.05);
+          this.callbacks.onChronicle(enc.title, enc.chronicleText, 'npc');
+        }
+      }
+    }
+  }
+
+  private relocateFollowerColonistsNearPlayer() {
+    const followers = this.colonists.filter((c) => getColonistStance(c) === 'follow_hero');
+    followers.forEach((col, idx) => {
+      const slot = computeCompanionFollowSlot(this.player.x, this.player.y, this.player.facing, idx, followers.length);
+      col.x = slot.x;
+      col.y = slot.y;
+      col.vx = 0;
+      col.vy = 0;
+      this.ensureNotStuck(col, 9);
+    });
+  }
+
   private updateColonists(dt: number) {
+    const isOverworld = this.currentZone.kind === 'overworld';
     const hearthX = HEARTH_TX * TILE_SIZE + 16;
     const hearthY = HEARTH_TY * TILE_SIZE + 16;
     const covenAllied = this.isPlayerAlliedWithAshenCoven();
+    const followers = this.colonists.filter((c) => getColonistStance(c) === 'follow_hero');
     let farmSoilTiles: Array<{ tx: number; ty: number }> | undefined;
 
     for (const col of this.colonists) {
+      const stance = getColonistStance(col);
+      if (!isOverworld && stance !== 'follow_hero') {
+        col.vx = 0;
+        col.vy = 0;
+        continue;
+      }
+      if (isOverworld && stance === 'patrol_hearth' && this.activeRegionId !== 'heartlands') {
+        col.vx = 0;
+        col.vy = 0;
+        continue;
+      }
+
       const prevColX = col.x;
       const prevColY = col.y;
       this.ensureNotStuck(col, 9);
       col.attackCooldown = Math.max(0, col.attackCooldown - dt);
       col.hitFlash = Math.max(0, col.hitFlash - dt);
-      col.hunger = Math.max(0, col.hunger - 0.25 * dt);
-      col.warmth = this.isNearHeat(col.x, col.y)
-        ? Math.min(100, col.warmth + 12 * dt)
-        : Math.max(0, col.warmth - (this.worldSave.weather === 'frost_gale' ? 1.5 : 0.4) * dt);
+      col.hunger = Math.max(0, col.hunger - 0.22 * dt);
+      const nearHeat = this.isNearHeat(col.x, col.y);
+      col.warmth =
+        nearHeat || this.currentZone.kind === 'interior'
+          ? Math.min(100, col.warmth + 12 * dt)
+          : Math.max(0, col.warmth - (this.worldSave.weather === 'frost_gale' ? 1.4 : 0.35) * dt);
 
-      // Needs override: eat from player/camp berries/bread if hungry
+      // Needs override: eat from player/camp rations if hungry
       if (col.hunger < 30) {
         col.state = 'eat';
         if (this.consumeItem('berries', 1) || this.consumeItem('bread', 1)) {
@@ -6111,13 +6337,39 @@ export class GameSimulation {
         }
       }
 
-      // Find nearest hostile enemy within 260px (colonists hold fire on Coven units if player is Coven-allied unless provoked)
-      const nearestEnemy = this.findNearestEnemy(
+      if (stance === 'follow_hero') {
+        const followerIdx = Math.max(0, followers.indexOf(col));
+        const slot = computeCompanionFollowSlot(this.player.x, this.player.y, this.player.facing, followerIdx, followers.length);
+        const distToHero = Math.hypot(this.player.x - col.x, this.player.y - col.y);
+        if (distToHero > 420) {
+          col.x = slot.x;
+          col.y = slot.y;
+          this.ensureNotStuck(col, 9);
+        }
+      }
+
+      // Find nearest hostile enemy within 260px (or near the hero if following)
+      let nearestEnemy = this.findNearestEnemy(
         col.x,
         col.y,
         260,
         (enemy) => !covenAllied || enemy.aggroedByPlayer || enemy.raidTownName === 'Hearth'
       );
+      if (!nearestEnemy && stance === 'follow_hero') {
+        nearestEnemy = this.findNearestEnemy(
+          this.player.x,
+          this.player.y,
+          240,
+          (enemy) => !covenAllied || enemy.aggroedByPlayer || enemy.raidTownName === 'Hearth'
+        );
+      }
+
+      tickColonistFieldRecovery(col, {
+        nearHeat,
+        sheltered: this.currentZone.kind === 'interior',
+        inCombat: Boolean(nearestEnemy),
+        dt,
+      });
 
       if (nearestEnemy) {
         col.state = 'combat';
@@ -6128,16 +6380,16 @@ export class GameSimulation {
 
         if (col.role === 'vanguard') {
           if (dist > 34) {
-            this.tryMoveEntity(col, (dx / dist) * 88 * dt, (dy / dist) * 88 * dt, 9);
+            this.tryMoveEntity(col, (dx / dist) * 94 * dt, (dy / dist) * 94 * dt, 9);
           } else if (col.attackCooldown <= 0) {
             col.attackCooldown = 0.85;
             this.damageEnemy(nearestEnemy, 18, false, (dx / dist) * 90, (dy / dist) * 90, 'colonist');
           }
         } else if (col.role === 'ranger' || col.role === 'acolyte') {
           if (dist < 110) {
-            this.tryMoveEntity(col, (-dx / dist) * 70 * dt, (-dy / dist) * 70 * dt, 9);
+            this.tryMoveEntity(col, (-dx / dist) * 74 * dt, (-dy / dist) * 74 * dt, 9);
           } else if (dist > 200) {
-            this.tryMoveEntity(col, (dx / dist) * 70 * dt, (dy / dist) * 70 * dt, 9);
+            this.tryMoveEntity(col, (dx / dist) * 74 * dt, (dy / dist) * 74 * dt, 9);
           }
           if (col.attackCooldown <= 0) {
             col.attackCooldown = col.role === 'ranger' ? 1.1 : 1.3;
@@ -6158,17 +6410,36 @@ export class GameSimulation {
               piercedIds: [],
               bouncesLeft: 0,
             });
-            // Acolytes also heal player gently
-            if (col.role === 'acolyte' && this.player.hp < this.character.stats.maxHp) {
-              this.player.hp = Math.min(this.character.stats.maxHp, this.player.hp + 5);
+            const heroEff = this.getEffectiveStats();
+            if (col.role === 'acolyte' && this.player.hp < heroEff.maxHp) {
+              this.player.hp = Math.min(heroEff.maxHp, this.player.hp + 5);
             }
           }
         } else {
-          // Artisan fights lightly only when very close
           if (dist < 42 && col.attackCooldown <= 0) {
             col.attackCooldown = 1.2;
             this.damageEnemy(nearestEnemy, 10, false, 0, 0, 'colonist');
           }
+        }
+      } else if (stance === 'follow_hero') {
+        col.state = 'idle';
+        const followerIdx = Math.max(0, followers.indexOf(col));
+        const slot = computeCompanionFollowSlot(this.player.x, this.player.y, this.player.facing, followerIdx, followers.length);
+        const dx = slot.x - col.x;
+        const dy = slot.y - col.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 14) {
+          col.facing = dx >= 0 ? 1 : -1;
+          const speed = dist > 140 ? 148 : 108;
+          this.tryMoveEntity(col, (dx / dist) * speed * dt, (dy / dist) * speed * dt, 9);
+        } else {
+          col.facing = this.player.facing;
+        }
+        const heroEff = this.getEffectiveStats();
+        if (col.role === 'acolyte' && this.player.hp < heroEff.maxHp && col.attackCooldown <= 0) {
+          col.attackCooldown = 3.2;
+          this.player.hp = Math.min(heroEff.maxHp, this.player.hp + 6);
+          this.spawnParticles(this.player.x, this.player.y - 8, '#63e6be', 4, 24);
         }
       } else if (col.warmth < 35) {
         col.state = 'warm';
@@ -6178,9 +6449,8 @@ export class GameSimulation {
         if (dist > 48) {
           this.tryMoveEntity(col, (dx / dist) * 72 * dt, (dy / dist) * 72 * dt, 9);
         }
-      } else if (col.role === 'artisan') {
+      } else if (col.role === 'artisan' && stance === 'patrol_hearth') {
         col.state = 'gather';
-        // Patrol near hearth and slowly generate wood/stone + repair damaged walls!
         const dx = hearthX + Math.cos(this.simTime * 0.4 + col.x * 0.01) * 90 - col.x;
         const dy = hearthY + Math.sin(this.simTime * 0.4 + col.y * 0.01) * 90 - col.y;
         const dist = Math.hypot(dx, dy);
@@ -6190,7 +6460,6 @@ export class GameSimulation {
         if (col.attackCooldown <= 0) {
           col.attackCooldown = 9;
           this.addItem(Math.random() < 0.6 ? 'wood' : 'stone', 1);
-          // Repair any damaged wall nearby using matching materials
           for (const [k, hpObj] of this.tileHp.entries()) {
             if (hpObj.hp < hpObj.maxHp && hpObj.maxHp < 9000) {
               const [rx, ry] = k.split(',').map(Number);
@@ -6206,9 +6475,8 @@ export class GameSimulation {
             }
           }
         }
-      } else if (col.role === 'farmer') {
+      } else if (col.role === 'farmer' && stance === 'patrol_hearth') {
         col.state = 'farm';
-        // Scan tilled_soil tiles within 16 tiles of the Hearth for harvest, watering, or planting
         let targetTx: number | null = null;
         let targetTy: number | null = null;
         let taskKind: 'harvest' | 'water' | 'plant' | null = null;
@@ -6358,7 +6626,6 @@ export class GameSimulation {
             }
           }
         } else {
-          // Patrol near Hearth farmland when caught up
           const angle = (this.colonists.indexOf(col) * 1.9) + this.simTime * 0.25;
           const targetX = hearthX + Math.cos(angle) * 76;
           const targetY = hearthY + Math.sin(angle) * 76;
@@ -6372,10 +6639,15 @@ export class GameSimulation {
         }
       } else {
         col.state = 'idle';
-        // Guard perimeter around Hearth
+        const anchorSh =
+          stance === 'guard_stronghold'
+            ? this.strongholds.find((s) => s.id === col.strongholdId) ?? this.strongholds[0]
+            : undefined;
+        const anchorX = anchorSh ? anchorSh.tx * TILE_SIZE + 16 : hearthX;
+        const anchorY = anchorSh ? anchorSh.ty * TILE_SIZE + 16 : hearthY;
         const angle = (this.colonists.indexOf(col) * 2.1) + this.simTime * 0.15;
-        const targetX = hearthX + Math.cos(angle) * 85;
-        const targetY = hearthY + Math.sin(angle) * 85;
+        const targetX = anchorX + Math.cos(angle) * 85;
+        const targetY = anchorY + Math.sin(angle) * 85;
         const dx = targetX - col.x;
         const dy = targetY - col.y;
         const dist = Math.hypot(dx, dy);
@@ -8650,19 +8922,43 @@ export class GameSimulation {
       this.enemyTauntCooldown = Math.max(0, this.enemyTauntCooldown - dt);
     }
     this.npcSocialAmbientTimer -= dt;
-    if (this.npcSocialAmbientTimer <= 0 && this.currentZone.kind === 'overworld' && !this.activeDuel) {
-      this.npcSocialAmbientTimer = 7.5 + Math.random() * 4.5;
+    if (this.npcSocialAmbientTimer <= 0 && !this.activeDuel) {
+      this.npcSocialAmbientTimer = 8.5 + Math.random() * 5.0;
       const nearby = this.npcs.filter(
-        (n) => !n.dead && !n.recruited && !n.insideZoneId && n.faction !== 'patron' && Math.hypot(n.x - this.player.x, n.y - this.player.y) < 280
+        (n) =>
+          !n.dead &&
+          !n.recruited &&
+          n.faction !== 'patron' &&
+          (this.currentZone.kind === 'overworld'
+            ? !n.insideZoneId
+            : n.insideZoneId === this.currentZone.id && (n.insideFloor ?? 1) === this.currentZone.floor) &&
+          Math.hypot(n.x - this.player.x, n.y - this.player.y) < 250
       );
+      let emitted = false;
       for (let i = 0; i < nearby.length; i++) {
         const a = nearby[i];
         const b = nearby.find((other, idx) => idx !== i && Math.hypot(other.x - a.x, other.y - a.y) < 92);
         if (b) {
           const line = getNpcSocialAmbientLine(a, b);
           this.spawnFloatingText(a.x, a.y - 24, line, '#efe5d1', 0.78);
+          emitted = true;
           break;
         }
+      }
+      if (!emitted && nearby.length > 0) {
+        const speaker = nearby[Math.floor(Math.random() * nearby.length)];
+        const conseq = this.ensureWorldConsequences();
+        const karmaScore = (this.character.factions[speaker.factionId] ?? 0) - conseq.innocentsSlain * 25;
+        const remark = selectAmbientNpcRemark({
+          npc: speaker,
+          weather: this.worldSave.weather,
+          phase,
+          season: getSeasonForDay(this.worldSave.day),
+          activeEventKind: this.worldSave.activeWorldEvent?.kind ?? null,
+          karma: karmaScore,
+          threefoldEnding: this.worldSave.threefoldEnding ?? null,
+        });
+        this.spawnFloatingText(speaker.x, speaker.y - 24, remark, '#e8dcc4', 0.76);
       }
     }
   }
@@ -10681,6 +10977,11 @@ export class GameSimulation {
     this.worldSave.npcRelations = relObj;
     this.worldSave.spouseNpcId = this.worldSave.spouseNpcId ?? null;
     this.worldSave.children = (this.worldSave.children ?? []).map((ch) => ({ ...ch }));
+    const savedBuffs: Partial<Record<SurvivalBuffId, SurvivalBuffState>> = {};
+    for (const b of getActiveSurvivalBuffList(this.survivalBuffs)) {
+      savedBuffs[b.id] = { ...b };
+    }
+    this.worldSave.survivalBuffs = savedBuffs;
     this.worldSave.regions[this.activeRegionId] = this.snapshotCurrentRegionState();
     this.worldSave.updatedAt = Date.now();
     return this.worldSave;
@@ -10997,6 +11298,7 @@ export class GameSimulation {
         ? 'night'
         : 'day';
     sfx.setMusicMood(exitMood);
+    this.relocateFollowerColonistsNearPlayer();
     this.emitHud();
   }
 
@@ -11054,6 +11356,7 @@ export class GameSimulation {
       sfx.setMusicMood('tavern');
     }
     this.spawnFloatingText(this.player.x, this.player.y - 22, `${name} · 1F`, '#f7d66d', 1.05);
+    this.relocateFollowerColonistsNearPlayer();
     this.emitHud();
   }
 
@@ -11139,6 +11442,7 @@ export class GameSimulation {
       this.camera.y = this.player.y;
       this.populateDungeonFloor(nextDepth, fm);
       sfx.build();
+      this.relocateFollowerColonistsNearPlayer();
       this.emitHud();
       return;
     }
@@ -11232,6 +11536,7 @@ export class GameSimulation {
       this.camera.y = this.player.y;
       sfx.build();
       this.spawnFloatingText(this.player.x, this.player.y - 22, `${this.currentZone.name} · ${nextFloor}F`, '#f7d66d', 1.05);
+      this.relocateFollowerColonistsNearPlayer();
       this.emitHud();
     }
   }
@@ -11267,6 +11572,7 @@ export class GameSimulation {
         : 'You descend into the Sunken Crypts (B1). Seek relics and stay in torchlight.',
       'omen'
     );
+    this.relocateFollowerColonistsNearPlayer();
     this.emitHud();
   }
 
@@ -12831,6 +13137,8 @@ export class GameSimulation {
         : { order: 0, instinct: 0, balance: 0 },
       threefoldEnding: this.worldSave.threefoldEnding ?? this.character.threefoldEnding ?? null,
       consequences: { ...this.ensureWorldConsequences() },
+      followerCount: this.colonists.filter((c) => getColonistStance(c) === 'follow_hero').length,
+      survivalBuffs: getActiveSurvivalBuffList(this.survivalBuffs),
     });
   }
 
@@ -12876,8 +13184,8 @@ export class GameSimulation {
         isOverworld && !this.renderNearestNpc ? this.getNearestAnimal(54) : null;
       this.renderNearestStation = this.getNearestInteractTile();
       const npcViewScale = this.player.stealthing ? 0.75 : 0.5;
-      const npcViewHalfWidth = canvas.width * npcViewScale + 128;
-      const npcViewHalfHeight = canvas.height * npcViewScale + 128;
+      const npcViewHalfWidth = (canvas.width / WORLD_RENDER_ZOOM) * npcViewScale + 140;
+      const npcViewHalfHeight = (canvas.height / WORLD_RENDER_ZOOM) * npcViewScale + 140;
       this.renderVisibleNpcs = isOverworld
         ? this.npcs.filter(
             (npc) =>
@@ -12933,7 +13241,9 @@ export class GameSimulation {
       nodeMap: isOverworld ? this.worldStore.nodeMap : undefined,
       drops: this.drops,
       npcs: visibleNpcs,
-      colonists: isOverworld ? this.colonists : [],
+      colonists: isOverworld
+        ? this.colonists
+        : this.colonists.filter((c) => getColonistStance(c) === 'follow_hero'),
       animals: isOverworld ? this.animals : [],
       enemies: this.enemies,
       projectiles: this.projectiles,
@@ -15046,6 +15356,11 @@ export class GameSimulation {
     this.spawnParticles(bx, by, '#f7d66d', 6, 36);
     const seatShort = tile === 'oak_stool' ? 'Stool' : 'Bench';
     const seatFull = tile === 'oak_stool' ? 'Oak Stool' : 'Oak Bench';
+    if (this.currentInteriorBuildingKind === 'tavern' || this.currentInteriorBuildingKind === 'brewery') {
+      grantSurvivalBuff(this.survivalBuffs, 'tavern_revelry');
+    } else if (this.isNearHeat(bx, by)) {
+      grantSurvivalBuff(this.survivalBuffs, 'hearth_warmth');
+    }
     const note =
       gainedStam > 0 || gainedWarmth > 0
         ? `Rested on ${seatShort}${gainedStam > 0 ? ` · +${gainedStam} Stamina` : ''}${gainedWarmth > 0 ? ` · +${gainedWarmth} Warmth` : ''}`
@@ -16043,6 +16358,11 @@ export class GameSimulation {
   }
 
   private updateMessengerBirds(dt: number) {
+    this.elderDiplomacyTimer -= dt;
+    if (this.elderDiplomacyTimer <= 0) {
+      this.elderDiplomacyTimer = 28;
+      this.runAutonomousElderSupplyCheck();
+    }
     if (this.messengerBirds.length === 0) return;
     if (!Array.isArray(this.worldSave.supplyRequests)) this.worldSave.supplyRequests = [];
 
@@ -16085,12 +16405,6 @@ export class GameSimulation {
         }
         this.messengerBirds.splice(i, 1);
       }
-    }
-
-    this.elderDiplomacyTimer -= dt;
-    if (this.elderDiplomacyTimer <= 0) {
-      this.elderDiplomacyTimer = 28;
-      this.runAutonomousElderSupplyCheck();
     }
   }
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { Compass, Map as MapIcon, EyeOff } from 'lucide-react';
+import { EyeOff } from 'lucide-react';
 import { drawMinimapCanvas, MinimapSnapshot } from '../engine/minimap';
-import { PixelCornerRivets } from './MedievalChrome';
+import { PixelCornerRivets, PixelHudIcon } from './MedievalChrome';
 
 interface MinimapPanelProps {
   open: boolean;
@@ -31,7 +31,7 @@ export function MinimapPanel({ open, onToggle, getSnapshot, tickKey }: MinimapPa
         title="Open Frontier Chart (Tab)"
         className="pointer-events-auto rpg-hud-plate px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-display text-[#ebd29d] hover:text-[#fff1c7] cursor-pointer whitespace-nowrap shrink-0"
       >
-        <MapIcon className="w-3.5 h-3.5 text-[#f0cf7b]" />
+        <PixelHudIcon name="atlas" size={14} />
         <span>Chart (Tab)</span>
       </button>
     );
@@ -41,8 +41,8 @@ export function MinimapPanel({ open, onToggle, getSnapshot, tickKey }: MinimapPa
     <div className="pointer-events-auto rpg-hud-plate p-2.5 w-[184px] space-y-1.5 relative">
       <PixelCornerRivets size={8} tone="gold" />
       <div className="flex items-center justify-between gap-1.5 px-0.5">
-        <div className="flex items-center gap-1 min-w-0">
-          <Compass className="w-3.5 h-3.5 text-[#f0cf7b] shrink-0" />
+        <div className="flex items-center gap-1.5 min-w-0">
+          <PixelHudIcon name="atlas" size={14} className="shrink-0" />
           <span className="font-display text-[11px] font-bold text-[#f5ead4] truncate">
             {snapshot?.zoneName ?? 'Frontier'}
           </span>

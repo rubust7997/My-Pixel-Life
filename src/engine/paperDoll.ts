@@ -2956,13 +2956,25 @@ function getTorsoCanvas(s: PaperDollSpec): HTMLCanvasElement {
       px(10, 2, s.chestTrim);
     }
 
-    // Style-specific details (chest plate ribs, tabard cross, apron straps, doublet buttons, overalls)
+    // Style-specific details (chest plate ribs, brigandine studs, tabard cross, apron straps, overalls)
     if (s.bodyStyle === 'plate') {
-      for (let x = 6; x <= 11; x++) px(x, 4, s.chestHi);
+      for (let x = 5; x <= 12; x++) px(x, 3, s.chestHi);
+      for (let x = 6; x <= 11; x++) px(x, 4, shadeColor(s.chestHi, 14));
       px(8, 5, s.chestTrim);
       px(9, 5, s.chestTrim);
       px(8, 6, s.chestTrim);
       px(9, 6, s.chestTrim);
+      px(6, 6, s.chestShadow);
+      px(11, 6, s.chestShadow);
+    } else if (s.bodyStyle === 'leather') {
+      // Crossed leather baldric strap & brass buckle rivets
+      px(6, 3, s.chestTrim);
+      px(7, 4, s.chestTrim);
+      px(8, 5, s.chestHi);
+      px(9, 6, s.chestTrim);
+      px(10, 7, s.chestTrim);
+      px(6, 6, s.chestTrim);
+      px(11, 3, s.chestTrim);
     } else if (s.bodyStyle === 'tabard' || s.bodyStyle === 'doublet') {
       for (let y = isFemale ? 3 : 2; y <= 10; y++) {
         px(9, y, s.chestTrim);
@@ -3055,13 +3067,13 @@ function getTorsoCanvas(s: PaperDollSpec): HTMLCanvasElement {
       }
     }
 
-    // Belt / Fitted Waist Sash & Brass/Steel Buckle (y: 8..10 on female waist, 9..10 on male)
+    // Belt / Fitted Waist Sash, Side Pouch & Brass/Steel Buckle
     const beltCol = s.beltMain || '#59361e';
     const beltDark = shadeColor(beltCol, -22);
     const buckleCol = s.beltBuckle || '#fff3a1';
     const beltY = isFemale ? 8 : 9;
-    const beltL = isFemale ? xL + 1 : xL + 1;
-    const beltR = isFemale ? xR - 1 : xR - 1;
+    const beltL = xL + 1;
+    const beltR = xR - 1;
     for (let x = beltL; x <= beltR; x++) {
       px(x, beltY, beltDark);
       px(x, beltY + 1, beltCol);
@@ -3070,18 +3082,91 @@ function getTorsoCanvas(s: PaperDollSpec): HTMLCanvasElement {
     px(9, beltY, buckleCol);
     px(8, beltY + 1, s.chestTrim);
     px(9, beltY + 1, s.chestTrim);
+    if (beltR - 2 >= 11) {
+      px(beltR - 1, beltY + 1, beltDark);
+      px(beltR - 1, beltY + 2, beltCol);
+      px(beltR, beltY + 2, beltDark);
+    }
 
-    // Shoulder Pauldrons if armored (slightly sleeker on female sprites)
+    // Shoulder Pauldrons if armored (layered curved silhouette + brass rivet)
     if (s.pauldrons) {
       const pHeight = isFemale ? 3 : 4;
+      const pDark = shadeColor(s.pauldrons.main, -22);
       for (let y = 1; y <= pHeight; y++) {
         for (const px0 of [xL - 1, xR - 1]) {
           px(px0, y, ink);
-          px(px0 + 1, y, y === 1 ? ink : s.pauldrons.hi);
-          px(px0 + 2, y, y === 1 || y === pHeight ? ink : s.pauldrons.main);
+          px(px0 + 1, y, y === 1 ? ink : y === 2 ? s.pauldrons.hi : s.pauldrons.main);
+          px(px0 + 2, y, y === 1 || y === pHeight ? ink : y === 2 ? s.pauldrons.main : pDark);
+        }
+      }
+      px(xL, 2, s.chestTrim);
+      px(xR, 2, s.chestTrim);
+    }
+  });
+}
+
+function getCloakCanvas(
+  cloakColor: string,
+  cloakHi: string | undefined,
+  view: 'center' | 'side'
+): HTMLCanvasElement {
+  const hi = cloakHi || shadeColor(cloakColor, 20);
+  const dark = shadeColor(cloakColor, -24);
+  const ink = '#141013';
+  const key = `cloak|${view}|${cloakColor}|${hi}`;
+
+  if (view === 'center') {
+    // 22x22 tapered A-line front-draped cape with pleated folds & brass clasps
+    return makePartCanvas(key, 22, 22, (px) => {
+      for (let y = 0; y <= 20; y++) {
+        const t = y / 20;
+        const halfW = Math.round(5 + t * 5);
+        const xl = 10 - halfW;
+        const xr = 11 + halfW;
+        for (let x = xl; x <= xr; x++) {
+          const isBottom = y === 20 || (y === 19 && (x % 4 === 0));
+          const isEdge = x === xl || x === xr || y === 0 || isBottom;
+          if (isEdge) {
+            px(x, y, ink);
+          } else if (y === 19) {
+            px(x, y, dark);
+          } else if (x === xl + 1 || x === xl + 2 || x === xr - 1 || x === xr - 2) {
+            px(x, y, y <= 14 ? hi : cloakColor);
+          } else if (x === 7 || x === 14) {
+            px(x, y, dark);
+          } else {
+            px(x, y, cloakColor);
+          }
+        }
+      }
+      // Collar clasp glints
+      px(5, 2, '#f7d66d');
+      px(16, 2, '#f7d66d');
+    });
+  }
+
+  // 14x22 swept 3/4 trailing cloak billowing behind (-x)
+  return makePartCanvas(key, 14, 22, (px) => {
+    for (let y = 0; y <= 20; y++) {
+      const t = y / 20;
+      const xl = Math.max(0, Math.round(6 - t * 6));
+      const xr = Math.min(13, 12);
+      for (let x = xl; x <= xr; x++) {
+        const isEdge = x === xl || x === xr || y === 0 || y === 20 || (y === 19 && x <= 3);
+        if (isEdge) {
+          px(x, y, ink);
+        } else if (y === 19) {
+          px(x, y, dark);
+        } else if (x === xl + 1 || x === xl + 2) {
+          px(x, y, y < 16 ? hi : cloakColor);
+        } else if (x === xl + 4 && y > 4) {
+          px(x, y, dark);
+        } else {
+          px(x, y, cloakColor);
         }
       }
     }
+    px(7, 2, '#f7d66d');
   });
 }
 
@@ -3703,7 +3788,7 @@ function drawCustomDollWeaponsAndShield(
       ctx.save();
       ctx.translate(9, -3 - bob);
       ctx.rotate(offhandAngle - 0.15);
-      ctx.drawImage(owCanvas, -6, -9, 13, 13);
+      ctx.drawImage(owCanvas, -7, -11, 15, 15);
       ctx.restore();
     }
     if (hasMainWeapon && (opts.showWeaponsInSwing || !opts.swingTimer || opts.swingTimer <= 0)) {
@@ -3715,15 +3800,15 @@ function drawCustomDollWeaponsAndShield(
       ctx.save();
       ctx.translate(-9, -3 - bob);
       ctx.rotate(swingAngle - 0.35);
-      ctx.drawImage(wCanvas, -7, -9, 14, 14);
+      ctx.drawImage(wCanvas, -8, -12, 17, 17);
       ctx.restore();
     }
     if (hasShield) {
       const sCanvas = getSpriteCanvas(opts.shieldSprite!);
       if (opts.blocking) {
-        ctx.drawImage(sCanvas, -6, -13 - bob, 13, 13);
+        ctx.drawImage(sCanvas, -8, -14 - bob, 16, 16);
       } else {
-        ctx.drawImage(sCanvas, 4, -9 - bob, 11, 11);
+        ctx.drawImage(sCanvas, 3, -10 - bob, 13, 13);
       }
     }
     return;
@@ -3743,7 +3828,7 @@ function drawCustomDollWeaponsAndShield(
     ctx.rotate(offhandAngle);
     ctx.translate(3, 9);
     ctx.rotate(-0.25);
-    ctx.drawImage(owCanvas, -5, -8, 13, 13);
+    ctx.drawImage(owCanvas, -6, -10, 15, 15);
     ctx.restore();
   }
 
@@ -3758,16 +3843,16 @@ function drawCustomDollWeaponsAndShield(
     ctx.rotate(swingAngle);
     ctx.translate(3, 9);
     ctx.rotate(opts.weaponKind === 'bow' || opts.weaponKind === 'crossbow' ? -0.1 : -0.35);
-    ctx.drawImage(wCanvas, -6, -9, 14, 14);
+    ctx.drawImage(wCanvas, -7, -12, 17, 17);
     ctx.restore();
   }
 
   if (hasShield) {
     const sCanvas = getSpriteCanvas(opts.shieldSprite!);
     if (opts.blocking) {
-      ctx.drawImage(sCanvas, 0, -14 - bob, 13, 13);
+      ctx.drawImage(sCanvas, -1, -15 - bob, 16, 16);
     } else {
-      ctx.drawImage(sCanvas, 3, -9 - bob, 11, 11);
+      ctx.drawImage(sCanvas, 2, -10 - bob, 13, 13);
     }
   }
 
@@ -3985,17 +4070,23 @@ export function drawPaperDoll(
   const stride = moving && !isSleeping ? Math.sin(walkPhase * 11) : 0;
   const liftA = moving && !isSleeping ? Math.max(0, Math.cos(walkPhase * 11)) * (stage === 'toddler' ? 2.5 : 2.1) : 0;
   const liftB = moving && !isSleeping ? Math.max(0, -Math.cos(walkPhase * 11)) * (stage === 'toddler' ? 2.5 : 2.1) : 0;
+  const effectTime = opts.time ?? 0;
   const bodyBob = isSleeping
-    ? Math.sin((opts.time ?? 0) * 2.5) * 0.45
+    ? Math.sin(effectTime * 2.5) * 0.45
     : moving
       ? Math.abs(Math.cos(walkPhase * 11)) * (stage === 'toddler' ? 1.45 : 1.1)
-      : 0;
+      : effectTime > 0 && !opts.mounted
+        ? Math.sin(effectTime * 2.6) * 0.45
+        : 0;
   const scale = opts.scale ?? 1;
   const raceScaleX = opts.ignoreRaceScale ? 1 : (spec.spriteScaleX ?? spec.spriteScale ?? 1);
   const raceScaleY = opts.ignoreRaceScale ? 1 : (spec.spriteScaleY ?? spec.spriteScale ?? 1);
   const anchorY = opts.mounted ? 3 : 12;
   const bob = Math.round(bodyBob);
-  const effectTime = opts.time ?? 0;
+  // Subtle periodic blink in live gameplay (never on time=0 portraits or sleeping dolls)
+  const blinkHash = ((spec.eye.charCodeAt(1) || 0) * 13 + (spec.skin.charCodeAt(1) || 0) * 7) % 17;
+  const blinkCycle = effectTime > 0 ? (effectTime + blinkHash * 0.37) % 4.3 : 99;
+  const isBlinking = effectTime > 0 && !isSleeping && !spec.emberAura && spec.headgear !== 'aurelion_flame' && blinkCycle < 0.12;
 
   let drawSpec = spec;
   if (stage === 'toddler') {
@@ -4091,15 +4182,8 @@ export function drawPaperDoll(
     const legCanvas = getFrontLegCanvas(drawSpec);
 
     if (drawSpec.cloakColor) {
-      ctx.fillStyle = '#141013';
-      ctx.fillRect(-9, -11 - bob, 18, 19);
-      ctx.fillStyle = drawSpec.cloakColor;
-      ctx.fillRect(-8, -10 - bob, 16, 17);
-      if (drawSpec.cloakHi) {
-        ctx.fillStyle = drawSpec.cloakHi;
-        ctx.fillRect(-7, -9 - bob, 3, 14);
-        ctx.fillRect(4, -9 - bob, 3, 14);
-      }
+      const cloakCanvas = getCloakCanvas(drawSpec.cloakColor, drawSpec.cloakHi, 'center');
+      ctx.drawImage(cloakCanvas, -11, -12 - bob);
     }
     if (drawSpec.emberAura) {
       drawAurelionEmberEffects(ctx, 'center', bob, effectTime, 'back');
@@ -4200,8 +4284,8 @@ export function drawPaperDoll(
       ctx.fillRect(-5, -17 - bob, 2, 1);
       ctx.fillRect(3, -17 - bob, 2, 1);
     }
-    if (isSleeping) {
-      ctx.fillStyle = '#141013';
+    if (isSleeping || isBlinking) {
+      ctx.fillStyle = isSleeping ? '#141013' : drawSpec.skinShadow;
       ctx.fillRect(-5, -18 - bob, 3, 1);
       ctx.fillRect(2, -18 - bob, 3, 1);
     }
@@ -4255,14 +4339,12 @@ export function drawPaperDoll(
 
   // 1. Back Cloak or Quiver (behind body)
   if (drawSpec.cloakColor) {
-    ctx.fillStyle = '#141013';
-    ctx.fillRect(-10, -12 - bob, 11, 20);
-    ctx.fillStyle = drawSpec.cloakColor;
-    ctx.fillRect(-9, -11 - bob, 9, 18);
-    if (drawSpec.cloakHi) {
-      ctx.fillStyle = drawSpec.cloakHi;
-      ctx.fillRect(-8, -10 - bob, 3, 15);
-    }
+    const cloakCanvas = getCloakCanvas(drawSpec.cloakColor, drawSpec.cloakHi, 'side');
+    ctx.save();
+    ctx.translate(-5, -11 - bob);
+    ctx.rotate(stride * 0.08);
+    ctx.drawImage(cloakCanvas, -7, -1);
+    ctx.restore();
   }
   if (drawSpec.emberAura) {
     drawAurelionEmberEffects(ctx, view, bob, effectTime, 'back');
@@ -4294,7 +4376,7 @@ export function drawPaperDoll(
     ctx.save();
     ctx.translate(3, 9);
     ctx.rotate(-0.25);
-    ctx.drawImage(owCanvas, -5, -8, 13, 13);
+    ctx.drawImage(owCanvas, -6, -10, 15, 15);
     ctx.restore();
   }
   ctx.drawImage(backArmCanvas, -4, -1);
@@ -4360,8 +4442,8 @@ export function drawPaperDoll(
     ctx.fillStyle = 'rgba(244, 128, 144, 0.55)';
     ctx.fillRect(3, -17 - bob, 2, 1);
   }
-  if (isSleeping) {
-    ctx.fillStyle = '#141013';
+  if (isSleeping || isBlinking) {
+    ctx.fillStyle = isSleeping ? '#141013' : drawSpec.skinShadow;
     ctx.fillRect(1, -18 - bob, 3, 1);
     ctx.fillRect(6, -18 - bob, 2, 1);
   }
@@ -4410,7 +4492,7 @@ export function drawPaperDoll(
       ctx.save();
       ctx.translate(3, 9);
       ctx.rotate(opts.weaponKind === 'bow' || opts.weaponKind === 'crossbow' ? -0.1 : -0.35);
-      ctx.drawImage(wCanvas, -6, -9, 14, 14);
+      ctx.drawImage(wCanvas, -7, -12, 17, 17);
       ctx.restore();
     }
   }
@@ -4420,9 +4502,9 @@ export function drawPaperDoll(
   if (!isConsumableAnim && !isStudyAnim && !isSleeping && timed?.kind !== 'intimacy' && (!opts.blocking || opts.showWeaponsInSwing) && isValidSpriteGrid(opts.shieldSprite)) {
     const sCanvas = getSpriteCanvas(opts.shieldSprite);
     if (opts.blocking) {
-      ctx.drawImage(sCanvas, 0, -14 - bob, 13, 13);
+      ctx.drawImage(sCanvas, -1, -15 - bob, 16, 16);
     } else {
-      ctx.drawImage(sCanvas, 3, -9 - bob, 11, 11);
+      ctx.drawImage(sCanvas, 2, -10 - bob, 13, 13);
     }
   }
 

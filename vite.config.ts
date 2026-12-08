@@ -6,7 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
-    base: '/My-Pixel-Life/',
+    base: process.env.GITHUB_PAGES === 'true' ? '/My-Pixel-Life/' : '/',
     plugins: [
       react(),
       tailwindcss(),

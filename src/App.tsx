@@ -273,6 +273,8 @@ export default function App() {
     animalSkillCooldowns: {},
     firstFlameShards: { order: 0, instinct: 0, balance: 0 },
     threefoldEnding: null,
+    followerCount: 0,
+    survivalBuffs: [],
   });
 
   const [, setUiRevision] = useState(0);
@@ -2334,11 +2336,27 @@ export default function App() {
       {sim && activeModal === 'garrison' && (
         <ColonistModal
           colonists={sim.colonists}
+          strongholds={sim.strongholds}
           onChangeRole={(colId, role: ColonistRole) => {
-            const col = sim.colonists.find((c) => c.id === colId);
-            if (col) {
-              col.role = role;
-              col.spriteKey = role;
+            if (sim.setColonistRole(colId, role)) {
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
+          }}
+          onChangeStance={(colId, stance, strongholdId) => {
+            if (sim.setColonistStance(colId, stance, strongholdId)) {
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }
+          }}
+          onTendColonist={(colId) => {
+            const res = sim.tendColonist(colId);
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+            return res;
+          }}
+          onDismissColonist={(colId) => {
+            if (sim.dismissColonist(colId)) {
               persistCurrentProgress();
               setUiRevision((v) => v + 1);
             }

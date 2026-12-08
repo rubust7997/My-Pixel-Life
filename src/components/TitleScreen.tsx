@@ -1409,34 +1409,34 @@ export function TitleScreen({
                   <span>Move hero across roads & villages</span>
                   <span className="font-mono-tabular font-semibold text-xs">Left Click</span>
                   <span>Attack, swing tool, or fire bow</span>
-                  <span className="font-mono-tabular font-semibold text-xs">Right Click</span>
-                  <span>Cast spell or raise shield</span>
+                  <span className="font-mono-tabular font-semibold text-xs">Right Click / R</span>
+                  <span>Raise shield, cast spell, or instinct skill</span>
                   <span className="font-mono-tabular font-semibold text-xs">Space</span>
                   <span>Dodge roll</span>
                   <span className="font-mono-tabular font-semibold text-xs">E</span>
                   <span>Talk, open doors, use stations & loot</span>
-                  <span className="font-mono-tabular font-semibold text-xs">F</span>
-                  <span>Mount or dismount steed</span>
+                  <span className="font-mono-tabular font-semibold text-xs">V / Q / Z</span>
+                  <span>Mount steed · quick remedy · forage land</span>
                 </div>
               </div>
 
               <div className="rpg-parchment p-4 text-[#2b1a0f] space-y-2">
                 <h3 className="font-display text-xs font-bold uppercase tracking-widest border-b border-[#8c6b3f]/45 pb-1 text-[#5c2b10]">
-                  Interface & World
+                  Interface &amp; World
                 </h3>
                 <div className="grid grid-cols-[110px_1fr] gap-y-1.5 font-serif text-[13px]">
                   <span className="font-mono-tabular font-semibold text-xs">B / I</span>
-                  <span>Open / close inventory bags</span>
-                  <span className="font-mono-tabular font-semibold text-xs">C</span>
-                  <span>Character panel & attributes</span>
-                  <span className="font-mono-tabular font-semibold text-xs">M</span>
-                  <span>World Atlas & province map</span>
-                  <span className="font-mono-tabular font-semibold text-xs">J / Esc</span>
-                  <span>Journal, factions, quests & save</span>
+                  <span>Open bags · Character &amp; equipment sheet</span>
+                  <span className="font-mono-tabular font-semibold text-xs">K / G</span>
+                  <span>Crafting workshop · Stronghold garrison</span>
+                  <span className="font-mono-tabular font-semibold text-xs">N / Tab</span>
+                  <span>Realm Atlas &amp; travel · Minimap chart</span>
+                  <span className="font-mono-tabular font-semibold text-xs">M / J / U</span>
+                  <span>Chronicle Tome · Factions · Bestiary</span>
                   <span className="font-mono-tabular font-semibold text-xs">1 – 9</span>
-                  <span>Select hotbar tools & gear</span>
-                  <span className="font-mono-tabular font-semibold text-xs">H</span>
-                  <span>Interact at settlement hearths</span>
+                  <span>Select hotbar tools, weapons &amp; spells</span>
+                  <span className="font-mono-tabular font-semibold text-xs">Esc</span>
+                  <span>Sanctuary menu, save &amp; options</span>
                 </div>
               </div>
             </div>

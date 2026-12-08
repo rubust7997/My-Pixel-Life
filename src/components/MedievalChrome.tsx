@@ -23,7 +23,11 @@ export type PixelHudIconName =
   | 'save'
   | 'exit'
   | 'chest'
-  | 'flame';
+  | 'flame'
+  | 'atlas'
+  | 'remedy'
+  | 'forage'
+  | 'scroll';
 
 const HUD_ICON_SPRITES: Record<PixelHudIconName, PixelGrid16> = {
   equip: parseSprite16(
@@ -382,6 +386,90 @@ const HUD_ICON_SPRITES: Record<PixelHudIconName, PixelGrid16> = {
       '................',
     ],
     { o: '#140806', R: '#8c1d18', r: '#c43a24', O: '#e37e2b', Y: '#f5c754', w: '#fff3c4' }
+  ),
+  atlas: parseSprite16(
+    [
+      '......oooo......',
+      '.....oGyyGo.....',
+      '....ooGGGGoo....',
+      '..ooGBBBBBBGoo..',
+      '.oGBBBoRRooBBGo.',
+      '.oGBBoRRyyoBBGo.',
+      'oGBBBooRyyooBBGo',
+      'oGBBByyGGccBBBGo',
+      'oGBBBooGGccBBBGo',
+      '.oGBBBoSSooBBGo.',
+      '.oGBBBoSSooBBGo.',
+      '..ooGBBBBBBGoo..',
+      '....ooGGGGoo....',
+      '......oooo......',
+      '................',
+      '................',
+    ],
+    { o: '#0d0907', G: '#b88b3d', y: '#f5d988', B: '#192a3d', R: '#c93a2b', c: '#7cd4e8', S: '#b5ada1' }
+  ),
+  remedy: parseSprite16(
+    [
+      '......oooo......',
+      '......oBBo......',
+      '.....ooGGoo.....',
+      '.....oGwwGo.....',
+      '......oGGo......',
+      '....ooGGGgoo....',
+      '...oGggggggGo...',
+      '..oGgRRrrRRgGo..',
+      '..oGgRhhrrrRGo..',
+      '..oGgRrrRRRRGo..',
+      '..oGgRRRRRRRGo..',
+      '...oGgRRRRgGo...',
+      '....ooGGGgoo....',
+      '......oooo......',
+      '................',
+      '................',
+    ],
+    { o: '#0d0907', B: '#7a4b26', G: '#8ca1b8', g: '#4b5b6e', w: '#dbe8f5', R: '#9c1f21', r: '#de4537', h: '#ffb5a8' }
+  ),
+  forage: parseSprite16(
+    [
+      '..........ooo...',
+      '.........oLLLo..',
+      '........oLllLLo.',
+      '....ooo.oLllLLo.',
+      '...oLLLo.oLLLo..',
+      '..oLllLLooLo....',
+      '..oLllLLoLo.ooo.',
+      '...oLLLoLo.oRrrO',
+      '.....ooLoo.oRrrO',
+      '....oooLo..oRRRO',
+      '...oRRRoLo..ooo.',
+      '..oRrrRoLo......',
+      '..oRRRRoo.......',
+      '...ooo.o........',
+      '................',
+      '................',
+    ],
+    { o: '#0d0907', L: '#366e32', l: '#7bc257', R: '#9e2121', r: '#eb5546', O: '#0d0907' }
+  ),
+  scroll: parseSprite16(
+    [
+      '....oooooooooo..',
+      '...oPPpPPPPPPPo.',
+      '..oPppPPPPiiiPo.',
+      '..oPPPPPPPPPPPo.',
+      '...ooPPPPiiiPPo.',
+      '....oPPPPPPPPPo.',
+      '....oPPiiiiPPPo.',
+      '....oPPRRRPPPPo.',
+      '....oPPRyRPPPPo.',
+      '....oPPRRRiiiPo.',
+      '....oPPPPPPPPPo.',
+      '...oPPpPPPPPppo.',
+      '..oPppPPPPPoo...',
+      '..ooooooooo.....',
+      '................',
+      '................',
+    ],
+    { o: '#0d0907', P: '#e8d7b2', p: '#a88c5e', i: '#4a3520', R: '#9c2422', y: '#f5d472' }
   ),
 };
 

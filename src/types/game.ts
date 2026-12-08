@@ -590,10 +590,24 @@ export interface CharacterSave {
 export type ColonistRole = 'vanguard' | 'ranger' | 'acolyte' | 'artisan' | 'farmer';
 export type ColonistState = 'idle' | 'gather' | 'repair' | 'eat' | 'warm' | 'rest' | 'combat' | 'farm';
 
+export type ColonistStance = 'patrol_hearth' | 'follow_hero' | 'guard_stronghold';
+
+export type SurvivalBuffId = 'well_rested' | 'hearth_warmth' | 'tavern_revelry';
+
+export interface SurvivalBuffState {
+  id: SurvivalBuffId;
+  label: string;
+  summary: string;
+  remainingSec: number;
+  durationSec: number;
+}
+
 export interface Colonist {
   id: string;
   name: string;
   role: ColonistRole;
+  stance?: ColonistStance;
+  strongholdId?: string;
   state: ColonistState;
   x: number;
   y: number;
@@ -1428,6 +1442,7 @@ export interface WorldSave {
   consequences?: WorldConsequences;
   territoryClaimedRegions?: RegionId[];
   migrationRoutesMarked?: RegionId[];
+  survivalBuffs?: Partial<Record<SurvivalBuffId, SurvivalBuffState>>;
   killsTotal: number;
   updatedAt: number;
 }
