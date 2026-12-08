@@ -9,11 +9,21 @@ import {
   Home,
   Droplets,
   Thermometer,
+  Sparkles,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { CharacterSave, ChronicleEntry, HotbarSlot } from '../types/game';
 import { HudSnapshot } from '../engine/simulation';
 import { MOUNTS, ANIMAL_SKILLS } from '../engine/catalog';
+import {
+  CLASS_SKILL_BY_ID,
+  getSkillCooldownForRank,
+  getSkillResourceCost,
+  getTalentRank,
+} from '../engine/classSkillTrees';
 import { FACTION_DETAILS, getAnimalFactionStanding } from '../engine/isekaiSaga';
+import { formatCurrency } from '../engine/currency';
 import { LayeredHeroIcon, PixelCanvasIcon } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
 import { ITEM_SPRITES } from '../engine/pixelArt';
@@ -51,7 +61,20 @@ interface GameHUDProps {
   openBagIndices: number[];
   onToggleAllBags: () => void;
   onToggleBag: (bagIndex: number) => void;
-  onOpenModal: (modal: 'craft' | 'garrison' | 'quests' | 'pause' | 'character' | 'guild' | 'bestiary' | 'atlas') => void;
+  onOpenModal: (
+    modal:
+      | 'craft'
+      | 'garrison'
+      | 'quests'
+      | 'pause'
+      | 'character'
+      | 'talents'
+      | 'guild'
+      | 'laws'
+      | 'bestiary'
+      | 'atlas'
+  ) => void;
+  onToggleDemolishMode?: () => void;
   onCancelTimedAction?: () => void;
   onSendChat: (text: string) => void;
   onRespawn: () => void;
@@ -80,6 +103,7 @@ export function GameHUD({
   onToggleAllBags,
   onToggleBag,
   onOpenModal,
+  onToggleDemolishMode,
   onCancelTimedAction,
   onSendChat,
   onRespawn,
@@ -123,6 +147,44 @@ export function GameHUD({
           {cd > 0 && (
             <div className="absolute inset-0 bg-black/75 flex items-center justify-center text-[10px] font-mono-tabular font-bold text-[#f5d482]">
               {cd.toFixed(0)}s
+            </div>
+          )}
+        </div>
+      );
+    }
+    if (slot.kind === 'class_skill') {
+      const def = CLASS_SKILL_BY_ID[slot.skillId];
+      if (!def) return null;
+      const rank = getTalentRank(character, slot.skillId);
+      const cd = hud.classSkillCooldowns?.[slot.skillId] ?? 0;
+      const maxCd = getSkillCooldownForRank(def, Math.max(1, rank));
+      const cost = getSkillResourceCost(def);
+      const costTag =
+        cost > 0 ? `${cost}${def.resource === 'mana' ? 'm' : 's'}` : '';
+      return (
+        <div
+          className="relative flex items-center justify-center w-full h-full"
+          title={`${def.name} (Rank ${rank}/${def.maxRank}${cost > 0 ? ` · ${cost} ${def.resource === 'mana' ? 'Mana' : 'Stamina'}` : ''}${maxCd > 0 ? ` · ${maxCd}s CD` : ''}): ${def.describeRank(Math.max(1, rank))} — Press key twice or Left-Click to cast.`}
+        >
+          <PixelCanvasIcon grid={def.sprite} size={28} />
+          {def.isCapstone && (
+            <span
+              aria-hidden="true"
+              className="absolute top-0.5 right-0.5 w-1.5 h-1.5 bg-[#f5d57a] border border-[#2b1a07]"
+            />
+          )}
+          {costTag && (
+            <span
+              className={`absolute bottom-0 right-0.5 text-[8px] font-mono-tabular font-bold leading-none px-0.5 bg-[#0a0806]/85 ${
+                def.resource === 'mana' ? 'text-[#78c8f5]' : 'text-[#f2c46d]'
+              }`}
+            >
+              {costTag}
+            </span>
+          )}
+          {cd > 0 && (
+            <div className="absolute inset-0 bg-black/75 flex items-center justify-center text-[10px] font-mono-tabular font-bold text-[#f5d482]">
+              {cd >= 10 ? `${cd.toFixed(0)}s` : `${cd.toFixed(1)}s`}
             </div>
           )}
         </div>
@@ -434,9 +496,84 @@ export function GameHUD({
                   </button>
                 </>
               )}
+              {!hud.isAnimal && hud.talentPoints > 0 && (
+                <>
+                  <span className="text-[#634f38]" aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenModal('talents')}
+                    className="text-[#f5d882] hover:text-[#fff0bf] font-semibold underline decoration-[#c99e56]/70 underline-offset-2 cursor-pointer"
+                  >
+                    +{hud.talentPoints} TP
+                  </button>
+                </>
+              )}
+              {!hud.isAnimal && hud.level >= 10 && !character.specializedClass && (
+                <>
+                  <span className="text-[#634f38]" aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenModal('talents')}
+                    className="text-[#ffe082] hover:text-white font-semibold underline decoration-[#e6b955] underline-offset-2 cursor-pointer"
+                  >
+                    Ascend!
+                  </button>
+                </>
+              )}
+              {hud.activeLawSettlement ? (() => {
+                const law = hud.activeLawSettlement;
+                const shortTown = law.townName.split(' ')[0];
+                const toneClass =
+                  law.tier === 'exiled'
+                    ? 'text-[#f58ca8] decoration-[#9c2f4f]'
+                    : law.tier === 'outlaw'
+                      ? 'text-[#f2726a] decoration-[#a83631]'
+                      : law.tier === 'wanted'
+                        ? 'text-[#f29a5e] decoration-[#a35124]'
+                        : law.tier === 'fined'
+                          ? 'text-[#f2cf78] decoration-[#8c6e2f]'
+                          : 'text-[#86e09c] decoration-[#3c7a4e]';
+                const statusLabel =
+                  law.tier === 'exiled'
+                    ? `EXILED ${law.banishedDaysLeft}d`
+                    : law.tier === 'outlaw'
+                      ? `OUTLAW ${formatCurrency(law.bountyCopper)}`
+                      : law.tier === 'wanted'
+                        ? `WANTED ${formatCurrency(law.bountyCopper)}`
+                        : law.tier === 'fined'
+                          ? `Fined ${formatCurrency(law.bountyCopper)}`
+                          : 'Lawful';
+                return (
+                  <>
+                    <span className="text-[#634f38]" aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenModal('laws')}
+                      title={`Inspect ${law.townName} Laws & Charters (L)`}
+                      className={`inline-flex items-center gap-0.5 font-semibold underline underline-offset-2 cursor-pointer hover:brightness-125 ${toneClass}`}
+                    >
+                      <Scale className="w-3 h-3 shrink-0" />
+                      {shortTown} · {statusLabel}
+                    </button>
+                  </>
+                );
+              })() : (hud.totalRealmBounty ?? 0) > 0 ? (
+                <>
+                  <span className="text-[#634f38]" aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenModal('laws')}
+                    title="View unpaid bounties across all settlements (L)"
+                    className="inline-flex items-center gap-0.5 text-[#f29a5e] hover:text-[#ffd2b0] font-semibold underline decoration-[#a35124] underline-offset-2 cursor-pointer"
+                  >
+                    <Scale className="w-3 h-3 shrink-0" />
+                    Bounty {formatCurrency(hud.totalRealmBounty ?? 0)}
+                  </button>
+                </>
+              ) : null}
             </div>
 
-            {hud.survivalBuffs.length > 0 && (
+            {(hud.survivalBuffs.length > 0 || (hud.activeClassBuffs && hud.activeClassBuffs.length > 0)) && (
               <div className="flex flex-wrap items-center gap-1 pt-0.5">
                 {hud.survivalBuffs.map((buff) => (
                   <span
@@ -451,6 +588,16 @@ export function GameHUD({
                     }`}
                   >
                     {buff.label} {formatCountdown(buff.remainingSec)}
+                  </span>
+                ))}
+                {(hud.activeClassBuffs ?? []).map((cb) => (
+                  <span
+                    key={cb.skillId}
+                    title={`Active class buff: ${cb.label} (${cb.remainingSec.toFixed(1)}s remaining)`}
+                    className="rpg-inset px-1.5 py-0.5 text-[10px] font-mono-tabular leading-none"
+                    style={{ color: cb.color, borderColor: cb.color }}
+                  >
+                    {cb.label} {Math.ceil(cb.remainingSec)}s
                   </span>
                 ))}
               </div>
@@ -733,6 +880,27 @@ export function GameHUD({
               </div>
             );
           })()}
+          {hud.demolishMode && (
+            <div className="rpg-hud-plate border-[#9e3c34] bg-[#24100e]/95 px-3 py-1 text-[11px] text-[#ffd7cf] flex flex-wrap items-center justify-center gap-2 max-w-[92vw]">
+              <span className="inline-flex items-center gap-1 font-display font-bold text-[#ffae99] tracking-wide uppercase">
+                <Trash2 className="w-3.5 h-3.5 text-[#f26e63]" />
+                Demolish Mode [X]
+              </span>
+              <span className="text-[#e6c9b8] hidden sm:inline">
+                Left-click your built walls, floors &amp; benches to reclaim · Shift+Click town props · [Esc]
+              </span>
+              {onToggleDemolishMode && (
+                <button
+                  type="button"
+                  onClick={onToggleDemolishMode}
+                  className="rpg-btn px-2 py-0.5 text-[10px] font-semibold text-[#ffe2db] border-[#8f3834] inline-flex items-center gap-0.5 cursor-pointer"
+                >
+                  <X className="w-2.5 h-2.5" />
+                  Exit
+                </button>
+              )}
+            </div>
+          )}
           {hud.nearestNpcName && (
             <div className="rpg-hud-plate px-4 py-1 text-xs font-display font-semibold text-[#f5d88f] flex items-center gap-2">
               <span className="font-mono-tabular text-[11px] px-1.5 py-0.5 bg-[#2d2115] border border-[#b89152] text-[#fff1c7]">
@@ -875,11 +1043,47 @@ export function GameHUD({
                 {!hud.isAnimal && (
                   <button
                     type="button"
+                    onClick={() => onOpenModal('talents')}
+                    className={`inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0 ${
+                      hud.talentPoints > 0 || (hud.level >= 10 && !character.specializedClass)
+                        ? 'rpg-btn-gold'
+                        : 'rpg-btn'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#f2cf78]" />
+                    <span>
+                      Talents (T)
+                      {hud.talentPoints > 0
+                        ? ` +${hud.talentPoints}`
+                        : hud.level >= 10 && !character.specializedClass
+                          ? ' !'
+                          : ''}
+                    </span>
+                  </button>
+                )}
+                {!hud.isAnimal && (
+                  <button
+                    type="button"
                     onClick={() => onOpenModal('craft')}
                     className="rpg-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <PixelHudIcon name="craft" size={14} />
                     <span>Craft (K)</span>
+                  </button>
+                )}
+                {!hud.isAnimal && onToggleDemolishMode && (
+                  <button
+                    type="button"
+                    onClick={onToggleDemolishMode}
+                    title="Toggle Demolish Mode (X) — dismantle built walls, floors & benches"
+                    className={`inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0 ${
+                      hud.demolishMode
+                        ? 'rpg-btn-crimson text-[#ffe2db]'
+                        : 'rpg-btn text-[#e8b89b]'
+                    }`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{hud.demolishMode ? 'Demolish ON' : 'Demolish (X)'}</span>
                   </button>
                 )}
                 <button
@@ -897,6 +1101,23 @@ export function GameHUD({
                 >
                   <PixelHudIcon name="guild" size={14} />
                   <span>Factions (J)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenModal('laws')}
+                  title="Open Realm Codex of Settlement Laws & Bounties (L)"
+                  className={`inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0 ${
+                    (hud.totalRealmBounty ?? 0) > 0 ||
+                    (hud.activeLawSettlement && hud.activeLawSettlement.tier !== 'lawful')
+                      ? 'rpg-btn-crimson text-[#ffe0d9]'
+                      : 'rpg-btn text-[#e6cf9c]'
+                  }`}
+                >
+                  <Scale className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Laws (L)
+                    {(hud.totalRealmBounty ?? 0) > 0 ? ' !' : ''}
+                  </span>
                 </button>
                 <button
                   type="button"

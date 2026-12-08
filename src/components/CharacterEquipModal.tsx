@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   X,
   Shield,
@@ -27,6 +27,7 @@ import {
   ArmorSlot,
   BackpackId,
   CharacterSave,
+  ClassSkillId,
   DetectedClass,
   HotbarSlot,
   LanguageId,
@@ -74,6 +75,8 @@ import {
 } from '../engine/languages';
 import { LayeredHeroIcon, PixelCanvasIcon } from './PixelCanvasIcon';
 import { PixelCornerRivets, PixelFiligreeRule } from './MedievalChrome';
+import { ClassSkillTreePanel } from './ClassSkillTreePanel';
+import { getAvailableTalentPoints } from '../engine/classSkillTrees';
 
 type InspectedTarget =
   | { type: 'weapon'; weapon: WeaponDef; equipped: boolean; equippedOffhand: boolean }
@@ -111,6 +114,10 @@ interface CharacterEquipModalProps {
   onEquipSpell: (id: string) => void;
   onEquipBackpack?: (backpackId: BackpackId) => void;
   onAssignHotbar: (slotIdx: number, slot: HotbarSlot) => void;
+  initialTab?: 'sheet' | 'skills' | 'talents';
+  onLearnClassTalent?: (skillId: ClassSkillId) => { ok: boolean; reason?: string; newRank?: number };
+  onRespecClassTalents?: () => { ok: boolean; reason?: string; cost?: number; refunded?: number };
+  classSkillCooldowns?: Record<string, number>;
   onUpgradeAnimalSkill?: (skillId: AnimalSkillId) => void;
   onClose: () => void;
 }
@@ -149,10 +156,17 @@ export function CharacterEquipModal({
   onEquipSpell,
   onEquipBackpack,
   onAssignHotbar,
+  initialTab = 'sheet',
+  onLearnClassTalent,
+  onRespecClassTalents,
+  classSkillCooldowns,
   onUpgradeAnimalSkill,
   onClose,
 }: CharacterEquipModalProps) {
-  const [activeTab, setActiveTab] = useState<'sheet' | 'skills'>('sheet');
+  const [activeTab, setActiveTab] = useState<'sheet' | 'skills' | 'talents'>(initialTab);
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [inspectedKey, setInspectedKey] = useState<string | null>(
     character.equippedWeaponId
       ? `weapon:${character.equippedWeaponId}`
@@ -164,6 +178,10 @@ export function CharacterEquipModal({
   const race = RACES[character.race] || RACES.human;
   const dietProfile = getRaceDietProfile(character.race);
   const isAnimal = isAnimalRace(character.race);
+  const availableTalentPoints = useMemo(
+    () => (isAnimal ? 0 : getAvailableTalentPoints(character)),
+    [isAnimal, character]
+  );
   const animalSkills = useMemo(
     () => (isAnimal ? getAnimalSkillsForRace(character.race) : []),
     [isAnimal, character.race]
@@ -537,6 +555,26 @@ export function CharacterEquipModal({
                 <span className="font-mono-tabular text-[#94e8a4]">+{character.stats.skillPoints}</span>
               )}
             </button>
+            {!isAnimal && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('talents')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 border ${
+                  activeTab === 'talents'
+                    ? 'bg-[#362617] border-[#c99e56] text-[#f5d88f]'
+                    : 'bg-[#17120e] border-[#3a2d1e] text-[#a89275] hover:text-[#f2e6cf]'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Talents (T)
+                {availableTalentPoints > 0 && (
+                  <span className="font-mono-tabular text-[#94e8a4]">+{availableTalentPoints}</span>
+                )}
+                {canSpecialize && availableTalentPoints === 0 && (
+                  <span className="font-mono-tabular text-[#f2cf78]">!</span>
+                )}
+              </button>
+            )}
 
             {onOpenBags && (
               <button
@@ -1539,6 +1577,17 @@ export function CharacterEquipModal({
                 )}
               </div>
             </div>
+          ) : activeTab === 'talents' && !isAnimal ? (
+            <ClassSkillTreePanel
+              character={character}
+              detectedClass={detectedClass === 'Wild Instinct' ? 'Traveler' : detectedClass}
+              canSpecialize={canSpecialize}
+              onLearnTalent={onLearnClassTalent}
+              onRespecTalents={onRespecClassTalents}
+              onAssignHotbar={onAssignHotbar}
+              onChooseSpecialization={onChooseSpecialization}
+              classSkillCooldowns={classSkillCooldowns}
+            />
           ) : (
             /* TAB 2: Skill Points, Trade Mastery & Level 10 Specialization */
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -1680,17 +1729,32 @@ export function CharacterEquipModal({
                     </p>
 
                     {character.specializedClass ? (
-                      <div className="bg-[#241a10] border border-[#c99e56] p-3 text-xs">
-                        <div className="font-display text-[#f5d88f] font-bold">
-                          Ascended: {character.specializedClass}
+                      <div className="bg-[#241a10] border border-[#c99e56] p-3 text-xs space-y-2.5">
+                        <div>
+                          <div className="font-display text-[#f5d88f] font-bold flex items-center justify-between gap-2">
+                            <span>Ascended: {character.specializedClass}</span>
+                            {availableTalentPoints > 0 && (
+                              <span className="font-mono-tabular text-[11px] text-[#94e8a4]">
+                                +{availableTalentPoints} TP
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[#cbb692] mt-1">
+                            {
+                              Object.values(LEVEL10_SPECIALIZATIONS).find(
+                                (s) => s.title === character.specializedClass
+                              )?.bonusDesc
+                            }
+                          </div>
                         </div>
-                        <div className="text-[#cbb692] mt-1">
-                          {
-                            Object.values(LEVEL10_SPECIALIZATIONS).find(
-                              (s) => s.title === character.specializedClass
-                            )?.bonusDesc
-                          }
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('talents')}
+                          className="rpg-btn-gold w-full py-1.5 text-xs font-display font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          Open Class Skill Tree →
+                        </button>
                       </div>
                     ) : (
                       <div className="space-y-2">

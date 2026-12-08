@@ -5,6 +5,11 @@ import { isValidDollViewGrid, isValidSpriteGrid, SPRITE_KNUCKLES } from './pixel
 import { generateOfflineQuests } from './questGen';
 import { ensureMainQuestActive, isAnimalRace } from './isekaiSaga';
 import { normalizeLanguageMap } from './languages';
+import {
+  CLASS_SKILL_BY_ID,
+  getXpRequiredForLevel,
+  sanitizeClassTalents,
+} from './classSkillTrees';
 
 const CHAR_STORAGE_KEY = 'mypixellife_characters_v1';
 const WORLD_STORAGE_KEY = 'mypixellife_worlds_v1';
@@ -30,7 +35,7 @@ export function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
     for (let i = 0; i < sanitizedHotbar.length; i++) {
       const sl = sanitizedHotbar[i];
       if (!sl) continue;
-      if (sl.kind === 'spell' || sl.kind === 'shield') {
+      if (sl.kind === 'spell' || sl.kind === 'shield' || sl.kind === 'class_skill') {
         sanitizedHotbar[i] = null;
       } else if (sl.kind === 'weapon' && !sl.refId.startsWith('w_natural_')) {
         sanitizedHotbar[i] = { kind: 'weapon', refId: base.weapons[0]?.id ?? `w_natural_${race}` };
@@ -53,6 +58,25 @@ export function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
       }
     }
   }
+  const mergedClassTalents = animalForm
+    ? {}
+    : sanitizeClassTalents(raw.classTalents, raw.specializedClass);
+  if (!animalForm) {
+    for (let i = 0; i < sanitizedHotbar.length; i++) {
+      const sl = sanitizedHotbar[i];
+      if (sl && sl.kind === 'class_skill') {
+        const def = CLASS_SKILL_BY_ID[sl.skillId];
+        if (!def || def.kind !== 'active' || (mergedClassTalents[sl.skillId] ?? 0) < 1) {
+          sanitizedHotbar[i] = null;
+        }
+      }
+    }
+  }
+  const mergedLevel = Math.max(1, Math.floor(raw.stats?.level ?? base.stats.level));
+  const balancedXpToNext = getXpRequiredForLevel(mergedLevel);
+  const rawXpToNext = raw.stats?.xpToNext ?? balancedXpToNext;
+  const mergedXpToNext =
+    rawXpToNext > balancedXpToNext ? balancedXpToNext : Math.max(50, Math.round(rawXpToNext));
   const mergedAnimalSkills: Partial<Record<AnimalSkillId, number>> | undefined = animalForm
     ? Object.fromEntries(
         speciesSkills.map((sk) => [
@@ -77,6 +101,8 @@ export function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
     stats: {
       ...base.stats,
       ...(raw.stats || {}),
+      level: mergedLevel,
+      xpToNext: mergedXpToNext,
       skillPoints: raw.stats?.skillPoints ?? 3,
       maxMana: animalForm ? 0 : (raw.stats?.maxMana ?? base.stats.maxMana),
       arcana: animalForm ? 0 : (raw.stats?.arcana ?? base.stats.arcana),
@@ -169,6 +195,8 @@ export function hydrateCharacter(raw: Partial<CharacterSave>): CharacterSave {
     allegianceFaction: raw.allegianceFaction ?? base.allegianceFaction ?? null,
     languages: normalizeLanguageMap(race, raw.languages),
     animalSkillLevels: mergedAnimalSkills,
+    classTalents: mergedClassTalents,
+    talentRespecCount: Math.max(0, Math.floor(raw.talentRespecCount ?? 0)),
     animalDualFavor: animalForm
       ? {
           kingdom: Math.max(0, Math.min(100, raw.animalDualFavor?.kingdom ?? base.animalDualFavor?.kingdom ?? 10)),
@@ -314,6 +342,8 @@ export function loadWorlds(): WorldSave[] {
             interiorMaps: w.interiorMaps ?? {},
             dungeonMaps: w.dungeonMaps ?? {},
             economyState,
+            settlementLawState:
+              w.settlementLawState && typeof w.settlementLawState === 'object' ? w.settlementLawState : {},
             guildContracts,
             apiaryReadyDay: w.apiaryReadyDay && typeof w.apiaryReadyDay === 'object' ? w.apiaryReadyDay : {},
             snareTrapReadyDay: w.snareTrapReadyDay && typeof w.snareTrapReadyDay === 'object' ? w.snareTrapReadyDay : {},
@@ -442,6 +472,7 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
     interiorMaps: {},
     dungeonMaps: {},
     economyState: {},
+    settlementLawState: {},
     apiaryReadyDay: {},
     snareTrapReadyDay: {},
     npcRelations: {},

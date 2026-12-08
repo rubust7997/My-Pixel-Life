@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Lock, Hammer } from 'lucide-react';
+import { X, Lock, Hammer, Trash2 } from 'lucide-react';
 import { CharacterSave } from '../types/game';
 import {
   CRAFTING_RECIPES,
@@ -15,6 +15,8 @@ import { PixelCornerRivets, PixelHudIcon } from './MedievalChrome';
 
 interface CraftingBuildModalProps {
   character: CharacterSave;
+  demolishMode?: boolean;
+  onToggleDemolishMode?: () => void;
   onCraft: (recipeId: string) => boolean;
   onClose: () => void;
 }
@@ -23,6 +25,8 @@ type CraftCategoryFilter = 'all' | 'stations' | 'survival' | 'defense' | 'tools'
 
 export function CraftingBuildModal({
   character,
+  demolishMode = false,
+  onToggleDemolishMode,
   onCraft,
   onClose,
 }: CraftingBuildModalProps) {
@@ -99,18 +103,38 @@ export function CraftingBuildModal({
             <div className="min-w-0">
               <h2 className="font-display text-xl font-bold text-[#f5e7c6]">Field Craft (By Hand)</h2>
               <p className="text-xs text-[#bfa989]">
-                Only simple items you can assemble bare-handed in the wild. All refined work belongs at its physical workbench.
+                Assemble simple camps bare-handed, or press [X] to dismantle placed walls, floors &amp; benches for salvage.
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close field craft"
-            className="rpg-btn w-9 h-9 flex items-center justify-center text-[#f0d394] cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onToggleDemolishMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleDemolishMode();
+                  if (!demolishMode) onClose();
+                }}
+                title="Toggle Demolish Mode [X] — intact player structures return 1× item; damaged return scaled materials"
+                className={`px-3 h-9 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  demolishMode
+                    ? 'rpg-btn-crimson text-[#ffd9d4]'
+                    : 'rpg-btn text-[#f0c784] border-[#7a5233]'
+                }`}
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                {demolishMode ? 'Demolish ON (X)' : 'Demolish Mode (X)'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close field craft"
+              className="rpg-btn w-9 h-9 flex items-center justify-center text-[#f0d394] cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Category Filter Strip */}

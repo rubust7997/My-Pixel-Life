@@ -453,11 +453,90 @@ export interface AnimalSkillDef {
   spriteKey?: string;
 }
 
+export type SpecializationId =
+  | 'hearth_vanguard'
+  | 'dreadknight_commander'
+  | 'nightblade_assassin'
+  | 'gloomwood_marksman'
+  | 'archon_of_ash'
+  | 'ironclad_bulwark';
+
+export type ClassSkillId =
+  // Hearth Vanguard (Traveler)
+  | 'hv_hardy_constitution'
+  | 'hv_vanguard_strike'
+  | 'hv_trailblazers_pack'
+  | 'hv_seasoned_allrounder'
+  | 'hv_hearthfire_resolve'
+  | 'hv_wardens_rally'
+  | 'hv_unflinching_poise'
+  | 'hv_flaming_bola'
+  | 'hv_beacon_of_hearth'
+  // Dreadknight Commander (Bladewarden)
+  | 'dk_cruel_edge'
+  | 'dk_crimson_cleave'
+  | 'dk_iron_grip'
+  | 'dk_executioners_decree'
+  | 'dk_bloodthirst'
+  | 'dk_warlords_charge'
+  | 'dk_juggernaut_plate'
+  | 'dk_dread_warcry'
+  | 'dk_ashen_guillotine'
+  // Nightblade Assassin (Shadowstalker)
+  | 'nb_lethality'
+  | 'nb_eviscerate'
+  | 'nb_silent_footwork'
+  | 'nb_vipers_coating'
+  | 'nb_fleet_reflexes'
+  | 'nb_smoke_veil'
+  | 'nb_master_of_ambush'
+  | 'nb_fan_of_knives'
+  | 'nb_shadowstep_dance'
+  // Gloomwood Marksman (Deadeye)
+  | 'gm_hawk_eye'
+  | 'gm_triple_volley'
+  | 'gm_quickdraw'
+  | 'gm_bodkin_tips'
+  | 'gm_fletchers_thrift'
+  | 'gm_disengage_vault'
+  | 'gm_predators_focus'
+  | 'gm_snare_arrow'
+  | 'gm_gloomwood_rain'
+  // Archon of Ash (Spellweaver)
+  | 'aa_ashen_conduit'
+  | 'aa_pyroblast'
+  | 'aa_astral_flow'
+  | 'aa_spellfire_surge'
+  | 'aa_runic_efficiency'
+  | 'aa_frost_nova'
+  | 'aa_kindled_soul'
+  | 'aa_arcane_aegis'
+  | 'aa_cataclysm_of_ash'
+  // Ironclad Bulwark (Bastion Sentinel)
+  | 'ib_tower_plate'
+  | 'ib_shield_slam'
+  | 'ib_deflection_mastery'
+  | 'ib_thorns_of_steel'
+  | 'ib_stalwart_bastion'
+  | 'ib_aegis_wall'
+  | 'ib_vengeful_riposte'
+  | 'ib_groundbreaker'
+  | 'ib_indomitable_citadel';
+
+export interface ActiveClassBuffState {
+  skillId: ClassSkillId;
+  label: string;
+  color: string;
+  remainingSec: number;
+  durationSec: number;
+}
+
 export type HotbarSlot =
   | { kind: 'weapon'; refId: string }
   | { kind: 'shield'; refId: string }
   | { kind: 'spell'; refId: string }
   | { kind: 'animal_skill'; skillId: AnimalSkillId }
+  | { kind: 'class_skill'; skillId: ClassSkillId }
   | { kind: 'item'; itemId: string }
   | null;
 
@@ -581,6 +660,8 @@ export interface CharacterSave {
   allegianceFaction?: FactionId | null;
   languages?: Partial<Record<LanguageId, number>>;
   animalSkillLevels?: Partial<Record<AnimalSkillId, number>>;
+  classTalents?: Partial<Record<ClassSkillId, number>>;
+  talentRespecCount?: number;
   animalDualFavor?: { kingdom: number; monster: number };
   firstFlameShards?: { order: number; instinct: number; balance: number };
   threefoldEnding?: ThreefoldEndingId | null;
@@ -1012,6 +1093,36 @@ export interface Particle {
   maxLife: number;
 }
 
+export type SkillEffectKind =
+  | 'smoke_cloud'
+  | 'frost_zone'
+  | 'snare_zone'
+  | 'quake_zone'
+  | 'beacon_zone'
+  | 'scorch_zone'
+  | 'shockwave'
+  | 'slash_arc'
+  | 'dash_trail'
+  | 'cross_slash';
+
+export interface SkillEffect {
+  id: string;
+  kind: SkillEffectKind;
+  x: number;
+  y: number;
+  toX?: number;
+  toY?: number;
+  radius: number;
+  angle?: number;
+  halfArc?: number;
+  color: string;
+  secondaryColor?: string;
+  age: number;
+  duration: number;
+  expandSec?: number;
+  seed: number;
+}
+
 export interface RemotePlayer {
   id: string;
   name: string;
@@ -1035,6 +1146,10 @@ export interface TileOverride {
   tile: TileType;
   hp?: number;
   maxHp?: number;
+  /** True when placed directly by the player (allows full clean demolition & salvage). */
+  playerBuilt?: boolean;
+  /** Underlying tile preserved when placing furniture/benches over player floors or paths. */
+  replacedTile?: TileType;
 }
 
 export interface TownInfo {
@@ -1065,6 +1180,8 @@ export interface FloorMapData {
   cleared?: boolean;
   layoutVersion?: number;
   playerModified?: boolean;
+  /** Coordinate keys ("tx,ty") placed by the player inside this interior floor. */
+  playerPlacedTiles?: string[];
 }
 
 export interface ChestItemEntry {
@@ -1099,6 +1216,54 @@ export interface VillageBuilding {
   buyerNpcId?: string;
 }
 
+export type SettlementLawRuleId =
+  | 'no_unauthorized_building'
+  | 'no_open_magic'
+  | 'night_curfew'
+  | 'no_logging_mining'
+  | 'crop_protection'
+  | 'sacred_flora_fauna'
+  | 'open_blade_ban'
+  | 'guild_tariff'
+  | 'strict_contraband'
+  | 'might_makes_right'
+  | 'blood_wergild'
+  | 'no_vandalism';
+
+export type SettlementCrimeType =
+  | 'assault'
+  | 'murder'
+  | 'theft'
+  | 'vandalism'
+  | 'livestock_poaching'
+  | 'crop_theft'
+  | 'illegal_logging_mining'
+  | 'unauthorized_building'
+  | 'open_magic'
+  | 'curfew_violation'
+  | 'open_blade'
+  | 'exile_trespass';
+
+export interface SettlementOffenseEntry {
+  id: string;
+  crime: SettlementCrimeType;
+  statuteTitle: string;
+  fineCopper: number;
+  repLoss: number;
+  day: number;
+  witnessName?: string;
+  detail: string;
+}
+
+export interface SettlementLawRecord {
+  townName: string;
+  bountyCopper: number;
+  totalOffenses: number;
+  banishedUntilDay: number;
+  lastCrimeDay: number;
+  offenses: SettlementOffenseEntry[];
+}
+
 export interface ScriptedEventState {
   type: 'village_trial' | 'elder_decree';
   townName: string;
@@ -1110,6 +1275,13 @@ export interface ScriptedEventState {
   fineGold?: number;
   rewardGold?: number;
   summary: string;
+  crimeType?: SettlementCrimeType;
+  statuteTitle?: string;
+  charterMotto?: string;
+  banishDays?: number;
+  canServeStockade?: boolean;
+  allowsTrialByCombat?: boolean;
+  isMonsterSettlement?: boolean;
 }
 
 export interface StrongholdMarker {
@@ -1443,6 +1615,8 @@ export interface WorldSave {
   territoryClaimedRegions?: RegionId[];
   migrationRoutesMarked?: RegionId[];
   survivalBuffs?: Partial<Record<SurvivalBuffId, SurvivalBuffState>>;
+  /** Per-settlement bounty, banishment, and crime history ledger. */
+  settlementLawState?: Record<string, SettlementLawRecord>;
   killsTotal: number;
   updatedAt: number;
 }

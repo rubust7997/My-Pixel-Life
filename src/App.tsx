@@ -7,6 +7,7 @@ import {
   CharacterGender,
   CharacterSave,
   ChronicleEntry,
+  ClassSkillId,
   ColonistRole,
   CraftHistory,
   CraftQuality,
@@ -100,6 +101,8 @@ import { ChestModal } from './components/ChestModal';
 import { WorldAtlasModal } from './components/WorldAtlasModal';
 import { OriginIntroSlideshow } from './components/OriginIntroSlideshow';
 import { ChildCareModal } from './components/ChildCareModal';
+import { SettlementLawsModal } from './components/SettlementLawsModal';
+import { formatSalvageSummary } from './engine/demolition';
 
 type ActiveModal =
   | 'pixel'
@@ -110,6 +113,7 @@ type ActiveModal =
   | 'pause'
   | 'character'
   | 'guild'
+  | 'laws'
   | 'bestiary'
   | 'messenger'
   | 'atlas'
@@ -125,6 +129,7 @@ export default function App() {
   );
 
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [characterInitialTab, setCharacterInitialTab] = useState<'sheet' | 'skills' | 'talents'>('sheet');
   const [minimapOpen, setMinimapOpen] = useState(true);
   const [openBagIndices, setOpenBagIndices] = useState<number[]>([]);
   const openBagIndicesRef = useRef<number[]>([]);
@@ -233,6 +238,7 @@ export default function App() {
     nearestStationLabel: null,
     detectedClass: 'Traveler',
     skillPoints: 3,
+    talentPoints: 0,
     activeMount: 'none',
     townHint: null,
     zoneLabel: null,
@@ -271,10 +277,15 @@ export default function App() {
     canForageLand: false,
     animalDualFavor: { kingdom: 10, monster: 10 },
     animalSkillCooldowns: {},
+    classSkillCooldowns: {},
+    activeClassBuffs: [],
     firstFlameShards: { order: 0, instinct: 0, balance: 0 },
     threefoldEnding: null,
     followerCount: 0,
     survivalBuffs: [],
+    demolishMode: false,
+    activeLawSettlement: null,
+    totalRealmBounty: 0,
   });
 
   const [, setUiRevision] = useState(0);
@@ -641,6 +652,7 @@ export default function App() {
         } else if (fishingOpen) setFishingOpen(false);
         else if (activeModal) setActiveModal(null);
         else if (openBagIndicesRef.current.length > 0) setOpenBagIndices([]);
+        else if (sim.demolishMode) sim.setDemolishMode(false);
         else setActiveModal('pause');
         return;
       }
@@ -668,6 +680,18 @@ export default function App() {
         setActiveModal(null);
         return;
       }
+      if (k === 't' && activeModal === 'character' && !isAnimalRace(sim.character.race)) {
+        if (characterInitialTab === 'talents') {
+          setActiveModal(null);
+        } else {
+          setCharacterInitialTab('talents');
+        }
+        return;
+      }
+      if (k === 'l' && activeModal === 'laws') {
+        setActiveModal(null);
+        return;
+      }
 
       if (
         activeModal ||
@@ -686,18 +710,43 @@ export default function App() {
       }
 
       if (k >= '1' && k <= '9') {
-        sim.activeHotbarIndex = Number(k) - 1;
+        const nextIdx = Number(k) - 1;
+        const alreadyActive = sim.activeHotbarIndex === nextIdx;
+        sim.activeHotbarIndex = nextIdx;
+        const slot = sim.character.hotbar[nextIdx];
+        if (alreadyActive && slot && slot.kind === 'class_skill') {
+          sim.performClassSkill(slot.skillId, sim.mouse.worldX, sim.mouse.worldY);
+        }
         sim.emitHud();
         return;
       }
       if (k === 'k') {
-        setActiveModal(isAnimalRace(sim.character.race) ? 'character' : 'craft');
+        if (isAnimalRace(sim.character.race)) {
+          setCharacterInitialTab('sheet');
+          setActiveModal('character');
+        } else {
+          setActiveModal('craft');
+        }
         return;
       }
       if (k === 'g') { setActiveModal('garrison'); return; }
       if (k === 'm') { setActiveModal('quests'); return; }
-      if (k === 'i') { setActiveModal('character'); return; }
+      if (k === 'i') {
+        setCharacterInitialTab('sheet');
+        setActiveModal('character');
+        return;
+      }
+      if (k === 't' && !isAnimalRace(sim.character.race)) {
+        setCharacterInitialTab('talents');
+        setActiveModal('character');
+        return;
+      }
       if (k === 'j') { setActiveModal('guild'); return; }
+      if (k === 'l') { setActiveModal('laws'); return; }
+      if (k === 'x' && !isAnimalRace(sim.character.race)) {
+        sim.setDemolishMode(!sim.demolishMode);
+        return;
+      }
       if (k === 'u') { setActiveModal('bestiary'); return; }
       if (k === 'n') { setActiveModal('atlas'); return; }
       if (k === 'v') {
@@ -790,6 +839,7 @@ export default function App() {
   }, [
     screen,
     activeModal,
+    characterInitialTab,
     activeNpc,
     activeChild,
     activeMountVendor,
@@ -1327,7 +1377,7 @@ export default function App() {
           s.mouse.screenY = e.clientY;
           if (e.button === 0) {
             s.mouse.leftDown = true;
-            s.triggerPrimaryAction(s.mouse.worldX, s.mouse.worldY);
+            s.triggerPrimaryAction(s.mouse.worldX, s.mouse.worldY, e.shiftKey);
           } else if (e.button === 2) {
             s.mouse.rightDown = true;
           }
@@ -1386,7 +1436,12 @@ export default function App() {
             }
           }}
           onSelectHotbar={(idx) => {
+            const alreadyActive = sim.activeHotbarIndex === idx;
             sim.activeHotbarIndex = idx;
+            const slot = sim.character.hotbar[idx];
+            if (alreadyActive && slot && slot.kind === 'class_skill') {
+              sim.performClassSkill(slot.skillId, sim.mouse.worldX, sim.mouse.worldY);
+            }
             sim.emitHud();
           }}
           onDropHotbar={(slotIdx, slot) => {
@@ -1399,7 +1454,20 @@ export default function App() {
           onToggleAllBags={toggleAllBags}
           onToggleBag={toggleSingleBag}
           onOpenModal={(m) => {
-            setActiveModal(m);
+            if (m === 'talents') {
+              setCharacterInitialTab('talents');
+              setActiveModal('character');
+            } else if (m === 'character') {
+              setCharacterInitialTab('sheet');
+              setActiveModal('character');
+            } else {
+              setActiveModal(m);
+            }
+          }}
+          onToggleDemolishMode={() => {
+            if (!isAnimalRace(sim.character.race)) {
+              sim.setDemolishMode(!sim.demolishMode);
+            }
           }}
           onSendChat={(text) => {
             mpRef.current?.send({ type: 'chat:send', text });
@@ -1755,6 +1823,8 @@ export default function App() {
           character={sim.character}
           effectiveStats={sim.getEffectiveStats()}
           heroTitle={hud?.heroTitle}
+          initialTab={characterInitialTab}
+          classSkillCooldowns={hud.classSkillCooldowns}
           bagsOpen={openBagIndices.length > 0}
           onOpenBags={toggleAllBags}
           onAllocateSkill={(
@@ -1781,7 +1851,11 @@ export default function App() {
             if (spec.statBoost.stealth) sim.character.stats.stealth += spec.statBoost.stealth;
             if (spec.statBoost.defense) sim.character.stats.defense += spec.statBoost.defense;
             sfx.levelUp();
-            addChronicle('Ascension', `${sim.character.name} specialized as ${specTitle}!`, 'god');
+            addChronicle(
+              'Ascension',
+              `${sim.character.name} specialized as ${specTitle}! (+2 Talent Points unlocked — press [T] to open your Class Skill Tree.)`,
+              'god'
+            );
             persistCurrentProgress();
             sim.emitHud();
             setUiRevision((v) => v + 1);
@@ -1843,6 +1917,24 @@ export default function App() {
             persistCurrentProgress();
             sim.emitHud();
             setUiRevision((v) => v + 1);
+          }}
+          onLearnClassTalent={(skillId: ClassSkillId) => {
+            const res = sim.learnClassTalent(skillId);
+            if (res.ok) {
+              persistCurrentProgress();
+              sim.emitHud();
+              setUiRevision((v) => v + 1);
+            }
+            return res;
+          }}
+          onRespecClassTalents={() => {
+            const res = sim.respecClassTalents();
+            if (res.ok) {
+              persistCurrentProgress();
+              sim.emitHud();
+              setUiRevision((v) => v + 1);
+            }
+            return res;
           }}
           onUpgradeAnimalSkill={(skillId: AnimalSkillId) => {
             if (sim.upgradeAnimalSkill(skillId)) {
@@ -2316,6 +2408,27 @@ export default function App() {
               }
               return res;
             }}
+            {...(() => {
+              if (!activeStationTile || isAnimalRace(sim.character.race)) return {};
+              const info = sim.inspectDemolishTarget(activeStationTile.tx, activeStationTile.ty);
+              if (!info.canDemolish || !info.isPlayerBuilt) return {};
+              return {
+                canDismantle: true,
+                dismantleSalvageText: formatSalvageSummary(info.salvage),
+                onDismantle: () => {
+                  const res = sim.demolishStructureAt(activeStationTile.tx, activeStationTile.ty, {
+                    ignoreRange: true,
+                  });
+                  if (res.ok) {
+                    setActiveStation(null);
+                    setActiveStationTile(null);
+                    persistCurrentProgress();
+                    sim.emitHud();
+                    setUiRevision((v) => v + 1);
+                  }
+                },
+              };
+            })()}
             onClose={() => {
               setActiveStation(null);
               setActiveStationTile(null);
@@ -2327,7 +2440,35 @@ export default function App() {
       {sim && activeModal === 'craft' && (
         <CraftingBuildModal
           character={sim.character}
+          demolishMode={Boolean(hud.demolishMode)}
+          onToggleDemolishMode={() => {
+            if (!isAnimalRace(sim.character.race)) {
+              sim.setDemolishMode(!sim.demolishMode);
+            }
+          }}
           onCraft={(id) => craftRecipeById(id)}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* Realm Codex of Settlement Laws & Bounties */}
+      {sim && activeModal === 'laws' && (
+        <SettlementLawsModal
+          activeRegionId={hud.activeRegionId}
+          currentTownName={hud.activeLawSettlement?.townName ?? null}
+          currentDay={hud.day}
+          playerGold={sim.character.gold}
+          factions={sim.character.factions}
+          lawRecords={sim.getAllSettlementLawRecords()}
+          onPayBounty={(townName) => {
+            const res = sim.paySettlementBounty(townName);
+            if (res.ok) {
+              persistCurrentProgress();
+              sim.emitHud();
+              setUiRevision((v) => v + 1);
+            }
+            return res;
+          }}
           onClose={() => setActiveModal(null)}
         />
       )}

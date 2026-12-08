@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Flame, Hammer, Palette, CircleDot, Lock, Wrench, FlaskConical, Utensils, Minus, Plus, Recycle } from 'lucide-react';
+import { X, Flame, Hammer, Palette, CircleDot, Lock, Wrench, FlaskConical, Utensils, Minus, Plus, Recycle, Trash2 } from 'lucide-react';
 import { CharacterSave, WorkstationKind } from '../types/game';
 import {
   CRAFTING_RECIPES,
@@ -31,6 +31,9 @@ interface WorkstationModalProps {
   onOpenModularForge?: (initialCategory?: 'weapon' | 'armor' | 'shield', initialTemplateId?: string) => void;
   onOpenAnvilCustomize: (target: StudioEditTarget) => void;
   onOpenStorage?: () => void;
+  canDismantle?: boolean;
+  dismantleSalvageText?: string;
+  onDismantle?: () => void;
   onClose: () => void;
 }
 
@@ -180,9 +183,13 @@ export function WorkstationModal({
   onOpenModularForge,
   onOpenAnvilCustomize,
   onOpenStorage,
+  canDismantle = false,
+  dismantleSalvageText,
+  onDismantle,
   onClose,
 }: WorkstationModalProps) {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [confirmDismantle, setConfirmDismantle] = useState(false);
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null);
   const [selectedAnvilId, setSelectedAnvilId] = useState<string | null>(null);
   const [salvageMode, setSalvageMode] = useState(false);
@@ -207,6 +214,7 @@ export function WorkstationModal({
 
   useEffect(() => {
     setActiveTask(null);
+    setConfirmDismantle(false);
   }, [kind]);
 
   const activeTaskKey = activeTask ? `${activeTask.recipeId}:${activeTask.startedAt}` : null;
@@ -530,6 +538,45 @@ export function WorkstationModal({
                 <PixelHudIcon name="chest" size={14} />
                 Barrel Storage
               </button>
+            )}
+            {canDismantle && onDismantle && (
+              confirmDismantle ? (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDismantle(false);
+                      onDismantle();
+                    }}
+                    title={dismantleSalvageText ? `Reclaims: ${dismantleSalvageText}` : 'Confirm dismantle'}
+                    className="rpg-btn-crimson px-2.5 h-9 text-xs font-semibold text-[#ffe0dc] whitespace-nowrap inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDismantle(false)}
+                    className="rpg-btn px-2 h-9 text-xs text-[#cbb89b] whitespace-nowrap cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDismantle(true)}
+                  title={
+                    dismantleSalvageText
+                      ? `Dismantle this station (reclaims: ${dismantleSalvageText})`
+                      : 'Dismantle this player-built station'
+                  }
+                  className="rpg-btn px-2.5 h-9 text-xs font-semibold text-[#e8a39a] border-[#783834] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  Dismantle
+                </button>
+              )
             )}
             <button
               type="button"

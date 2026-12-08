@@ -16,6 +16,7 @@ import {
   RegionId,
   RemotePlayer,
   ResourceNode,
+  SkillEffect,
   StrongholdMarker,
   TileType,
   TradeCaravan,
@@ -84,6 +85,7 @@ export interface RenderState {
   enemies: Enemy[];
   projectiles: Projectile[];
   particles: Particle[];
+  skillEffects?: SkillEffect[];
   floatingTexts: FloatingText[];
   remotePlayers: Map<string, RemotePlayer>;
   strongholds?: StrongholdMarker[];
@@ -135,9 +137,19 @@ export interface RenderState {
     walkPhase: number;
     isMoving?: boolean;
     timedAction?: PlayerTimedAction | null;
+    activeClassBuffIds?: string[];
   };
   camera: { x: number; y: number; shake: number };
-  hoverTile: { tx: number; ty: number; valid: boolean; showBuildGhost: boolean; ghostTile?: TileType };
+  hoverTile: {
+    tx: number;
+    ty: number;
+    valid: boolean;
+    showBuildGhost: boolean;
+    ghostTile?: TileType;
+    demolishMode?: boolean;
+    demolishOwned?: boolean;
+    demolishLabel?: string;
+  };
   nearestNpcId: string | null;
   children?: FamilyChild[];
   nearestChildId?: string | null;
@@ -4157,23 +4169,67 @@ export function renderGameWorld(
   ) {
     const gx = state.hoverTile.tx * TILE_SIZE;
     const gy = state.hoverTile.ty * TILE_SIZE;
-    ctx.strokeStyle = state.hoverTile.valid ? 'rgba(242, 157, 56, 0.75)' : 'rgba(224, 85, 69, 0.65)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(gx + 1, gy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
-    if (state.hoverTile.showBuildGhost && state.hoverTile.ghostTile) {
-      ctx.globalAlpha = 0.45;
-      drawTile(
-        ctx,
-        state.hoverTile.ghostTile,
-        state.hoverTile.tx,
-        state.hoverTile.ty,
-        gx,
-        gy,
-        state.time,
-        fastGetTile,
-        state.zoneKind
-      );
-      ctx.globalAlpha = 1;
+    if (state.hoverTile.demolishMode) {
+      const valid = state.hoverTile.valid;
+      const owned = Boolean(state.hoverTile.demolishOwned);
+      if (valid) {
+        ctx.fillStyle = owned ? 'rgba(232, 128, 52, 0.28)' : 'rgba(220, 56, 48, 0.34)';
+        ctx.fillRect(gx + 1, gy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+        ctx.save();
+        ctx.strokeStyle = owned ? 'rgba(255, 198, 108, 0.92)' : 'rgba(255, 104, 92, 0.95)';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(gx + 1, gy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+        // Crisp diagonal X mark indicating demolition target
+        ctx.globalAlpha = 0.72;
+        ctx.beginPath();
+        ctx.moveTo(gx + 5, gy + 5);
+        ctx.lineTo(gx + TILE_SIZE - 5, gy + TILE_SIZE - 5);
+        ctx.moveTo(gx + TILE_SIZE - 5, gy + 5);
+        ctx.lineTo(gx + 5, gy + TILE_SIZE - 5);
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.strokeStyle = 'rgba(180, 156, 128, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(gx + 1.5, gy + 1.5, TILE_SIZE - 3, TILE_SIZE - 3);
+      }
+      if (state.hoverTile.demolishLabel) {
+        ctx.save();
+        ctx.font = 'bold 8px "JetBrains Mono", monospace';
+        const txt = state.hoverTile.demolishLabel;
+        const tw = ctx.measureText(txt).width;
+        const bx = gx + TILE_SIZE / 2 - tw / 2 - 4;
+        const by = gy - 14;
+        ctx.fillStyle = 'rgba(14, 10, 8, 0.9)';
+        ctx.fillRect(bx, by, tw + 8, 12);
+        ctx.strokeStyle = owned ? 'rgba(232, 168, 76, 0.8)' : 'rgba(224, 85, 69, 0.85)';
+        ctx.lineWidth = 0.9;
+        ctx.strokeRect(bx, by, tw + 8, 12);
+        ctx.fillStyle = owned ? '#f7d894' : '#ff9b8e';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(txt, gx + TILE_SIZE / 2, by + 6.5);
+        ctx.restore();
+      }
+    } else {
+      ctx.strokeStyle = state.hoverTile.valid ? 'rgba(242, 157, 56, 0.75)' : 'rgba(224, 85, 69, 0.65)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(gx + 1, gy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+      if (state.hoverTile.showBuildGhost && state.hoverTile.ghostTile) {
+        ctx.globalAlpha = 0.45;
+        drawTile(
+          ctx,
+          state.hoverTile.ghostTile,
+          state.hoverTile.tx,
+          state.hoverTile.ty,
+          gx,
+          gy,
+          state.time,
+          fastGetTile,
+          state.zoneKind
+        );
+        ctx.globalAlpha = 1;
+      }
     }
   }
 
@@ -4347,6 +4403,281 @@ export function renderGameWorld(
     ctx.arc(state.player.x, state.player.y, 18, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
+  }
+
+  // 2.5 Ground-level Skill Zones & Lingering Area Indicators (drawn under actors)
+  if (state.skillEffects && state.skillEffects.length > 0) {
+    for (const fx of state.skillEffects) {
+      if (fx.age >= fx.duration) continue;
+      if (!isInViewport(fx.x, fx.y, fx.radius + 36)) continue;
+      const t = Math.max(0, Math.min(1, fx.age / Math.max(0.01, fx.duration)));
+      const expSec = fx.expandSec ?? 0.3;
+      const expT = expSec > 0 ? Math.max(0, Math.min(1, fx.age / expSec)) : 1;
+      const easeOut = 1 - Math.pow(1 - expT, 3);
+      const fadeOut = fx.duration > 1.8
+        ? Math.min(1, (fx.duration - fx.age) / 1.15)
+        : 1 - t;
+
+      if (fx.kind === 'smoke_cloud') {
+        const curR = Math.max(12, fx.radius * (0.18 + 0.82 * easeOut));
+        const hazeAlpha = Math.max(0, Math.min(1, fadeOut)) * 0.42;
+        const grad = ctx.createRadialGradient(fx.x, fx.y, curR * 0.12, fx.x, fx.y, curR);
+        grad.addColorStop(0, `rgba(26, 18, 40, ${hazeAlpha * 1.15})`);
+        grad.addColorStop(0.68, `rgba(48, 35, 70, ${hazeAlpha * 0.88})`);
+        grad.addColorStop(1, 'rgba(62, 48, 86, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, curR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp subtle spread boundary so exact veil radius is unmistakable
+        ctx.save();
+        ctx.strokeStyle = `rgba(196, 168, 235, ${(0.52 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([7, 5]);
+        ctx.lineDashOffset = -state.time * 16;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, curR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      } else if (fx.kind === 'frost_zone') {
+        const curR = fx.radius * (0.2 + 0.8 * easeOut);
+        const a = Math.max(0, fadeOut);
+        const grad = ctx.createRadialGradient(fx.x, fx.y, 6, fx.x, fx.y, curR);
+        grad.addColorStop(0, `rgba(186, 230, 253, ${(0.18 * a).toFixed(3)})`);
+        grad.addColorStop(0.7, `rgba(56, 189, 248, ${(0.24 * a).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, curR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Jagged crystalline ice perimeter + spoke shards
+        ctx.save();
+        ctx.strokeStyle = `rgba(186, 230, 253, ${(0.72 * a).toFixed(3)})`;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        const spikes = 16;
+        for (let i = 0; i <= spikes; i++) {
+          const ang = (Math.PI * 2 * i) / spikes + fx.seed;
+          const rr = i % 2 === 0 ? curR : curR * 0.89;
+          const px = fx.x + Math.cos(ang) * rr;
+          const py = fx.y + Math.sin(ang) * rr;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(224, 242, 254, ${(0.42 * a).toFixed(3)})`;
+        ctx.lineWidth = 1.1;
+        for (let i = 0; i < 8; i++) {
+          const ang = (Math.PI * 2 * i) / 8 + fx.seed;
+          ctx.beginPath();
+          ctx.moveTo(fx.x + Math.cos(ang) * (curR * 0.28), fx.y + Math.sin(ang) * (curR * 0.28));
+          ctx.lineTo(fx.x + Math.cos(ang) * (curR * 0.94), fx.y + Math.sin(ang) * (curR * 0.94));
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (fx.kind === 'snare_zone') {
+        const curR = fx.radius * (0.28 + 0.72 * easeOut);
+        const a = Math.max(0, fadeOut);
+        const grad = ctx.createRadialGradient(fx.x, fx.y, 4, fx.x, fx.y, curR);
+        grad.addColorStop(0, `rgba(22, 101, 52, ${(0.24 * a).toFixed(3)})`);
+        grad.addColorStop(0.75, `rgba(34, 197, 94, ${(0.22 * a).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(34, 197, 94, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, curR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Barbed emerald briar-vine circle
+        ctx.save();
+        ctx.strokeStyle = `rgba(74, 222, 128, ${(0.78 * a).toFixed(3)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, curR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Intertwined inner vine coils & thorns
+        ctx.strokeStyle = `rgba(134, 239, 172, ${(0.55 * a).toFixed(3)})`;
+        ctx.lineWidth = 1.25;
+        for (let i = 0; i < 10; i++) {
+          const ang = (Math.PI * 2 * i) / 10 + fx.seed;
+          const bx = fx.x + Math.cos(ang) * curR;
+          const by = fx.y + Math.sin(ang) * curR;
+          ctx.beginPath();
+          ctx.moveTo(bx, by);
+          ctx.lineTo(
+            fx.x + Math.cos(ang + 0.14) * (curR * 0.78),
+            fx.y + Math.sin(ang + 0.14) * (curR * 0.78)
+          );
+          ctx.moveTo(bx, by);
+          ctx.lineTo(
+            fx.x + Math.cos(ang - 0.1) * (curR * 1.09),
+            fx.y + Math.sin(ang - 0.1) * (curR * 1.09)
+          );
+          ctx.stroke();
+        }
+        ctx.strokeStyle = `rgba(21, 128, 61, ${(0.55 * a).toFixed(3)})`;
+        for (let i = 0; i < 5; i++) {
+          const ang = (Math.PI * 2 * i) / 5 + fx.seed * 1.7;
+          ctx.beginPath();
+          ctx.moveTo(fx.x + Math.cos(ang) * (curR * 0.15), fx.y + Math.sin(ang) * (curR * 0.15));
+          ctx.quadraticCurveTo(
+            fx.x + Math.cos(ang + 0.65) * (curR * 0.52),
+            fx.y + Math.sin(ang + 0.65) * (curR * 0.52),
+            fx.x + Math.cos(ang + 0.25) * (curR * 0.92),
+            fx.y + Math.sin(ang + 0.25) * (curR * 0.92)
+          );
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (fx.kind === 'quake_zone') {
+        const curR = fx.radius * (0.25 + 0.75 * easeOut);
+        const a = Math.max(0, fadeOut);
+        ctx.save();
+        ctx.fillStyle = `rgba(68, 46, 24, ${(0.28 * a).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, curR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(232, 188, 94, ${(0.65 * a).toFixed(3)})`;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([10, 5]);
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, curR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Jagged radial ground fissures
+        for (let i = 0; i < 9; i++) {
+          const baseA = (Math.PI * 2 * i) / 9 + fx.seed;
+          const jitter1 = Math.sin(fx.seed * 7 + i * 3.1) * 0.14;
+          const jitter2 = Math.cos(fx.seed * 11 + i * 2.3) * 0.16;
+          ctx.strokeStyle = `rgba(28, 19, 12, ${(0.78 * a).toFixed(3)})`;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(fx.x + Math.cos(baseA) * 8, fx.y + Math.sin(baseA) * 8);
+          ctx.lineTo(
+            fx.x + Math.cos(baseA + jitter1) * (curR * 0.42),
+            fx.y + Math.sin(baseA + jitter1) * (curR * 0.42)
+          );
+          ctx.lineTo(
+            fx.x + Math.cos(baseA + jitter2) * (curR * 0.72),
+            fx.y + Math.sin(baseA + jitter2) * (curR * 0.72)
+          );
+          ctx.lineTo(
+            fx.x + Math.cos(baseA + jitter1 * 0.5) * (curR * 0.96),
+            fx.y + Math.sin(baseA + jitter1 * 0.5) * (curR * 0.96)
+          );
+          ctx.stroke();
+
+          ctx.strokeStyle = `rgba(253, 224, 71, ${(0.38 * a).toFixed(3)})`;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (fx.kind === 'beacon_zone') {
+        const curR = fx.radius * (0.2 + 0.8 * easeOut);
+        const a = Math.max(0, fadeOut);
+        const grad = ctx.createRadialGradient(fx.x, fx.y, 8, fx.x, fx.y, curR);
+        grad.addColorStop(0, `rgba(255, 243, 176, ${(0.28 * a).toFixed(3)})`);
+        grad.addColorStop(0.65, `rgba(232, 188, 94, ${(0.18 * a).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(232, 188, 94, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, curR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.translate(fx.x, fx.y);
+        ctx.rotate(state.time * 0.35 + fx.seed);
+        ctx.strokeStyle = `rgba(255, 224, 102, ${(0.72 * a).toFixed(3)})`;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, curR, 0, Math.PI * 2);
+        ctx.stroke();
+        // Inscribed radiant star
+        ctx.strokeStyle = `rgba(255, 243, 176, ${(0.42 * a).toFixed(3)})`;
+        ctx.lineWidth = 1.2;
+        for (let sq = 0; sq < 2; sq++) {
+          ctx.beginPath();
+          for (let i = 0; i <= 4; i++) {
+            const ang = (Math.PI / 2) * i + sq * (Math.PI / 4);
+            const px = Math.cos(ang) * (curR * 0.72);
+            const py = Math.sin(ang) * (curR * 0.72);
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (fx.kind === 'scorch_zone') {
+        const curR = fx.radius * (0.22 + 0.78 * easeOut);
+        const a = Math.max(0, fadeOut);
+        const grad = ctx.createRadialGradient(fx.x, fx.y, 8, fx.x, fx.y, curR);
+        grad.addColorStop(0, `rgba(255, 107, 43, ${(0.24 * a).toFixed(3)})`);
+        grad.addColorStop(0.62, `rgba(120, 26, 20, ${(0.25 * a).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(30, 12, 10, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, curR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(255, 145, 77, ${(0.62 * a).toFixed(3)})`;
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, curR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+  }
+
+  // Subtle ground aura rings under player for active timed class buffs
+  const pBuffs = state.player.activeClassBuffIds;
+  if (pBuffs && pBuffs.length > 0) {
+    const pulse = 0.5 + 0.5 * Math.sin(state.time * 5.2);
+    const px = state.player.x;
+    const py = state.player.y + 8;
+    ctx.save();
+    if (pBuffs.includes('hv_beacon_of_hearth') || pBuffs.includes('hv_wardens_rally')) {
+      const r = pBuffs.includes('hv_beacon_of_hearth') ? 22 + pulse * 3 : 17 + pulse * 2;
+      ctx.strokeStyle = `rgba(255, 224, 102, ${(0.45 + pulse * 0.25).toFixed(3)})`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.ellipse(px, py, r, r * 0.52, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (pBuffs.includes('dk_dread_warcry')) {
+      const r = 19 + pulse * 2.5;
+      ctx.strokeStyle = `rgba(239, 68, 68, ${(0.48 + pulse * 0.25).toFixed(3)})`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.ellipse(px, py, r, r * 0.52, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (pBuffs.includes('nb_smoke_veil') || pBuffs.includes('nb_shadowstep_dance')) {
+      const r = 18 + pulse * 2.5;
+      ctx.strokeStyle = `rgba(192, 132, 252, ${(0.5 + pulse * 0.25).toFixed(3)})`;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.ellipse(px, py, r, r * 0.52, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (pBuffs.includes('gm_disengage_vault')) {
+      const r = 16 + pulse * 2;
+      ctx.strokeStyle = `rgba(125, 211, 252, ${(0.42 + pulse * 0.25).toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(px, py, r, r * 0.48, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // 3. Y-Sorted Actors (Trees, NPCs, Mounts, Colonists, Enemies, Remote Players, Local Player)
@@ -5434,14 +5765,256 @@ export function renderGameWorld(
       const s = getSpriteCanvas(arrowGrid);
       ctx.drawImage(s, Math.round(proj.x - 8), Math.round(proj.y - 8 + elevOffset), 16, 16);
     } else if (isValidSpriteGrid(proj.sprite)) {
+      if (proj.kind === 'spell') {
+        ctx.save();
+        ctx.globalAlpha = 0.34;
+        ctx.fillStyle = proj.color;
+        ctx.beginPath();
+        ctx.arc(proj.x, proj.y + elevOffset, Math.max(9, proj.radius + 4), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
       const s = getSpriteCanvas(proj.sprite);
-      ctx.drawImage(s, Math.round(proj.x - 10), Math.round(proj.y - 10 + elevOffset), 20, 20);
+      const sz = proj.radius >= 12 ? 26 : 20;
+      ctx.drawImage(s, Math.round(proj.x - sz / 2), Math.round(proj.y - sz / 2 + elevOffset), sz, sz);
     } else {
       ctx.fillStyle = proj.color;
       ctx.beginPath();
       ctx.arc(proj.x, proj.y + elevOffset, proj.radius, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  // 4.5 Foreground Skill VFX (Billowing Smoke Veil clouds, Slash Arcs, Shockwaves, Dash Trails & Shield Wards)
+  if (state.skillEffects && state.skillEffects.length > 0) {
+    for (const fx of state.skillEffects) {
+      if (fx.age >= fx.duration) continue;
+      if (fx.kind === 'dash_trail') {
+        const tx = fx.toX ?? fx.x;
+        const ty = fx.toY ?? fx.y;
+        const a = Math.max(0, 1 - fx.age / Math.max(0.01, fx.duration));
+        ctx.save();
+        ctx.globalAlpha = a * 0.72;
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = 4 * a + 1;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(fx.x, fx.y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        // Fading afterimage echoes along dash vector
+        const steps = 4;
+        for (let i = 0; i < steps; i++) {
+          const frac = i / steps;
+          const ex = fx.x + (tx - fx.x) * frac;
+          const ey = fx.y + (ty - fx.y) * frac;
+          ctx.globalAlpha = a * (0.2 + frac * 0.32);
+          ctx.fillStyle = fx.secondaryColor ?? fx.color;
+          ctx.beginPath();
+          ctx.ellipse(ex, ey - 2, 7 * (0.7 + frac * 0.3), 10 * (0.7 + frac * 0.3), 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        continue;
+      }
+
+      if (!isInViewport(fx.x, fx.y, fx.radius + 42)) continue;
+      const t = Math.max(0, Math.min(1, fx.age / Math.max(0.01, fx.duration)));
+
+      if (fx.kind === 'smoke_cloud') {
+        const expSec = fx.expandSec ?? 0.48;
+        const expT = Math.max(0, Math.min(1, fx.age / expSec));
+        const easeOut = 1 - Math.pow(1 - expT, 3);
+        const fadeOut = Math.max(0, Math.min(1, (fx.duration - fx.age) / 1.4));
+        const burstBoost = Math.max(0, 1 - fx.age / 0.55) * 0.28;
+        const dissipateDrift = (1 - fadeOut) * 14;
+        const curR = Math.max(12, fx.radius * (0.18 + 0.82 * easeOut)) + dissipateDrift;
+        const baseAlpha = (0.48 + burstBoost) * fadeOut;
+
+        ctx.save();
+        // 3 concentric rings of swirling multi-toned billowing smoke puffs (28 puffs total)
+        const rings: Array<{ count: number; distFrac: number; sizeBase: number; speed: number }> = [
+          { count: 14, distFrac: 0.78, sizeBase: 24, speed: 0.24 },
+          { count: 9, distFrac: 0.48, sizeBase: 28, speed: -0.34 },
+          { count: 5, distFrac: 0.2, sizeBase: 30, speed: 0.46 },
+        ];
+        // Pass A: deep ash-violet shadow base
+        ctx.fillStyle = `rgba(34, 24, 52, ${(baseAlpha * 0.72).toFixed(3)})`;
+        for (let rIdx = 0; rIdx < rings.length; rIdx++) {
+          const ring = rings[rIdx];
+          for (let i = 0; i < ring.count; i++) {
+            const hash = Math.sin(fx.seed * 19.3 + rIdx * 31.7 + i * 12.9);
+            const ang = (Math.PI * 2 * i) / ring.count + fx.seed + state.time * ring.speed + hash * 0.22;
+            const dist = curR * ring.distFrac * (0.88 + 0.2 * Math.sin(state.time * 1.4 + i + rIdx));
+            const px = fx.x + Math.cos(ang) * dist;
+            const py = fx.y + Math.sin(ang) * dist - Math.abs(Math.sin(state.time * 1.1 + i)) * 4;
+            const pr = ring.sizeBase * (0.42 + 0.58 * easeOut) * (0.86 + 0.22 * Math.sin(state.time * 2.1 + i * 1.7));
+            ctx.beginPath();
+            ctx.ellipse(px, py + 2, pr * 1.08, pr * 0.88, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        // Pass B: mid smoky indigo-slate billows
+        ctx.fillStyle = `rgba(92, 74, 122, ${(baseAlpha * 0.62).toFixed(3)})`;
+        for (let rIdx = 0; rIdx < rings.length; rIdx++) {
+          const ring = rings[rIdx];
+          for (let i = 0; i < ring.count; i++) {
+            const hash = Math.sin(fx.seed * 19.3 + rIdx * 31.7 + i * 12.9);
+            const ang = (Math.PI * 2 * i) / ring.count + fx.seed + state.time * ring.speed + hash * 0.22;
+            const dist = curR * ring.distFrac * (0.88 + 0.2 * Math.sin(state.time * 1.4 + i + rIdx));
+            const px = fx.x + Math.cos(ang) * dist - 1;
+            const py = fx.y + Math.sin(ang) * dist - 2 - Math.abs(Math.sin(state.time * 1.1 + i)) * 4;
+            const pr = ring.sizeBase * 0.78 * (0.42 + 0.58 * easeOut) * (0.86 + 0.22 * Math.sin(state.time * 2.1 + i * 1.7));
+            ctx.beginPath();
+            ctx.ellipse(px, py, pr * 1.05, pr * 0.84, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        // Pass C: soft lavender-ash rising highlight crowns
+        ctx.fillStyle = `rgba(206, 186, 236, ${(baseAlpha * 0.34).toFixed(3)})`;
+        for (let rIdx = 0; rIdx < rings.length; rIdx++) {
+          const ring = rings[rIdx];
+          for (let i = 0; i < ring.count; i += 2) {
+            const hash = Math.sin(fx.seed * 19.3 + rIdx * 31.7 + i * 12.9);
+            const ang = (Math.PI * 2 * i) / ring.count + fx.seed + state.time * ring.speed + hash * 0.22;
+            const dist = curR * ring.distFrac * (0.86 + 0.18 * Math.sin(state.time * 1.4 + i + rIdx));
+            const px = fx.x + Math.cos(ang) * dist - 3;
+            const py = fx.y + Math.sin(ang) * dist - 6 - Math.abs(Math.sin(state.time * 1.5 + i)) * 5;
+            const pr = ring.sizeBase * 0.48 * (0.45 + 0.55 * easeOut);
+            ctx.beginPath();
+            ctx.arc(px, py, pr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        // Expanding initial shock puff ring on cast
+        if (expT < 1) {
+          ctx.strokeStyle = `rgba(225, 200, 255, ${((1 - expT) * 0.75).toFixed(3)})`;
+          ctx.lineWidth = 3 * (1 - expT) + 1;
+          ctx.beginPath();
+          ctx.arc(fx.x, fx.y, curR, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (fx.kind === 'shockwave') {
+        const ease = 1 - Math.pow(1 - t, 3);
+        const curR = Math.max(8, fx.radius * (0.14 + 0.86 * ease));
+        const a = Math.max(0, 1 - t);
+        ctx.save();
+        ctx.globalAlpha = a * 0.85;
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = Math.max(1.2, (1 - t) * 6.5);
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, curR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.globalAlpha = a * 0.45;
+        ctx.strokeStyle = fx.secondaryColor ?? '#ffffff';
+        ctx.lineWidth = Math.max(1, (1 - t) * 2.5);
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, curR * 0.84, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      } else if (fx.kind === 'slash_arc') {
+        const ease = 1 - Math.pow(1 - t, 2);
+        const a = Math.max(0, 1 - Math.pow(t, 1.35));
+        const ang = fx.angle ?? 0;
+        const half = fx.halfArc ?? 1.2;
+        const curR = fx.radius * (0.62 + 0.38 * ease);
+        ctx.save();
+        // Filled translucent sweep wedge
+        ctx.globalAlpha = a * 0.24;
+        ctx.fillStyle = fx.color;
+        ctx.beginPath();
+        ctx.moveTo(fx.x, fx.y);
+        ctx.arc(fx.x, fx.y, curR, ang - half, ang + half);
+        ctx.closePath();
+        ctx.fill();
+
+        // Bold outer colored blade smear
+        ctx.globalAlpha = a * 0.9;
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = Math.max(2, (1 - t) * 11);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, curR * 0.92, ang - half, ang + half);
+        ctx.stroke();
+
+        // Crisp inner bright edge
+        ctx.globalAlpha = a * 0.85;
+        ctx.strokeStyle = fx.secondaryColor ?? '#fff7dc';
+        ctx.lineWidth = Math.max(1.2, (1 - t) * 4);
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, curR * 0.98, ang - half * 0.86, ang + half * 0.86);
+        ctx.stroke();
+        ctx.restore();
+      } else if (fx.kind === 'cross_slash') {
+        const a = Math.max(0, 1 - t);
+        const len = fx.radius * (0.55 + 0.45 * (1 - Math.pow(1 - t, 2)));
+        ctx.save();
+        ctx.translate(fx.x, fx.y);
+        ctx.rotate((fx.angle ?? 0) + Math.PI / 4);
+        ctx.lineCap = 'round';
+        for (let k = 0; k < 2; k++) {
+          ctx.rotate(Math.PI / 2);
+          ctx.globalAlpha = a * 0.88;
+          ctx.strokeStyle = fx.color;
+          ctx.lineWidth = Math.max(1.5, (1 - t) * 8);
+          ctx.beginPath();
+          ctx.moveTo(-len, 0);
+          ctx.lineTo(len, 0);
+          ctx.stroke();
+          ctx.globalAlpha = a;
+          ctx.strokeStyle = fx.secondaryColor ?? '#ffffff';
+          ctx.lineWidth = Math.max(1, (1 - t) * 3);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  // Active rotating foreground shield/ward barriers on player
+  if (pBuffs && pBuffs.length > 0) {
+    const px = state.player.x;
+    const py = state.player.y - 4;
+    ctx.save();
+    if (pBuffs.includes('aa_arcane_aegis')) {
+      const rot = state.time * 2.1;
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
+      ctx.lineWidth = 1.8;
+      for (let i = 0; i < 3; i++) {
+        const a0 = rot + (Math.PI * 2 * i) / 3;
+        ctx.beginPath();
+        ctx.arc(px, py, 20, a0, a0 + 1.1);
+        ctx.stroke();
+      }
+    }
+    if (pBuffs.includes('ib_aegis_wall')) {
+      const rot = -state.time * 1.1;
+      ctx.strokeStyle = 'rgba(147, 197, 253, 0.76)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i <= 6; i++) {
+        const a = rot + (Math.PI * 2 * i) / 6;
+        const hx = px + Math.cos(a) * 21;
+        const hy = py + Math.sin(a) * 21;
+        if (i === 0) ctx.moveTo(hx, hy);
+        else ctx.lineTo(hx, hy);
+      }
+      ctx.stroke();
+    }
+    if (pBuffs.includes('ib_indomitable_citadel')) {
+      const rot = state.time * 1.4;
+      ctx.strokeStyle = 'rgba(255, 224, 102, 0.82)';
+      ctx.lineWidth = 2.2;
+      for (let i = 0; i < 4; i++) {
+        const a0 = rot + (Math.PI / 2) * i;
+        ctx.beginPath();
+        ctx.arc(px, py, 24, a0, a0 + 0.95);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   // 5. Particles

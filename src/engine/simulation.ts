@@ -1,4 +1,5 @@
 import {
+  ActiveClassBuffState,
   ActiveDuelState,
   ActiveWorldEvent,
   AdoptionPendingState,
@@ -11,6 +12,7 @@ import {
   CharacterSave,
   ChestContainer,
   ChestItemEntry,
+  ClassSkillId,
   Colonist,
   ColonistRole,
   ColonistStance,
@@ -44,8 +46,11 @@ import {
   ResourceNode,
   ScriptedEventState,
   SeasonId,
+  SettlementCrimeType,
   SettlementEconomy,
+  SettlementLawRecord,
   ShieldDef,
+  SkillEffect,
   SpellDef,
   StrongholdMarker,
   SupplyRequest,
@@ -73,6 +78,24 @@ import {
 } from '../types/game';
 import { sfx } from './audio';
 import { isPlayerKillSource, type EnemyKillSource } from './combatRewards';
+import {
+  ActiveBuffTimerMap,
+  aggregateClassTalentBonuses,
+  CLASS_SKILL_BY_ID,
+  CLASS_SKILL_TREES,
+  ClassTalentBonuses,
+  getAvailableTalentPoints,
+  getSkillCooldownForRank,
+  getSkillResourceCost,
+  getSpentTalentPoints,
+  getTalentLearnStatus,
+  getTalentPointsGainedAtLevel,
+  getTalentRank,
+  getTalentRespecCost,
+  getXpRequiredForLevel,
+  MAX_CHARACTER_LEVEL,
+  resolveSpecializationId,
+} from './classSkillTrees';
 import {
   ADOPTION_WAIT_DAYS,
   ChildCareActionId,
@@ -172,6 +195,29 @@ import {
   normalizeLanguageMap,
 } from './languages';
 import { generateFactionQuest } from './questGen';
+import {
+  computeDemolishSalvage,
+  formatSalvageSummary,
+  getStructureDisplayName,
+  isTileDemolishable,
+  SalvageDrop,
+  UNDERLAY_FLOOR_TILES,
+} from './demolition';
+import {
+  appendOffenseRecord,
+  computeCrimePenalty,
+  createEmptyLawRecord,
+  getSettlementLawCharter,
+  getSettlementLegalTier,
+  getSettlementPriceMultiplier,
+  hasLawRule,
+  LAW_STATUTE_DEFS,
+  LawStrictness,
+  OUTLAW_THRESHOLD_COPPER,
+  SettlementLawCharter,
+  SettlementLegalTier,
+  WANTED_THRESHOLD_COPPER,
+} from './settlementLaws';
 import {
   appraiseEquipmentValue,
   BLUEPRINT_DEFS,
@@ -457,11 +503,25 @@ export interface HudSnapshot {
   canForageLand: boolean;
   animalDualFavor?: { kingdom: number; monster: number };
   animalSkillCooldowns?: Record<string, number>;
+  talentPoints: number;
+  classSkillCooldowns?: Record<string, number>;
+  activeClassBuffs?: ActiveClassBuffState[];
   firstFlameShards?: { order: number; instinct: number; balance: number };
   threefoldEnding?: ThreefoldEndingId | null;
   consequences?: WorldConsequences;
   followerCount: number;
   survivalBuffs: SurvivalBuffState[];
+  demolishMode?: boolean;
+  activeLawSettlement?: {
+    townName: string;
+    strictness: LawStrictness;
+    bountyCopper: number;
+    tier: SettlementLegalTier;
+    banishedDaysLeft: number;
+    isMonsterSettlement?: boolean;
+    ruleCount: number;
+  } | null;
+  totalRealmBounty?: number;
 }
 
 export interface SimulationCallbacks {
@@ -540,9 +600,40 @@ export class GameSimulation {
   private isUpdatingAnimals = false;
   public animalSkillCooldowns: Record<string, number> = {};
   private animalBuffTimers = { howl: 0, brace: 0, camo: 0, gust: 0 };
+  public classSkillCooldowns: Record<string, number> = {};
+  private classBuffTimers: ActiveBuffTimerMap = {};
+  public skillEffects: SkillEffect[] = [];
   private caravanStageTimer = 2.5;
   private elderDiplomacyTimer = 22.0;
   public messengerBirds: MessengerBirdFlight[] = [];
+
+  public spawnSkillEffect(
+    fx: Omit<SkillEffect, 'id' | 'age' | 'seed'> & { seed?: number }
+  ): SkillEffect {
+    const entry: SkillEffect = {
+      ...fx,
+      id: `sfx_${Math.random().toString(36).slice(2, 8)}`,
+      age: 0,
+      seed: fx.seed ?? Math.random() * Math.PI * 2,
+    };
+    this.skillEffects.push(entry);
+    if (this.skillEffects.length > 48) {
+      this.skillEffects.shift();
+    }
+    return entry;
+  }
+
+  public isPointInsideSmokeCloud(x: number, y: number): boolean {
+    for (const fx of this.skillEffects) {
+      if (fx.kind !== 'smoke_cloud' || fx.age >= fx.duration) continue;
+      const expSec = fx.expandSec ?? 0.48;
+      const expT = expSec > 0 ? Math.max(0, Math.min(1, fx.age / expSec)) : 1;
+      const easeOut = 1 - Math.pow(1 - expT, 3);
+      const curR = Math.max(12, fx.radius * (0.18 + 0.82 * easeOut));
+      if (Math.hypot(x - fx.x, y - fx.y) <= curR) return true;
+    }
+    return false;
+  }
 
   public isAnimalPlayer(): boolean {
     return isAnimalRace(this.character.race);
@@ -623,9 +714,14 @@ export class GameSimulation {
   };
 
   public activeHotbarIndex = 0;
+  public demolishMode = false;
   public paused = false;
   public isDead = false;
   public isMultiplayerHost = true;
+  private lawCurfewTimer = 4;
+  private lawArrestCooldown = 0;
+  private lawMinorWarnCooldown = 0;
+  private activeTrialTownName: string | null = null;
 
   // Input state
   public keys = new Set<string>();
@@ -1278,6 +1374,7 @@ export class GameSimulation {
     this.enemies = [];
     this.projectiles = [];
     this.particles = [];
+    this.skillEffects = [];
     this.floatingTexts = [];
     this.player.x = spawnTx * TILE_SIZE + 16;
     this.player.y = spawnTy * TILE_SIZE + 16;
@@ -1950,22 +2047,81 @@ export class GameSimulation {
     const camoBonus = isAnimal && this.animalBuffTimers.camo > 0 ? 9 : 0;
     const gustBonus = isAnimal && this.animalBuffTimers.gust > 0 ? 32 : 0;
     const buffBonuses = aggregateSurvivalBuffBonuses(this.survivalBuffs);
-    const rawMaxHp = s.maxHp + armorHp + (this.worldSave.threefoldEnding ? 25 : 0) + buffBonuses.maxHpBonus;
+    const talent = isAnimal ? null : aggregateClassTalentBonuses(this.character, this.classBuffTimers);
+    const rawMaxHp =
+      s.maxHp +
+      armorHp +
+      (this.worldSave.threefoldEnding ? 25 : 0) +
+      buffBonuses.maxHpBonus +
+      (talent?.maxHpFlat ?? 0);
+    const rawMaxMana = isAnimal ? 0 : s.maxMana + (talent?.maxManaFlat ?? 0);
+    const baseSpeedAdd =
+      armorSpeed +
+      (raceDef.speedBonus ?? 0) +
+      (this.animalBuffTimers.howl > 0 ? 18 : 0) +
+      gustBonus;
+    const talentSpeedAdd = talent ? Math.round(138 * talent.moveSpeedPct) : 0;
 
     return {
       maxHp: Math.round(rawMaxHp * oath.maxHpMult),
-      defense: s.defense + armorDef + (activeShield?.armorBonus ?? 0) + mount.armorBonus + oath.defenseFlat + braceBonus + endingBonus,
-      arcana: isAnimal ? 0 : s.arcana + armorArcana + staffArcana + endingBonus + buffBonuses.arcanaBonus,
-      stealth: s.stealth + armorStealth + mount.stealthBonus + camoBonus + endingBonus,
+      maxMana: rawMaxMana,
+      defense:
+        s.defense +
+        armorDef +
+        (activeShield?.armorBonus ?? 0) +
+        mount.armorBonus +
+        oath.defenseFlat +
+        braceBonus +
+        endingBonus +
+        (talent?.defenseFlat ?? 0),
+      arcana: isAnimal
+        ? 0
+        : s.arcana +
+          armorArcana +
+          staffArcana +
+          endingBonus +
+          buffBonuses.arcanaBonus +
+          (talent?.arcanaFlat ?? 0),
+      stealth:
+        s.stealth +
+        armorStealth +
+        mount.stealthBonus +
+        camoBonus +
+        endingBonus +
+        (talent?.stealthFlat ?? 0),
       mountSpeed: isAnimal ? 0 : mount.speedBonus,
-      speedBonus: armorSpeed + (raceDef.speedBonus ?? 0) + (this.animalBuffTimers.howl > 0 ? 18 : 0) + gustBonus,
-      carryBonus: armorCarry,
-      might: s.might + armorMight + howlBonus + endingBonus + buffBonuses.mightBonus,
-      agility: s.agility + armorAgility + howlBonus + (this.animalBuffTimers.gust > 0 ? 3 : 0) + endingBonus,
-      warmthBonus: armorWarmth + (raceDef.coldResistBonus ?? 0) + (braceBonus > 0 ? 14 : 0) + buffBonuses.coldResistBonus,
+      speedBonus: baseSpeedAdd + talentSpeedAdd,
+      carryBonus: armorCarry + (talent?.carryWeightFlat ?? 0),
+      might:
+        s.might +
+        armorMight +
+        howlBonus +
+        endingBonus +
+        buffBonuses.mightBonus +
+        (talent?.mightFlat ?? 0),
+      agility:
+        s.agility +
+        armorAgility +
+        howlBonus +
+        (this.animalBuffTimers.gust > 0 ? 3 : 0) +
+        endingBonus +
+        (talent?.agilityFlat ?? 0),
+      warmthBonus:
+        armorWarmth +
+        (raceDef.coldResistBonus ?? 0) +
+        (braceBonus > 0 ? 14 : 0) +
+        buffBonuses.coldResistBonus +
+        (talent?.warmthFlat ?? 0),
       twoHanded,
       dualWielding,
     };
+  }
+
+  public getClassTalentBonuses(): ClassTalentBonuses {
+    if (this.isAnimalPlayer()) {
+      return aggregateClassTalentBonuses({ specializedClass: null, classTalents: {} });
+    }
+    return aggregateClassTalentBonuses(this.character, this.classBuffTimers);
   }
 
   public getEncumbranceState() {
@@ -2415,28 +2571,66 @@ export class GameSimulation {
   }
 
   public addXp(amount: number) {
-    const xpMult = amount > 0 ? aggregateSurvivalBuffBonuses(this.survivalBuffs).xpMult : 1;
+    if (this.character.stats.level >= MAX_CHARACTER_LEVEL) {
+      this.character.stats.xp = 0;
+      this.character.stats.xpToNext = getXpRequiredForLevel(MAX_CHARACTER_LEVEL);
+      return;
+    }
+    const talentXpMult = amount > 0 ? this.getClassTalentBonuses().xpMult : 1;
+    const xpMult = amount > 0 ? aggregateSurvivalBuffBonuses(this.survivalBuffs).xpMult * talentXpMult : 1;
     const scaled = amount > 0 ? Math.max(1, Math.round(amount * xpMult)) : amount;
     this.character.stats.xp += scaled;
-    while (this.character.stats.xp >= this.character.stats.xpToNext) {
+    while (
+      this.character.stats.level < MAX_CHARACTER_LEVEL &&
+      this.character.stats.xp >= this.character.stats.xpToNext
+    ) {
       this.character.stats.xp -= this.character.stats.xpToNext;
       this.character.stats.level += 1;
+      const newLv = this.character.stats.level;
       this.character.stats.skillPoints += 3;
-      this.character.stats.xpToNext = Math.round(this.character.stats.xpToNext * 1.35);
+      this.character.stats.xpToNext = getXpRequiredForLevel(newLv);
       this.character.stats.maxHp += 12;
       this.character.stats.maxStamina += 6;
+      const effAfter = this.getEffectiveStats();
       if (!this.isAnimalPlayer()) {
         this.character.stats.maxMana += 8;
-        this.player.mana = this.character.stats.maxMana;
+        this.player.mana = effAfter.maxMana + 8;
       } else {
         this.character.stats.maxMana = 0;
         this.player.mana = 0;
       }
-      this.player.hp = this.getEffectiveStats().maxHp;
+      this.player.hp = effAfter.maxHp;
       this.player.stamina = this.character.stats.maxStamina;
       sfx.levelUp();
-      this.spawnFloatingText(this.player.x, this.player.y - 24, `LEVEL ${this.character.stats.level}! (+3 SP)`, '#f7d66d', 1.35);
-      this.callbacks.onChronicle('Aurelion', `Level ${this.character.stats.level} reached! Spend +3 Skill Points in Character & Skills.`, 'god');
+      const isSpec = Boolean(resolveSpecializationId(this.character.specializedClass));
+      const gainedTp = getTalentPointsGainedAtLevel(newLv, isSpec);
+      const tpTag = gainedTp > 0 ? ` · +${gainedTp} TP` : '';
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 24,
+        `LEVEL ${newLv}! (+3 SP${tpTag})`,
+        '#f7d66d',
+        1.35
+      );
+      if (newLv === 10 && !isSpec && !this.isAnimalPlayer()) {
+        this.callbacks.onChronicle(
+          'Ascension Ready',
+          `Level 10 reached! Open Character [I] or Talents [T] to specialize a class and unlock your Class Skill Tree (+2 TP).`,
+          'god'
+        );
+      } else if (gainedTp > 0) {
+        this.callbacks.onChronicle(
+          'Aurelion',
+          `Level ${newLv} reached! Gained +3 Skill Points and +${gainedTp} Class Talent Point${gainedTp > 1 ? 's (Milestone Bonus!)' : ''}. Press [T] to open your Skill Tree.`,
+          'god'
+        );
+      } else {
+        this.callbacks.onChronicle('Aurelion', `Level ${newLv} reached! Spend +3 Skill Points in Character & Skills.`, 'god');
+      }
+      if (newLv >= MAX_CHARACTER_LEVEL) {
+        this.character.stats.xp = 0;
+        break;
+      }
     }
   }
 
@@ -2739,7 +2933,14 @@ export class GameSimulation {
     this.chestContainers.delete(key);
   }
 
-  public setTileAndSync(tx: number, ty: number, tile: TileType, hp?: number, maxHp?: number) {
+  public setTileAndSync(
+    tx: number,
+    ty: number,
+    tile: TileType,
+    hp?: number,
+    maxHp?: number,
+    opts?: { playerBuilt?: boolean; preserveUnderlay?: boolean }
+  ) {
     if (this.currentZone.kind !== 'overworld') {
       const fm = this.getActiveFloorMap();
       if (fm && tx >= 0 && ty >= 0 && tx < fm.width && ty < fm.height) {
@@ -2749,9 +2950,18 @@ export class GameSimulation {
         }
         fm.tiles[ty * fm.width + tx] = tile;
         fm.playerModified = true;
+        const pKey = `${tx},${ty}`;
+        if (opts?.playerBuilt === true) {
+          if (!fm.playerPlacedTiles) fm.playerPlacedTiles = [];
+          if (!fm.playerPlacedTiles.includes(pKey)) fm.playerPlacedTiles.push(pKey);
+        } else if (opts?.playerBuilt === false && fm.playerPlacedTiles) {
+          fm.playerPlacedTiles = fm.playerPlacedTiles.filter((k) => k !== pKey);
+        }
       }
       return;
     }
+    const key = `${tx},${ty}`;
+    const prevOv = this.tileOverrides.get(key);
     const prevTile = this.getTile(tx, ty);
     if (isStorageContainerTile(prevTile) && tile !== prevTile) {
       this.spillChestContainerAt('overworld', 0, tx, ty);
@@ -2760,10 +2970,10 @@ export class GameSimulation {
       this.strongholds = this.strongholds.filter((s) => !(s.tx === tx && s.ty === ty));
     }
     if (prevTile === 'profession_sign' && tile !== 'profession_sign') {
-      this.signLabels.delete(`${tx},${ty}`);
+      this.signLabels.delete(key);
     }
-    if (tile === 'profession_sign' && !this.signLabels.has(`${tx},${ty}`)) {
-      this.signLabels.set(`${tx},${ty}`, { title: 'Guild Workshop', profession: 'Blacksmith & Forge' });
+    if (tile === 'profession_sign' && !this.signLabels.has(key)) {
+      this.signLabels.set(key, { title: 'Guild Workshop', profession: 'Blacksmith & Forge' });
       this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE - 12, 'Shop Sign Posted ([E] to cycle)', '#f7d66d', 1.0);
     }
     if (tile === 'stronghold_banner' && !this.strongholds.some((s) => s.tx === tx && s.ty === ty)) {
@@ -2787,19 +2997,46 @@ export class GameSimulation {
       this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE - 14, `★ ${name} Claimed!`, '#f7d66d', 1.15);
       this.callbacks.onChronicle('Stronghold Banner', `Raised ${name} at (${tx}, ${ty}). Chests within 18 tiles are now guarded under your banner.`, 'system');
     }
+    const playerBuilt = opts?.playerBuilt !== undefined ? opts.playerBuilt : prevOv?.playerBuilt;
+    const replacedTile =
+      opts?.preserveUnderlay && UNDERLAY_FLOOR_TILES.has(prevTile) && prevTile !== tile
+        ? prevTile
+        : prevTile === tile
+          ? prevOv?.replacedTile
+          : undefined;
+
     this.worldStore.setTile(tx, ty, tile, hp, maxHp);
-    const ov: TileOverride = { tx, ty, tile, hp, maxHp };
-    this.tileOverrides.set(`${tx},${ty}`, ov);
+    const ov: TileOverride = {
+      tx,
+      ty,
+      tile,
+      hp,
+      maxHp,
+      ...(playerBuilt !== undefined ? { playerBuilt } : {}),
+      ...(replacedTile ? { replacedTile } : {}),
+    };
+    this.worldStore.overrides.set(key, ov);
+    this.tileOverrides.set(key, ov);
     this.callbacks.onSyncTile?.(ov);
   }
 
   private syncTileHpState(tx: number, ty: number, tile: TileType, hp: number, maxHp: number) {
     if (this.currentZone.kind !== 'overworld') return;
+    const key = `${tx},${ty}`;
+    const prevOv = this.tileOverrides.get(key);
     const clamped = Math.max(1, Math.min(maxHp, Math.round(hp)));
-    this.tileHp.set(`${tx},${ty}`, { hp: clamped, maxHp });
-    const ov: TileOverride = { tx, ty, tile, hp: clamped, maxHp };
-    this.worldStore.overrides.set(`${tx},${ty}`, ov);
-    this.tileOverrides.set(`${tx},${ty}`, ov);
+    this.tileHp.set(key, { hp: clamped, maxHp });
+    const ov: TileOverride = {
+      tx,
+      ty,
+      tile,
+      hp: clamped,
+      maxHp,
+      playerBuilt: prevOv?.playerBuilt ?? false,
+      ...(prevOv?.replacedTile ? { replacedTile: prevOv.replacedTile } : {}),
+    };
+    this.worldStore.overrides.set(key, ov);
+    this.tileOverrides.set(key, ov);
     this.callbacks.onSyncTile?.(ov);
   }
 
@@ -2828,7 +3065,8 @@ export class GameSimulation {
     }
     if (this.player.stamina < 16) return;
     this.player.stamina -= 16;
-    this.player.dashCooldown = 0.75;
+    const dashMult = this.getClassTalentBonuses().dashCooldownMult;
+    this.player.dashCooldown = Math.max(0.35, 0.75 * dashMult);
     this.player.dodgeIframes = 0.26;
     let dx = 0;
     let dy = 0;
@@ -3361,8 +3599,23 @@ export class GameSimulation {
   }
 
   private harvestCrop(tx: number, ty: number, crop: CropPlot) {
-    this.crops.delete(`${tx},${ty}`);
+    const key = `${tx},${ty}`;
+    const isPlayerTilled = this.tileOverrides.get(key)?.playerBuilt === true;
+    this.crops.delete(key);
     this.callbacks.onSyncCrop?.(crop, true);
+    if (!isPlayerTilled && this.currentZone.kind === 'overworld') {
+      const jur = this.getSettlementJurisdictionAt(tx, ty);
+      if (jur && hasLawRule(jur.charter, 'crop_protection')) {
+        const rep = this.character.factions[jur.charter.factionId] ?? 0;
+        const exempt = LAW_STATUTE_DEFS.crop_protection.exemptRep ?? 40;
+        if (rep < exempt) {
+          this.recordSettlementCrime(jur.townName, 'crop_theft', {
+            requireWitness: true,
+            detail: `Harvested village-tended ${crop.type} inside ${jur.townName}`,
+          });
+        }
+      }
+    }
     const cx = tx * TILE_SIZE + 16;
     const cy = ty * TILE_SIZE + 16;
     const gatherBonus = Math.random() < (this.character.stats.gathering ?? 2) * 0.06 ? 1 : 0;
@@ -3445,7 +3698,7 @@ export class GameSimulation {
     return this.character.hotbar[this.activeHotbarIndex] ?? null;
   }
 
-  public triggerPrimaryAction(worldX: number, worldY: number) {
+  public triggerPrimaryAction(worldX: number, worldY: number, shiftKey = false) {
     if (this.paused || this.isDead) return;
     if (this.timedAction && (this.timedAction.kind === 'sleep' || this.timedAction.kind === 'intimacy')) {
       return;
@@ -3455,9 +3708,36 @@ export class GameSimulation {
     const ty = Math.floor(worldY / TILE_SIZE);
     const distToCursor = Math.hypot(worldX - this.player.x, worldY - this.player.y);
 
-    if (slot && slot.kind === 'animal_skill') {
-      this.performAnimalSkill(slot.skillId, worldX, worldY);
+    if (this.demolishMode) {
+      this.player.attackCooldown = 0.22;
+      this.player.swingTimer = 0.14;
+      this.player.swingDuration = 0.14;
+      this.demolishStructureAt(tx, ty, { allowVandalism: shiftKey || this.keys.has('shift') });
       return;
+    }
+
+    if (slot && slot.kind === 'animal_skill') {
+      const cd = this.animalSkillCooldowns[slot.skillId] ?? 0;
+      if (cd <= 0) {
+        const fired = this.performAnimalSkill(slot.skillId, worldX, worldY);
+        if (!fired) {
+          this.player.attackCooldown = Math.max(this.player.attackCooldown, 0.25);
+        }
+        return;
+      }
+      // Skill is on cooldown -> seamlessly fall through to equipped weapon's default attack
+    }
+
+    if (slot && slot.kind === 'class_skill') {
+      const cd = this.classSkillCooldowns[slot.skillId] ?? 0;
+      if (cd <= 0) {
+        const fired = this.performClassSkill(slot.skillId, worldX, worldY);
+        if (!fired) {
+          this.player.attackCooldown = Math.max(this.player.attackCooldown, 0.25);
+        }
+        return;
+      }
+      // Skill is on cooldown -> seamlessly fall through to equipped weapon's default attack
     }
 
     // Handle Item Slot (Build / Tool / Seed / Food)
@@ -3511,7 +3791,7 @@ export class GameSimulation {
           t === 'amber_turf' ||
           t === 'peat_bog'
         ) {
-          this.setTileAndSync(tx, ty, 'tilled_soil');
+          this.setTileAndSync(tx, ty, 'tilled_soil', undefined, undefined, { playerBuilt: true });
           sfx.chopOrMine(false);
           this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#693c21', 6, 40);
         }
@@ -3558,6 +3838,7 @@ export class GameSimulation {
         this.player.swingTimer = 0.16;
         this.player.swingDuration = 0.16;
         const activeNodes = this.getActiveNodes();
+        let hitAny = false;
         for (let i = activeNodes.length - 1; i >= 0; i--) {
           const node = activeNodes[i];
           const nx = node.tx * TILE_SIZE + 16;
@@ -3576,7 +3857,15 @@ export class GameSimulation {
               node.type === 'charred_oak';
             const gBonus = (this.character.stats.gathering ?? 2) * 1.5;
             this.hitResourceNode(i, Math.round((isTree ? 28 : 11) + gBonus), 'axe');
+            hitAny = true;
             break;
+          }
+        }
+        if (!hitAny && this.isTilePlayerBuilt(tx, ty) && isTileDemolishable(this.getTile(tx, ty), true)) {
+          if (shiftKey || this.keys.has('shift')) {
+            this.demolishStructureAt(tx, ty);
+          } else {
+            this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE - 8, 'Shift+Click or [X] to dismantle', '#f0cf7b', 0.8);
           }
         }
         return;
@@ -3588,6 +3877,7 @@ export class GameSimulation {
         this.player.swingTimer = 0.16;
         this.player.swingDuration = 0.16;
         const activeNodes = this.getActiveNodes();
+        let hitAny = false;
         for (let i = activeNodes.length - 1; i >= 0; i--) {
           const node = activeNodes[i];
           const nx = node.tx * TILE_SIZE + 16;
@@ -3602,7 +3892,15 @@ export class GameSimulation {
               node.type === 'crypt_obelisk';
             const gBonus = (this.character.stats.gathering ?? 2) * 1.6;
             this.hitResourceNode(i, Math.round((isOre ? 32 : 11) + gBonus), 'pickaxe');
+            hitAny = true;
             break;
+          }
+        }
+        if (!hitAny && this.isTilePlayerBuilt(tx, ty) && isTileDemolishable(this.getTile(tx, ty), true)) {
+          if (shiftKey || this.keys.has('shift')) {
+            this.demolishStructureAt(tx, ty);
+          } else {
+            this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE - 8, 'Shift+Click or [X] to dismantle', '#f0cf7b', 0.8);
           }
         }
         return;
@@ -3729,7 +4027,10 @@ export class GameSimulation {
         if (this.canPlaceStructureAt(tx, ty, item.tileToPlace)) {
           if (this.consumeItem(item.id, 1)) {
             const hp = STRUCTURE_HP[item.tileToPlace] ?? 100;
-            this.setTileAndSync(tx, ty, item.tileToPlace, hp, hp);
+            this.setTileAndSync(tx, ty, item.tileToPlace, hp, hp, {
+              playerBuilt: true,
+              preserveUnderlay: true,
+            });
             if (item.tileToPlace === 'hunting_trap') {
               if (!this.worldSave.snareTrapReadyDay) this.worldSave.snareTrapReadyDay = {};
               this.worldSave.snareTrapReadyDay[`${tx},${ty}`] = this.worldSave.day + this.worldSave.timeOfDay + 0.85;
@@ -3740,6 +4041,23 @@ export class GameSimulation {
             this.advanceQuestProgress('build', item.tileToPlace, 1);
             sfx.build();
             this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#cfa16b', 7, 50);
+
+            // Settlement Law: Chartered Building Permit check (overworld inside town bounds)
+            if (this.currentZone.kind === 'overworld' && this.lawMinorWarnCooldown <= 0) {
+              const jur = this.getSettlementJurisdictionAt(tx, ty);
+              if (jur && hasLawRule(jur.charter, 'no_unauthorized_building')) {
+                const rep = this.character.factions[jur.charter.factionId] ?? 0;
+                const exempt = LAW_STATUTE_DEFS.no_unauthorized_building.exemptRep ?? 20;
+                const nearPlayerStronghold = this.strongholds.some((s) => Math.hypot(s.tx - tx, s.ty - ty) <= 18);
+                if (rep < exempt && !nearPlayerStronghold) {
+                  const res = this.recordSettlementCrime(jur.townName, 'unauthorized_building', {
+                    requireWitness: true,
+                    detail: `Built ${item.name} inside ${jur.townName} without permit (requires Rep ≥ ${exempt})`,
+                  });
+                  if (res.recorded) this.lawMinorWarnCooldown = 8;
+                }
+              }
+            }
           }
         }
         return;
@@ -3759,11 +4077,14 @@ export class GameSimulation {
       return;
     }
 
-    // Handle Weapon Slot (or default equipped weapon)
+    // Handle Weapon Slot (or default equipped weapon, including when a selected skill is on cooldown)
     const weapon =
       slot && slot.kind === 'weapon'
         ? this.character.weapons.find((w) => w.id === slot.refId)
-        : this.character.weapons.find((w) => w.id === this.character.equippedWeaponId);
+        : this.character.weapons.find((w) => w.id === this.character.equippedWeaponId) ??
+          (this.isAnimalPlayer()
+            ? this.character.weapons.find((w) => w.id.startsWith('w_natural_'))
+            : undefined);
 
     if (weapon) {
       if (this.isAnimalPlayer() && !weapon.id.startsWith('w_natural_')) {
@@ -3812,7 +4133,7 @@ export class GameSimulation {
     sfx.chopOrMine(false);
     this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#5c4938', 7, 45);
 
-    this.setTileAndSync(tx, ty, 'trench');
+    this.setTileAndSync(tx, ty, 'trench', undefined, undefined, { playerBuilt: true });
 
     // Check if any orthogonal neighbor is water or irrigated_trench; if so, BFS flood connected trenches
     const dirs = [
@@ -3944,16 +4265,18 @@ export class GameSimulation {
     }
     if (this.player.attackCooldown > 0) return;
     const oath = getFactionOathBonuses(this.character.allegianceFaction, this.character.factions);
-    const actualManaCost = Math.max(1, Math.round(spell.manaCost * oath.spellManaCostMult));
+    const talent = this.getClassTalentBonuses();
+    const actualManaCost = Math.max(1, Math.round(spell.manaCost * oath.spellManaCostMult * talent.spellManaCostMult));
     if (this.player.mana < actualManaCost) {
       this.spawnFloatingText(this.player.x, this.player.y - 20, 'Low Mana', '#63a6c9', 0.9);
       return;
     }
     this.player.mana -= actualManaCost;
-    this.player.attackCooldown = 0.42;
+    this.player.attackCooldown = Math.max(0.18, 0.42 / talent.spellAttackSpeedMult);
     this.player.swingTimer = 0.18;
     this.player.swingDuration = 0.18;
     this.character.combatStyle.spellCasts += 1;
+    this.checkSettlementOpenMagicLaw();
 
     const eff = this.getEffectiveStats();
     const angle = Math.atan2(worldY - this.player.y, worldX - this.player.x);
@@ -3965,9 +4288,18 @@ export class GameSimulation {
           : spell.element === 'shadow'
             ? '#b678db'
             : '#f7d66d';
-    const rainDampen = spell.element === 'fire' && this.worldSave.weather === 'rain' ? 0.85 : 1;
+    const rainDampen =
+      spell.element === 'fire' && this.worldSave.weather === 'rain' && !talent.ignoreFireRainPenalty ? 0.85 : 1;
     const arcanaBonus = 1 + (eff.arcana - 10) * 0.045;
-    const dmg = Math.round(spell.damage * arcanaBonus * rainDampen * oath.spellDamageMult);
+    const spellCritRoll = talent.spellCritChance + talent.critChance;
+    const isSpellCrit = spellCritRoll > 0 && Math.random() < spellCritRoll;
+    const spellCritMult = isSpellCrit ? 1.75 + talent.critMultBonus : 1;
+    const dmg = Math.round(
+      spell.damage * arcanaBonus * rainDampen * oath.spellDamageMult * talent.spellDamageMult * spellCritMult
+    );
+    if (isSpellCrit) {
+      this.spawnFloatingText(this.player.x, this.player.y - 24, 'ARCANE SURGE!', '#ffe066', 0.9);
+    }
 
     const spawnProj = (ang: number, orbitAngle?: number) => {
       this.projectiles.push({
@@ -4015,7 +4347,9 @@ export class GameSimulation {
 
   private performWeaponAttack(weapon: CharacterSave['weapons'][number], worldX: number, worldY: number) {
     if (this.player.attackCooldown > 0) return;
-    if (this.player.stamina < weapon.staminaCost) return;
+    const talent = this.getClassTalentBonuses();
+    const stamCost = Math.max(2, Math.round(weapon.staminaCost * talent.weaponStaminaCostMult));
+    if (this.player.stamina < stamCost) return;
 
     const eff = this.getEffectiveStats();
     const offhand =
@@ -4026,38 +4360,59 @@ export class GameSimulation {
         ? this.character.weapons.find((w) => w.id === this.character.equippedOffhandWeaponId)
         : undefined;
     const isDual = Boolean(offhand && canDualWieldWeapon(offhand));
+    const isRangedWep = weapon.kind === 'bow' || weapon.kind === 'crossbow';
+    const hasteMult = isRangedWep ? talent.rangedAttackSpeedMult : talent.meleeAttackSpeedMult;
 
-    this.player.stamina -= weapon.staminaCost;
-    this.player.attackCooldown = (1 / weapon.speed) * (isDual ? 0.8 : 1);
-    this.player.swingDuration = Math.min(0.24, 0.85 / weapon.speed);
+    this.player.stamina -= stamCost;
+    this.player.attackCooldown = Math.max(0.14, ((1 / weapon.speed) * (isDual ? 0.8 : 1)) / hasteMult);
+    this.player.swingDuration = Math.min(0.24, 0.85 / (weapon.speed * hasteMult));
     this.player.swingTimer = this.player.swingDuration;
 
     const angle = Math.atan2(worldY - this.player.y, worldX - this.player.x);
     this.player.aimAngle = angle;
+    this.checkSettlementOpenBladeLaw();
 
     // Bow fires arrow projectile
     if (weapon.kind === 'bow') {
-      if (!this.consumeItem('arrow_bundle', 1)) {
+      const saveAmmo = talent.arrowConserveChance > 0 && Math.random() < talent.arrowConserveChance;
+      const hasArrow = this.character.inventory.some((i) => i.id === 'arrow_bundle' && i.count > 0);
+      if (!hasArrow) {
         this.spawnFloatingText(this.player.x, this.player.y - 20, 'Out of Arrows!', '#e05545', 0.9);
         return;
       }
+      if (!saveAmmo) this.consumeItem('arrow_bundle', 1);
       this.character.combatStyle.bowShots += 1;
       const agiBonus = 1 + (eff.agility - 10) * 0.04;
       const isStealthCrit = this.player.stealthing;
-      const dmg = Math.round(weapon.damage * agiBonus * (isStealthCrit ? weapon.critMultiplier : 1));
+      const isCrit =
+        isStealthCrit || Math.random() < talent.critChance + talent.rangedCritChance;
+      const cMult = isCrit
+        ? weapon.critMultiplier + talent.critMultBonus + talent.rangedCritMultBonus
+        : 1;
+      const openerBonus = isStealthCrit ? 1 + talent.stealthOpeningBonus : 1;
+      if (isStealthCrit && talent.stealthOpeningStamRefund > 0) {
+        this.player.stamina = Math.min(
+          this.character.stats.maxStamina,
+          this.player.stamina + talent.stealthOpeningStamRefund
+        );
+      }
+      const dmg = Math.round(weapon.damage * agiBonus * talent.rangedDamageMult * openerBonus * cMult);
+      const speedPx = 430 * talent.arrowVelocityMult;
+      const doesPierce = talent.arrowPierceChance > 0 && Math.random() < talent.arrowPierceChance;
       this.projectiles.push({
         id: `arr_${Math.random()}`,
-        kind: isStealthCrit ? 'crit_arrow' : 'arrow',
+        kind: isCrit ? 'crit_arrow' : 'arrow',
         owner: 'player',
         x: this.player.x + Math.cos(angle) * 14,
         y: this.player.y + Math.sin(angle) * 14,
-        vx: Math.cos(angle) * 430,
-        vy: Math.sin(angle) * 430,
+        vx: Math.cos(angle) * speedPx,
+        vy: Math.sin(angle) * speedPx,
         damage: dmg,
         radius: 4,
         life: 0.85,
         maxLife: 0.85,
-        color: isStealthCrit ? '#f7d66d' : '#e8e6e1',
+        color: isCrit ? '#f7d66d' : '#e8e6e1',
+        modifiers: doesPierce ? ['piercing'] : undefined,
         piercedIds: [],
         bouncesLeft: 0,
       });
@@ -4068,27 +4423,37 @@ export class GameSimulation {
 
     // Crossbow fires heavy piercing steel bolt
     if (weapon.kind === 'crossbow') {
-      if (!this.consumeItem('bolt_bundle', 1)) {
+      const saveAmmo = talent.arrowConserveChance > 0 && Math.random() < talent.arrowConserveChance;
+      const hasBolt = this.character.inventory.some((i) => i.id === 'bolt_bundle' && i.count > 0);
+      if (!hasBolt) {
         this.spawnFloatingText(this.player.x, this.player.y - 20, 'Out of Bolts!', '#e05545', 0.9);
         return;
       }
+      if (!saveAmmo) this.consumeItem('bolt_bundle', 1);
       this.character.combatStyle.bowShots += 1;
       const agiBonus = 1 + (eff.agility - 10) * 0.035;
       const isStealthCrit = this.player.stealthing;
-      const dmg = Math.round(weapon.damage * agiBonus * (isStealthCrit ? weapon.critMultiplier : 1));
+      const isCrit =
+        isStealthCrit || Math.random() < talent.critChance + talent.rangedCritChance;
+      const cMult = isCrit
+        ? weapon.critMultiplier + talent.critMultBonus + talent.rangedCritMultBonus
+        : 1;
+      const openerBonus = isStealthCrit ? 1 + talent.stealthOpeningBonus : 1;
+      const dmg = Math.round(weapon.damage * agiBonus * talent.rangedDamageMult * openerBonus * cMult);
+      const speedPx = 560 * talent.arrowVelocityMult;
       this.projectiles.push({
         id: `blt_${Math.random()}`,
-        kind: isStealthCrit ? 'crit_bolt' : 'bolt',
+        kind: isCrit ? 'crit_bolt' : 'bolt',
         owner: 'player',
         x: this.player.x + Math.cos(angle) * 14,
         y: this.player.y + Math.sin(angle) * 14,
-        vx: Math.cos(angle) * 560,
-        vy: Math.sin(angle) * 560,
+        vx: Math.cos(angle) * speedPx,
+        vy: Math.sin(angle) * speedPx,
         damage: dmg,
         radius: 4.5,
         life: 0.78,
         maxLife: 0.78,
-        color: isStealthCrit ? '#f7d66d' : '#b4c2d4',
+        color: isCrit ? '#f7d66d' : '#b4c2d4',
         modifiers: ['piercing'],
         piercedIds: [],
         bouncesLeft: 0,
@@ -4151,15 +4516,37 @@ export class GameSimulation {
             weapon.kind === 'axe' || weapon.kind === 'mace' ? oath.heavyMeleeMult : 1;
           const stealthOathMult = isBackstab ? oath.stealthDamageMult : 1;
           const flankBonus = !isBackstab && isFlankStrike ? 1.2 : 1;
-          const critMult = isBackstab
-            ? weapon.critMultiplier + (isDual && offhand?.kind === 'dagger' ? 0.25 : 0)
+          const rolledCrit = !isBackstab && talent.critChance > 0 && Math.random() < talent.critChance;
+          const isCritHit = isBackstab || rolledCrit;
+          const critMult = isCritHit
+            ? weapon.critMultiplier + (isDual && offhand?.kind === 'dagger' ? 0.25 : 0) + talent.critMultBonus
             : 1;
+          const execMult =
+            talent.executeBonusMult > 0 && en.hp / Math.max(1, en.maxHp) < 0.4
+              ? 1 + talent.executeBonusMult
+              : 1;
+          const armorBossMult =
+            talent.armorPierceBonus > 0 &&
+            (en.isBoss ||
+              en.isElite ||
+              en.kind === 'crypt_knight' ||
+              en.kind === 'bone_golem' ||
+              en.kind === 'frost_wyvern')
+              ? 1 + talent.armorPierceBonus
+              : 1;
+          const poisonMult = 1 + talent.poisonMeleeBonus;
+          const ambushMult = isBackstab ? 1 + talent.stealthOpeningBonus : 1;
           const dmg = Math.round(
             (weapon.damage + naturalLvBonus + offhandDmgBonus) *
               mightBonus *
+              talent.meleeDamageMult *
               armorBreaker *
+              armorBossMult *
               heavyOathMult *
               stealthOathMult *
+              ambushMult *
+              poisonMult *
+              execMult *
               flankBonus *
               critMult
           );
@@ -4167,10 +4554,20 @@ export class GameSimulation {
           if (weapon.kind === 'mace' || (isDual && offhand?.kind === 'mace')) {
             en.staggerTimer = Math.max(en.staggerTimer, 0.55);
           }
+          if (isBackstab && talent.stealthOpeningStamRefund > 0) {
+            this.player.stamina = Math.min(
+              this.character.stats.maxStamina,
+              this.player.stamina + talent.stealthOpeningStamRefund
+            );
+          }
+          if (talent.lifestealPct > 0 && dmg > 0) {
+            const leech = Math.max(1, Math.round(dmg * talent.lifestealPct));
+            this.player.hp = Math.min(eff.maxHp, this.player.hp + leech);
+          }
           this.damageEnemy(
             en,
             dmg,
-            isBackstab,
+            isCritHit,
             Math.cos(angle) * knockForce,
             Math.sin(angle) * knockForce,
             'player',
@@ -4324,6 +4721,20 @@ export class GameSimulation {
         this.worldStore.depletedNodes.set(node.id, readyDay);
         this.worldStore.nodeMap.delete(`${node.tx},${node.ty}`);
         this.callbacks.onDepleteNode?.({ nodeId: node.id, tx: node.tx, ty: node.ty, readyDay });
+        // Settlement Law: Protected Timber & Ore Charter
+        if (!isSoftFlora) {
+          const jur = this.getSettlementJurisdictionAt(node.tx, node.ty);
+          if (jur && hasLawRule(jur.charter, 'no_logging_mining')) {
+            const rep = this.character.factions[jur.charter.factionId] ?? 0;
+            const exempt = LAW_STATUTE_DEFS.no_logging_mining.exemptRep ?? 30;
+            if (rep < exempt) {
+              this.recordSettlementCrime(jur.townName, 'illegal_logging_mining', {
+                requireWitness: true,
+                detail: `${isStone ? 'Mined' : 'Felled'} ${node.type.replace(/_/g, ' ')} inside ${jur.townName} borders`,
+              });
+            }
+          }
+        }
       }
 
       const nx = node.tx * TILE_SIZE + 16;
@@ -4684,7 +5095,23 @@ export class GameSimulation {
         if (en.kind === 'demon_king') champKeys.push('demon_king_malgorth');
         else if (en.isBoss && en.name === 'Crypt Warden Malakor') champKeys.push('crypt_warden_malakor');
         else if (en.isBoss && en.name === 'Ossuary Overseer') champKeys.push('ossuary_overseer');
-        else if (en.isBoss && en.id.startsWith('trial_champ_')) champKeys.push('trial_warden');
+        else if (en.isBoss && en.id.startsWith('trial_champ_')) {
+          champKeys.push('trial_warden');
+          if (this.activeTrialTownName) {
+            const rec = this.ensureSettlementLawRecord(this.activeTrialTownName);
+            const charter = getSettlementLawCharter(this.activeTrialTownName);
+            rec.bountyCopper = 0;
+            rec.banishedUntilDay = 0;
+            this.character.factions[charter.factionId] = Math.max(0, this.character.factions[charter.factionId] ?? 0);
+            this.spawnFloatingText(this.player.x, this.player.y - 34, `Absolved in ${this.activeTrialTownName}!`, '#86e09c', 1.25);
+            this.callbacks.onChronicle(
+              `${this.activeTrialTownName} Court`,
+              `Victory in Trial by Combat cleared your bounty and restored your standing in ${this.activeTrialTownName}.`,
+              'god'
+            );
+            this.activeTrialTownName = null;
+          }
+        }
         if (en.isElite) champKeys.push('dread_elite');
         if (en.name === 'Risen Thrall' || en.name === 'Risen Corpse') champKeys.push('risen_thrall');
         if (champKeys.length > 0) {
@@ -4911,6 +5338,18 @@ export class GameSimulation {
                                   ? 22
                                   : 18;
         this.addXp(Math.round(baseXp * (1 + (en.level - 1) * 0.14) * (en.isElite ? 1.45 : 1)));
+        if (isPlayerKillSource(source) && !this.isAnimalPlayer()) {
+          const killTalent = this.getClassTalentBonuses();
+          if (killTalent.onKillHeal > 0 || killTalent.onKillMana > 0) {
+            const effKill = this.getEffectiveStats();
+            if (killTalent.onKillHeal > 0) {
+              this.player.hp = Math.min(effKill.maxHp, this.player.hp + killTalent.onKillHeal);
+            }
+            if (killTalent.onKillMana > 0) {
+              this.player.mana = Math.min(effKill.maxMana, this.player.mana + killTalent.onKillMana);
+            }
+          }
+        }
         if (this.isAnimalPlayer()) {
           const nearCivilized = this.towns.some((t) => Math.hypot(t.tx * TILE_SIZE - en.x, t.ty * TILE_SIZE - en.y) <= 360);
           const nearWarren = this.worldStore.monsterSettlements.some(
@@ -5032,6 +5471,17 @@ export class GameSimulation {
         const nextCd = Math.max(0, (this.animalSkillCooldowns[skId] ?? 0) - dt);
         if (nextCd <= 0) delete this.animalSkillCooldowns[skId];
         else this.animalSkillCooldowns[skId] = nextCd;
+      }
+      for (const csId of Object.keys(this.classSkillCooldowns)) {
+        const nextCd = Math.max(0, (this.classSkillCooldowns[csId] ?? 0) - dt);
+        if (nextCd <= 0) delete this.classSkillCooldowns[csId];
+        else this.classSkillCooldowns[csId] = nextCd;
+      }
+      for (const bId of Object.keys(this.classBuffTimers)) {
+        const entry = this.classBuffTimers[bId];
+        if (!entry) continue;
+        entry.remaining = Math.max(0, entry.remaining - dt);
+        if (entry.remaining <= 0) delete this.classBuffTimers[bId];
       }
       this.animalBuffTimers.howl = Math.max(0, this.animalBuffTimers.howl - dt);
       this.animalBuffTimers.brace = Math.max(0, this.animalBuffTimers.brace - dt);
@@ -5400,13 +5850,14 @@ export class GameSimulation {
     }
 
     // Stealth & Block (Cannot stealth while mounted!)
-    const wantsStealth = this.keys.has('c') || this.keys.has('shift');
+    const talentPlayer = this.getClassTalentBonuses();
+    const wantsStealth = this.keys.has('c') || this.keys.has('shift') || talentPlayer.forceStealthCloak;
     if (this.character.activeMount !== 'none') {
-      if (wantsStealth && !this.mountStealthWarned) {
+      if ((this.keys.has('c') || this.keys.has('shift')) && !this.mountStealthWarned) {
         this.mountStealthWarned = true;
         this.spawnFloatingText(p.x, p.y - 24, 'Cannot stealth on a mount!', '#e05545', 0.95);
       }
-      if (!wantsStealth) this.mountStealthWarned = false;
+      if (!this.keys.has('c') && !this.keys.has('shift')) this.mountStealthWarned = false;
       p.stealthing = false;
     } else {
       p.stealthing = wantsStealth;
@@ -5417,7 +5868,7 @@ export class GameSimulation {
       const shield = !eff.twoHanded
         ? this.character.shields.find((s) => s.id === this.character.equippedShieldId)
         : undefined;
-      p.parryWindow = shield?.parryWindow ?? (eff.dualWielding ? 0.17 : 0.12);
+      p.parryWindow = (shield?.parryWindow ?? (eff.dualWielding ? 0.17 : 0.12)) + talentPlayer.parryWindowBonusSec;
     }
     p.blocking = wantsBlock;
 
@@ -5643,8 +6094,12 @@ export class GameSimulation {
     // Regen & Survival meters (wetness, ambient temperature, shelter, insulation)
     const postWorld = getPostEndingWorldState(this.worldSave.threefoldEnding, this.worldSave.consequences);
     const buffBonuses = aggregateSurvivalBuffBonuses(this.survivalBuffs);
-    const stamRegen = (this.character.allegianceFaction === 'verdant_circle' ? 23 : 19) * postWorld.regenBonusMult * buffBonuses.regenMult;
-    p.stamina = Math.min(this.character.stats.maxStamina, p.stamina + (p.blocking ? 6 : stamRegen) * dt);
+    const stamRegen =
+      (this.character.allegianceFaction === 'verdant_circle' ? 23 : 19) *
+      postWorld.regenBonusMult *
+      buffBonuses.regenMult *
+      talentPlayer.staminaRegenMult;
+    p.stamina = Math.min(this.character.stats.maxStamina, p.stamina + (p.blocking ? 6 * talentPlayer.staminaRegenMult : stamRegen) * dt);
     if (this.isAnimalPlayer()) {
       p.mana = 0;
       if (this.animalBuffTimers.camo > 0) {
@@ -5652,14 +6107,26 @@ export class GameSimulation {
       }
     } else {
       p.mana = Math.min(
-        this.character.stats.maxMana,
-        p.mana + (4.5 + this.character.stats.arcana * 0.25) * postWorld.regenBonusMult * buffBonuses.regenMult * dt
+        eff.maxMana,
+        p.mana +
+          (4.5 + eff.arcana * 0.25) *
+            postWorld.regenBonusMult *
+            buffBonuses.regenMult *
+            talentPlayer.manaRegenMult *
+            dt
       );
     }
-    if (buffBonuses.hpRegenPerSec > 0 && p.hunger > 15 && p.warmth > 15) {
-      p.hp = Math.min(eff.maxHp, p.hp + buffBonuses.hpRegenPerSec * dt);
+    const totalHpRegen =
+      buffBonuses.hpRegenPerSec +
+      talentPlayer.hpRegenPerSec +
+      (p.blocking ? talentPlayer.blockHpRegenPerSec : 0);
+    if (totalHpRegen > 0 && p.hunger > 15 && p.warmth > 15) {
+      p.hp = Math.min(eff.maxHp, p.hp + totalHpRegen * dt);
     }
-    const hungerDrain = (this.character.race === 'skeleton' ? 0.045 : 0.14) * buffBonuses.hungerDrainMult;
+    const hungerDrain =
+      (this.character.race === 'skeleton' ? 0.045 : 0.14) *
+      buffBonuses.hungerDrainMult *
+      talentPlayer.hungerDrainMult;
     p.hunger = Math.max(0, p.hunger - hungerDrain * dt);
 
     const env = this.getEnvironmentSurvivalInfo();
@@ -9302,9 +9769,13 @@ export class GameSimulation {
       const getZoneTile = (tx: number, ty: number) => this.getTile(tx, ty);
       const stealthMult = this.getStealthVisionMult();
       const fogFactor = this.worldSave.weather === 'fog' ? 0.72 : 1;
+      const inSmokeVeil =
+        this.isPointInsideSmokeCloud(this.player.x, this.player.y) ||
+        this.isPointInsideSmokeCloud(en.x, en.y);
+      const smokeFactor = inSmokeVeil ? 0.28 : 1;
       const fireLightMult = playerLitAtNight ? 1.22 : 1;
       const vision = getEnemyVisionParams(en);
-      const coneRange = vision.range * stealthMult * fogFactor * fireLightMult;
+      const coneRange = vision.range * stealthMult * fogFactor * smokeFactor * fireLightMult;
       const distPlayer = Math.hypot(this.player.x - en.x, this.player.y - en.y);
       const baseHear = this.player.stealthing ? 18 : 48;
       const noiseHear = this.playerNoiseTimer > 0 ? this.playerNoiseRadius : baseHear;
@@ -10629,6 +11100,9 @@ export class GameSimulation {
         }
       }
     }
+
+    // Active per-settlement law enforcement: Night Curfew, Exile Trespass & Wanted Guard Arrests
+    this.tickSettlementLawEnforcement(dt, ptx, pty);
   }
 
   private applyDamageToPlayer(rawDmg: number, attacker?: Enemy) {
@@ -10640,11 +11114,20 @@ export class GameSimulation {
       return;
     }
     const eff = this.getEffectiveStats();
+    const talent = this.getClassTalentBonuses();
+    if (talent.evasionChance > 0 && Math.random() < talent.evasionChance) {
+      this.spawnParticles(p.x, p.y, '#c084fc', 8, 95);
+      this.spawnFloatingText(p.x, p.y - 22, 'EVADED!', '#d8b4fe', 1.1);
+      sfx.swing(true);
+      return;
+    }
     const shield = !eff.twoHanded
       ? this.character.shields.find((s) => s.id === this.character.equippedShieldId)
       : undefined;
     const armor = eff.defense;
     let dmg = Math.max(2, rawDmg - Math.floor(armor * 0.45));
+    const lowHpMult = p.hp / Math.max(1, eff.maxHp) < 0.5 ? talent.lowHpDamageTakenMult : 1;
+    dmg = Math.max(1, Math.round(dmg * talent.damageTakenMult * lowHpMult));
 
     if (p.blocking) {
       this.character.combatStyle.shieldBlocks += 1;
@@ -10654,12 +11137,24 @@ export class GameSimulation {
         this.hitstopTimer = 0.055;
         this.camera.shake = Math.max(this.camera.shake, 0.6);
         attacker.staggerTimer = 1.6;
-        this.damageEnemy(attacker, Math.round(12 + eff.might * 0.8), false);
+        const counterDmg = Math.round((12 + eff.might * 0.8 + eff.defense * 0.35) * talent.parryCounterMult);
+        this.damageEnemy(attacker, counterDmg, talent.parryCounterMult > 1);
+        if (talent.parryRestoreHpStam > 0) {
+          p.hp = Math.min(eff.maxHp, p.hp + talent.parryRestoreHpStam);
+          p.stamina = Math.min(this.character.stats.maxStamina, p.stamina + talent.parryRestoreHpStam);
+        }
         this.spawnParticles(p.x, p.y, '#f7d66d', 14, 140);
-        this.spawnFloatingText(p.x, p.y - 24, 'PARRY!', '#f7d66d', 1.3);
+        this.spawnFloatingText(
+          p.x,
+          p.y - 24,
+          talent.parryCounterMult > 1 ? `RIPOSTE! (${counterDmg})` : 'PARRY!',
+          '#f7d66d',
+          1.3
+        );
         return;
       }
-      const mit = shield?.blockMitigation ?? (eff.dualWielding ? 0.42 : 0.30);
+      const baseMit = shield?.blockMitigation ?? (eff.dualWielding ? 0.42 : 0.3);
+      const mit = Math.min(0.88, baseMit + talent.blockMitigationBonus);
       dmg = Math.max(1, Math.round(dmg * (1 - mit)));
       sfx.block();
       this.spawnFloatingText(p.x, p.y - 18, `Blocked (-${dmg})`, '#b4b7c4', 0.9);
@@ -10667,6 +11162,12 @@ export class GameSimulation {
       sfx.hit(false);
       this.camera.shake = Math.max(this.camera.shake, 0.4);
       this.spawnFloatingText(p.x, p.y - 18, `-${dmg}`, '#e05545', 1.05);
+    }
+
+    if (attacker && talent.thornsReflectPct > 0 && attacker.hp > 0) {
+      const refl = Math.max(2, Math.round(rawDmg * talent.thornsReflectPct + eff.defense * 0.25));
+      this.damageEnemy(attacker, refl, false, 0, 0, 'player');
+      this.spawnParticles(attacker.x, attacker.y, '#a4c8f0', 6, 70);
     }
 
     p.hp -= dmg;
@@ -10868,6 +11369,31 @@ export class GameSimulation {
       pt.y += pt.vy * dt;
       if (pt.life <= 0) this.particles.splice(i, 1);
     }
+    for (let i = this.skillEffects.length - 1; i >= 0; i--) {
+      const fx = this.skillEffects[i];
+      fx.age += dt;
+      if (fx.age >= fx.duration) {
+        this.skillEffects.splice(i, 1);
+        continue;
+      }
+      if (fx.kind === 'smoke_cloud' && fx.duration - fx.age > 0.6 && Math.random() < dt * 14) {
+        const expSec = fx.expandSec ?? 0.48;
+        const expT = Math.min(1, fx.age / expSec);
+        const curR = fx.radius * (0.18 + 0.82 * (1 - Math.pow(1 - expT, 3)));
+        const a = Math.random() * Math.PI * 2;
+        const d = curR * (0.3 + Math.random() * 0.7);
+        this.particles.push({
+          x: fx.x + Math.cos(a) * d,
+          y: fx.y + Math.sin(a) * d,
+          vx: Math.cos(a) * (6 + Math.random() * 14),
+          vy: -10 - Math.random() * 14,
+          size: 3 + Math.floor(Math.random() * 4),
+          color: Math.random() < 0.45 ? '#b99be6' : '#655085',
+          life: 0.55 + Math.random() * 0.45,
+          maxLife: 1.0,
+        });
+      }
+    }
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ft = this.floatingTexts[i];
       ft.life -= dt;
@@ -10893,6 +11419,7 @@ export class GameSimulation {
       this.enemies = [];
       this.drops = [];
       this.projectiles = [];
+      this.skillEffects = [];
       this.savedOverworldEntities = null;
     }
     this.player.hp = Math.round(this.character.stats.maxHp * 0.8);
@@ -11129,6 +11656,7 @@ export class GameSimulation {
     this.enemies = [];
     this.drops = [];
     this.projectiles = [];
+    this.skillEffects = [];
     const isMine = fm.zoneTheme === 'mine' || fm.zoneTheme === 'quarry';
     const spawnSpots: Array<[number, number]> = [
       [11, 9],
@@ -11226,6 +11754,7 @@ export class GameSimulation {
       this.enemies = [];
       this.drops = [];
       this.projectiles = [];
+      this.skillEffects = [];
     }
   }
 
@@ -11290,6 +11819,7 @@ export class GameSimulation {
       this.drops = [];
     }
     this.projectiles = [];
+    this.skillEffects = [];
     sfx.build();
     const phase = this.getPhase();
     const exitMood = this.isNearTavernMusicZone()
@@ -12200,24 +12730,33 @@ export class GameSimulation {
       if (witness) {
         witness.lookAngle = Math.atan2(this.player.y - witness.y, this.player.x - witness.x);
         witness.facing = Math.cos(witness.lookAngle) >= 0 ? 1 : -1;
-        const repLoss = 20;
-        this.character.factions[prop.factionId] = (this.character.factions[prop.factionId] ?? 0) - repLoss;
-        if (prop.factionId === 'guild') {
-          this.character.guildPoints = Math.max(0, this.character.guildPoints - 5);
+        const jur = this.getSettlementJurisdictionAt(tx, ty);
+        if (jur) {
+          if (prop.factionId === 'guild') {
+            this.character.guildPoints = Math.max(0, this.character.guildPoints - 5);
+          }
+          const crimeRes = this.recordSettlementCrime(jur.townName, 'theft', {
+            witness,
+            detail: `Caught opening owned chest in ${prop.ownerLabel}`,
+          });
+          this.spawnFloatingText(witness.x, witness.y - 24, 'Thief!', '#e05545', 1.2);
+          this.spawnFloatingText(
+            cx,
+            cy - 18,
+            `Caught! +${formatCurrency(crimeRes.fineCopper)} bounty (-${crimeRes.repLoss} Rep)`,
+            '#e05545',
+            1.05
+          );
+        } else {
+          const repLoss = 20;
+          this.character.factions[prop.factionId] = (this.character.factions[prop.factionId] ?? 0) - repLoss;
+          this.spawnFloatingText(witness.x, witness.y - 24, 'Thief!', '#e05545', 1.2);
+          this.callbacks.onChronicle(
+            witness.name,
+            `Spotted you stealing in ${prop.ownerLabel}! (${FACTION_META[prop.factionId].name} -${repLoss} Standing)`,
+            'omen'
+          );
         }
-        this.spawnFloatingText(witness.x, witness.y - 24, 'Thief!', '#e05545', 1.2);
-        this.spawnFloatingText(
-          cx,
-          cy - 18,
-          `Caught by ${witness.name.split(' ')[0]}! (-${repLoss} Rep)`,
-          '#e05545',
-          1.05
-        );
-        this.callbacks.onChronicle(
-          witness.name,
-          `Spotted you stealing in ${prop.ownerLabel}! (${FACTION_META[prop.factionId].name} -${repLoss} Standing)`,
-          'omen'
-        );
         sfx.hit(false);
         this.emitHud();
         return { opened: false, witnessedBy: witness.name };
@@ -12762,28 +13301,42 @@ export class GameSimulation {
     sfx.hit(isCrit);
     this.spawnParticles(npc.x, npc.y, '#a62b2b', 9, 90);
     this.spawnFloatingText(npc.x, npc.y - 18, `-${dmg}`, '#e05545', 1.1);
-    this.character.factions[npc.factionId] = (this.character.factions[npc.factionId] ?? 0) - 25;
     const rel = this.getNpcRelationship(npc);
     rel.affinity = Math.max(-100, rel.affinity - 30);
     rel.status = computeRelationStatus(rel.affinity, rel.romance, rel.married);
+
+    const npcTx = Math.floor(npc.x / TILE_SIZE);
+    const npcTy = Math.floor(npc.y / TILE_SIZE);
+    const jurName =
+      npc.townName ||
+      this.getSettlementJurisdictionAt(npcTx, npcTy)?.townName ||
+      this.towns[0]?.name ||
+      'Oakhaven Guildhall';
 
     if (npc.hp <= 0) {
       npc.hp = 0;
       npc.dead = true;
       const c = this.ensureWorldConsequences();
       c.innocentsSlain += 1;
-      c.crimesCommitted = (c.crimesCommitted ?? 0) + 1;
-      this.callbacks.onChronicle(
-        'Dark Deed Recorded',
-        `Slaying ${npc.name} stains your reputation across the realm (${c.innocentsSlain} innocent(s) slain).`,
-        'omen'
-      );
       this.spawnDrop(npc.x, npc.y, 'gold_coin', 1500);
       this.spawnDrop(npc.x, npc.y, 'bread', 1);
-      this.character.factions[npc.factionId] = Math.min(-35, (this.character.factions[npc.factionId] ?? 0) - 60);
-      this.triggerVillageTrial(npc);
+      this.recordSettlementCrime(jurName, 'murder', {
+        detail: `Slaying of ${npc.name}`,
+        victim: npc,
+        triggerImmediateTrial: true,
+      });
     } else {
-      this.spawnFloatingText(npc.x, npc.y - 32, 'Crime Witnessed! (-25 Rep)', '#f29d38', 0.95);
+      const assaultRes = this.recordSettlementCrime(jurName, 'assault', {
+        detail: `Assaulted ${npc.name}`,
+        victim: npc,
+      });
+      this.spawnFloatingText(
+        npc.x,
+        npc.y - 32,
+        `Assault! +${formatCurrency(assaultRes.fineCopper)} (-${assaultRes.repLoss} Rep)`,
+        '#f29d38',
+        0.95
+      );
     }
     this.emitHud();
   }
@@ -12796,21 +13349,16 @@ export class GameSimulation {
     return Math.hypot(town.tx - refTx, town.ty - refTy) <= 34;
   }
 
-  private triggerVillageTrial(victim: WorldNPC) {
-    let town: TownInfo = this.towns[0] ?? { name: 'Oakhaven Guildhall', tx: 12, ty: 20, kind: 'guild_citadel' };
-    const namedTown = victim.townName ? this.towns.find((t) => t.name === victim.townName) : undefined;
-    if (namedTown) {
-      town = namedTown;
-    } else {
-      let bestD = Infinity;
-      for (const t of this.towns) {
-        const d = Math.hypot(t.tx * TILE_SIZE - victim.x, t.ty * TILE_SIZE - victim.y);
-        if (d < bestD) {
-          bestD = d;
-          town = t;
-        }
-      }
-    }
+  public triggerSettlementTrial(
+    townName: string,
+    opts: { crime: SettlementCrimeType; victim?: WorldNPC; summary?: string; witnessCount?: number }
+  ) {
+    const charter = getSettlementLawCharter(townName);
+    const warren = this.worldStore.monsterSettlements.find((w) => w.name === townName);
+    const town: TownInfo = warren
+      ? { name: warren.name, tx: warren.tx, ty: warren.ty, kind: 'outpost' }
+      : this.towns.find((t) => t.name === townName) ??
+        this.towns[0] ?? { name: townName, tx: 12, ty: 20, kind: 'guild_citadel' };
 
     if (this.currentZone.kind !== 'overworld') {
       this.exitToOverworld();
@@ -12819,13 +13367,16 @@ export class GameSimulation {
     const elder = this.npcs.find(
       (n) => !n.dead && !n.recruited && n.isElder && this.isNpcResidentOfTown(n, town)
     );
-    const elderName = elder ? elder.name : `${town.name.split(' ')[0]} Magistrate`;
+    const elderName = elder
+      ? elder.name
+      : warren
+        ? warren.chiefName
+        : `${town.name.split(' ')[0]} ${charter.magistrateTitle}`;
     const elderSprite = elder ? elder.spriteKey : 'guildmaster';
 
-    // Gather ONLY living townfolk belonging to this specific village around its plaza
     const centerX = town.tx * TILE_SIZE + 16;
     const centerY = town.ty * TILE_SIZE + 16;
-    let witnessCount = 0;
+    let witnessCount = opts.witnessCount ?? 0;
     this.npcs.forEach((n, idx) => {
       if (n.dead || n.recruited || !this.isNpcResidentOfTown(n, town)) return;
       n.insideZoneId = undefined;
@@ -12855,37 +13406,86 @@ export class GameSimulation {
     this.clearInputs();
     this.paused = true;
 
-    const fineGold = Math.max(7500, 6500 + this.character.stats.level * 1500);
-    this.callbacks.onChronicle('Village Bell', `Alarms ring in ${town.name}! You have been dragged before the Village Center.`, 'omen');
+    const record = this.ensureSettlementLawRecord(town.name);
+    const penalty = computeCrimePenalty(charter, opts.crime);
+    const fineGold = Math.max(penalty.fineCopper, record.bountyCopper);
+    const isMurder = opts.crime === 'murder';
+
+    this.callbacks.onChronicle(
+      'Village Bell',
+      `Alarms ring in ${town.name}! You have been hauled before ${elderName} under ${penalty.statuteTitle}.`,
+      'omen'
+    );
     this.callbacks.onScriptedEvent?.({
       type: 'village_trial',
       townName: town.name,
-      factionId: victim.factionId,
+      factionId: opts.victim?.factionId ?? charter.factionId,
       elderName,
       elderSpriteKey: elderSprite,
-      victimName: victim.name,
+      victimName: opts.victim?.name,
       witnessCount: Math.max(1, witnessCount),
       fineGold,
-      summary: `Town guards and villagers cornered you in ${town.name}'s plaza after the slaying of ${victim.name}. ${elderName} demands judgment before the gathered crowd.`,
+      crimeType: opts.crime,
+      statuteTitle: penalty.statuteTitle,
+      charterMotto: charter.motto,
+      banishDays: charter.banishDays,
+      canServeStockade: charter.allowsStockade && !isMurder,
+      allowsTrialByCombat: charter.allowsTrialByCombat,
+      isMonsterSettlement: Boolean(charter.isMonsterSettlement),
+      summary:
+        opts.summary ??
+        (isMurder && opts.victim
+          ? `Watch guards and locals cornered you in ${town.name}'s plaza after the slaying of ${opts.victim.name}. ${elderName} demands judgment under local law.`
+          : `Watch guards arrested you in ${town.name} to answer for your outstanding bounty (${formatCurrency(fineGold)}) under the ${penalty.statuteTitle}.`),
     });
   }
 
-  public resolveVillageTrial(choice: 'pay_fine' | 'trial_combat' | 'accept_exile', ev: ScriptedEventState) {
+  public resolveVillageTrial(
+    choice: 'pay_fine' | 'trial_combat' | 'serve_stockade' | 'accept_exile',
+    ev: ScriptedEventState
+  ) {
+    const charter = getSettlementLawCharter(ev.townName);
+    const rec = this.ensureSettlementLawRecord(ev.townName);
+
     if (choice === 'pay_fine') {
-      const fine = ev.fineGold ?? 8000;
+      const fine = ev.fineGold ?? Math.max(500, rec.bountyCopper);
       if (this.character.gold >= fine) {
         this.character.gold -= fine;
-        this.character.factions[ev.factionId] = 0;
-        this.callbacks.onChronicle(ev.elderName, `Accepted ${formatCurrency(fine)} blood-wergild. Keep the peace henceforth.`, 'npc');
+        rec.bountyCopper = 0;
+        rec.banishedUntilDay = 0;
+        this.character.factions[ev.factionId] = Math.max(0, this.character.factions[ev.factionId] ?? 0);
+        this.callbacks.onChronicle(
+          ev.elderName,
+          `Accepted ${formatCurrency(fine)} restitution in ${ev.townName}. Your bounty is cleared—keep the peace.`,
+          'npc'
+        );
         sfx.catchFish();
       }
+    } else if (choice === 'serve_stockade') {
+      this.worldSave.day += 1;
+      this.worldSave.timeOfDay = 0.16;
+      this.player.stamina = Math.min(this.character.stats.maxStamina, 40);
+      this.player.hunger = Math.max(20, Math.round(this.player.hunger - 24));
+      rec.bountyCopper = 0;
+      rec.banishedUntilDay = 0;
+      this.character.factions[ev.factionId] = Math.max(-10, this.character.factions[ev.factionId] ?? 0);
+      this.callbacks.onChronicle(
+        ev.elderName,
+        `You served a day of hard labor in ${ev.townName}'s stockade. Minor charges and bounty have been wiped clean.`,
+        'system'
+      );
+      this.spawnFloatingText(this.player.x, this.player.y - 26, 'Sentence Served (Day +1)', '#f0cf7b', 1.15);
+      sfx.build();
     } else if (choice === 'trial_combat') {
+      this.activeTrialTownName = ev.townName;
       const lv = Math.max(2, this.character.stats.level + 2);
       const scale = 1 + (lv - 1) * 0.22;
       this.enemies.push({
         id: `trial_champ_${Date.now()}`,
-        kind: 'crypt_knight',
-        name: `${ev.elderName.split(' ')[0]}'s Warden`,
+        kind: charter.isMonsterSettlement ? 'orc_brute' : 'crypt_knight',
+        name: charter.isMonsterSettlement
+          ? `${ev.townName.split(' ')[0]} Pit Champion`
+          : `${ev.elderName.split(' ')[0]}'s Warden`,
         level: lv,
         x: this.player.x + 88,
         y: this.player.y - 24,
@@ -12903,16 +13503,23 @@ export class GameSimulation {
         hitFlash: 0,
         isBoss: true,
       });
-      this.callbacks.onChronicle(ev.elderName, `So be it — let steel judge your guilt before the plaza!`, 'omen');
+      this.callbacks.onChronicle(ev.elderName, `So be it — defeat our champion and ${ev.townName} clears your name!`, 'omen');
       sfx.duskBell();
     } else if (choice === 'accept_exile') {
+      const days = ev.banishDays ?? charter.banishDays;
+      rec.banishedUntilDay = Math.max(rec.banishedUntilDay, this.worldSave.day + days);
       this.player.x = HEARTH_TX * TILE_SIZE + 16;
       this.player.y = (HEARTH_TY + 4) * TILE_SIZE + 16;
       this.camera.x = this.player.x;
       this.camera.y = this.player.y;
-      this.character.factions[ev.factionId] = -45;
-      this.callbacks.onChronicle(ev.elderName, `Banished from ${ev.townName}! Do not return until your name is mended.`, 'omen');
+      this.character.factions[ev.factionId] = Math.min(-35, (this.character.factions[ev.factionId] ?? 0) - 25);
+      this.callbacks.onChronicle(
+        ev.elderName,
+        `Banished from ${ev.townName} for ${days} days! Guards will drive you out until Day ${rec.banishedUntilDay} or until restitution is paid.`,
+        'omen'
+      );
     }
+    this.lawArrestCooldown = 28;
     this.emitHud();
   }
 
@@ -13045,7 +13652,7 @@ export class GameSimulation {
       stamina: Math.round(this.player.stamina),
       maxStamina: this.character.stats.maxStamina,
       mana: Math.round(this.player.mana),
-      maxMana: this.character.stats.maxMana,
+      maxMana: eff.maxMana,
       hunger: Math.round(this.player.hunger),
       warmth: Math.round(this.player.warmth),
       level: this.character.stats.level,
@@ -13132,6 +13739,9 @@ export class GameSimulation {
       canForageLand: Boolean(raceDef.canForageLand),
       animalDualFavor: this.character.animalDualFavor ? { ...this.character.animalDualFavor } : undefined,
       animalSkillCooldowns: { ...this.animalSkillCooldowns },
+      talentPoints: this.isAnimalPlayer() ? 0 : getAvailableTalentPoints(this.character),
+      classSkillCooldowns: { ...this.classSkillCooldowns },
+      activeClassBuffs: this.getClassTalentBonuses().activeBuffs,
       firstFlameShards: this.character.firstFlameShards
         ? { ...this.character.firstFlameShards }
         : { order: 0, instinct: 0, balance: 0 },
@@ -13139,6 +13749,30 @@ export class GameSimulation {
       consequences: { ...this.ensureWorldConsequences() },
       followerCount: this.colonists.filter((c) => getColonistStance(c) === 'follow_hero').length,
       survivalBuffs: getActiveSurvivalBuffList(this.survivalBuffs),
+      demolishMode: this.demolishMode,
+      activeLawSettlement: (() => {
+        const jur = this.getSettlementJurisdictionAt(tx, ty);
+        if (!jur) return null;
+        const rec = this.worldSave.settlementLawState?.[jur.townName];
+        const tier = getSettlementLegalTier(rec, this.worldSave.day);
+        const banishedDaysLeft =
+          rec && rec.banishedUntilDay > this.worldSave.day
+            ? Math.ceil(rec.banishedUntilDay - this.worldSave.day)
+            : 0;
+        return {
+          townName: jur.townName,
+          strictness: jur.charter.strictness,
+          bountyCopper: rec?.bountyCopper ?? 0,
+          tier,
+          banishedDaysLeft,
+          isMonsterSettlement: jur.charter.isMonsterSettlement,
+          ruleCount: jur.charter.rules.length,
+        };
+      })(),
+      totalRealmBounty: Object.values(this.worldSave.settlementLawState ?? {}).reduce(
+        (sum, r) => sum + (r?.bountyCopper ?? 0),
+        0
+      ),
     });
   }
 
@@ -13158,8 +13792,25 @@ export class GameSimulation {
     let ghostTile: TileType | undefined;
     let showBuildGhost = false;
     let validHover = true;
+    let demolishOwned = false;
+    let demolishLabel: string | undefined;
 
-    if (slot && slot.kind === 'item') {
+    if (this.demolishMode) {
+      const distHover = Math.hypot(this.mouse.worldX - this.player.x, this.mouse.worldY - this.player.y);
+      const info = this.inspectDemolishTarget(htx, hty);
+      if (info.canDemolish && distHover <= 165) {
+        validHover = true;
+        demolishOwned = info.isPlayerBuilt;
+        demolishLabel = info.isPlayerBuilt
+          ? `Dismantle ${info.label}`
+          : `${info.townName?.split(' ')[0] ?? 'Town'} · Shift+Click`;
+      } else {
+        validHover = false;
+        if (info.canDemolish && distHover > 165) {
+          demolishLabel = 'Move closer';
+        }
+      }
+    } else if (slot && slot.kind === 'item') {
       const item = this.character.inventory.find((i) => i.id === slot.itemId);
       if (item?.tileToPlace) {
         ghostTile = item.tileToPlace;
@@ -13248,6 +13899,7 @@ export class GameSimulation {
       enemies: this.enemies,
       projectiles: this.projectiles,
       particles: this.particles,
+      skillEffects: this.skillEffects,
       floatingTexts: this.floatingTexts,
       remotePlayers: isOverworld ? this.remotePlayers : new Map(),
       strongholds: isOverworld ? this.strongholds : [],
@@ -13297,9 +13949,19 @@ export class GameSimulation {
         walkPhase: this.player.walkPhase,
         isMoving: this.player.isMoving,
         timedAction: this.timedAction ? { ...this.timedAction } : null,
+        activeClassBuffIds: Object.keys(this.classBuffTimers),
       },
       camera: this.camera,
-      hoverTile: { tx: htx, ty: hty, valid: validHover, showBuildGhost, ghostTile },
+      hoverTile: {
+        tx: htx,
+        ty: hty,
+        valid: validHover,
+        showBuildGhost,
+        ghostTile,
+        demolishMode: this.demolishMode,
+        demolishOwned,
+        demolishLabel,
+      },
       nearestNpcId: nearest ? nearest.id : null,
       children: isOverworld ? this.getChildren() : [],
       nearestChildId: this.renderNearestChild ? this.renderNearestChild.id : null,
@@ -14122,14 +14784,16 @@ export class GameSimulation {
     if (killer.kind === 'player' && an.townOwned && an.townName) {
       const witness = this.findCrimeWitness();
       if (witness) {
-        const town = this.towns.find((t) => t.name === an.townName);
-        const fid: FactionId = town ? this.getTownFaction(town) : 'hearthwardens';
-        this.character.factions[fid] = (this.character.factions[fid] ?? 0) - 12;
-        this.spawnFloatingText(witness.x, witness.y - 22, 'Livestock Crime! (-12 Rep)', '#e05545', 1.0);
-        this.callbacks.onChronicle(
-          witness.name,
-          `Witnessed you harming ${an.townName}'s ${an.name}! (${FACTION_META[fid].name} -12 Standing)`,
-          'omen'
+        const res = this.recordSettlementCrime(an.townName, 'livestock_poaching', {
+          witness,
+          detail: `Harmed ${an.townName}'s ${an.name}`,
+        });
+        this.spawnFloatingText(
+          witness.x,
+          witness.y - 22,
+          `Poaching! +${formatCurrency(res.fineCopper)} (-${res.repLoss} Rep)`,
+          '#e05545',
+          1.0
         );
       }
     }
@@ -15180,14 +15844,25 @@ export class GameSimulation {
       return { ok: false, message: `${npc.name.split(' ')[0]} refuses personal trade over bad blood (Affinity ${personalRel.affinity}).` };
     }
     const { town, settlement, towns } = this.getSettlementEconomyForNpc(npc);
+    const lawCharter = getSettlementLawCharter(town.name, { regionId: this.activeRegionId, factionId: npc.factionId });
+    const lawPricing = getSettlementPriceMultiplier(
+      lawCharter,
+      this.worldSave.settlementLawState?.[town.name],
+      this.character.factions[npc.factionId] ?? 0,
+      this.worldSave.day
+    );
+    if (lawPricing.refused) {
+      return { ok: false, message: lawPricing.reason ?? `Trade refused in ${town.name}.` };
+    }
     const quote = quoteItemInSettlement(itemId, settlement, towns, town, this.worldSave.weather, this.character, npc.factionId);
     if (quote.lockedReason) return { ok: false, message: quote.lockedReason };
     if (quote.stock < count) return { ok: false, message: `Only ${quote.stock} left in town stock.` };
-    const priceMult = getConsequenceProfile(
-      this.worldSave.consequences,
-      this.character.factions,
-      this.worldSave.threefoldEnding
-    ).shopPriceMult;
+    const priceMult =
+      getConsequenceProfile(
+        this.worldSave.consequences,
+        this.character.factions,
+        this.worldSave.threefoldEnding
+      ).shopPriceMult * lawPricing.multiplier;
     const totalCost = Math.max(1, Math.round(quote.buyPrice * priceMult)) * count;
     if (this.character.gold < totalCost) return { ok: false, message: `Requires ${formatCurrency(totalCost)}.` };
     if (!canFitItemInPack(this.character, itemId)) {
@@ -15219,6 +15894,16 @@ export class GameSimulation {
     const have = this.getItemCount(itemId);
     if (have < count) return { ok: false, message: 'Not enough in pack.' };
     const { town, settlement, towns } = this.getSettlementEconomyForNpc(npc);
+    const lawCharter = getSettlementLawCharter(town.name, { regionId: this.activeRegionId, factionId: npc.factionId });
+    const lawPricing = getSettlementPriceMultiplier(
+      lawCharter,
+      this.worldSave.settlementLawState?.[town.name],
+      this.character.factions[npc.factionId] ?? 0,
+      this.worldSave.day
+    );
+    if (lawPricing.refused) {
+      return { ok: false, message: lawPricing.reason ?? `Trade refused in ${town.name}.` };
+    }
     if ((this.character.factions[npc.factionId] ?? 0) < 0) {
       return { ok: false, message: 'Refused due to Unfriendly faction standing.' };
     }
@@ -15424,14 +16109,25 @@ export class GameSimulation {
       return { ok: false, message: 'Select a valid quantity to buy.' };
     }
     const { town, settlement, towns, weather, factionId } = this.getNearestMarketContext();
+    const lawCharter = getSettlementLawCharter(town.name, { regionId: this.activeRegionId, factionId });
+    const lawPricing = getSettlementPriceMultiplier(
+      lawCharter,
+      this.worldSave.settlementLawState?.[town.name],
+      this.character.factions[factionId] ?? 0,
+      this.worldSave.day
+    );
+    if (lawPricing.refused) {
+      return { ok: false, message: lawPricing.reason ?? `Trade refused in ${town.name}.` };
+    }
     const quote = quoteItemInSettlement(itemId, settlement, towns, town, weather, this.character, factionId);
     if (quote.lockedReason) return { ok: false, message: quote.lockedReason };
     if (quote.stock < count) return { ok: false, message: `Only ${quote.stock} left at this stall.` };
-    const priceMult = getConsequenceProfile(
-      this.worldSave.consequences,
-      this.character.factions,
-      this.worldSave.threefoldEnding
-    ).shopPriceMult;
+    const priceMult =
+      getConsequenceProfile(
+        this.worldSave.consequences,
+        this.character.factions,
+        this.worldSave.threefoldEnding
+      ).shopPriceMult * lawPricing.multiplier;
     const totalCost = Math.max(1, Math.round(quote.buyPrice * priceMult)) * count;
     if (this.character.gold < totalCost) return { ok: false, message: `Requires ${formatCurrency(totalCost)}.` };
     if (!canFitItemInPack(this.character, itemId)) {
@@ -15459,6 +16155,16 @@ export class GameSimulation {
     const have = this.getItemCount(itemId);
     if (have < count) return { ok: false, message: 'Not enough in pack.' };
     const { town, settlement, towns, weather, factionId } = this.getNearestMarketContext();
+    const lawCharter = getSettlementLawCharter(town.name, { regionId: this.activeRegionId, factionId });
+    const lawPricing = getSettlementPriceMultiplier(
+      lawCharter,
+      this.worldSave.settlementLawState?.[town.name],
+      this.character.factions[factionId] ?? 0,
+      this.worldSave.day
+    );
+    if (lawPricing.refused) {
+      return { ok: false, message: lawPricing.reason ?? `Trade refused in ${town.name}.` };
+    }
     if ((this.character.factions[factionId] ?? 0) < 0) {
       return { ok: false, message: 'Merchants refuse trade while your standing is Unfriendly.' };
     }
@@ -17370,11 +18076,31 @@ export class GameSimulation {
     this.emitPlayerNoise(140, 1.4);
 
     if (def.kind === 'lunge' || def.kind === 'dive' || def.kind === 'evade') {
+      const startX = this.player.x;
+      const startY = this.player.y;
       const distMove = def.kind === 'evade' ? 92 : 76;
       const steps = 4;
       for (let s = 0; s < steps; s++) {
         this.tryMoveEntity(this.player, Math.cos(ang) * (distMove / steps), Math.sin(ang) * (distMove / steps), 10);
       }
+      this.spawnSkillEffect({
+        kind: 'dash_trail',
+        x: startX,
+        y: startY,
+        toX: this.player.x,
+        toY: this.player.y,
+        radius: 16,
+        color: def.kind === 'dive' ? '#8cd4e8' : '#7be0a5',
+        duration: 0.34,
+      });
+      this.spawnSkillEffect({
+        kind: 'shockwave',
+        x: this.player.x,
+        y: this.player.y,
+        radius: 72,
+        color: def.kind === 'dive' ? '#8cd4e8' : '#7be0a5',
+        duration: 0.36,
+      });
       this.player.dodgeIframes = Math.max(this.player.dodgeIframes, def.kind === 'evade' ? 0.55 : 0.35);
       if (skillId === 'crow_gust') {
         this.animalBuffTimers.gust = 10;
@@ -17428,6 +18154,17 @@ export class GameSimulation {
           hits++;
         }
       }
+      this.spawnSkillEffect({
+        kind: 'slash_arc',
+        x: this.player.x,
+        y: this.player.y,
+        radius,
+        angle: ang,
+        halfArc: Math.PI * 0.85,
+        color: '#f2cf78',
+        secondaryColor: '#fff6d6',
+        duration: 0.34,
+      });
       sfx.swing(false);
       this.camera.shake = Math.max(this.camera.shake, 0.35);
       this.spawnParticles(this.player.x + Math.cos(ang) * 24, this.player.y + Math.sin(ang) * 24, '#f2cf78', 16, 130);
@@ -17447,6 +18184,15 @@ export class GameSimulation {
           rattled++;
         }
       }
+      this.spawnSkillEffect({
+        kind: 'shockwave',
+        x: this.player.x,
+        y: this.player.y,
+        radius,
+        color: '#8cd4e8',
+        secondaryColor: '#e0f2fe',
+        duration: 0.58,
+      });
       sfx.levelUp();
       this.spawnParticles(this.player.x, this.player.y, '#8cd4e8', 22, 145);
       this.spawnFloatingText(
@@ -17461,7 +18207,18 @@ export class GameSimulation {
       if (skillId === 'deer_camo') {
         this.animalBuffTimers.camo = 12;
         this.player.stealthing = true;
+        this.playerNoiseTimer = 0;
+        this.playerNoiseRadius = 18;
       }
+      this.spawnSkillEffect({
+        kind: 'shockwave',
+        x: this.player.x,
+        y: this.player.y,
+        radius: 64,
+        color: '#87d699',
+        secondaryColor: '#dcfce7',
+        duration: 0.5,
+      });
       const healAmt = 14 + rank * 6;
       this.player.hp = Math.min(eff.maxHp, this.player.hp + healAmt);
       sfx.catchFish();
@@ -17485,6 +18242,1251 @@ export class GameSimulation {
     this.character.animalSkillLevels[skillId] = cur + 1;
     sfx.levelUp();
     this.spawnFloatingText(this.player.x, this.player.y - 24, `${def.name} Lv.${cur + 1}!`, '#7be0a5', 1.1);
+    this.emitHud();
+    return true;
+  }
+
+  public learnClassTalent(skillId: ClassSkillId): { ok: boolean; reason?: string; newRank?: number } {
+    if (this.isAnimalPlayer()) return { ok: false, reason: 'Wild beasts use Natural Instinct Skills.' };
+    const status = getTalentLearnStatus(this.character, skillId);
+    if (!status.ok) return { ok: false, reason: status.reason };
+    const def = CLASS_SKILL_BY_ID[skillId];
+    if (!this.character.classTalents) this.character.classTalents = {};
+    const nextRank = status.currentRank + 1;
+    this.character.classTalents[skillId] = nextRank;
+
+    // Auto-slot a newly unlocked Active class skill into the first free hotbar socket if convenient
+    if (def.kind === 'active' && nextRank === 1) {
+      const alreadySlotted = this.character.hotbar.some(
+        (sl) => sl && sl.kind === 'class_skill' && sl.skillId === skillId
+      );
+      if (!alreadySlotted) {
+        const emptyIdx = this.character.hotbar.findIndex((sl) => sl === null);
+        if (emptyIdx >= 0) {
+          this.character.hotbar[emptyIdx] = { kind: 'class_skill', skillId };
+        }
+      }
+    }
+
+    const eff = this.getEffectiveStats();
+    this.player.hp = Math.min(eff.maxHp, this.player.hp + (skillId === 'hv_hardy_constitution' ? 18 : skillId === 'ib_tower_plate' ? 22 : skillId === 'dk_juggernaut_plate' ? 26 : 0));
+    if (skillId === 'aa_astral_flow') {
+      this.player.mana = Math.min(eff.maxMana, this.player.mana + 20);
+    }
+
+    sfx.levelUp();
+    this.spawnFloatingText(
+      this.player.x,
+      this.player.y - 24,
+      `${def.name} (${nextRank}/${def.maxRank})!`,
+      CLASS_SKILL_TREES[def.specId].accentColor,
+      1.15
+    );
+    this.emitHud();
+    return { ok: true, newRank: nextRank };
+  }
+
+  public respecClassTalents(): { ok: boolean; reason?: string; cost?: number; refunded?: number } {
+    if (this.isAnimalPlayer()) return { ok: false, reason: 'Wild beasts have no class talent tree.' };
+    const specId = resolveSpecializationId(this.character.specializedClass);
+    if (!specId) return { ok: false, reason: 'No specialization learned.' };
+    const spent = getSpentTalentPoints(this.character, specId);
+    if (spent <= 0) return { ok: false, reason: 'No talent points invested yet.' };
+    const count = this.character.talentRespecCount ?? 0;
+    const cost = getTalentRespecCost(count);
+    if (this.character.gold < cost) {
+      return { ok: false, reason: 'Not enough coin to unlearn talents.', cost };
+    }
+    this.character.gold -= cost;
+    this.character.talentRespecCount = count + 1;
+    this.character.classTalents = {};
+    this.classSkillCooldowns = {};
+    this.classBuffTimers = {};
+    this.character.hotbar = this.character.hotbar.map((sl) =>
+      sl && sl.kind === 'class_skill' ? null : sl
+    );
+    const eff = this.getEffectiveStats();
+    this.player.hp = Math.min(this.player.hp, eff.maxHp);
+    this.player.mana = Math.min(this.player.mana, eff.maxMana);
+    sfx.build();
+    this.spawnFloatingText(this.player.x, this.player.y - 24, `Talents Reset (+${spent} TP)`, '#f5d482', 1.15);
+    this.callbacks.onChronicle(
+      'Talent Respec',
+      `${this.character.name} unlearned ${spent} talent rank${spent === 1 ? '' : 's'} for re-allocation.`,
+      'system'
+    );
+    this.emitHud();
+    return { ok: true, cost, refunded: spent };
+  }
+
+  public performClassSkill(skillId: ClassSkillId, worldX: number, worldY: number): boolean {
+    if (this.isAnimalPlayer() || this.paused || this.isDead) return false;
+    const def = CLASS_SKILL_BY_ID[skillId];
+    if (!def || def.kind !== 'active') return false;
+    const specId = resolveSpecializationId(this.character.specializedClass);
+    if (!specId || specId !== def.specId) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, 'Requires matching specialization', '#e8a86b', 0.9);
+      return false;
+    }
+    const rank = getTalentRank(this.character, skillId);
+    if (rank < 1) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, `${def.name} not learned yet`, '#e8a86b', 0.9);
+      return false;
+    }
+    const cd = this.classSkillCooldowns[skillId] ?? 0;
+    if (cd > 0) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, `${def.name}: ${cd.toFixed(1)}s`, '#f2cf78', 0.85);
+      return false;
+    }
+    const talent = this.getClassTalentBonuses();
+    const cost = getSkillResourceCost(def, talent);
+    if (def.resource === 'mana') {
+      if (this.player.mana < cost) {
+        this.spawnFloatingText(this.player.x, this.player.y - 22, 'Low Mana!', '#63a6c9', 0.9);
+        return false;
+      }
+      this.player.mana -= cost;
+    } else if (def.resource === 'stamina') {
+      if (this.player.stamina < cost) {
+        this.spawnFloatingText(this.player.x, this.player.y - 22, 'Low Stamina!', '#e8a86b', 0.9);
+        return false;
+      }
+      this.player.stamina -= cost;
+    }
+
+    const cooldown = getSkillCooldownForRank(def, rank);
+    this.classSkillCooldowns[skillId] = cooldown;
+    this.player.attackCooldown = Math.max(this.player.attackCooldown, 0.22);
+    this.player.swingTimer = 0.2;
+    this.player.swingDuration = 0.2;
+
+    const eff = this.getEffectiveStats();
+    const angle = Math.atan2(worldY - this.player.y, worldX - this.player.x);
+    this.player.aimAngle = angle;
+    this.player.facing = Math.cos(angle) >= 0 ? 1 : -1;
+
+    const activeWep =
+      this.character.weapons.find((w) => w.id === this.character.equippedWeaponId) ??
+      this.character.weapons[0];
+    const activeSpell =
+      this.character.spells.find((s) => s.id === this.character.equippedSpellId) ??
+      this.character.spells[0];
+    const meleePower =
+      ((activeWep?.damage ?? 18) + eff.might * 0.9) *
+      (1 + Math.max(0, eff.might - 10) * 0.035) *
+      talent.meleeDamageMult;
+    const rangedPower =
+      ((activeWep?.damage ?? 18) + eff.agility * 0.85) *
+      (1 + Math.max(0, eff.agility - 10) * 0.035) *
+      talent.rangedDamageMult;
+    const spellPower =
+      ((activeSpell?.damage ?? 22) + eff.arcana * 1.05) *
+      (1 + Math.max(0, eff.arcana - 10) * 0.04) *
+      talent.spellDamageMult;
+    const accent = CLASS_SKILL_TREES[def.specId].accentColor;
+
+    const applyBuff = (durSec: number) => {
+      this.classBuffTimers[skillId] = { remaining: durSec, duration: durSec, rank };
+    };
+
+    const hitArc = (
+      radius: number,
+      halfArc: number,
+      dmg: number,
+      opts: {
+        isCrit?: boolean;
+        knock?: number;
+        stagger?: number;
+        armorBreaker?: boolean;
+        bypassShield?: boolean;
+        healPerHit?: number;
+        lifesteal?: number;
+      }
+    ): number => {
+      let hits = 0;
+      let totalDealt = 0;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const en = this.enemies[i];
+        if (!en) continue;
+        const dx = en.x - this.player.x;
+        const dy = en.y - this.player.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > radius) continue;
+        const eAng = Math.atan2(dy, dx);
+        const diff = Math.abs(Math.atan2(Math.sin(eAng - angle), Math.cos(eAng - angle)));
+        if (halfArc >= Math.PI || diff <= halfArc || dist < 28) {
+          if (opts.stagger) en.staggerTimer = Math.max(en.staggerTimer, opts.stagger);
+          const k = opts.knock ?? 150;
+          this.damageEnemy(
+            en,
+            dmg,
+            Boolean(opts.isCrit),
+            Math.cos(eAng) * k,
+            Math.sin(eAng) * k,
+            'player',
+            { isArmorBreaker: opts.armorBreaker, bypassShield: opts.bypassShield }
+          );
+          hits++;
+          totalDealt += dmg;
+        }
+      }
+      if (hits > 0 && (opts.healPerHit || opts.lifesteal)) {
+        const healed =
+          hits * (opts.healPerHit ?? 0) + Math.round(totalDealt * (opts.lifesteal ?? 0));
+        if (healed > 0) {
+          this.player.hp = Math.min(eff.maxHp, this.player.hp + healed);
+          this.spawnFloatingText(this.player.x, this.player.y - 10, `+${healed} HP`, '#7be0a5', 0.9);
+        }
+      }
+      return hits;
+    };
+
+    if (skillId === 'nb_smoke_veil') {
+      // Vanishing in smoke suppresses player sound instead of broadcasting aggro noise
+      this.playerNoiseTimer = 0;
+      this.playerNoiseRadius = 18;
+    } else if (skillId === 'nb_shadowstep_dance') {
+      this.emitPlayerNoise(55, 0.5);
+    } else {
+      this.emitPlayerNoise(160, 1.8);
+    }
+
+    switch (skillId) {
+      // ── Hearth Vanguard ────────────────────────────────────────────────────
+      case 'hv_vanguard_strike': {
+        const mult = [1.4, 1.7, 2.0][rank - 1];
+        const heal = [8, 13, 18][rank - 1];
+        const hits = hitArc(88, 1.55, Math.round(meleePower * mult), {
+          knock: 175,
+          stagger: 0.9 + rank * 0.2,
+          armorBreaker: true,
+          healPerHit: heal,
+        });
+        this.spawnSkillEffect({
+          kind: 'slash_arc',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 88,
+          angle,
+          halfArc: 1.55,
+          color: accent,
+          secondaryColor: '#fff6d1',
+          duration: 0.34,
+        });
+        sfx.swing(false);
+        this.camera.shake = Math.max(this.camera.shake, 0.35);
+        this.spawnParticles(this.player.x + Math.cos(angle) * 28, this.player.y + Math.sin(angle) * 28, accent, 16, 135);
+        this.spawnFloatingText(this.player.x, this.player.y - 26, `Vanguard Strike${hits > 0 ? ` ×${hits}` : ''}!`, accent, 1.1);
+        break;
+      }
+      case 'hv_wardens_rally': {
+        const heal = [22, 34, 48][rank - 1];
+        const dur = [10, 12, 14][rank - 1];
+        applyBuff(dur);
+        const effNow = this.getEffectiveStats();
+        this.player.hp = Math.min(effNow.maxHp, this.player.hp + heal);
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 105,
+          color: '#ffe066',
+          secondaryColor: '#fff7d6',
+          duration: 0.56,
+        });
+        sfx.levelUp();
+        this.spawnParticles(this.player.x, this.player.y, '#ffe066', 22, 140);
+        this.spawnFloatingText(this.player.x, this.player.y - 26, `Warden's Rally! (+${heal} HP)`, '#ffe066', 1.15);
+        break;
+      }
+      case 'hv_flaming_bola': {
+        const cnt = rank >= 2 ? 5 : 3;
+        const spread = 0.24;
+        const dmg = Math.round(Math.max(meleePower, rangedPower) * (rank >= 2 ? 1.45 : 1.15));
+        for (let i = 0; i < cnt; i++) {
+          const offset = (i - (cnt - 1) / 2) * spread;
+          const a = angle + offset;
+          this.projectiles.push({
+            id: `bola_${Math.random()}`,
+            kind: 'spell',
+            owner: 'player',
+            x: this.player.x + Math.cos(a) * 14,
+            y: this.player.y + Math.sin(a) * 14,
+            vx: Math.cos(a) * 390,
+            vy: Math.sin(a) * 390,
+            damage: dmg,
+            radius: 7,
+            life: 0.72,
+            maxLife: 0.72,
+            color: '#f28b3c',
+            element: 'fire',
+            modifiers: ['piercing'],
+            sprite: def.sprite,
+            piercedIds: [],
+            bouncesLeft: 0,
+          });
+        }
+        hitArc(140, 0.85, Math.round(dmg * 0.35), { stagger: rank >= 2 ? 2.6 : 1.8, knock: 90 });
+        this.spawnSkillEffect({
+          kind: 'slash_arc',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 140,
+          angle,
+          halfArc: 0.85,
+          color: '#f28b3c',
+          secondaryColor: '#ffe066',
+          duration: 0.32,
+        });
+        sfx.spell('fire');
+        this.spawnFloatingText(this.player.x, this.player.y - 24, 'Ember Bola!', '#f29d38', 1.05);
+        break;
+      }
+      case 'hv_beacon_of_hearth': {
+        const healPct = rank >= 2 ? 0.58 : 0.38;
+        const dur = rank >= 2 ? 13 : 10;
+        applyBuff(dur);
+        const effNow = this.getEffectiveStats();
+        const heal = Math.round(effNow.maxHp * healPct);
+        this.player.hp = Math.min(effNow.maxHp, this.player.hp + heal);
+        this.player.stamina = this.character.stats.maxStamina;
+        const hits = hitArc(165, Math.PI, Math.round(Math.max(meleePower, spellPower) * (rank >= 2 ? 2.4 : 1.85)), {
+          isCrit: true,
+          knock: 260,
+          stagger: 2.2,
+          bypassShield: true,
+        });
+        this.spawnSkillEffect({
+          kind: 'beacon_zone',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 165,
+          color: '#ffe066',
+          duration: 3.6,
+          expandSec: 0.35,
+        });
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 165,
+          color: '#ffe066',
+          secondaryColor: '#fffbeb',
+          duration: 0.65,
+        });
+        sfx.levelUp();
+        this.camera.shake = Math.max(this.camera.shake, 0.7);
+        this.spawnParticles(this.player.x, this.player.y, '#ffe066', 36, 200);
+        this.spawnFloatingText(this.player.x, this.player.y - 28, `BEACON OF THE HEARTH! (+${heal} HP${hits > 0 ? ` · ×${hits}` : ''})`, '#fff3b0', 1.25);
+        break;
+      }
+
+      // ── Dreadknight Commander ──────────────────────────────────────────────
+      case 'dk_crimson_cleave': {
+        const mult = [1.55, 1.85, 2.2][rank - 1];
+        const hits = hitArc(94, 1.75, Math.round(meleePower * mult), {
+          knock: 200,
+          stagger: 0.9,
+          armorBreaker: true,
+          lifesteal: talent.lifestealPct,
+        });
+        this.spawnSkillEffect({
+          kind: 'slash_arc',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 94,
+          angle,
+          halfArc: 1.75,
+          color: '#e04f47',
+          secondaryColor: '#ffd4cc',
+          duration: 0.36,
+        });
+        sfx.swing(false);
+        this.camera.shake = Math.max(this.camera.shake, 0.45);
+        this.spawnParticles(this.player.x + Math.cos(angle) * 32, this.player.y + Math.sin(angle) * 32, '#e04f47', 18, 150);
+        this.spawnFloatingText(this.player.x, this.player.y - 26, `Crimson Cleave${hits > 0 ? ` ×${hits}` : ''}!`, '#ff6b6b', 1.15);
+        break;
+      }
+      case 'dk_warlords_charge': {
+        const mult = [1.4, 1.75, 2.1][rank - 1];
+        const stun = [1.2, 1.6, 2.0][rank - 1];
+        const startX = this.player.x;
+        const startY = this.player.y;
+        const dist = 108;
+        for (let s = 0; s < 5; s++) {
+          this.tryMoveEntity(this.player, Math.cos(angle) * (dist / 5), Math.sin(angle) * (dist / 5), 10);
+        }
+        this.player.dodgeIframes = Math.max(this.player.dodgeIframes, 0.45);
+        const hits = hitArc(82, Math.PI, Math.round(meleePower * mult), {
+          knock: 230,
+          stagger: stun,
+          armorBreaker: true,
+          lifesteal: talent.lifestealPct,
+        });
+        this.spawnSkillEffect({
+          kind: 'dash_trail',
+          x: startX,
+          y: startY,
+          toX: this.player.x,
+          toY: this.player.y,
+          radius: 20,
+          color: '#f28735',
+          secondaryColor: '#e04f47',
+          duration: 0.38,
+        });
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 82,
+          color: '#f28735',
+          secondaryColor: '#ffe066',
+          duration: 0.42,
+        });
+        sfx.swing(false);
+        this.camera.shake = Math.max(this.camera.shake, 0.55);
+        this.spawnParticles(this.player.x, this.player.y, '#f28735', 22, 165);
+        this.spawnFloatingText(this.player.x, this.player.y - 26, `Warlord's Charge${hits > 0 ? ` ×${hits}` : ''}!`, '#f59f56', 1.15);
+        break;
+      }
+      case 'dk_dread_warcry': {
+        const dur = rank >= 2 ? 13 : 10;
+        applyBuff(dur);
+        const hits = hitArc(165, Math.PI, Math.round(meleePower * 0.55), {
+          knock: 200,
+          stagger: rank >= 2 ? 2.3 : 1.6,
+          bypassShield: true,
+        });
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 165,
+          color: '#e0574d',
+          secondaryColor: '#ffaaa5',
+          duration: 0.58,
+        });
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 118,
+          color: '#ff8a75',
+          secondaryColor: '#ffe066',
+          duration: 0.42,
+        });
+        sfx.levelUp();
+        this.camera.shake = Math.max(this.camera.shake, 0.5);
+        this.spawnParticles(this.player.x, this.player.y, '#e0574d', 26, 170);
+        this.spawnFloatingText(this.player.x, this.player.y - 26, `Dread Warcry! (${hits} rattled)`, '#ff7b73', 1.2);
+        break;
+      }
+      case 'dk_ashen_guillotine': {
+        const mult = rank >= 2 ? 3.55 : 2.75;
+        const drain = rank >= 2 ? 0.24 : 0.16;
+        const hits = hitArc(128, Math.PI, Math.round(meleePower * mult), {
+          isCrit: true,
+          knock: 260,
+          stagger: 1.8,
+          armorBreaker: true,
+          bypassShield: true,
+          lifesteal: drain + talent.lifestealPct,
+        });
+        this.spawnSkillEffect({
+          kind: 'scorch_zone',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 128,
+          color: '#ff4d4d',
+          duration: 2.2,
+          expandSec: 0.22,
+        });
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 128,
+          color: '#ff4d4d',
+          secondaryColor: '#ffd059',
+          duration: 0.5,
+        });
+        this.spawnSkillEffect({
+          kind: 'cross_slash',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 112,
+          angle,
+          color: '#ff4d4d',
+          secondaryColor: '#ffd059',
+          duration: 0.42,
+        });
+        sfx.spell('fire');
+        this.camera.shake = Math.max(this.camera.shake, 0.85);
+        this.spawnParticles(this.player.x, this.player.y, '#ff4d4d', 36, 220);
+        this.spawnParticles(this.player.x, this.player.y, '#ffd059', 20, 180);
+        this.spawnFloatingText(this.player.x, this.player.y - 28, `ASHEN GUILLOTINE${hits > 0 ? ` ×${hits}` : ''}!`, '#ffd059', 1.3);
+        break;
+      }
+
+      // ── Nightblade Assassin ────────────────────────────────────────────────
+      case 'nb_eviscerate': {
+        const mult = [1.65, 2.0, 2.35][rank - 1];
+        const startX = this.player.x;
+        const startY = this.player.y;
+        for (let s = 0; s < 3; s++) {
+          this.tryMoveEntity(this.player, Math.cos(angle) * 20, Math.sin(angle) * 20, 10);
+        }
+        this.player.dodgeIframes = Math.max(this.player.dodgeIframes, 0.25);
+        const guaranteedCrit = this.player.stealthing;
+        const critM = guaranteedCrit ? 1.55 + talent.critMultBonus : 1;
+        const hits = hitArc(76, 1.15, Math.round(meleePower * mult * (1 + talent.poisonMeleeBonus) * critM), {
+          isCrit: guaranteedCrit || Math.random() < talent.critChance + 0.25,
+          knock: 100,
+          stagger: 0.75,
+          bypassShield: true,
+        });
+        this.spawnSkillEffect({
+          kind: 'dash_trail',
+          x: startX,
+          y: startY,
+          toX: this.player.x,
+          toY: this.player.y,
+          radius: 14,
+          color: '#a855f7',
+          secondaryColor: '#e9d5ff',
+          duration: 0.26,
+        });
+        this.spawnSkillEffect({
+          kind: 'slash_arc',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 76,
+          angle,
+          halfArc: 1.15,
+          color: '#c084fc',
+          secondaryColor: '#f5d0fe',
+          duration: 0.28,
+        });
+        this.spawnSkillEffect({
+          kind: 'cross_slash',
+          x: this.player.x + Math.cos(angle) * 34,
+          y: this.player.y + Math.sin(angle) * 34,
+          radius: 26,
+          angle,
+          color: '#c084fc',
+          secondaryColor: '#ffffff',
+          duration: 0.26,
+        });
+        sfx.swing(true);
+        this.spawnParticles(this.player.x + Math.cos(angle) * 24, this.player.y + Math.sin(angle) * 24, '#c084fc', 16, 145);
+        this.spawnFloatingText(this.player.x, this.player.y - 26, `Eviscerate${hits > 0 ? ` ×${hits}` : ''}!`, '#d8b4fe', 1.15);
+        break;
+      }
+      case 'nb_smoke_veil': {
+        const dur = [6, 8, 10][rank - 1];
+        const smokeRadius = 115;
+        applyBuff(dur);
+        if (this.character.activeMount === 'none') {
+          this.player.stealthing = true;
+        }
+        this.player.dodgeIframes = Math.max(this.player.dodgeIframes, 0.45);
+        hitArc(smokeRadius, Math.PI, Math.round(meleePower * 0.4), { stagger: 1.2, knock: 120, bypassShield: true });
+        // Drop active hunt lock on enemies caught outside melee bump distance so vanishing works cleanly
+        for (const en of this.enemies) {
+          if (Math.hypot(en.x - this.player.x, en.y - this.player.y) > 32) {
+            en.alertTimer = 0;
+            if (en.aiState === 'hunt') en.aiState = 'patrol';
+          }
+        }
+        // Literal billowing, expanding smoke cloud spanning exact 115px radius for the full duration
+        this.spawnSkillEffect({
+          kind: 'smoke_cloud',
+          x: this.player.x,
+          y: this.player.y,
+          radius: smokeRadius,
+          color: '#8c6bb1',
+          secondaryColor: '#d8b4fe',
+          duration: dur,
+          expandSec: 0.48,
+        });
+        sfx.spell('shadow');
+        this.spawnParticles(this.player.x, this.player.y, '#8c6bb1', 30, 145);
+        this.spawnParticles(this.player.x, this.player.y, '#d8b4fe', 14, 110);
+        this.spawnFloatingText(this.player.x, this.player.y - 26, `Smoke Veil (${dur}s)`, '#d8b4fe', 1.1);
+        break;
+      }
+      case 'nb_fan_of_knives': {
+        const cnt = rank >= 2 ? 12 : 8;
+        const dmg = Math.round(meleePower * (rank >= 2 ? 1.3 : 1.0) * (1 + talent.poisonMeleeBonus));
+        for (let i = 0; i < cnt; i++) {
+          const a = angle + (Math.PI * 2 * i) / cnt;
+          this.projectiles.push({
+            id: `knf_${Math.random()}`,
+            kind: 'crit_bolt',
+            owner: 'player',
+            x: this.player.x + Math.cos(a) * 12,
+            y: this.player.y + Math.sin(a) * 12,
+            vx: Math.cos(a) * 470,
+            vy: Math.sin(a) * 470,
+            damage: dmg,
+            radius: 5,
+            life: 0.48,
+            maxLife: 0.48,
+            color: '#d09bf5',
+            modifiers: ['piercing'],
+            piercedIds: [],
+            bouncesLeft: 0,
+          });
+        }
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 195,
+          color: '#d09bf5',
+          secondaryColor: '#faf5ff',
+          duration: 0.34,
+        });
+        sfx.swing(true);
+        this.spawnParticles(this.player.x, this.player.y, '#c084fc', 16, 150);
+        this.spawnFloatingText(this.player.x, this.player.y - 24, `Fan of Knives (×${cnt})!`, '#e9d5ff', 1.1);
+        break;
+      }
+      case 'nb_shadowstep_dance': {
+        const mult = rank >= 2 ? 3.9 : 3.0;
+        const dur = rank >= 2 ? 6 : 4;
+        const originX = this.player.x;
+        const originY = this.player.y;
+        // Find nearest enemy up to 260px, prioritizing closest to cursor
+        let target: Enemy | null = null;
+        let bestScore = Infinity;
+        for (const en of this.enemies) {
+          const distP = Math.hypot(en.x - this.player.x, en.y - this.player.y);
+          if (distP > 260) continue;
+          const distM = Math.hypot(en.x - worldX, en.y - worldY);
+          const score = distM + distP * 0.25;
+          if (score < bestScore) {
+            bestScore = score;
+            target = en;
+          }
+        }
+        this.spawnParticles(originX, originY, '#6b21a8', 18, 120);
+        this.spawnSkillEffect({
+          kind: 'smoke_cloud',
+          x: originX,
+          y: originY,
+          radius: 40,
+          color: '#6b21a8',
+          secondaryColor: '#c084fc',
+          duration: 1.15,
+          expandSec: 0.2,
+        });
+        if (target) {
+          const look = target.lookAngle ?? (target.facing >= 0 ? 0 : Math.PI);
+          const bx = target.x - Math.cos(look) * 26;
+          const by = target.y - Math.sin(look) * 26;
+          if (!this.collidesAt(bx, by, 10)) {
+            this.player.x = bx;
+            this.player.y = by;
+          } else {
+            const dx = target.x - this.player.x;
+            const dy = target.y - this.player.y;
+            this.tryMoveEntity(this.player, dx * 0.85, dy * 0.85, 10);
+          }
+          const dmg = Math.round(
+            meleePower * mult * (1 + talent.poisonMeleeBonus) * (1 + talent.stealthOpeningBonus * 0.5)
+          );
+          target.staggerTimer = Math.max(target.staggerTimer, 1.5);
+          this.damageEnemy(target, dmg, true, 0, 0, 'player', { bypassShield: true });
+          this.spawnSkillEffect({
+            kind: 'cross_slash',
+            x: target.x,
+            y: target.y,
+            radius: 44,
+            angle,
+            color: '#e879f9',
+            secondaryColor: '#ffffff',
+            duration: 0.42,
+          });
+        } else {
+          for (let s = 0; s < 5; s++) {
+            this.tryMoveEntity(this.player, Math.cos(angle) * 24, Math.sin(angle) * 24, 10);
+          }
+        }
+        this.spawnSkillEffect({
+          kind: 'dash_trail',
+          x: originX,
+          y: originY,
+          toX: this.player.x,
+          toY: this.player.y,
+          radius: 18,
+          color: '#a855f7',
+          secondaryColor: '#f0abfc',
+          duration: 0.46,
+        });
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 68,
+          color: '#e879f9',
+          secondaryColor: '#fae8ff',
+          duration: 0.38,
+        });
+        applyBuff(dur);
+        if (this.character.activeMount === 'none') this.player.stealthing = true;
+        this.player.dodgeIframes = Math.max(this.player.dodgeIframes, 0.5);
+        sfx.spell('shadow');
+        this.camera.shake = Math.max(this.camera.shake, 0.6);
+        this.spawnParticles(this.player.x, this.player.y, '#e9d5ff', 28, 170);
+        this.spawnFloatingText(this.player.x, this.player.y - 28, target ? 'SHADOWSTEP EXECUTE!' : 'SHADOWSTEP!', '#f0abfc', 1.25);
+        break;
+      }
+
+      // ── Gloomwood Marksman ─────────────────────────────────────────────────
+      case 'gm_triple_volley': {
+        const cnt = [3, 4, 5][rank - 1];
+        const mult = [1.0, 1.15, 1.3][rank - 1];
+        const dmg = Math.round(rangedPower * mult);
+        const spd = 490 * talent.arrowVelocityMult;
+        for (let i = 0; i < cnt; i++) {
+          const offset = (i - (cnt - 1) / 2) * 0.14;
+          const a = angle + offset;
+          this.projectiles.push({
+            id: `vol_${Math.random()}`,
+            kind: 'crit_arrow',
+            owner: 'player',
+            x: this.player.x + Math.cos(a) * 14,
+            y: this.player.y + Math.sin(a) * 14,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd,
+            damage: dmg,
+            radius: 4.5,
+            life: 0.82,
+            maxLife: 0.82,
+            color: '#86efac',
+            modifiers: ['piercing'],
+            piercedIds: [],
+            bouncesLeft: 0,
+          });
+        }
+        this.spawnSkillEffect({
+          kind: 'slash_arc',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 48,
+          angle,
+          halfArc: ((cnt - 1) * 0.14) / 2 + 0.18,
+          color: '#4ade80',
+          secondaryColor: '#dcfce7',
+          duration: 0.24,
+        });
+        sfx.bowRelease();
+        this.spawnFloatingText(this.player.x, this.player.y - 24, `Volley ×${cnt}!`, '#86efac', 1.08);
+        break;
+      }
+      case 'gm_disengage_vault': {
+        const mult = [1.25, 1.55, 1.9][rank - 1];
+        const dur = [4, 5, 6][rank - 1];
+        const startX = this.player.x;
+        const startY = this.player.y;
+        const backAng = angle + Math.PI;
+        for (let s = 0; s < 5; s++) {
+          this.tryMoveEntity(this.player, Math.cos(backAng) * 20, Math.sin(backAng) * 20, 10);
+        }
+        this.player.dodgeIframes = Math.max(this.player.dodgeIframes, 0.45);
+        applyBuff(dur);
+        const spd = 540 * talent.arrowVelocityMult;
+        this.projectiles.push({
+          id: `vlt_${Math.random()}`,
+          kind: 'spell',
+          owner: 'player',
+          x: this.player.x + Math.cos(angle) * 14,
+          y: this.player.y + Math.sin(angle) * 14,
+          vx: Math.cos(angle) * spd,
+          vy: Math.sin(angle) * spd,
+          damage: Math.round(rangedPower * mult),
+          radius: 6,
+          life: 0.78,
+          maxLife: 0.78,
+          color: '#7dd3fc',
+          element: 'frost',
+          modifiers: ['piercing'],
+          piercedIds: [],
+          bouncesLeft: 0,
+        });
+        this.spawnSkillEffect({
+          kind: 'dash_trail',
+          x: startX,
+          y: startY,
+          toX: this.player.x,
+          toY: this.player.y,
+          radius: 16,
+          color: '#7dd3fc',
+          secondaryColor: '#86efac',
+          duration: 0.38,
+        });
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: startX,
+          y: startY,
+          radius: 56,
+          color: '#7dd3fc',
+          secondaryColor: '#e0f2fe',
+          duration: 0.34,
+        });
+        sfx.bowRelease();
+        this.spawnParticles(this.player.x, this.player.y, '#7dd3fc', 14, 120);
+        this.spawnFloatingText(this.player.x, this.player.y - 24, 'Disengage Vault!', '#7dd3fc', 1.05);
+        break;
+      }
+      case 'gm_snare_arrow': {
+        const stag = rank >= 2 ? 3.2 : 2.2;
+        const snareRadius = 95;
+        const dmg = Math.round(rangedPower * (rank >= 2 ? 2.1 : 1.55));
+        const spd = 500 * talent.arrowVelocityMult;
+        for (const off of [-0.09, 0, 0.09]) {
+          const a = angle + off;
+          this.projectiles.push({
+            id: `snr_${Math.random()}`,
+            kind: 'bolt',
+            owner: 'player',
+            x: this.player.x + Math.cos(a) * 14,
+            y: this.player.y + Math.sin(a) * 14,
+            vx: Math.cos(a) * spd,
+            vy: Math.sin(a) * spd,
+            damage: Math.round(dmg * 0.65),
+            radius: 5.5,
+            life: 0.8,
+            maxLife: 0.8,
+            color: '#4ade80',
+            modifiers: ['piercing'],
+            piercedIds: [],
+            bouncesLeft: 0,
+          });
+        }
+        // Clamp snare zone cleanly to 280px max range along aim angle so visual ring matches hit check
+        const rawDist = Math.hypot(worldX - this.player.x, worldY - this.player.y);
+        const clampedDist = Math.min(280, Math.max(48, rawDist));
+        const snareX = this.player.x + Math.cos(angle) * clampedDist;
+        const snareY = this.player.y + Math.sin(angle) * clampedDist;
+        this.spawnSkillEffect({
+          kind: 'snare_zone',
+          x: snareX,
+          y: snareY,
+          radius: snareRadius,
+          color: '#4ade80',
+          duration: stag,
+          expandSec: 0.25,
+        });
+        let pinned = 0;
+        for (const en of this.enemies) {
+          const d = Math.hypot(en.x - snareX, en.y - snareY);
+          const dp = Math.hypot(en.x - this.player.x, en.y - this.player.y);
+          if (d <= snareRadius || dp <= 125) {
+            en.staggerTimer = Math.max(en.staggerTimer, stag);
+            this.spawnParticles(en.x, en.y, '#4ade80', 8, 75);
+            pinned++;
+          }
+        }
+        this.spawnParticles(snareX, snareY, '#4ade80', 14, 90);
+        sfx.bowRelease();
+        this.spawnFloatingText(this.player.x, this.player.y - 26, `Briar Snare${pinned > 0 ? ` (${pinned} pinned)` : ''}!`, '#6ee7b7', 1.1);
+        break;
+      }
+      case 'gm_gloomwood_rain': {
+        const cnt = rank >= 2 ? 14 : 10;
+        const mult = rank >= 2 ? 1.7 : 1.35;
+        const dmg = Math.round(rangedPower * mult);
+        const spd = 540 * talent.arrowVelocityMult;
+        for (let i = 0; i < cnt; i++) {
+          const offset = (i - (cnt - 1) / 2) * 0.095;
+          const a = angle + offset;
+          this.projectiles.push({
+            id: `rain_${Math.random()}`,
+            kind: 'crit_arrow',
+            owner: 'player',
+            x: this.player.x + Math.cos(a) * 14,
+            y: this.player.y + Math.sin(a) * 14,
+            vx: Math.cos(a) * (spd + (i % 3) * 35),
+            vy: Math.sin(a) * (spd + (i % 3) * 35),
+            damage: dmg,
+            radius: 5,
+            life: 0.9,
+            maxLife: 0.9,
+            color: '#ffe066',
+            modifiers: ['piercing'],
+            piercedIds: [],
+            bouncesLeft: 0,
+          });
+        }
+        this.spawnSkillEffect({
+          kind: 'slash_arc',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 78,
+          angle,
+          halfArc: ((cnt - 1) * 0.095) / 2 + 0.16,
+          color: '#ffe066',
+          secondaryColor: '#86efac',
+          duration: 0.36,
+        });
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 90,
+          color: '#ffe066',
+          secondaryColor: '#fef9c3',
+          duration: 0.38,
+        });
+        sfx.bowRelease();
+        this.camera.shake = Math.max(this.camera.shake, 0.5);
+        this.spawnParticles(this.player.x + Math.cos(angle) * 24, this.player.y + Math.sin(angle) * 24, '#ffe066', 24, 175);
+        this.spawnFloatingText(this.player.x, this.player.y - 28, `GLOOMWOOD RAIN ×${cnt}!`, '#ffe066', 1.25);
+        break;
+      }
+
+      // ── Archon of Ash ──────────────────────────────────────────────────────
+      case 'aa_pyroblast': {
+        const mult = [2.0, 2.45, 2.95][rank - 1];
+        const dmg = Math.round(spellPower * mult);
+        this.projectiles.push({
+          id: `pyro_${Math.random()}`,
+          kind: 'spell',
+          owner: 'player',
+          x: this.player.x + Math.cos(angle) * 16,
+          y: this.player.y + Math.sin(angle) * 16,
+          vx: Math.cos(angle) * 340,
+          vy: Math.sin(angle) * 340,
+          damage: dmg,
+          radius: 13,
+          life: 1.05,
+          maxLife: 1.05,
+          color: '#ff7b29',
+          element: 'fire',
+          modifiers: ['piercing'],
+          sprite: def.sprite,
+          piercedIds: [],
+          bouncesLeft: 0,
+        });
+        for (let i = 0; i < rank; i++) {
+          const off = (i - (rank - 1) / 2) * 0.22;
+          const a = angle + off;
+          this.projectiles.push({
+            id: `pyros_${Math.random()}`,
+            kind: 'spell',
+            owner: 'player',
+            x: this.player.x + Math.cos(a) * 12,
+            y: this.player.y + Math.sin(a) * 12,
+            vx: Math.cos(a) * 410,
+            vy: Math.sin(a) * 410,
+            damage: Math.round(dmg * 0.35),
+            radius: 6,
+            life: 0.72,
+            maxLife: 0.72,
+            color: '#ffe066',
+            element: 'fire',
+            piercedIds: [],
+            bouncesLeft: 1,
+          });
+        }
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x + Math.cos(angle) * 18,
+          y: this.player.y + Math.sin(angle) * 18,
+          radius: 54,
+          color: '#ff7b29',
+          secondaryColor: '#ffe066',
+          duration: 0.32,
+        });
+        sfx.spell('fire');
+        this.camera.shake = Math.max(this.camera.shake, 0.38);
+        this.spawnParticles(this.player.x + Math.cos(angle) * 18, this.player.y + Math.sin(angle) * 18, '#ff7b29', 16, 130);
+        this.spawnFloatingText(this.player.x, this.player.y - 26, 'PYROBLAST!', '#ff9f43', 1.15);
+        break;
+      }
+      case 'aa_frost_nova': {
+        const stun = [1.8, 2.3, 2.8][rank - 1];
+        const novaRadius = 140;
+        const shards = [8, 10, 12][rank - 1];
+        const dmg = Math.round(spellPower * (0.95 + rank * 0.2));
+        const hits = hitArc(novaRadius, Math.PI, dmg, { stagger: stun, knock: 150, bypassShield: true });
+        for (let i = 0; i < shards; i++) {
+          const a = (Math.PI * 2 * i) / shards;
+          this.projectiles.push({
+            id: `fnv_${Math.random()}`,
+            kind: 'spell',
+            owner: 'player',
+            x: this.player.x + Math.cos(a) * 14,
+            y: this.player.y + Math.sin(a) * 14,
+            vx: Math.cos(a) * 320,
+            vy: Math.sin(a) * 320,
+            damage: Math.round(dmg * 0.6),
+            radius: 6,
+            life: 0.55,
+            maxLife: 0.55,
+            color: '#7dd3fc',
+            element: 'frost',
+            modifiers: ['piercing'],
+            piercedIds: [],
+            bouncesLeft: 0,
+          });
+        }
+        this.spawnSkillEffect({
+          kind: 'frost_zone',
+          x: this.player.x,
+          y: this.player.y,
+          radius: novaRadius,
+          color: '#7dd3fc',
+          duration: stun,
+          expandSec: 0.24,
+        });
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: novaRadius,
+          color: '#7dd3fc',
+          secondaryColor: '#f0f9ff',
+          duration: 0.45,
+        });
+        sfx.spell('frost');
+        this.camera.shake = Math.max(this.camera.shake, 0.4);
+        this.spawnParticles(this.player.x, this.player.y, '#bae6fd', 26, 175);
+        this.spawnFloatingText(this.player.x, this.player.y - 26, `Frost Nova${hits > 0 ? ` (${hits} frozen)` : ''}!`, '#7dd3fc', 1.15);
+        break;
+      }
+      case 'aa_arcane_aegis': {
+        const dur = rank >= 2 ? 13 : 10;
+        applyBuff(dur);
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 78,
+          color: '#5ec2f2',
+          secondaryColor: '#e0f2fe',
+          duration: 0.48,
+        });
+        sfx.spell('holy');
+        this.spawnParticles(this.player.x, this.player.y, '#7dd3fc', 24, 130);
+        this.spawnFloatingText(this.player.x, this.player.y - 26, `Arcane Aegis (${dur}s)`, '#93c5fd', 1.15);
+        break;
+      }
+      case 'aa_cataclysm_of_ash': {
+        const bolts = rank >= 2 ? 16 : 12;
+        const orbs = rank >= 2 ? 6 : 4;
+        const dmg = Math.round(spellPower * (rank >= 2 ? 2.1 : 1.55));
+        for (let i = 0; i < bolts; i++) {
+          const a = (Math.PI * 2 * i) / bolts;
+          this.projectiles.push({
+            id: `cat_${Math.random()}`,
+            kind: 'spell',
+            owner: 'player',
+            x: this.player.x + Math.cos(a) * 16,
+            y: this.player.y + Math.sin(a) * 16,
+            vx: Math.cos(a) * 370,
+            vy: Math.sin(a) * 370,
+            damage: dmg,
+            radius: 9,
+            life: 0.85,
+            maxLife: 0.85,
+            color: i % 2 === 0 ? '#ff6b2b' : '#ffe066',
+            element: 'fire',
+            modifiers: ['piercing'],
+            sprite: def.sprite,
+            piercedIds: [],
+            bouncesLeft: 0,
+          });
+        }
+        for (let i = 0; i < orbs; i++) {
+          this.projectiles.push({
+            id: `cato_${Math.random()}`,
+            kind: 'spell',
+            owner: 'player',
+            x: this.player.x,
+            y: this.player.y,
+            vx: 0,
+            vy: 0,
+            damage: Math.round(dmg * 0.75),
+            radius: 8,
+            life: 4.5,
+            maxLife: 4.5,
+            color: '#d8b4fe',
+            element: 'fire',
+            modifiers: ['piercing'],
+            piercedIds: [],
+            bouncesLeft: 0,
+            orbitAngle: (Math.PI * 2 * i) / orbs,
+            orbitRadius: 56,
+          });
+        }
+        this.spawnSkillEffect({
+          kind: 'scorch_zone',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 175,
+          color: '#ff6b2b',
+          duration: 4.2,
+          expandSec: 0.36,
+        });
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 190,
+          color: '#ff6b2b',
+          secondaryColor: '#ffe066',
+          duration: 0.65,
+        });
+        sfx.spell('fire');
+        this.camera.shake = Math.max(this.camera.shake, 0.9);
+        this.spawnParticles(this.player.x, this.player.y, '#ff6b2b', 40, 220);
+        this.spawnFloatingText(this.player.x, this.player.y - 28, 'CATACLYSM OF ASH!', '#ffe066', 1.3);
+        break;
+      }
+
+      // ── Ironclad Bulwark ───────────────────────────────────────────────────
+      case 'ib_shield_slam': {
+        const defScale = [1.4, 1.9, 2.5][rank - 1];
+        const stun = [1.4, 1.8, 2.2][rank - 1];
+        const startX = this.player.x;
+        const startY = this.player.y;
+        for (let s = 0; s < 3; s++) {
+          this.tryMoveEntity(this.player, Math.cos(angle) * 14, Math.sin(angle) * 14, 10);
+        }
+        const dmg = Math.round((activeWep?.damage ?? 16) + eff.defense * defScale);
+        const hits = hitArc(84, 1.35, dmg, { knock: 240, stagger: stun, armorBreaker: true });
+        this.spawnSkillEffect({
+          kind: 'dash_trail',
+          x: startX,
+          y: startY,
+          toX: this.player.x,
+          toY: this.player.y,
+          radius: 14,
+          color: '#7eb2e8',
+          secondaryColor: '#dbeafe',
+          duration: 0.28,
+        });
+        this.spawnSkillEffect({
+          kind: 'slash_arc',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 84,
+          angle,
+          halfArc: 1.35,
+          color: '#93c5fd',
+          secondaryColor: '#f8fafc',
+          duration: 0.34,
+        });
+        sfx.block();
+        this.camera.shake = Math.max(this.camera.shake, 0.45);
+        this.spawnParticles(this.player.x + Math.cos(angle) * 26, this.player.y + Math.sin(angle) * 26, '#93c5fd', 18, 145);
+        this.spawnFloatingText(this.player.x, this.player.y - 26, `Shield Slam${hits > 0 ? ` ×${hits}` : ''}!`, '#93c5fd', 1.15);
+        break;
+      }
+      case 'ib_aegis_wall': {
+        const heal = [18, 30, 44][rank - 1];
+        const dur = [8, 10, 12][rank - 1];
+        applyBuff(dur);
+        const effNow = this.getEffectiveStats();
+        this.player.hp = Math.min(effNow.maxHp, this.player.hp + heal);
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 86,
+          color: '#93c5fd',
+          secondaryColor: '#eff6ff',
+          duration: 0.5,
+        });
+        sfx.parry();
+        this.spawnParticles(this.player.x, this.player.y, '#93c5fd', 22, 130);
+        this.spawnFloatingText(this.player.x, this.player.y - 26, `Aegis Wall! (+${heal} HP)`, '#bae6fd', 1.15);
+        break;
+      }
+      case 'ib_groundbreaker': {
+        const rad = rank >= 2 ? 160 : 130;
+        const stun = rank >= 2 ? 2.8 : 2.0;
+        const dmg = Math.round(meleePower * 0.9 + eff.defense * (rank >= 2 ? 2.8 : 2.0));
+        const hits = hitArc(rad, Math.PI, dmg, {
+          knock: 260,
+          stagger: stun,
+          armorBreaker: true,
+          bypassShield: true,
+        });
+        this.spawnSkillEffect({
+          kind: 'quake_zone',
+          x: this.player.x,
+          y: this.player.y,
+          radius: rad,
+          color: '#e8bc5e',
+          duration: Math.max(2.2, stun),
+          expandSec: 0.22,
+        });
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: rad,
+          color: '#e8bc5e',
+          secondaryColor: '#fef3c7',
+          duration: 0.52,
+        });
+        sfx.block();
+        this.camera.shake = Math.max(this.camera.shake, 0.72);
+        this.spawnParticles(this.player.x, this.player.y, '#e8bc5e', 30, 190);
+        this.spawnFloatingText(this.player.x, this.player.y - 26, `Groundbreaker${hits > 0 ? ` ×${hits}` : ''}!`, '#fde68a', 1.2);
+        break;
+      }
+      case 'ib_indomitable_citadel': {
+        const healPct = rank >= 2 ? 0.65 : 0.45;
+        const dur = rank >= 2 ? 13 : 10;
+        applyBuff(dur);
+        const effNow = this.getEffectiveStats();
+        const heal = Math.round(effNow.maxHp * healPct);
+        this.player.hp = Math.min(effNow.maxHp, this.player.hp + heal);
+        const hits = hitArc(160, Math.PI, Math.round(effNow.defense * (rank >= 2 ? 2.2 : 1.6)), {
+          knock: 300,
+          stagger: 2.2,
+          bypassShield: true,
+        });
+        this.spawnSkillEffect({
+          kind: 'beacon_zone',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 160,
+          color: '#ffe066',
+          duration: 3.4,
+          expandSec: 0.3,
+        });
+        this.spawnSkillEffect({
+          kind: 'shockwave',
+          x: this.player.x,
+          y: this.player.y,
+          radius: 160,
+          color: '#93c5fd',
+          secondaryColor: '#ffe066',
+          duration: 0.62,
+        });
+        sfx.levelUp();
+        this.camera.shake = Math.max(this.camera.shake, 0.8);
+        this.spawnParticles(this.player.x, this.player.y, '#ffe066', 34, 195);
+        this.spawnParticles(this.player.x, this.player.y, '#93c5fd', 22, 160);
+        this.spawnFloatingText(
+          this.player.x,
+          this.player.y - 28,
+          `INDOMITABLE CITADEL! (+${heal} HP${hits > 0 ? ` · ×${hits}` : ''})`,
+          '#fff3b0',
+          1.25
+        );
+        break;
+      }
+      default:
+        break;
+    }
+
     this.emitHud();
     return true;
   }
@@ -17614,5 +19616,635 @@ export class GameSimulation {
     );
     this.emitHud();
     return { ok: true, message: `${postWorld.headline} inaugurated! The living world now answers your choice.` };
+  }
+
+  // ============================================================================
+  // STRUCTURE DEMOLITION / DECONSTRUCTION & SALVAGE
+  // ============================================================================
+
+  public setDemolishMode(enabled: boolean) {
+    if (enabled && this.isAnimalPlayer()) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, 'Wild beasts cannot dismantle structures.', '#e8a86b', 0.9);
+      return;
+    }
+    this.demolishMode = enabled;
+    this.emitHud();
+  }
+
+  private isGeneratedVillageInteriorId(zid: string): boolean {
+    return (
+      zid.startsWith('smithy_') ||
+      zid.startsWith('hall_') ||
+      zid.startsWith('inn_') ||
+      zid.startsWith('mill_') ||
+      zid.startsWith('bakery_') ||
+      zid.startsWith('storehouse_') ||
+      zid.startsWith('apothecary_') ||
+      zid.startsWith('butchery_') ||
+      zid.startsWith('fishery_') ||
+      zid.startsWith('tavern_') ||
+      zid.startsWith('brewery_') ||
+      zid.startsWith('cottage_')
+    );
+  }
+
+  public isTilePlayerBuilt(tx: number, ty: number): boolean {
+    const key = `${tx},${ty}`;
+    if (this.currentZone.kind === 'dungeon') return false;
+    if (this.currentZone.kind === 'interior') {
+      const fm = this.getActiveFloorMap();
+      if (!fm || tx <= 0 || ty <= 0 || tx >= fm.width - 1 || ty >= fm.height - 1) return false;
+      if (fm.playerPlacedTiles?.includes(key)) return true;
+      if (this.isGeneratedVillageInteriorId(this.currentZone.id)) return false;
+      const deededAway = this.buildings.some(
+        (b) =>
+          (b.mode === 'sold' || b.mode === 'rented' || b.mode === 'donated') &&
+          Math.hypot(b.anchorTx - this.currentZone.returnTx, b.anchorTy - this.currentZone.returnTy) <= 8
+      );
+      return !deededAway;
+    }
+
+    const ov = this.tileOverrides.get(key);
+    if (!ov || ov.playerBuilt === false) return false;
+    const deededAway = this.buildings.some(
+      (b) =>
+        (b.mode === 'sold' || b.mode === 'rented' || b.mode === 'donated') &&
+        Math.hypot(b.anchorTx - tx, b.anchorTy - ty) <= 6
+    );
+    return !deededAway;
+  }
+
+  public inspectDemolishTarget(tx: number, ty: number): {
+    canDemolish: boolean;
+    isPlayerBuilt: boolean;
+    tile: TileType;
+    label: string;
+    salvage: SalvageDrop[];
+    townName?: string;
+    requiresShiftVandalize?: boolean;
+    reason?: string;
+  } {
+    const tile = this.getTile(tx, ty);
+    const label = getStructureDisplayName(tile);
+    if (this.currentZone.kind === 'dungeon') {
+      return { canDemolish: false, isPlayerBuilt: false, tile, label, salvage: [], reason: 'Cannot demolish inside dungeons.' };
+    }
+    const isPlayerBuilt = this.isTilePlayerBuilt(tx, ty);
+    if (!isTileDemolishable(tile, isPlayerBuilt)) {
+      return { canDemolish: false, isPlayerBuilt, tile, label, salvage: [], reason: `${label} cannot be demolished.` };
+    }
+    if (this.currentZone.kind === 'interior') {
+      const fm = this.getActiveFloorMap();
+      const baseFloor = fm?.floorTile ?? 'wood_floor';
+      if (tile === baseFloor || tile === 'door' || tile === 'stairs_down' || tile === 'stairs_up') {
+        return { canDemolish: false, isPlayerBuilt, tile, label, salvage: [], reason: 'Cannot demolish structural interior exit or base floor.' };
+      }
+      if (!isPlayerBuilt) {
+        const jur = this.getSettlementJurisdictionAt(this.currentZone.returnTx, this.currentZone.returnTy);
+        return {
+          canDemolish: true,
+          isPlayerBuilt: false,
+          tile,
+          label,
+          salvage: [],
+          townName: jur?.townName ?? this.currentZone.name,
+          requiresShiftVandalize: true,
+        };
+      }
+      return {
+        canDemolish: true,
+        isPlayerBuilt: true,
+        tile,
+        label,
+        salvage: computeDemolishSalvage(tile, 1, true),
+      };
+    }
+
+    const hpObj = this.tileHp.get(`${tx},${ty}`);
+    const hpRatio = hpObj ? hpObj.hp / Math.max(1, hpObj.maxHp) : 1;
+    if (isPlayerBuilt) {
+      return {
+        canDemolish: true,
+        isPlayerBuilt: true,
+        tile,
+        label,
+        salvage: computeDemolishSalvage(tile, hpRatio, true),
+      };
+    }
+
+    const jur = this.getSettlementJurisdictionAt(tx, ty);
+    return {
+      canDemolish: true,
+      isPlayerBuilt: false,
+      tile,
+      label,
+      salvage: [],
+      townName: jur?.townName ?? 'Settlement',
+      requiresShiftVandalize: true,
+    };
+  }
+
+  public demolishStructureAt(
+    tx: number,
+    ty: number,
+    opts?: { allowVandalism?: boolean; ignoreRange?: boolean }
+  ): { ok: boolean; message: string; salvaged?: SalvageDrop[]; crimeCommitted?: boolean } {
+    if (this.isAnimalPlayer()) {
+      return { ok: false, message: 'Wild animals cannot dismantle structures.' };
+    }
+    const cx = tx * TILE_SIZE + 16;
+    const cy = ty * TILE_SIZE + 16;
+    if (!opts?.ignoreRange && Math.hypot(cx - this.player.x, cy - this.player.y) > 165) {
+      this.spawnFloatingText(cx, cy - 10, 'Move closer to demolish', '#d6c29d', 0.85);
+      return { ok: false, message: 'Move closer to demolish that structure.' };
+    }
+
+    const info = this.inspectDemolishTarget(tx, ty);
+    if (!info.canDemolish) {
+      this.spawnFloatingText(cx, cy - 10, info.reason ?? 'Cannot demolish', '#a89275', 0.82);
+      return { ok: false, message: info.reason ?? 'Cannot demolish this tile.' };
+    }
+
+    if (!info.isPlayerBuilt && !opts?.allowVandalism) {
+      const msg = `Belongs to ${info.townName ?? 'the town'} — Shift+Click to vandalize!`;
+      this.spawnFloatingText(cx, cy - 14, msg, '#f29d38', 0.9);
+      return { ok: false, message: msg };
+    }
+
+    const key = `${tx},${ty}`;
+    const isStone =
+      info.tile.includes('stone') ||
+      info.tile.includes('brick') ||
+      info.tile.includes('cobble') ||
+      info.tile === 'smelter' ||
+      info.tile === 'forge' ||
+      info.tile === 'anvil' ||
+      info.tile === 'mill' ||
+      info.tile === 'bakery_oven' ||
+      info.tile === 'mason_bench';
+
+    if (this.currentZone.kind === 'interior') {
+      const fm = this.getActiveFloorMap();
+      if (!fm) return { ok: false, message: 'No active interior floor.' };
+      if (isStorageContainerTile(info.tile)) {
+        this.spillChestContainerAt(this.currentZone.id, this.currentZone.floor, tx, ty);
+      }
+      const restoreFloor: TileType = fm.floorTile ?? 'wood_floor';
+      fm.tiles[ty * fm.width + tx] = restoreFloor;
+      fm.playerModified = true;
+      if (fm.playerPlacedTiles) {
+        fm.playerPlacedTiles = fm.playerPlacedTiles.filter((k) => k !== key);
+      }
+    } else {
+      const prevOv = this.tileOverrides.get(key);
+      if (isStorageContainerTile(info.tile)) {
+        this.spillChestContainerAt('overworld', 0, tx, ty);
+      }
+      if (info.tile === 'stronghold_banner') {
+        this.strongholds = this.strongholds.filter((s) => !(s.tx === tx && s.ty === ty));
+      }
+      if (info.tile === 'profession_sign') {
+        this.signLabels.delete(key);
+      }
+      if (info.tile === 'deed_sign') {
+        this.buildings = this.buildings.filter((b) => !(b.signTx === tx && b.signTy === ty));
+      }
+      if (info.tile === 'tilled_soil' && this.crops.has(key)) {
+        const crop = this.crops.get(key)!;
+        this.crops.delete(key);
+        this.callbacks.onSyncCrop?.(crop, true);
+      }
+      if (info.tile === 'apiary' && this.worldSave.apiaryReadyDay) {
+        delete this.worldSave.apiaryReadyDay[key];
+      }
+      if (info.tile === 'hunting_trap' && this.worldSave.snareTrapReadyDay) {
+        delete this.worldSave.snareTrapReadyDay[key];
+      }
+      this.tileHp.delete(key);
+
+      if (info.isPlayerBuilt && prevOv?.replacedTile) {
+        // Restore underlying player floor/path seamlessly!
+        const under = prevOv.replacedTile;
+        const underHp = STRUCTURE_HP[under] ?? 80;
+        this.worldStore.setTile(tx, ty, under, underHp, underHp);
+        const restoredOv: TileOverride = {
+          tx,
+          ty,
+          tile: under,
+          hp: underHp,
+          maxHp: underHp,
+          playerBuilt: true,
+        };
+        this.worldStore.overrides.set(key, restoredOv);
+        this.tileOverrides.set(key, restoredOv);
+        this.callbacks.onSyncTile?.(restoredOv);
+      } else {
+        if (!info.isPlayerBuilt && info.townName) {
+          const maxHp = STRUCTURE_HP[info.tile] ?? 120;
+          if (!this.breachedStructures.some((b) => b.tx === tx && b.ty === ty)) {
+            this.breachedStructures.push({ tx, ty, tile: info.tile, maxHp, townName: info.townName });
+          }
+        }
+        const restoredBase = this.worldStore.restoreBaseTile(tx, ty);
+        this.tileOverrides.delete(key);
+        this.callbacks.onSyncTile?.({ tx, ty, tile: restoredBase, playerBuilt: false });
+      }
+    }
+
+    sfx.chopOrMine(isStone);
+    this.spawnParticles(cx, cy, isStone ? '#a6abb8' : '#b88652', 12, 85);
+
+    if (info.isPlayerBuilt) {
+      let droppedToGround = false;
+      for (const drop of info.salvage) {
+        if (canFitItemInPack(this.character, drop.itemId)) {
+          this.addItem(drop.itemId, drop.count);
+        } else {
+          this.spawnDrop(cx, cy, drop.itemId, drop.count);
+          droppedToGround = true;
+        }
+      }
+      const summary = formatSalvageSummary(info.salvage);
+      this.spawnFloatingText(
+        cx,
+        cy - 14,
+        info.salvage.length > 0 ? `Dismantled (${summary})` : `Cleared ${info.label}`,
+        '#86e09c',
+        0.95
+      );
+      this.emitHud();
+      return {
+        ok: true,
+        message:
+          info.salvage.length > 0
+            ? `Dismantled ${info.label}. Reclaimed ${summary}${droppedToGround ? ' (excess dropped on ground)' : ''}.`
+            : `Cleared ${info.label}.`,
+        salvaged: info.salvage,
+        crimeCommitted: false,
+      };
+    }
+
+    // Intentional vandalism of non-player structure -> enforce town law!
+    const refTx = this.currentZone.kind === 'interior' ? this.currentZone.returnTx : tx;
+    const refTy = this.currentZone.kind === 'interior' ? this.currentZone.returnTy : ty;
+    const jur = this.getSettlementJurisdictionAt(refTx, refTy);
+    let crimeCommitted = false;
+    if (jur) {
+      const crimeRes = this.recordSettlementCrime(jur.townName, 'vandalism', {
+        requireWitness: true,
+        detail: `Destroyed ${info.label} in ${jur.townName}`,
+      });
+      crimeCommitted = crimeRes.recorded;
+      if (crimeRes.recorded) {
+        this.spawnFloatingText(
+          cx,
+          cy - 18,
+          `Vandalism! +${formatCurrency(crimeRes.fineCopper)} bounty`,
+          '#e05545',
+          1.1
+        );
+      } else {
+        this.spawnFloatingText(cx, cy - 14, `Wrecked ${info.label} (Unseen)`, '#d6a45c', 0.9);
+      }
+    } else {
+      this.spawnFloatingText(cx, cy - 14, `Destroyed ${info.label}`, '#e09a5c', 0.9);
+    }
+    this.emitHud();
+    return {
+      ok: true,
+      message: `Destroyed ${info.label}${crimeCommitted ? ` — witnessed as vandalism in ${jur?.townName}!` : '.'}`,
+      salvaged: [],
+      crimeCommitted,
+    };
+  }
+
+  // ============================================================================
+  // PER-SETTLEMENT LAWS, BOUNTIES, ENFORCEMENT & CONSEQUENCES
+  // ============================================================================
+
+  public ensureSettlementLawRecord(townName: string): SettlementLawRecord {
+    if (!this.worldSave.settlementLawState) {
+      this.worldSave.settlementLawState = {};
+    }
+    if (!this.worldSave.settlementLawState[townName]) {
+      this.worldSave.settlementLawState[townName] = createEmptyLawRecord(townName);
+    }
+    return this.worldSave.settlementLawState[townName];
+  }
+
+  public getAllSettlementLawRecords(): Record<string, SettlementLawRecord> {
+    return this.worldSave.settlementLawState ?? {};
+  }
+
+  public getSettlementJurisdictionAt(
+    tx: number,
+    ty: number
+  ): { townName: string; tx: number; ty: number; charter: SettlementLawCharter; isMonster: boolean } | null {
+    const checkTx = this.currentZone.kind === 'interior' ? this.currentZone.returnTx : tx;
+    const checkTy = this.currentZone.kind === 'interior' ? this.currentZone.returnTy : ty;
+    if (this.currentZone.kind === 'dungeon') return null;
+
+    let best: {
+      townName: string;
+      tx: number;
+      ty: number;
+      charter: SettlementLawCharter;
+      isMonster: boolean;
+      dist: number;
+    } | null = null;
+
+    for (const w of this.worldStore.monsterSettlements) {
+      const charter = getSettlementLawCharter(w.name, {
+        regionId: this.activeRegionId,
+        factionId: w.factionId,
+        isMonster: true,
+      });
+      const d = Math.hypot(w.tx - checkTx, w.ty - checkTy);
+      if (d <= charter.jurisdictionRadius && (!best || d < best.dist)) {
+        best = { townName: w.name, tx: w.tx, ty: w.ty, charter, isMonster: true, dist: d };
+      }
+    }
+
+    for (const t of this.towns) {
+      const charter = getSettlementLawCharter(t.name, {
+        regionId: this.activeRegionId,
+        factionId: this.getTownFaction(t),
+        isMonster: false,
+      });
+      const d = Math.hypot(t.tx - checkTx, t.ty - checkTy);
+      if (d <= charter.jurisdictionRadius && (!best || d < best.dist)) {
+        best = { townName: t.name, tx: t.tx, ty: t.ty, charter, isMonster: false, dist: d };
+      }
+    }
+
+    if (!best) return null;
+    return {
+      townName: best.townName,
+      tx: best.tx,
+      ty: best.ty,
+      charter: best.charter,
+      isMonster: best.isMonster,
+    };
+  }
+
+  public recordSettlementCrime(
+    townName: string,
+    crime: SettlementCrimeType,
+    opts?: {
+      detail?: string;
+      witness?: WorldNPC | null;
+      requireWitness?: boolean;
+      triggerImmediateTrial?: boolean;
+      victim?: WorldNPC;
+    }
+  ): { recorded: boolean; fineCopper: number; repLoss: number; totalBounty: number; statuteTitle: string } {
+    const charter = getSettlementLawCharter(townName, { regionId: this.activeRegionId });
+    const penalty = computeCrimePenalty(charter, crime);
+    let witness = opts?.witness ?? null;
+    if (opts?.requireWitness && !witness) {
+      witness = this.findCrimeWitness();
+      if (!witness) {
+        const rec = this.worldSave.settlementLawState?.[townName];
+        return {
+          recorded: false,
+          fineCopper: 0,
+          repLoss: 0,
+          totalBounty: rec?.bountyCopper ?? 0,
+          statuteTitle: penalty.statuteTitle,
+        };
+      }
+    }
+
+    if (!this.worldSave.settlementLawState) this.worldSave.settlementLawState = {};
+    const prevRec = this.worldSave.settlementLawState[townName];
+    const nextRec = appendOffenseRecord(prevRec, townName, {
+      crime,
+      statuteTitle: penalty.statuteTitle,
+      fineCopper: penalty.fineCopper,
+      repLoss: penalty.repLoss,
+      day: this.worldSave.day,
+      witnessName: witness?.name,
+      detail: opts?.detail ?? penalty.statuteTitle,
+    });
+    this.worldSave.settlementLawState[townName] = nextRec;
+
+    const fid = opts?.victim?.factionId ?? charter.factionId;
+    this.character.factions[fid] = (this.character.factions[fid] ?? 0) - penalty.repLoss;
+    if (crime === 'murder') {
+      this.character.factions[fid] = Math.min(-35, this.character.factions[fid]);
+    }
+    const c = this.ensureWorldConsequences();
+    c.crimesCommitted = (c.crimesCommitted ?? 0) + 1;
+
+    this.callbacks.onChronicle(
+      `${townName} Law`,
+      `${penalty.statuteTitle}: ${opts?.detail ?? crime}. Fine +${formatCurrency(penalty.fineCopper)} (Total bounty ${formatCurrency(nextRec.bountyCopper)}, -${penalty.repLoss} Rep).${witness ? ` Witnessed by ${witness.name}.` : ''}`,
+      'omen'
+    );
+
+    if (
+      opts?.triggerImmediateTrial ||
+      (nextRec.bountyCopper >= OUTLAW_THRESHOLD_COPPER &&
+        (prevRec?.bountyCopper ?? 0) < OUTLAW_THRESHOLD_COPPER &&
+        this.lawArrestCooldown <= 0)
+    ) {
+      this.triggerSettlementTrial(townName, { crime, victim: opts?.victim });
+    }
+
+    this.emitHud();
+    return {
+      recorded: true,
+      fineCopper: penalty.fineCopper,
+      repLoss: penalty.repLoss,
+      totalBounty: nextRec.bountyCopper,
+      statuteTitle: penalty.statuteTitle,
+    };
+  }
+
+  public paySettlementBounty(townName: string): { ok: boolean; message: string; paid?: number } {
+    const rec = this.worldSave.settlementLawState?.[townName];
+    const charter = getSettlementLawCharter(townName, { regionId: this.activeRegionId });
+    const isBanished = Boolean(rec && rec.banishedUntilDay > this.worldSave.day);
+    const amount = rec && rec.bountyCopper > 0 ? rec.bountyCopper : isBanished ? Math.round(500 * charter.fineMultiplier) : 0;
+    if (amount <= 0) {
+      return { ok: false, message: `You have no active bounty or exile in ${townName}.` };
+    }
+    if (this.character.gold < amount) {
+      return { ok: false, message: `Requires ${formatCurrency(amount)} to settle your record in ${townName}.` };
+    }
+    this.character.gold -= amount;
+    if (rec) {
+      rec.bountyCopper = 0;
+      rec.banishedUntilDay = 0;
+    }
+    if ((this.character.factions[charter.factionId] ?? 0) < 0) {
+      this.character.factions[charter.factionId] = 0;
+    }
+    sfx.catchFish();
+    this.callbacks.onChronicle(
+      `${townName} Court`,
+      `Paid ${formatCurrency(amount)} restitution. Bounty cleared and standing pardoned in ${townName}.`,
+      'system'
+    );
+    this.emitHud();
+    return {
+      ok: true,
+      paid: amount,
+      message: `Paid ${formatCurrency(amount)}. Your record in ${townName} is now clean.`,
+    };
+  }
+
+  private hasNearbyHostileEnemy(radiusPx = 220): boolean {
+    return this.enemies.some(
+      (e) =>
+        e.hp > 0 &&
+        !isEnemyPeacefulTowardPlayer({
+          enemyKind: e.kind,
+          enemyAggroed: e.aggroedByPlayer,
+          playerRace: this.character.race,
+          allegiance: this.character.allegianceFaction,
+          factions: this.character.factions,
+        }) &&
+        Math.hypot(e.x - this.player.x, e.y - this.player.y) <= radiusPx
+    );
+  }
+
+  private checkSettlementOpenMagicLaw() {
+    if (this.lawMinorWarnCooldown > 0 || this.activeDuel || this.hasNearbyHostileEnemy(240)) return;
+    const ptx = Math.floor(this.player.x / TILE_SIZE);
+    const pty = Math.floor(this.player.y / TILE_SIZE);
+    const jur = this.getSettlementJurisdictionAt(ptx, pty);
+    if (!jur || !hasLawRule(jur.charter, 'no_open_magic')) return;
+    const res = this.recordSettlementCrime(jur.townName, 'open_magic', {
+      requireWitness: true,
+      detail: `Cast offensive sorcery inside ${jur.townName}`,
+    });
+    if (res.recorded) {
+      this.lawMinorWarnCooldown = 10;
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 30,
+        `No Plaza Magic! +${formatCurrency(res.fineCopper)}`,
+        '#f29d38',
+        1.0
+      );
+    }
+  }
+
+  private checkSettlementOpenBladeLaw() {
+    if (this.lawMinorWarnCooldown > 0 || this.activeDuel || this.hasNearbyHostileEnemy(240)) return;
+    const ptx = Math.floor(this.player.x / TILE_SIZE);
+    const pty = Math.floor(this.player.y / TILE_SIZE);
+    const jur = this.getSettlementJurisdictionAt(ptx, pty);
+    if (!jur || !hasLawRule(jur.charter, 'open_blade_ban')) return;
+    // Only trigger when actively swinging right beside unarmed residents
+    const closeCitizen = this.npcs.find(
+      (n) =>
+        !n.dead &&
+        !n.recruited &&
+        n.faction !== 'patron' &&
+        !n.insideZoneId &&
+        Math.hypot(n.x - this.player.x, n.y - this.player.y) <= 95
+    );
+    if (!closeCitizen) return;
+    const res = this.recordSettlementCrime(jur.townName, 'open_blade', {
+      witness: closeCitizen,
+      detail: `Swung drawn weapon near ${closeCitizen.name} in peace-bonded square`,
+    });
+    if (res.recorded) {
+      this.lawMinorWarnCooldown = 12;
+      this.spawnFloatingText(
+        closeCitizen.x,
+        closeCitizen.y - 24,
+        `Sheathe that blade! +${formatCurrency(res.fineCopper)}`,
+        '#f29d38',
+        0.95
+      );
+    }
+  }
+
+  private tickSettlementLawEnforcement(dt: number, ptx: number, pty: number) {
+    if (this.lawArrestCooldown > 0) this.lawArrestCooldown = Math.max(0, this.lawArrestCooldown - dt);
+    if (this.lawMinorWarnCooldown > 0) this.lawMinorWarnCooldown = Math.max(0, this.lawMinorWarnCooldown - dt);
+    if (this.lawCurfewTimer > 0) this.lawCurfewTimer = Math.max(0, this.lawCurfewTimer - dt);
+
+    if (this.currentZone.kind !== 'overworld' || this.paused || this.isDead || this.activeDuel) return;
+    const jur = this.getSettlementJurisdictionAt(ptx, pty);
+    if (!jur) return;
+
+    const rec = this.worldSave.settlementLawState?.[jur.townName];
+    const tier = getSettlementLegalTier(rec, this.worldSave.day);
+    const isNight = this.worldSave.timeOfDay >= 0.72 || this.worldSave.timeOfDay < 0.12;
+    const rep = this.character.factions[jur.charter.factionId] ?? 0;
+
+    // Find nearest local living guard or elder enforcing law
+    const nearGuard = this.npcs.find(
+      (n) =>
+        !n.recruited &&
+        !n.dead &&
+        !n.insideZoneId &&
+        (n.occupation === 'guard' || (jur.isMonster && n.isElder)) &&
+        Math.hypot(n.x - this.player.x, n.y - this.player.y) <= 175
+    );
+    if (!nearGuard || this.player.stealthing) return;
+
+    // 1. Night Curfew Statute
+    if (
+      isNight &&
+      hasLawRule(jur.charter, 'night_curfew') &&
+      rep < (LAW_STATUTE_DEFS.night_curfew.exemptRep ?? 25) &&
+      this.lawCurfewTimer <= 0 &&
+      tier !== 'exiled'
+    ) {
+      this.lawCurfewTimer = 22;
+      const res = this.recordSettlementCrime(jur.townName, 'curfew_violation', {
+        witness: nearGuard,
+        detail: `Caught outside after curfew in ${jur.townName} (Rep < 25)`,
+      });
+      this.spawnFloatingText(
+        nearGuard.x,
+        nearGuard.y - 24,
+        `Curfew! +${formatCurrency(res.fineCopper)}`,
+        '#f2b65c',
+        0.95
+      );
+      return;
+    }
+
+    // 2. Active Guard Pursuit & Arrest for Wanted / Outlaw / Exiled players
+    if (
+      (tier === 'wanted' || tier === 'outlaw' || tier === 'exiled') &&
+      this.lawArrestCooldown <= 0
+    ) {
+      const distG = Math.hypot(nearGuard.x - this.player.x, nearGuard.y - this.player.y);
+      const ang = Math.atan2(this.player.y - nearGuard.y, this.player.x - nearGuard.x);
+      if (distG > 46) {
+        this.tryMoveEntity(nearGuard, Math.cos(ang) * 92 * dt, Math.sin(ang) * 92 * dt, 9, undefined, true);
+        nearGuard.facing = Math.cos(ang) >= 0 ? 1 : -1;
+        if (this.lawMinorWarnCooldown <= 0) {
+          this.lawMinorWarnCooldown = 6;
+          this.spawnFloatingText(
+            nearGuard.x,
+            nearGuard.y - 24,
+            tier === 'exiled' ? 'Halt, Exile!' : 'Stop, Lawbreaker!',
+            '#ff7866',
+            1.0
+          );
+        }
+      } else {
+        this.lawArrestCooldown = 30;
+        const crime: SettlementCrimeType =
+          tier === 'exiled'
+            ? 'exile_trespass'
+            : rec?.offenses[0]?.crime ?? 'assault';
+        if (tier === 'exiled') {
+          this.recordSettlementCrime(jur.townName, 'exile_trespass', {
+            witness: nearGuard,
+            detail: `Returned to ${jur.townName} before banishment ended (Day ${rec?.banishedUntilDay})`,
+          });
+        }
+        this.triggerSettlementTrial(jur.townName, { crime });
+      }
+    }
   }
 }

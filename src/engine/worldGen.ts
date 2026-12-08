@@ -5252,6 +5252,20 @@ export class InfiniteWorldStore {
     this.overrides.set(`${tx},${ty}`, ov);
     this.overridesNum.set(nKey, ov);
   }
+
+  public restoreBaseTile(tx: number, ty: number): TileType {
+    const base = this.getBaseTile(tx, ty);
+    if (!isInsideRegionBounds(tx, ty, this.regionId, 2)) return base;
+    const key = `${tx},${ty}`;
+    const nKey = (tx + 131072) * 262144 + (ty + 131072);
+    this.snowTiles.delete(key);
+    this.snowTilesNum.delete(nKey);
+    this.ensureChunkForTile(tx, ty);
+    this.writeTileRaw(tx, ty, base);
+    this.overrides.delete(key);
+    this.overridesNum.delete(nKey);
+    return base;
+  }
 }
 
 export function createStarterColonist(npc: WorldNPC): Colonist {
