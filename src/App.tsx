@@ -2129,6 +2129,9 @@ export default function App() {
       {sim && activeModal === 'guild' && (
         <GuildFactionModal
           character={sim.character}
+          day={sim.worldSave.day}
+          activeQuests={sim.worldSave.quests}
+          consequences={sim.worldSave.consequences}
           onPledgeAllegiance={(factionId: FactionId) => {
             if ((sim.character.factions[factionId] ?? 0) < 0) return;
             const res = sim.pledgeFactionAllegiance(factionId);
@@ -2138,8 +2141,8 @@ export default function App() {
               setUiRevision((v) => v + 1);
             }
           }}
-          onAcceptFactionQuest={(factionId: FactionId) => {
-            const q = sim.acceptFactionContract(factionId);
+          onAcceptFactionQuest={(factionId: FactionId, preferredTitle?: string) => {
+            const q = sim.acceptFactionContract(factionId, preferredTitle);
             if (q) {
               sfx.build();
               persistCurrentProgress();
@@ -2567,11 +2570,11 @@ export default function App() {
           onToggleMute={handleToggleMute}
           musicEnabled={musicEnabled}
           onToggleMusic={handleToggleMusic}
-          onClaimQuest={(qid) => {
+          onClaimQuest={(qid, choiceId) => {
             const targetQ =
               sim.worldSave.quests.find((x) => x.id === qid) ??
               sim.worldSave.guildContracts.find((x) => x.id === qid);
-            const res = sim.claimQuestById(qid);
+            const res = sim.claimQuestById(qid, choiceId);
             if (!res.ok) return;
             if (targetQ?.rewardRep?.faction === 'guild') {
               sim.character.guildPoints += 12;
@@ -2581,7 +2584,13 @@ export default function App() {
             setUiRevision((v) => v + 1);
           }}
           onGenerateOfflineQuest={() => {
-            const [newQuest] = generateOfflineQuests(sim.worldSave.day, sim.character.stats.level, 1, sim.character.race);
+            const [newQuest] = generateOfflineQuests(
+              sim.worldSave.day,
+              sim.character.stats.level,
+              1,
+              sim.character.race,
+              sim.buildQuestHeroContext()
+            );
             if (newQuest) {
               sim.worldSave.quests.unshift(newQuest);
               sfx.build();
@@ -2655,8 +2664,13 @@ export default function App() {
         const activeNpcEcon = sim.getSettlementEconomyForNpc(activeNpc);
         const activeNpcInn = sim.getInnSleepInfo(activeNpc);
         const activeNpcDoctor = sim.getDoctorTreatmentInfo(activeNpc);
+        const activeNpcTownName = activeNpc.townName ?? activeNpcEcon?.town?.name;
+        const activeNpcLaw = activeNpcTownName
+          ? sim.worldSave.settlementLawState?.[activeNpcTownName]
+          : undefined;
         return (
           <DialogueModal
+            key={activeNpc.id}
             npc={activeNpc}
             character={sim.character}
             factionRep={sim.character.factions[activeNpc.factionId] ?? 0}
@@ -2680,6 +2694,39 @@ export default function App() {
             }}
             innInfo={activeNpcInn}
             doctorInfo={activeNpcDoctor}
+            lawRecord={activeNpcLaw}
+            activeQuests={sim.worldSave.quests}
+            npcQuestOffer={sim.getNpcQuestOffer(activeNpc)}
+            onIntroduce={(style) => {
+              const res = sim.introduceToNpc(activeNpc, style);
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+              return res;
+            }}
+            onAcceptNpcQuest={(quest) => {
+              const res = sim.acceptNpcQuest(activeNpc, quest);
+              if (res.ok) {
+                sfx.build();
+                persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onClaimNpcQuest={(qid, choiceId) => {
+              const targetQ =
+                sim.worldSave.quests.find((x) => x.id === qid) ??
+                sim.worldSave.guildContracts.find((x) => x.id === qid);
+              const res = sim.claimQuestById(qid, choiceId, activeNpc.id);
+              if (res.ok) {
+                if (targetQ?.rewardRep?.faction === 'guild') {
+                  sim.character.guildPoints += 12;
+                }
+                persistCurrentProgress();
+                sim.emitHud();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
             onAcceptQuest={(quest: Quest) => {
               sim.worldSave.quests.push(quest);
               addChronicle(activeNpc.name, `Accepted quest: ${quest.title}`, 'npc');

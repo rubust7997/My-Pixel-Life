@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { X, Shield, Crown, Scale, MapPin, ScrollText, FilePlus2 } from 'lucide-react';
-import { CharacterSave, FactionId } from '../types/game';
+import { X, Shield, Crown, Scale, MapPin, ScrollText, FilePlus2, Lock, Check, GitBranch } from 'lucide-react';
+import { CharacterSave, FactionId, Quest, WorldConsequences } from '../types/game';
 import {
   getFactionDiscount,
   getFactionStanding,
@@ -14,12 +14,18 @@ import {
   getFactionRankTitle,
   isAnimalRace,
 } from '../engine/isekaiSaga';
+import { getFactionQuestBoard } from '../engine/questGen';
+import { getWorldBalanceSummary } from '../engine/questConsequences';
+import { CoinAmount } from './CoinAmount';
 import { PixelCornerRivets, PixelFiligreeRule, PixelHudIcon, PixelWaxSeal } from './MedievalChrome';
 
 interface GuildFactionModalProps {
   character: CharacterSave;
+  day?: number;
+  activeQuests?: Quest[];
+  consequences?: WorldConsequences;
   onPledgeAllegiance: (factionId: FactionId) => void;
-  onAcceptFactionQuest?: (factionId: FactionId) => void;
+  onAcceptFactionQuest?: (factionId: FactionId, preferredTitle?: string) => void;
   onClose: () => void;
 }
 
@@ -42,17 +48,46 @@ const STANDING_TIERS = [
 
 export function GuildFactionModal({
   character,
+  day = 1,
+  activeQuests = [],
+  consequences,
   onPledgeAllegiance,
   onAcceptFactionQuest,
   onClose,
 }: GuildFactionModalProps) {
   const [groupFilter, setGroupFilter] = useState<FilterTab>('all');
+  const [selectedBoardFaction, setSelectedBoardFaction] = useState<FactionId | null>(null);
   const [contractNotice, setContractNotice] = useState<string | null>(null);
 
   const rankLabel = getGuildRankLabel(character.guildPoints);
   const activeAllegiance = character.allegianceFaction
     ? FACTION_DETAILS[character.allegianceFaction] ?? null
     : null;
+  const balanceSummary = useMemo(
+    () => getWorldBalanceSummary(consequences?.worldBalance),
+    [consequences?.worldBalance]
+  );
+  const activeQuestTitles = useMemo(
+    () => activeQuests.filter((q) => !q.claimed).map((q) => q.title),
+    [activeQuests]
+  );
+  const selectedBoardEntries = useMemo(() => {
+    if (!selectedBoardFaction) return [];
+    return getFactionQuestBoard(
+      selectedBoardFaction,
+      day,
+      character.stats.level,
+      {
+        playerRace: character.race,
+        playerGender: character.gender ?? 'male',
+        playerName: character.name,
+        factions: character.factions,
+        allegianceFaction: character.allegianceFaction ?? null,
+        worldBalance: consequences?.worldBalance,
+      },
+      activeQuestTitles
+    );
+  }, [selectedBoardFaction, day, character, consequences?.worldBalance, activeQuestTitles]);
 
   const visibleFactions = useMemo(() => {
     const all = ALL_FACTION_IDS.map((id) => FACTION_DETAILS[id]);
@@ -127,6 +162,199 @@ export function GuildFactionModal({
         </div>
 
         <div className="p-4 md:p-5 space-y-5">
+          {/* Living World Balance Strip */}
+          <div className="rpg-inset p-3.5 space-y-2.5 border border-[#5e472c]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-display text-xs font-bold text-[#f2cf78] inline-flex items-center gap-1.5">
+                <Scale className="w-3.5 h-3.5" />
+                World Balance · <span className="text-[#f6ecd7]">{balanceSummary.eraTag}</span>
+              </div>
+              <span className="text-[10px] font-mono-tabular text-[#bfa989]">
+                Lv.{character.stats.level} {character.race.charAt(0).toUpperCase() + character.race.slice(1)} ({(character.gender ?? 'male') === 'female' ? 'Female' : 'Male'}) · Quests scale to your profile
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[10px] font-mono-tabular">
+              {[
+                {
+                  left: 'Chaos',
+                  right: 'Order',
+                  val: balanceSummary.balance.orderChaos,
+                  label: balanceSummary.orderLabel,
+                  leftColor: '#c96b7e',
+                  rightColor: '#7cc6f7',
+                },
+                {
+                  left: 'Ruthless',
+                  right: 'Mercy',
+                  val: balanceSummary.balance.mercyRuthless,
+                  label: balanceSummary.mercyLabel,
+                  leftColor: '#d97757',
+                  rightColor: '#7be0a5',
+                },
+                {
+                  left: 'Wildborn',
+                  right: 'Mortal',
+                  val: balanceSummary.balance.mortalWildborn,
+                  label: balanceSummary.kinLabel,
+                  leftColor: '#a3d95b',
+                  rightColor: '#f2cf78',
+                },
+              ].map((axis) => {
+                const posPct = Math.round(((axis.val + 100) / 200) * 100);
+                return (
+                  <div key={axis.left} className="bg-[#120d09] border border-[#3a2d1e] px-2.5 py-2 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span style={{ color: axis.leftColor }}>{axis.left}</span>
+                      <span className="text-[#efe5d1] font-semibold">
+                        {axis.label} ({axis.val > 0 ? `+${axis.val}` : axis.val})
+                      </span>
+                      <span style={{ color: axis.rightColor }}>{axis.right}</span>
+                    </div>
+                    <div className="h-2 bg-[#080604] border border-[#4a3925] relative">
+                      <div className="absolute left-1/2 top-0 bottom-0 w-px bg-[#6e5636]" />
+                      <div
+                        className="absolute top-[-2px] bottom-[-2px] w-2 bg-[#f5e7c6] border border-[#24160a]"
+                        style={{ left: `calc(${posPct}% - 4px)` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="text-[10px] text-[#bfa989] flex flex-wrap gap-x-3 gap-y-0.5">
+              {balanceSummary.activeEffects.map((eff, idx) => (
+                <span key={idx}>• {eff}</span>
+              ))}
+            </div>
+          </div>
+
+          {/* Expanded Per-Faction Quest Board Drawer */}
+          {selectedBoardFaction && (() => {
+            const fd = FACTION_DETAILS[selectedBoardFaction];
+            const fRep = character.factions[selectedBoardFaction] ?? 0;
+            const activeCount = activeQuests.filter(
+              (q) => !q.claimed && q.category === 'faction' && q.factionId === selectedBoardFaction
+            ).length;
+            return (
+              <div
+                className="rpg-inset p-4 space-y-3 bg-[#17110c]"
+                style={{ borderWidth: 2, borderColor: fd.borderColor }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3e2f1f] pb-2.5">
+                  <div>
+                    <div className="font-display text-sm font-bold flex items-center gap-2" style={{ color: fd.accentColor }}>
+                      <ScrollText className="w-4 h-4" />
+                      {fd.name} · Available Contracts
+                    </div>
+                    <p className="text-[11px] text-[#bfa989] font-mono-tabular mt-0.5">
+                      Holding {activeCount} / 2 active · Standing: {fRep} Rep ({getFactionRankTitle(selectedBoardFaction, fRep)})
+                      {fd.rival && (
+                        <>
+                          {' · '}
+                          <span className="text-[#ef8a7e]">Rival: {FACTION_DETAILS[fd.rival].shortName}</span>
+                        </>
+                      )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBoardFaction(null)}
+                    className="rpg-btn px-2.5 py-1 text-[11px] text-[#e8dcc5] cursor-pointer"
+                  >
+                    Hide Board
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {selectedBoardEntries.map((entry) => {
+                    const q = entry.quest;
+                    const disabled = entry.locked || entry.alreadyActive || activeCount >= 2;
+                    return (
+                      <div
+                        key={q.id}
+                        className={`p-3 border flex flex-col justify-between gap-2 ${
+                          entry.locked
+                            ? 'bg-[#100c09] border-[#2e2318] opacity-75'
+                            : 'bg-[#1e160f] border-[#594228]'
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="font-display text-xs font-bold text-[#f6ecd7]">
+                              {q.title}
+                            </div>
+                            <span className="text-[10px] font-mono-tabular text-[#d9b462] whitespace-nowrap shrink-0">
+                              Lv.{q.minLevel ?? 1}+ · {q.tierLabel ?? 'Novice'}
+                            </span>
+                          </div>
+                          {entry.isRedemption && (
+                            <div className="text-[10px] font-semibold text-[#87d699]">
+                              Redemption Path — unlocks trust while hostile
+                            </div>
+                          )}
+                          <p className="text-[11px] text-[#d6cab3] leading-snug">{q.description}</p>
+                          {q.contextNote && (
+                            <div className="text-[10px] font-mono-tabular text-[#a89275]">
+                              {q.contextNote}
+                            </div>
+                          )}
+                        </div>
+                        <div className="pt-2 border-t border-[#3a2b1c] flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-[10px] font-mono-tabular text-[#f0cf7b] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            {q.rewardGold > 0 && <CoinAmount copper={q.rewardGold} />}
+                            <span>+{q.rewardXp} XP</span>
+                            {q.rewardRep && (
+                              <span className="text-[#87d699]">+{q.rewardRep.amount} Rep</span>
+                            )}
+                            {q.choices && q.choices.length > 0 && (
+                              <span className="text-[#c9b4f0] inline-flex items-center gap-0.5">
+                                <GitBranch className="w-2.5 h-2.5" />
+                                {q.choices.length} choices
+                              </span>
+                            )}
+                          </div>
+                          {onAcceptFactionQuest && (
+                            <button
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => {
+                                onAcceptFactionQuest(selectedBoardFaction, q.title);
+                                setContractNotice(`Accepted "${q.title}" for ${fd.shortName} — track in Journal (M).`);
+                              }}
+                              className={`px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap border ${
+                                entry.alreadyActive
+                                  ? 'bg-[#183020] border-[#3d7a50] text-[#8ce0a3] cursor-default'
+                                  : disabled
+                                    ? 'bg-[#120e0b] border-[#2c2218] text-[#6d5c48] cursor-not-allowed'
+                                    : 'rpg-btn text-[#f7e2a8] cursor-pointer'
+                              }`}
+                              title={entry.lockReason}
+                            >
+                              {entry.alreadyActive ? (
+                                <>
+                                  <Check className="w-3 h-3" /> Active
+                                </>
+                              ) : entry.locked ? (
+                                <>
+                                  <Lock className="w-3 h-3" /> {entry.lockReason ?? 'Locked'}
+                                </>
+                              ) : activeCount >= 2 ? (
+                                '2/2 Active'
+                              ) : (
+                                <>
+                                  <FilePlus2 className="w-3 h-3" /> Accept
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
           {isAnimalRace(character.race) && (() => {
             const dual = getAnimalFactionStanding(character.factions, character.animalDualFavor);
             return (
@@ -347,19 +575,46 @@ export function GuildFactionModal({
                       </button>
                     )}
 
-                    {onAcceptFactionQuest && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onAcceptFactionQuest(f.id);
-                          setContractNotice(`Checked ${f.shortName} contract board — see Journal (M).`);
-                        }}
-                        className="w-full py-1 px-2.5 text-[11px] font-medium bg-[#1d150f] hover:bg-[#2c2016] border border-[#5c452a] text-[#e6cf99] inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
-                      >
-                        <FilePlus2 className="w-3 h-3 text-[#d9b462]" />
-                        Take Contract
-                      </button>
-                    )}
+                    {onAcceptFactionQuest && (() => {
+                      const activeForOrder = activeQuests.filter(
+                        (q) => !q.claimed && q.category === 'faction' && q.factionId === f.id
+                      ).length;
+                      const isOpen = selectedBoardFaction === f.id;
+                      return (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedBoardFaction(isOpen ? null : f.id)
+                            }
+                            className={`flex-1 py-1 px-2 text-[11px] font-medium border inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                              isOpen
+                                ? 'bg-[#362617] border-[#cfa15a] text-[#f7e2a8]'
+                                : 'bg-[#1d150f] hover:bg-[#2c2016] border-[#5c452a] text-[#e6cf99]'
+                            }`}
+                          >
+                            <ScrollText className="w-3 h-3 text-[#d9b462]" />
+                            {isOpen ? 'Viewing Quests' : `Quests (${activeForOrder}/2)`}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={activeForOrder >= 2}
+                            onClick={() => {
+                              onAcceptFactionQuest(f.id);
+                              setContractNotice(`Issued next tailored ${f.shortName} contract — see Journal (M).`);
+                            }}
+                            title="Quick-draw a level & race tailored contract"
+                            className={`py-1 px-2 text-[11px] font-medium border inline-flex items-center justify-center cursor-pointer whitespace-nowrap transition-colors ${
+                              activeForOrder >= 2
+                                ? 'bg-[#120e0b] border-[#2c2218] text-[#665644] cursor-not-allowed'
+                                : 'bg-[#1d150f] hover:bg-[#2c2016] border-[#5c452a] text-[#e6cf99]'
+                            }`}
+                          >
+                            <FilePlus2 className="w-3 h-3 text-[#d9b462]" />
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               );

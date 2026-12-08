@@ -981,17 +981,51 @@ export interface WorldNPC {
 
 export type QuestCategory = 'main' | 'faction' | 'bounty' | 'side' | 'event';
 
+export interface WorldBalance {
+  /** +100 Crown/Order/Law  <--->  -100 Chaos/Shadow/Wild */
+  orderChaos: number;
+  /** +100 Mercy/Light/Compassion  <--->  -100 Ruthless/Dominion */
+  mercyRuthless: number;
+  /** +100 Mortal Kingdoms  <--->  -100 Free Warrens / Wildborn */
+  mortalWildborn: number;
+}
+
+export type QuestChoiceTone = 'noble' | 'pragmatic' | 'shadow' | 'kindred' | 'wild';
+
+export interface QuestResolutionChoice {
+  id: string;
+  label: string;
+  summary: string;
+  tone: QuestChoiceTone;
+  goldMult?: number;
+  xpMult?: number;
+  repDeltas?: Partial<Record<FactionId, number>>;
+  npcAffinityDelta?: number;
+  balanceShift?: Partial<WorldBalance>;
+  bountyDelta?: number;
+  townTreasuryDelta?: number;
+  worldFlag?: string;
+  epilogueLine: string;
+}
+
 export interface Quest {
   id: string;
   title: string;
   giverName: string;
+  giverNpcId?: string;
+  giverTownName?: string;
   description: string;
   category?: QuestCategory;
   actLabel?: string;
   chapterNum?: number;
   factionId?: FactionId;
+  minLevel?: number;
+  minRep?: number;
+  tierLabel?: 'Novice' | 'Seasoned' | 'Veteran' | 'Apex';
+  contextNote?: string;
   hintText?: string;
   unlocksBoss?: boolean;
+  returnToGiver?: boolean;
   objectiveType:
     | 'kill'
     | 'gather'
@@ -1010,6 +1044,11 @@ export interface Quest {
   rewardSoulShards?: number;
   rewardRep?: { faction: FactionId; amount: number };
   rewardItem?: { id: string; count: number };
+  choices?: QuestResolutionChoice[];
+  chosenResolutionId?: string;
+  chosenResolutionLabel?: string;
+  chosenEpilogue?: string;
+  worldImpactSummary?: string;
   completed: boolean;
   claimed: boolean;
 }
@@ -1447,6 +1486,23 @@ export type NpcRelationStatus =
   | 'betrothed'
   | 'spouse';
 
+export type NpcIntroStyle =
+  | 'polite'
+  | 'humble'
+  | 'bold'
+  | 'guarded'
+  | 'recognized_fame'
+  | 'recognized_infamy';
+
+export type NpcRecognitionTier =
+  | 'legend'
+  | 'famed'
+  | 'rumored'
+  | 'unknown'
+  | 'suspect'
+  | 'notorious'
+  | 'dreaded';
+
 export interface NpcRelationship {
   npcId: string;
   npcName: string;
@@ -1466,6 +1522,13 @@ export interface NpcRelationship {
   betrothedDay?: number;
   lastGiftItemId?: string;
   moodTag?: string;
+  /** True once the player has formally introduced themselves to this character. */
+  introduced?: boolean;
+  introStyle?: NpcIntroStyle;
+  recognitionTier?: NpcRecognitionTier;
+  rememberedDeeds?: string[];
+  questsCompletedForNpc?: number;
+  lastQuestCompletedDay?: number;
 }
 
 export type ChildGrowthStage = 'baby' | 'toddler' | 'child' | 'teen' | 'adult';
@@ -1544,6 +1607,16 @@ export type DietKind =
   | 'slime_absorb'
   | 'undead_ascetic';
 
+export interface QuestChoiceRecord {
+  day: number;
+  questTitle: string;
+  choiceLabel: string;
+  factionId?: FactionId;
+  townName?: string;
+  giverName?: string;
+  summary: string;
+}
+
 export interface WorldConsequences {
   innocentsSlain: number;
   livestockPoached: number;
@@ -1559,6 +1632,18 @@ export interface WorldConsequences {
   crimesCommitted?: number;
   swornPath?: ThreefoldEndingId | null;
   postEndingDay?: number | null;
+  /** Living 3-axis realm balance shifted by quest choices, oaths, and introductions. */
+  worldBalance?: WorldBalance;
+  /** Permanent consequence flags recorded from branching quest resolutions. */
+  worldFlags?: string[];
+  /** Recent consequential quest decisions remembered across the realm. */
+  choiceHistory?: QuestChoiceRecord[];
+  /** Weighted hostile kills made directly defending each specific settlement (key = town.name). */
+  defendedTownKills?: Record<string, number>;
+  /** Number of raids, world events, or settlement quests resolved directly for each town. */
+  defendedTownEvents?: Record<string, number>;
+  /** Towns that have already granted their one-time Honored Protector defender stipend. */
+  decreeAwardedTowns?: string[];
 }
 
 export interface WorldSave {

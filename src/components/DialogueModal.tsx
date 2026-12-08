@@ -37,6 +37,7 @@ import {
   PregnancyState,
   Quest,
   SettlementEconomy,
+  SettlementLawRecord,
   ThreefoldEndingId,
   TownInfo,
   TownSpecialization,
@@ -54,7 +55,15 @@ import {
   SocialActionId,
   SocialExecutionResult,
 } from '../engine/npcRelations';
-import { getConsequenceProfile } from '../engine/isekaiSaga';
+import { FACTION_DETAILS, getConsequenceProfile } from '../engine/isekaiSaga';
+import {
+  buildFirstMeetingGreeting,
+  evaluateNpcRecognition,
+  formatBalanceShiftTags,
+  getIntroductionOptions,
+  isNpcIntroduced,
+  NpcQuestOfferResult,
+} from '../engine/questConsequences';
 import {
   BACKPACK_DEFS,
   canFitItemInPack,
@@ -185,6 +194,26 @@ interface DialogueModalProps {
   threefoldEnding?: ThreefoldEndingId | null;
   consequences?: WorldConsequences;
   animalDualFavor?: { kingdom: number; monster: number };
+  lawRecord?: SettlementLawRecord;
+  activeQuests?: Quest[];
+  npcQuestOffer?: NpcQuestOfferResult;
+  onIntroduce?: (style: 'polite' | 'humble' | 'bold' | 'guarded') => {
+    ok: boolean;
+    reply: string;
+    mood: string;
+    affinityDelta: number;
+    balanceTags: string[];
+    recognitionBadge: string;
+    relationship: NpcRelationship;
+  };
+  onAcceptNpcQuest?: (quest: Quest) => { ok: boolean; message: string };
+  onClaimNpcQuest?: (questId: string, choiceId?: string) => {
+    ok: boolean;
+    message: string;
+    epilogueLine?: string;
+    impactSummary?: string;
+    npcAffinityDelta?: number;
+  };
   onClose: () => void;
 }
 
@@ -238,6 +267,12 @@ export function DialogueModal({
   threefoldEnding = null,
   consequences,
   animalDualFavor,
+  lawRecord,
+  activeQuests = [],
+  npcQuestOffer,
+  onIntroduce,
+  onAcceptNpcQuest,
+  onClaimNpcQuest,
   onClose,
 }: DialogueModalProps) {
   const factionMeta = FACTION_META[npc.factionId] ?? FACTION_META.hearthwardens;
@@ -287,8 +322,46 @@ export function DialogueModal({
         chatsToday: 0,
         giftsToday: 0,
         lastInteractionDay: worldContext.day,
+        introduced: npc.faction === 'patron',
+        rememberedDeeds: [],
+        questsCompletedForNpc: 0,
       }
   );
+  const [npcQuestPanelOpen, setNpcQuestPanelOpen] = useState(true);
+  const introduced = isNpcIntroduced(npc, relState);
+  const recognition = useMemo(
+    () =>
+      evaluateNpcRecognition({
+        npc: { ...npc, townName: resolvedTownName },
+        character,
+        consequences,
+        lawRecord,
+        day: worldContext.day,
+      }),
+    [npc, resolvedTownName, character, consequences, lawRecord, worldContext.day]
+  );
+  const introOptions = useMemo(
+    () =>
+      getIntroductionOptions({
+        playerName,
+        playerRace: character.race,
+        playerGender: character.gender ?? 'male',
+        playerTitle,
+        recognition,
+      }),
+    [playerName, character.race, character.gender, playerTitle, recognition]
+  );
+  const displayNpcName = introduced
+    ? npc.name
+    : recognition.recognizedOnSight && recognition.isFamous
+      ? npc.name
+      : `Unknown ${npc.roleTitle}`;
+  const npcActiveQuests = useMemo(
+    () => activeQuests.filter((q) => !q.claimed && q.giverNpcId === npc.id),
+    [activeQuests, npc.id]
+  );
+  const npcReadyQuest = npcActiveQuests.find((q) => q.completed);
+  const npcInProgressQuest = npcActiveQuests.find((q) => !q.completed);
   const [giftPickerOpen, setGiftPickerOpen] = useState(false);
   const [localLanguages, setLocalLanguages] = useState<Record<LanguageId, number>>(() =>
     normalizeLanguageMap(character.race, character.languages)
@@ -410,10 +483,29 @@ export function DialogueModal({
     ]
   );
 
-  const [initialGreeting] = useState(() => generateNpcGreeting(baseChatMeta));
+  const [initialGreeting] = useState(() => {
+    const base = generateNpcGreeting(baseChatMeta);
+    if (!isNpcIntroduced(npc, relationship)) {
+      const firstMeet = buildFirstMeetingGreeting({
+        npc: { ...npc, townName: resolvedTownName },
+        playerName,
+        playerRace: character.race,
+        playerGender: character.gender ?? 'male',
+        recognition,
+      });
+      return {
+        ...base,
+        text: firstMeet.text,
+        mood: firstMeet.mood,
+      };
+    }
+    return base;
+  });
   const [turns, setTurns] = useState<ChatTurn[]>([
     {
-      speaker: npc.name,
+      speaker: isNpcIntroduced(npc, relationship) || (recognition.recognizedOnSight && recognition.isFamous)
+        ? npc.name
+        : `Unknown ${npc.roleTitle}`,
       text: initialGreeting.text,
       mood: initialGreeting.mood,
     },
@@ -622,7 +714,18 @@ export function DialogueModal({
               />
             </div>
             <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#f6ecd7] truncate">{npc.name}</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-lg font-bold text-[#f6ecd7] truncate">{displayNpcName}</h2>
+                {(!introduced || recognition.recognizedOnSight) && npc.faction !== 'patron' && (
+                  <span
+                    title={recognition.reason}
+                    className="text-[10px] font-mono-tabular font-semibold px-1.5 py-0.5 border bg-[#120d09]"
+                    style={{ color: recognition.badgeColor, borderColor: recognition.badgeColor }}
+                  >
+                    {recognition.badgeLabel}
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-[#bfa989] flex flex-wrap items-center gap-1.5">
                 {npc.race && (
                   <>
@@ -694,8 +797,18 @@ export function DialogueModal({
               )}
               <span className="text-[#9e8969]" aria-hidden="true">·</span>
               <span className="font-mono-tabular text-[#9e8969]">
-                Known {Math.max(1, worldContext.day - (relState.metDay ?? worldContext.day) + 1)}d
+                {introduced
+                  ? `Known ${Math.max(1, worldContext.day - (relState.metDay ?? worldContext.day) + 1)}d`
+                  : 'First Meeting'}
               </span>
+              {relState.questsCompletedForNpc ? (
+                <>
+                  <span className="text-[#9e8969]" aria-hidden="true">·</span>
+                  <span className="font-mono-tabular text-[#87d699]">
+                    {relState.questsCompletedForNpc} quest{relState.questsCompletedForNpc === 1 ? '' : 's'} done
+                  </span>
+                </>
+              ) : null}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {relState.married && (
@@ -750,7 +863,63 @@ export function DialogueModal({
             )}
           </div>
 
-          {onSocialAction && (
+          {relState.rememberedDeeds && relState.rememberedDeeds.length > 0 && (
+            <div className="text-[11px] italic text-[#cbb899] bg-[#140f0b] border-l-2 border-[#a88246] px-2 py-1">
+              Remembers: {relState.rememberedDeeds[0]}
+            </div>
+          )}
+
+          {/* First-Meeting Introduction Prompt */}
+          {!introduced && onIntroduce && npc.faction !== 'patron' && (
+            <div className="bg-[#1b140d] border border-[#8c6b3a] p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+                <span className="font-display font-bold text-[#f2cf78]">
+                  {recognition.recognizedOnSight
+                    ? recognition.isFamous
+                      ? 'Your Reputation Precedes You — Respond'
+                      : 'Recognized on Sight — Answer the Accusation'
+                    : 'Introduce Yourself'}
+                </span>
+                <span className="text-[10px] font-mono-tabular text-[#bfa989]">
+                  {recognition.reason}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {introOptions.map((opt) => (
+                  <button
+                    key={opt.style}
+                    type="button"
+                    onClick={() => {
+                      const res = onIntroduce(opt.style);
+                      if (!res.ok) return;
+                      setRelState(res.relationship);
+                      const affTag = `${res.affinityDelta >= 0 ? `+${res.affinityDelta}` : res.affinityDelta} Affinity`;
+                      const balPart = res.balanceTags.length > 0 ? ` · ${res.balanceTags.join(', ')}` : '';
+                      setTurns((prev) => [
+                        ...prev,
+                        { speaker: playerName, text: opt.line.replace(/^"|"$/g, '') },
+                        {
+                          speaker: npc.name,
+                          text: res.reply.replace(/^"|"$/g, ''),
+                          mood: `${res.mood} (${affTag}${balPart})`,
+                        },
+                      ]);
+                      setTradeFeedback(`Introduced to ${npc.name} (${affTag}${balPart}).`);
+                    }}
+                    className="text-left p-2 bg-[#120d09] hover:bg-[#281d13] border border-[#5c452a] hover:border-[#cfa15a] transition-colors cursor-pointer space-y-0.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-display font-bold text-[#f6ecd7]">{opt.label}</span>
+                      <span className="text-[9px] font-mono-tabular text-[#d9b462]">{opt.effectHint}</span>
+                    </div>
+                    <div className="text-[10px] text-[#cbb99b] leading-snug line-clamp-2">{opt.line}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {onSocialAction && introduced && (
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               <button
                 type="button"
@@ -967,6 +1136,207 @@ export function DialogueModal({
         {tradeFeedback && (
           <div className="p-2.5 bg-[#16291c] border border-[#437851] text-xs text-[#96e3ab]">
             {tradeFeedback}
+          </div>
+        )}
+
+        {/* Direct Personal NPC Quest Offer / Active Turn-In (Branching Choices!) */}
+        {(npcReadyQuest || npcInProgressQuest || (introduced && npcQuestOffer?.available && npcQuestOffer.quest)) && (
+          <div className="bg-[#1a130c] border border-[#8c6b3a] p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-display text-xs font-bold text-[#f2cf78] inline-flex items-center gap-1.5">
+                <ScrollText className="w-3.5 h-3.5" />
+                {npcReadyQuest
+                  ? `Turn In Ready · ${npcReadyQuest.title}`
+                  : npcInProgressQuest
+                    ? `Active Favor · ${npcInProgressQuest.title}`
+                    : `${npc.name} Has Work for You`}
+              </div>
+              <button
+                type="button"
+                onClick={() => setNpcQuestPanelOpen((v) => !v)}
+                className="text-[10px] font-mono-tabular text-[#bfa989] hover:text-[#f5e7c6] cursor-pointer"
+              >
+                {npcQuestPanelOpen ? 'Hide' : 'Show'}
+              </button>
+            </div>
+
+            {npcQuestPanelOpen && npcReadyQuest && onClaimNpcQuest && (
+              <div className="space-y-2">
+                <p className="text-xs text-[#e5d8bf]">
+                  {npcReadyQuest.title} is complete ({npcReadyQuest.progress}/{npcReadyQuest.targetCount}). Turning it in directly to {npc.name} grants <span className="text-[#87d699] font-semibold">+4 bonus personal trust</span>!
+                </p>
+                {npcReadyQuest.choices && npcReadyQuest.choices.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {npcReadyQuest.choices.map((ch) => {
+                      const bTags = formatBalanceShiftTags(ch.balanceShift);
+                      const rTags = Object.entries(ch.repDeltas ?? {})
+                        .filter(([, d]) => Boolean(d))
+                        .map(([fid, d]) => {
+                          const short = FACTION_DETAILS[fid as FactionId]?.shortName ?? fid;
+                          return `${(d as number) > 0 ? `+${d}` : d} ${short}`;
+                        });
+                      const estGold = Math.round(npcReadyQuest.rewardGold * (ch.goldMult ?? 1));
+                      return (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          onClick={() => {
+                            const res = onClaimNpcQuest(npcReadyQuest.id, ch.id);
+                            if (!res.ok) return;
+                            if (res.npcAffinityDelta) {
+                              setRelState((prev) => {
+                                const nextAff = clampAffinity(prev.affinity + (res.npcAffinityDelta ?? 0));
+                                return {
+                                  ...prev,
+                                  affinity: nextAff,
+                                  status: computeRelationStatus(nextAff, prev.romance, prev.married),
+                                  questsCompletedForNpc: (prev.questsCompletedForNpc ?? 0) + 1,
+                                  lastQuestCompletedDay: worldContext.day,
+                                  rememberedDeeds: [
+                                    `Day ${worldContext.day}: ${npcReadyQuest.title} — "${ch.label}"`,
+                                    ...(prev.rememberedDeeds ?? []),
+                                  ].slice(0, 6),
+                                };
+                              });
+                            }
+                            setTurns((prev) => [
+                              ...prev,
+                              { speaker: playerName, text: `[Decision] ${ch.label}` },
+                              {
+                                speaker: npc.name,
+                                text: res.epilogueLine ?? res.message,
+                                mood: ch.tone === 'shadow' ? 'uneasy' : 'grateful',
+                              },
+                            ]);
+                            setTradeFeedback(res.message);
+                          }}
+                          className="w-full text-left p-2.5 bg-[#120d09] hover:bg-[#261c12] border border-[#6e522d] hover:border-[#e6be67] cursor-pointer space-y-1 transition-colors"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-display font-bold text-[#f7e2a8]">{ch.label}</span>
+                            <span className="text-[10px] font-mono-tabular text-[#d9b462]">
+                              {npcReadyQuest.rewardGold > 0 ? (
+                                <CoinAmount copper={estGold} />
+                              ) : (
+                                `${Math.round((ch.xpMult ?? 1) * 100)}% XP`
+                              )}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#cbb99b] leading-snug">{ch.summary}</p>
+                          <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] font-mono-tabular">
+                            {rTags.map((t, i) => (
+                              <span key={i} className={t.startsWith('-') ? 'text-[#ef8a7e]' : 'text-[#87d699]'}>
+                                {t}
+                              </span>
+                            ))}
+                            {bTags.map((t, i) => (
+                              <span key={`wb_${i}`} className="text-[#c9b4f0]">
+                                [{t}]
+                              </span>
+                            ))}
+                            {ch.bountyDelta && ch.bountyDelta < 0 ? (
+                              <span className="text-[#87d699]">{ch.bountyDelta}c bounty</span>
+                            ) : null}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = onClaimNpcQuest(npcReadyQuest.id);
+                      if (res.ok) setTradeFeedback(res.message);
+                    }}
+                    className="rpg-btn-emerald px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                  >
+                    Turn In &amp; Claim Reward
+                  </button>
+                )}
+              </div>
+            )}
+
+            {npcQuestPanelOpen && !npcReadyQuest && npcInProgressQuest && (
+              <div className="space-y-1.5 text-xs text-[#d6cab3]">
+                <p>{npcInProgressQuest.description}</p>
+                <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[#f0cf7b]">
+                  <span>Progress</span>
+                  <span>
+                    {npcInProgressQuest.progress} / {npcInProgressQuest.targetCount}
+                  </span>
+                </div>
+                <div className="h-2 bg-[#0b0806] border border-[#4a3925]">
+                  <div
+                    className="h-full bg-[#cfa15a]"
+                    style={{
+                      width: `${Math.min(100, Math.round((npcInProgressQuest.progress / Math.max(1, npcInProgressQuest.targetCount)) * 100))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {npcQuestPanelOpen && !npcReadyQuest && !npcInProgressQuest && npcQuestOffer?.available && npcQuestOffer.quest && onAcceptNpcQuest && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-display font-bold text-[#f6ecd7]">
+                      {npcQuestOffer.quest.title}
+                    </span>
+                    <span className="text-[10px] font-mono-tabular text-[#d9b462]">
+                      {npcQuestOffer.quest.tierLabel ?? 'Novice'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#e0d2b8] leading-snug">
+                    {npcQuestOffer.quest.description}
+                  </p>
+                  {npcQuestOffer.quest.contextNote && (
+                    <div className="text-[10px] font-mono-tabular text-[#a89275]">
+                      {npcQuestOffer.quest.contextNote}
+                    </div>
+                  )}
+                  <div className="text-[11px] font-mono-tabular text-[#f0cf7b] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    {npcQuestOffer.quest.rewardGold > 0 && (
+                      <CoinAmount copper={npcQuestOffer.quest.rewardGold} />
+                    )}
+                    <span>+{npcQuestOffer.quest.rewardXp} XP</span>
+                    {npcQuestOffer.quest.rewardRep && (
+                      <span className="text-[#87d699]">
+                        +{npcQuestOffer.quest.rewardRep.amount} {factionMeta.shortName} Rep
+                      </span>
+                    )}
+                    {npcQuestOffer.quest.choices && (
+                      <span className="text-[#c9b4f0]">
+                        · {npcQuestOffer.quest.choices.length} branching outcomes
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const q = npcQuestOffer.quest!;
+                    const res = onAcceptNpcQuest(q);
+                    if (res.ok) {
+                      setTurns((prev) => [
+                        ...prev,
+                        { speaker: playerName, text: `I'll take care of "${q.title}" for you.` },
+                        {
+                          speaker: npc.name,
+                          text: `Much obliged, ${playerName}! Return to me once it's done and we'll decide how best to settle it.`,
+                          mood: 'relieved',
+                        },
+                      ]);
+                      setTradeFeedback(res.message);
+                    }
+                  }}
+                  className="rpg-btn px-3 py-1.5 text-xs font-semibold text-[#f7e2a8] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Accept Quest
+                </button>
+              </div>
+            )}
           </div>
         )}
 

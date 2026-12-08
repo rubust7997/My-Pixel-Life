@@ -194,7 +194,23 @@ import {
   LANGUAGE_META,
   normalizeLanguageMap,
 } from './languages';
-import { generateFactionQuest } from './questGen';
+import { generateFactionQuest, QuestHeroContext } from './questGen';
+import {
+  applyWorldBalanceShift,
+  buildNpcQuestOffer,
+  createDefaultWorldBalance,
+  DEFENDER_STIPEND_MIN_REP,
+  ensureWorldBalance,
+  evaluateNpcRecognition,
+  formatBalanceShiftTags,
+  getTownDefenseStatus,
+  getWorldBalanceSummary,
+  hasPlayerDefendedTown,
+  isNpcIntroduced,
+  NpcQuestOfferResult,
+  resolveNpcIntroduction,
+  TownDefenseStatus,
+} from './questConsequences';
 import {
   computeDemolishSalvage,
   formatSalvageSummary,
@@ -958,6 +974,8 @@ export class GameSimulation {
     if (!this.worldSave.consequences) {
       this.worldSave.consequences = createDefaultWorldConsequences();
     }
+    const initConseq = this.ensureWorldConsequences();
+    this.triggeredDecrees = new Set(initConseq.decreeAwardedTowns ?? []);
     if (!Array.isArray(this.worldSave.territoryClaimedRegions)) {
       this.worldSave.territoryClaimedRegions = [this.worldSave.activeRegionId ?? 'heartlands'];
     }
@@ -5311,6 +5329,31 @@ export class GameSimulation {
           }
         }
 
+        // Record genuine per-settlement defense credit (prevents unearned defender stipends in unvisited/undefended towns)
+        if (this.currentZone.kind === 'overworld') {
+          const killWeight = en.isBoss ? 3 : en.isElite ? 2 : en.raidTownName ? 2 : 1;
+          const creditedTowns = new Set<string>();
+          if (en.raidTownName && en.raidTownName !== 'Hearth') {
+            creditedTowns.add(en.raidTownName);
+          }
+          for (const t of this.towns) {
+            if (Math.hypot(t.tx * TILE_SIZE - en.x, t.ty * TILE_SIZE - en.y) <= 16 * TILE_SIZE) {
+              creditedTowns.add(t.name);
+            }
+          }
+          for (const w of this.worldStore.monsterSettlements) {
+            if (
+              (en.kind === 'bandit_raider' || isUndeadOrDemon(en.kind)) &&
+              Math.hypot(w.tx * TILE_SIZE - en.x, w.ty * TILE_SIZE - en.y) <= 16 * TILE_SIZE
+            ) {
+              creditedTowns.add(w.name);
+            }
+          }
+          for (const tName of creditedTowns) {
+            this.recordTownDefenseKill(tName, killWeight);
+          }
+        }
+
         const baseXp =
           en.kind === 'demon_king'
             ? 880
@@ -9441,6 +9484,34 @@ export class GameSimulation {
       return `Welcome back, my ${pSpouse}! Stay safe out past the walls, ${this.character.name}.`;
     }
 
+    const rel = this.worldSave.npcRelations?.[npc.id];
+    const introduced = isNpcIntroduced(npc, rel);
+    const lawRec = npc.townName ? this.worldSave.settlementLawState?.[npc.townName] : undefined;
+    const recognition = evaluateNpcRecognition({
+      npc,
+      character: this.character,
+      consequences: this.worldSave.consequences,
+      lawRecord: lawRec,
+      day: this.worldSave.day,
+    });
+
+    // Unintroduced strangers don't treat you like an old friend unless your fame/infamy precedes you!
+    if (!introduced && npc.faction !== 'patron') {
+      if (recognition.recognizedOnSight) {
+        if (recognition.tier === 'dreaded') {
+          return `*Steps back in alarm.* Wait—that's ${this.character.name}! ${recognition.reason}!`;
+        }
+        if (recognition.tier === 'notorious') {
+          return `Hold on... I know that face. ${this.character.name}, isn't it? Keep your hands clear.`;
+        }
+        if (recognition.tier === 'legend') {
+          return `Wait—are you ${this.character.name}?! ${recognition.reason}! An honor, ${pLord}!`;
+        }
+        return `Wait—you're ${this.character.name}! Word of your deeds reached ${npc.townName ?? 'us'}, ${pLad}!`;
+      }
+      return `Hail, stranger—don't believe we've met yet. Speak with me [E] to introduce yourself.`;
+    }
+
     const greetings: Record<string, string[]> = {
       patron: [
         `The ember flickers, ${pIsF ? 'daughter' : 'son'} of another world. I pulled you through the veil — now prove your worth.`,
@@ -9448,31 +9519,31 @@ export class GameSimulation {
       ],
       merchant: [
         `Well met, ${pLad}! Step closer to the fire. I have goods and news of the roads — if your coin holds.`,
-        'A fresh face! I am the quartermaster here. Trade, talk, or be on your way.',
+        'Good to see you back. Trade, talk, or ask if I have work.',
       ],
       guild: [
-        `Another recruit for the frontier, ${pLad}? Good. We need every steady blade we can get.`,
+        `Back from the roads, ${pLad}? Good. We need every steady blade we can get.`,
         'Well met. The Guild has work for those willing to bleed for it.',
       ],
       refugee: [
-        `You look like a ${pIsF ? 'woman' : 'man'} who can handle danger. I have been waiting for someone to follow.`,
+        `You look like a ${pIsF ? 'woman' : 'man'} who can handle danger. Stay sharp out there, ${this.character.name}.`,
         'The roads are not safe. But together, perhaps we can hold back the dark.',
       ],
       hermit: [
         'The runestones hum with warning. You feel it too, do you not?',
-        'I have seen your kind in the visions. Aurelion sent you. I will aid where I can.',
+        'The veil shifts with every choice you make, traveler. Tread carefully.',
       ],
       stablemaster: [
         `Looking for a mount, ${pLad}? I have steeds that can outrun the fog itself.`,
-        'A rider! Good. The frontier is no place for slow feet. Come see my stock.',
+        'Good to see you riding strong. Come check my stock.',
       ],
     };
 
     const pool = greetings[npc.faction] || greetings.refugee;
     let g = pool[Math.floor(Math.random() * pool.length)];
 
-    if (standing === 'Unfriendly') {
-      g = `Hold, ${this.character.name}. Your standing here is poor. Earn trust before asking favors.`;
+    if (recognition.tier === 'dreaded' || standing === 'Unfriendly') {
+      g = `Hold, ${this.character.name}. Your standing here is grim. Earn trust before asking favors.`;
     } else if (npc.schedulePhase === 'tavern') {
       g = pickTavernGreeting(npc.name);
     } else if (standing === 'Exalted') {
@@ -9684,18 +9755,20 @@ export class GameSimulation {
       : isNight && phase === 'Night'
         ? 2
         : 0;
+    const balanceSpawnMult = getWorldBalanceSummary(this.worldSave.consequences?.worldBalance).hostileSpawnMult;
+    const effectiveSpawnMult = postWorld.hostileSpawnMult * balanceSpawnMult;
     const maxEnemies =
       baseMaxEnemies <= 0
         ? 0
         : isBloodMoon && postWorld.bloodMoonDampened
           ? Math.max(3, Math.round(baseMaxEnemies * 0.45))
-          : Math.max(1, Math.round(baseMaxEnemies * postWorld.hostileSpawnMult));
+          : Math.max(1, Math.round(baseMaxEnemies * effectiveSpawnMult));
 
     if (this.currentZone.kind === 'overworld') {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0 && this.enemies.length < maxEnemies) {
         const baseSpawnInterval = isBloodMoon ? Math.max(2.0, 5.2 - this.worldSave.day * 0.28) : 26;
-        this.spawnTimer = baseSpawnInterval / Math.max(0.4, postWorld.hostileSpawnMult);
+        this.spawnTimer = baseSpawnInterval / Math.max(0.4, effectiveSpawnMult);
         this.spawnWaveEnemy(isNight, isBloodMoon);
       }
       if (isBloodMoon) {
@@ -10844,13 +10917,36 @@ export class GameSimulation {
           (this.character.factions[ev.rewardRep.faction] ?? 0) + ev.rewardRep.amount;
       }
       const conseq = this.ensureWorldConsequences();
+      const evTx = Math.floor(this.player.x / TILE_SIZE);
+      const evTy = Math.floor(this.player.y / TILE_SIZE);
+      const closestTown = this.getTownForPoint(evTx, evTy, 26);
       if (ev.kind === 'burning_forest' || ev.kind === 'fae_bloom' || ev.kind === 'meteor_blessing') {
         conseq.wildsSaved += 1;
+        conseq.worldBalance = applyWorldBalanceShift(ensureWorldBalance(conseq), {
+          mercyRuthless: 4,
+          mortalWildborn: -3,
+        });
       } else if (ev.kind === 'orc_warparty' || ev.kind === 'goblin_ambush') {
-        if (isMonsterRace(this.character.race)) conseq.warrensDefended += 1;
-        else conseq.settlementsProtected += 1;
+        if (isMonsterRace(this.character.race)) {
+          conseq.warrensDefended += 1;
+          conseq.worldBalance = applyWorldBalanceShift(ensureWorldBalance(conseq), {
+            mortalWildborn: -5,
+          });
+        } else {
+          conseq.settlementsProtected += 1;
+          conseq.worldBalance = applyWorldBalanceShift(ensureWorldBalance(conseq), {
+            orderChaos: 4,
+            mortalWildborn: 4,
+          });
+        }
+        if (closestTown) this.recordTownDefenseEvent(closestTown.name);
       } else {
         conseq.settlementsProtected += 1;
+        conseq.worldBalance = applyWorldBalanceShift(ensureWorldBalance(conseq), {
+          orderChaos: 5,
+          mercyRuthless: 3,
+        });
+        if (closestTown) this.recordTownDefenseEvent(closestTown.name);
       }
       if (this.isAnimalPlayer()) {
         if (ev.kind === 'burning_forest') {
@@ -10910,7 +11006,153 @@ export class GameSimulation {
     return Boolean(ev);
   }
 
-  public acceptFactionContract(factionId: FactionId): Quest | null {
+  public buildQuestHeroContext(townName?: string): QuestHeroContext {
+    const conseq = this.ensureWorldConsequences();
+    const ptx = Math.floor(this.player.x / TILE_SIZE);
+    const pty = Math.floor(this.player.y / TILE_SIZE);
+    const resolvedTown =
+      townName ??
+      (this.currentZone.kind === 'overworld' ? this.getTownForPoint(ptx, pty, 16)?.name : undefined);
+    const lawRec = resolvedTown ? this.worldSave.settlementLawState?.[resolvedTown] : undefined;
+    return {
+      playerRace: this.character.race,
+      playerGender: this.character.gender ?? 'male',
+      playerName: this.character.name,
+      factions: { ...this.character.factions },
+      allegianceFaction: this.character.allegianceFaction ?? null,
+      worldBalance: ensureWorldBalance(conseq),
+      bountyCopper: lawRec?.bountyCopper ?? 0,
+      townName: resolvedTown,
+    };
+  }
+
+  public recordTownDefenseKill(townName: string, weight = 1) {
+    if (!townName) return;
+    const conseq = this.ensureWorldConsequences();
+    if (!conseq.defendedTownKills) conseq.defendedTownKills = {};
+    conseq.defendedTownKills[townName] = (conseq.defendedTownKills[townName] ?? 0) + Math.max(1, Math.round(weight));
+  }
+
+  public recordTownDefenseEvent(townName: string) {
+    if (!townName) return;
+    const conseq = this.ensureWorldConsequences();
+    if (!conseq.defendedTownEvents) conseq.defendedTownEvents = {};
+    conseq.defendedTownEvents[townName] = (conseq.defendedTownEvents[townName] ?? 0) + 1;
+  }
+
+  public getTownDefenseInfo(townName: string): TownDefenseStatus {
+    return getTownDefenseStatus(townName, this.ensureWorldConsequences());
+  }
+
+  public getNpcQuestOffer(npc: WorldNPC): NpcQuestOfferResult {
+    const rel = this.worldSave.npcRelations?.[npc.id];
+    const lawRec = npc.townName ? this.worldSave.settlementLawState?.[npc.townName] : undefined;
+    return buildNpcQuestOffer({
+      npc,
+      character: this.character,
+      day: this.worldSave.day,
+      relation: rel,
+      consequences: this.ensureWorldConsequences(),
+      lawRecord: lawRec,
+      activeQuests: this.worldSave.quests,
+    });
+  }
+
+  public acceptNpcQuest(npc: WorldNPC, quest: Quest): { ok: boolean; message: string } {
+    const alreadyFromNpc = this.worldSave.quests.find(
+      (q) => !q.claimed && q.giverNpcId === npc.id
+    );
+    if (alreadyFromNpc) {
+      return { ok: false, message: `Already holding "${alreadyFromNpc.title}" from ${npc.name}.` };
+    }
+    const stored: Quest = {
+      ...quest,
+      giverNpcId: npc.id,
+      giverName: npc.name,
+      giverTownName: quest.giverTownName ?? npc.townName,
+      returnToGiver: true,
+    };
+    this.worldSave.quests.unshift(stored);
+    this.spawnFloatingText(this.player.x, this.player.y - 26, `Quest: ${stored.title}`, '#f0cf7b', 1.05);
+    this.callbacks.onChronicle(
+      npc.name,
+      `Accepted personal quest "${stored.title}"${npc.townName ? ` in ${npc.townName}` : ''}: ${stored.description}`,
+      'npc'
+    );
+    this.emitHud();
+    return { ok: true, message: `Accepted "${stored.title}" from ${npc.name}.` };
+  }
+
+  public introduceToNpc(
+    npc: WorldNPC,
+    style: 'polite' | 'humble' | 'bold' | 'guarded'
+  ): {
+    ok: boolean;
+    reply: string;
+    mood: string;
+    affinityDelta: number;
+    balanceTags: string[];
+    recognitionBadge: string;
+    relationship: NpcRelationship;
+  } {
+    if (!this.worldSave.npcRelations) this.worldSave.npcRelations = {};
+    const rel = getOrInitRelationship(this.worldSave.npcRelations, npc, this.worldSave.day);
+    const conseq = this.ensureWorldConsequences();
+    const lawRec = npc.townName ? this.worldSave.settlementLawState?.[npc.townName] : undefined;
+    const recognition = evaluateNpcRecognition({
+      npc,
+      character: this.character,
+      consequences: conseq,
+      lawRecord: lawRec,
+      day: this.worldSave.day,
+    });
+
+    const outcome = resolveNpcIntroduction({
+      npc,
+      style,
+      playerName: this.character.name,
+      playerRace: this.character.race,
+      playerGender: this.character.gender ?? 'male',
+      recognition,
+      worldBalance: ensureWorldBalance(conseq),
+    });
+
+    rel.introduced = true;
+    rel.introStyle = outcome.introStyle;
+    rel.recognitionTier = recognition.tier;
+    rel.metDay = rel.metDay ?? this.worldSave.day;
+    rel.affinity = Math.max(-100, Math.min(100, Math.round(rel.affinity + outcome.affinityDelta)));
+    rel.status = computeRelationStatus(rel.affinity, rel.romance, rel.married);
+    rel.moodTag = outcome.mood;
+
+    conseq.worldBalance = applyWorldBalanceShift(ensureWorldBalance(conseq), outcome.balanceShift);
+    const balanceTags = formatBalanceShiftTags(outcome.balanceShift);
+
+    if (recognition.recognizedOnSight) {
+      const note = `Met ${npc.name}${npc.townName ? ` (${npc.townName})` : ''} — ${recognition.badgeLabel}: ${recognition.reason}.`;
+      this.callbacks.onChronicle('Reputation Precedes You', note, recognition.isInfamous ? 'omen' : 'npc');
+    }
+
+    this.spawnFloatingText(
+      this.player.x,
+      this.player.y - 24,
+      `Met ${npc.name} (${outcome.affinityDelta >= 0 ? `+${outcome.affinityDelta}` : outcome.affinityDelta})`,
+      outcome.affinityDelta >= 0 ? '#86e09c' : '#ef8a7e',
+      0.95
+    );
+    this.emitHud();
+    return {
+      ok: true,
+      reply: outcome.reply,
+      mood: outcome.mood,
+      affinityDelta: outcome.affinityDelta,
+      balanceTags,
+      recognitionBadge: recognition.badgeLabel,
+      relationship: { ...rel },
+    };
+  }
+
+  public acceptFactionContract(factionId: FactionId, preferredTitle?: string): Quest | null {
     const activeForFaction = this.worldSave.quests.filter(
       (q) => !q.claimed && q.category === 'faction' && q.factionId === factionId
     );
@@ -10919,12 +11161,19 @@ export class GameSimulation {
       return null;
     }
     const existingTitles = this.worldSave.quests.filter((q) => !q.claimed).map((q) => q.title);
+    if (preferredTitle && existingTitles.includes(preferredTitle)) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, 'You already hold that contract!', '#f7d66d', 0.9);
+      return null;
+    }
+    const heroCtx = this.buildQuestHeroContext();
     const q = generateFactionQuest(
       factionId,
       this.worldSave.day,
       this.character.stats.level,
       existingTitles,
-      this.character.race
+      this.character.race,
+      heroCtx,
+      preferredTitle
     );
     this.worldSave.quests.push(q);
     this.spawnFloatingText(this.player.x, this.player.y - 26, `Contract Accepted: ${q.title}`, '#f0cf7b', 1.05);
@@ -10950,33 +11199,192 @@ export class GameSimulation {
       this.character.factions[detail.rival] = (this.character.factions[detail.rival] ?? 0) - 8;
       rivalNote = ` (${FACTION_DETAILS[detail.rival]?.shortName ?? detail.rival} -8 Rep)`;
     }
-    const msg = `Pledged allegiance to ${detail.name}! (+15 Rep)${rivalNote}. ${detail.oathEffect}`;
+    // Shift World Balance to reflect the oath taken
+    const oathShiftMap: Record<FactionId, { orderChaos?: number; mercyRuthless?: number; mortalWildborn?: number }> = {
+      guild: { orderChaos: 5, mortalWildborn: 4 },
+      hearthwardens: { orderChaos: 6, mercyRuthless: 5, mortalWildborn: 6 },
+      dawnblade: { orderChaos: 8, mercyRuthless: 6, mortalWildborn: 6 },
+      iron_syndicate: { orderChaos: 4, mortalWildborn: 5 },
+      verdant_circle: { mercyRuthless: 5, mortalWildborn: -5 },
+      arcane_collegium: { orderChaos: 3 },
+      shadow_veil: { orderChaos: -8, mercyRuthless: -5 },
+      ashen_order: { orderChaos: -6, mercyRuthless: -6 },
+      monster_horde: { orderChaos: -4, mortalWildborn: -10 },
+    };
+    const conseq = this.ensureWorldConsequences();
+    const oShift = oathShiftMap[factionId];
+    conseq.worldBalance = applyWorldBalanceShift(ensureWorldBalance(conseq), oShift);
+    const balNote = formatBalanceShiftTags(oShift);
+    const msg = `Pledged allegiance to ${detail.name}! (+15 Rep)${rivalNote}${balNote.length ? ` [${balNote.join(', ')}]` : ''}. ${detail.oathEffect}`;
     this.callbacks.onChronicle('Allegiance Pledged', msg, 'god');
     this.spawnFloatingText(this.player.x, this.player.y - 26, `Oath: ${detail.shortName}!`, detail.accentColor, 1.15);
     this.emitHud();
     return { ok: true, message: msg };
   }
 
-  public claimQuestById(questId: string): { ok: boolean; message: string; isMain?: boolean } {
+  public claimQuestById(
+    questId: string,
+    choiceId?: string,
+    turnedInToNpcId?: string
+  ): {
+    ok: boolean;
+    message: string;
+    isMain?: boolean;
+    epilogueLine?: string;
+    impactSummary?: string;
+    npcAffinityDelta?: number;
+  } {
     const q =
       this.worldSave.quests.find((item) => item.id === questId) ??
       this.worldSave.guildContracts.find((item) => item.id === questId);
     if (!q || !q.completed || q.claimed) {
       return { ok: false, message: 'Quest is not ready to claim.' };
     }
+
+    const chosen =
+      q.choices && q.choices.length > 0
+        ? q.choices.find((c) => c.id === choiceId) ??
+          q.choices.find((c) => c.tone === 'pragmatic') ??
+          q.choices[0]
+        : undefined;
+
+    const conseq = this.ensureWorldConsequences();
     const oath = getFactionOathBonuses(this.character.allegianceFaction, this.character.factions);
-    const goldGain = this.isAnimalPlayer() ? 0 : Math.round(q.rewardGold * oath.questRewardMult);
-    const xpGain = Math.round(q.rewardXp * oath.questRewardMult);
+    const goldMult = chosen?.goldMult ?? 1.0;
+    const xpMult = chosen?.xpMult ?? 1.0;
+    const goldGain = this.isAnimalPlayer()
+      ? 0
+      : Math.round(q.rewardGold * oath.questRewardMult * goldMult);
+    const xpGain = Math.round(q.rewardXp * oath.questRewardMult * xpMult);
     q.claimed = true;
-    this.ensureWorldConsequences().questsCompletedTotal += 1;
+    conseq.questsCompletedTotal += 1;
     this.character.gold += goldGain;
     if (q.rewardSoulShards) {
       this.character.soulShards += q.rewardSoulShards;
     }
+
+    const impactParts: string[] = [];
+
+    // Aggregate base + branching choice faction reputation changes
+    const repTally: Partial<Record<FactionId, number>> = {};
     if (q.rewardRep) {
-      this.character.factions[q.rewardRep.faction] =
-        (this.character.factions[q.rewardRep.faction] ?? 0) + q.rewardRep.amount;
+      repTally[q.rewardRep.faction] = (repTally[q.rewardRep.faction] ?? 0) + q.rewardRep.amount;
     }
+    if (chosen?.repDeltas) {
+      for (const [fidKey, delta] of Object.entries(chosen.repDeltas)) {
+        if (!delta) continue;
+        const fid = fidKey as FactionId;
+        repTally[fid] = (repTally[fid] ?? 0) + delta;
+      }
+    }
+    for (const [fidKey, delta] of Object.entries(repTally)) {
+      if (!delta) continue;
+      const fid = fidKey as FactionId;
+      this.character.factions[fid] = (this.character.factions[fid] ?? 0) + delta;
+      const short = FACTION_DETAILS[fid]?.shortName ?? fid;
+      impactParts.push(`${delta > 0 ? `+${delta}` : delta} ${short}`);
+    }
+
+    // Apply World Balance shift
+    if (chosen?.balanceShift) {
+      conseq.worldBalance = applyWorldBalanceShift(ensureWorldBalance(conseq), chosen.balanceShift);
+      const bTags = formatBalanceShiftTags(chosen.balanceShift);
+      impactParts.push(...bTags);
+    }
+
+    // Apply permanent World Flag
+    if (chosen?.worldFlag) {
+      if (!Array.isArray(conseq.worldFlags)) conseq.worldFlags = [];
+      if (!conseq.worldFlags.includes(chosen.worldFlag)) {
+        conseq.worldFlags.push(chosen.worldFlag);
+      }
+    }
+
+    // Apply local town bounty relief & treasury boost when tied to a town
+    const targetTown = q.giverTownName;
+    if (targetTown) {
+      // Completing a quest for a settlement counts as genuine service toward that town!
+      if (q.giverNpcId && (!chosen || chosen.tone !== 'shadow')) {
+        this.recordTownDefenseEvent(targetTown);
+      }
+      if (chosen?.bountyDelta && chosen.bountyDelta !== 0) {
+        const lawRec = this.ensureSettlementLawRecord(targetTown);
+        const before = lawRec.bountyCopper;
+        lawRec.bountyCopper = Math.max(0, lawRec.bountyCopper + chosen.bountyDelta);
+        const diff = lawRec.bountyCopper - before;
+        if (diff < 0) {
+          if (lawRec.bountyCopper === 0) lawRec.banishedUntilDay = 0;
+          impactParts.push(`${diff}c ${targetTown.split(' ')[0]} bounty`);
+        } else if (diff > 0) {
+          impactParts.push(`+${diff}c bounty`);
+        }
+      }
+      if (chosen?.townTreasuryDelta && chosen.townTreasuryDelta !== 0) {
+        const econ = this.worldSave.economyState?.[targetTown];
+        if (econ) {
+          econ.treasuryGold = Math.max(1000, econ.treasuryGold + chosen.townTreasuryDelta);
+          impactParts.push(`+${formatCurrency(chosen.townTreasuryDelta)} town treasury`);
+        }
+      }
+    }
+
+    // Personal NPC impact & remembered deed
+    let totalAffinityDelta = 0;
+    const giverId = q.giverNpcId ?? turnedInToNpcId;
+    if (giverId) {
+      const giverNpc = this.npcs.find((n) => n.id === giverId);
+      if (!this.worldSave.npcRelations) this.worldSave.npcRelations = {};
+      const existingRel = this.worldSave.npcRelations[giverId];
+      const rel =
+        existingRel ??
+        (giverNpc ? getOrInitRelationship(this.worldSave.npcRelations, giverNpc, this.worldSave.day) : undefined);
+      if (rel) {
+        rel.introduced = true;
+        const inPersonBonus = turnedInToNpcId && turnedInToNpcId === giverId ? 4 : 0;
+        const baseAff = chosen?.npcAffinityDelta ?? 6;
+        totalAffinityDelta = baseAff + inPersonBonus;
+        rel.affinity = Math.max(-100, Math.min(100, Math.round(rel.affinity + totalAffinityDelta)));
+        rel.status = computeRelationStatus(rel.affinity, rel.romance, rel.married);
+        rel.questsCompletedForNpc = (rel.questsCompletedForNpc ?? 0) + 1;
+        rel.lastQuestCompletedDay = this.worldSave.day;
+        if (!Array.isArray(rel.rememberedDeeds)) rel.rememberedDeeds = [];
+        const deedLine = chosen
+          ? `Day ${this.worldSave.day}: ${q.title} — "${chosen.label}"`
+          : `Day ${this.worldSave.day}: Completed "${q.title}"`;
+        rel.rememberedDeeds = [deedLine, ...rel.rememberedDeeds].slice(0, 6);
+        impactParts.push(
+          `${totalAffinityDelta >= 0 ? `+${totalAffinityDelta}` : totalAffinityDelta} ${rel.npcName} trust${inPersonBonus ? ' (in-person)' : ''}`
+        );
+      }
+    }
+
+    // Record chosen resolution directly on quest & in global consequence ledger
+    const impactSummary = impactParts.join(' · ');
+    if (chosen) {
+      q.chosenResolutionId = chosen.id;
+      q.chosenResolutionLabel = chosen.label;
+      q.chosenEpilogue = chosen.epilogueLine;
+      q.worldImpactSummary = impactSummary;
+      if (!Array.isArray(conseq.choiceHistory)) conseq.choiceHistory = [];
+      conseq.choiceHistory.unshift({
+        day: this.worldSave.day,
+        questTitle: q.title,
+        choiceLabel: chosen.label,
+        factionId: q.factionId,
+        townName: q.giverTownName,
+        giverName: q.giverName,
+        summary: impactSummary || chosen.summary,
+      });
+      if (conseq.choiceHistory.length > 24) {
+        conseq.choiceHistory = conseq.choiceHistory.slice(0, 24);
+      }
+      this.callbacks.onChronicle(
+        `Decision · ${q.title}`,
+        `${chosen.label}: ${chosen.epilogueLine}${impactSummary ? ` (${impactSummary})` : ''}`,
+        chosen.tone === 'shadow' ? 'omen' : 'npc'
+      );
+    }
+
     if (q.rewardItem && !this.isAnimalPlayer()) {
       if (canFitItemInPack(this.character, q.rewardItem.id)) {
         this.addItem(q.rewardItem.id, q.rewardItem.count);
@@ -11015,7 +11423,10 @@ export class GameSimulation {
     return {
       ok: true,
       isMain: q.category === 'main',
-      message: `Claimed ${q.title}: ${goldGain > 0 ? `+${formatCurrency(goldGain)}, ` : ''}+${xpGain} XP${q.rewardSoulShards ? `, +${q.rewardSoulShards} Soul Shards` : ''}.`,
+      epilogueLine: chosen?.epilogueLine,
+      impactSummary,
+      npcAffinityDelta: totalAffinityDelta || undefined,
+      message: `Resolved ${q.title}${chosen ? ` (${chosen.label})` : ''}: ${goldGain > 0 ? `+${formatCurrency(goldGain)}, ` : ''}+${xpGain} XP${q.rewardSoulShards ? `, +${q.rewardSoulShards} Soul Shards` : ''}${impactSummary ? ` · ${impactSummary}` : ''}.`,
     };
   }
 
@@ -13523,27 +13934,60 @@ export class GameSimulation {
     this.emitHud();
   }
 
-  private checkPositiveDecrees() {
+  public checkPositiveDecrees() {
+    // Only award an Elder Protector Decree & Stipend while physically visiting that town,
+    // AFTER genuinely defending THAT specific village (kills near/raiding it or local event/quest),
+    // AND while holding clean legal standing there (persisted across save/reloads!).
+    if (this.currentZone.kind !== 'overworld') return;
+    const ptx = Math.floor(this.player.x / TILE_SIZE);
+    const pty = Math.floor(this.player.y / TILE_SIZE);
+    const conseq = this.ensureWorldConsequences();
+    if (!Array.isArray(conseq.decreeAwardedTowns)) conseq.decreeAwardedTowns = [];
+
     for (const town of this.towns) {
+      if (this.triggeredDecrees.has(town.name) || conseq.decreeAwardedTowns.includes(town.name)) {
+        continue;
+      }
+      // Must actually be near/inside this settlement to receive its Elder's proclamation
+      if (Math.hypot(town.tx - ptx, town.ty - pty) > 14) continue;
+
       const fid = this.getTownFaction(town);
       const rep = this.character.factions[fid] ?? 0;
-      if (rep >= 80 && !this.triggeredDecrees.has(town.name)) {
-        this.triggeredDecrees.add(town.name);
-        const elder = this.npcs.find((n) => !n.dead && n.isElder && this.isNpcResidentOfTown(n, town));
-        const rewardGold = 7500;
-        this.character.gold += rewardGold;
-        this.paused = true;
-        this.callbacks.onScriptedEvent?.({
-          type: 'elder_decree',
-          townName: town.name,
-          factionId: fid,
-          elderName: elder?.name ?? `${town.name.split(' ')[0]} Elder`,
-          elderSpriteKey: elder?.spriteKey ?? 'guildmaster',
-          rewardGold,
-          summary: `For your unwavering defense of ${town.name}, the Elder proclaims you Honored Protector before the townfolk and grants a royal stipend of ${formatCurrency(rewardGold)}.`,
-        });
-        break;
+      if (rep < DEFENDER_STIPEND_MIN_REP) continue;
+
+      // Must have ACTUALLY defended this specific village — never grant from unrelated global faction rep!
+      const defStatus = getTownDefenseStatus(town.name, conseq);
+      if (!hasPlayerDefendedTown(town.name, conseq)) continue;
+
+      // Must not be Wanted, Outlaw, or Banished in this settlement
+      const lawRec = this.worldSave.settlementLawState?.[town.name];
+      if (lawRec) {
+        if (lawRec.bountyCopper >= 100) continue;
+        if (lawRec.banishedUntilDay > this.worldSave.day) continue;
       }
+
+      this.triggeredDecrees.add(town.name);
+      conseq.decreeAwardedTowns.push(town.name);
+      const elder = this.npcs.find((n) => !n.dead && n.isElder && this.isNpcResidentOfTown(n, town));
+      const rewardGold = this.isAnimalPlayer() ? 0 : 7500;
+      this.character.gold += rewardGold;
+      this.paused = true;
+      const deedDetail =
+        defStatus.eventsOrQuests > 0 && defStatus.kills > 0
+          ? `(${defStatus.kills} defense score & ${defStatus.eventsOrQuests} local deed${defStatus.eventsOrQuests === 1 ? '' : 's'})`
+          : defStatus.eventsOrQuests > 0
+            ? `(${defStatus.eventsOrQuests} local deed${defStatus.eventsOrQuests === 1 ? '' : 's'} resolved)`
+            : `(${defStatus.kills} threats driven from our walls)`;
+      this.callbacks.onScriptedEvent?.({
+        type: 'elder_decree',
+        townName: town.name,
+        factionId: fid,
+        elderName: elder?.name ?? `${town.name.split(' ')[0]} Elder`,
+        elderSpriteKey: elder?.spriteKey ?? 'guildmaster',
+        rewardGold,
+        summary: `For your proven defense of ${town.name} ${deedDetail}, the Elder proclaims you Honored Protector before the townfolk${rewardGold > 0 ? ` and grants a royal stipend of ${formatCurrency(rewardGold)}` : ''}.`,
+      });
+      break;
     }
   }
 
@@ -19572,7 +20016,14 @@ export class GameSimulation {
     if (!this.worldSave.consequences) {
       this.worldSave.consequences = createDefaultWorldConsequences();
     }
-    return this.worldSave.consequences;
+    const c = this.worldSave.consequences;
+    if (!c.worldBalance) c.worldBalance = createDefaultWorldBalance();
+    if (!Array.isArray(c.worldFlags)) c.worldFlags = [];
+    if (!Array.isArray(c.choiceHistory)) c.choiceHistory = [];
+    if (!c.defendedTownKills || typeof c.defendedTownKills !== 'object') c.defendedTownKills = {};
+    if (!c.defendedTownEvents || typeof c.defendedTownEvents !== 'object') c.defendedTownEvents = {};
+    if (!Array.isArray(c.decreeAwardedTowns)) c.decreeAwardedTowns = [];
+    return c;
   }
 
   public resolveThreefoldEnding(endingId: ThreefoldEndingId): { ok: boolean; message: string } {

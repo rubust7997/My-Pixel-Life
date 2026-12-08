@@ -1678,6 +1678,12 @@ export function createDefaultWorldConsequences(): WorldConsequences {
     crimesCommitted: 0,
     swornPath: null,
     postEndingDay: null,
+    worldBalance: { orderChaos: 0, mercyRuthless: 0, mortalWildborn: 0 },
+    worldFlags: [],
+    choiceHistory: [],
+    defendedTownKills: {},
+    defendedTownEvents: {},
+    decreeAwardedTowns: [],
   };
 }
 
@@ -1748,8 +1754,16 @@ export function getConsequenceProfile(
     recommendedEnding = 'age_of_wildborn';
   }
 
-  const shopPriceMult =
+  const wb = c.worldBalance;
+  const mercyShift = wb?.mercyRuthless ?? 0;
+  const orderShift = wb?.orderChaos ?? 0;
+  const kinShift = wb?.mortalWildborn ?? 0;
+  const wbPriceDelta =
+    mercyShift >= 35 ? -0.08 : mercyShift >= 15 ? -0.04 : mercyShift <= -35 ? 0.1 : mercyShift <= -15 ? 0.05 : 0;
+
+  const baseShopPriceMult =
     alignmentTag === 'tyrant' ? 1.4 : alignmentTag === 'rogue' ? 1.2 : alignmentTag === 'paragon' ? 0.9 : 1.0;
+  const shopPriceMult = Number(Math.max(0.75, Math.min(1.6, baseShopPriceMult + wbPriceDelta)).toFixed(2));
   const guardAlertLevel: ConsequenceProfile['guardAlertLevel'] =
     c.innocentsSlain >= 2 ? 'hostile' : c.innocentsSlain >= 1 || c.livestockPoached >= 2 ? 'watchful' : 'welcoming';
 
@@ -1771,6 +1785,27 @@ export function getConsequenceProfile(
   }
   if (c.duelsWon > 0) {
     consequenceLines.push(`${c.duelsWon} honor duel(s) won without breaking peace.`);
+  }
+  if (Math.abs(orderShift) >= 15) {
+    consequenceLines.push(
+      orderShift > 0
+        ? `World tilts toward Order (+${orderShift}) — steadier roads and calmer patrols.`
+        : `World tilts toward Chaos (${orderShift}) — wilder frontier spawns and bold smugglers.`
+    );
+  }
+  if (Math.abs(mercyShift) >= 15) {
+    consequenceLines.push(
+      mercyShift > 0
+        ? `Merciful deeds (+${mercyShift}) ease market prices and soften stranger distrust.`
+        : `Ruthless methods (${mercyShift}) inflate bounty pay while making villagers wary.`
+    );
+  }
+  if (Math.abs(kinShift) >= 15) {
+    consequenceLines.push(
+      kinShift > 0
+        ? `Mortal Crowns hold sway (+${kinShift}) across frontier settlements.`
+        : `Free Warrens rise (${kinShift}) — monster kin warm faster to your banner.`
+    );
   }
   if (consequenceLines.length === 0) {
     consequenceLines.push('Your ledger is clean — every choice ahead will etch your name into the living world.');

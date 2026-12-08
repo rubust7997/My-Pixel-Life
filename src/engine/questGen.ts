@@ -1,5 +1,31 @@
-import { FactionId, PlayableOriginKind, Quest, QuestCategory, RaceId } from '../types/game';
+import {
+  CharacterGender,
+  FactionId,
+  PlayableOriginKind,
+  Quest,
+  QuestCategory,
+  RaceId,
+  WorldBalance,
+} from '../types/game';
 import { getOriginKindForRace } from './catalog';
+import { FACTION_DETAILS } from './isekaiSaga';
+import {
+  buildQuestResolutionChoices,
+  getHeroAddressTokens,
+  getQuestTierForLevel,
+  getWorldBalanceSummary,
+} from './questConsequences';
+
+export interface QuestHeroContext {
+  playerRace?: RaceId;
+  playerGender?: CharacterGender;
+  playerName?: string;
+  factions?: Partial<Record<FactionId, number>>;
+  allegianceFaction?: FactionId | null;
+  worldBalance?: WorldBalance;
+  bountyCopper?: number;
+  townName?: string;
+}
 
 interface QuestTemplate {
   title: string;
@@ -14,6 +40,8 @@ interface QuestTemplate {
   baseXp: number;
   faction: FactionId;
   repAmount: number;
+  minLevel?: number;
+  minRep?: number;
   soulShards?: number;
   noScaleCount?: boolean;
   allowedOrigins?: PlayableOriginKind[];
@@ -539,6 +567,38 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     noScaleCount: true,
     excludedOrigins: ['animal'],
   },
+  {
+    title: 'Moonless Dead-Drop',
+    giverName: 'Broker Nyx',
+    description: 'Stay unseen and endure an entire night cycle guarding a smuggler dead-drop along the back roads.',
+    category: 'faction',
+    objectiveType: 'survive_night',
+    targetKey: 'night',
+    baseCount: 1,
+    baseGold: 98,
+    baseXp: 195,
+    faction: 'shadow_veil',
+    repAmount: 30,
+    minLevel: 4,
+    noScaleCount: true,
+    excludedOrigins: ['animal'],
+  },
+  {
+    title: 'Cross-Border Contraband Run',
+    giverName: 'Broker Nyx',
+    description: 'Slip through any provincial Waystone Gate to verify patrol timings for our night-runners.',
+    category: 'faction',
+    hintText: 'Pass through any N/S/E/W Waystone Gate on the province border.',
+    objectiveType: 'explore',
+    targetKey: 'any_outer_region',
+    baseCount: 1,
+    baseGold: 112,
+    baseXp: 230,
+    faction: 'shadow_veil',
+    repAmount: 34,
+    minLevel: 6,
+    noScaleCount: true,
+  },
 
   // ---- THE ASHEN ORDER (Glowcaps, Rival Mages, Skeleton Rites) ----
   {
@@ -581,6 +641,20 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
     faction: 'ashen_order',
     repAmount: 28,
     allowedRaces: ['skeleton', 'slime'],
+  },
+  {
+    title: 'Lanterns of the Mire',
+    giverName: 'Brother Vesper',
+    description: 'Gather Night-Moss Herbs from mist-bound hollows so the Coven may rekindle the ward braziers.',
+    category: 'faction',
+    objectiveType: 'gather',
+    targetKey: 'shadow_herb',
+    baseCount: 4,
+    baseGold: 62,
+    baseXp: 120,
+    faction: 'ashen_order',
+    repAmount: 22,
+    minLevel: 2,
   },
   {
     title: 'Sever Rogue Necromancers',
@@ -793,6 +867,93 @@ const OFFLINE_TEMPLATES: QuestTemplate[] = [
   },
 ];
 
+function inferTemplateMinLevel(tpl: QuestTemplate): number {
+  if (tpl.minLevel !== undefined) return tpl.minLevel;
+  if (tpl.objectiveType === 'slay_boss') return 10;
+  if (tpl.objectiveType === 'event' || tpl.objectiveType === 'explore') return 4;
+  if (
+    tpl.targetKey === 'frost_wyvern' ||
+    tpl.targetKey === 'mire_basilisk' ||
+    tpl.targetKey === 'necromancer' ||
+    tpl.targetKey === 'mimic_chest'
+  ) {
+    return 7;
+  }
+  if (
+    tpl.targetKey === 'crypt_knight' ||
+    tpl.targetKey === 'wraith' ||
+    tpl.targetKey === 'orc_brute' ||
+    tpl.targetKey === 'runestone'
+  ) {
+    return 4;
+  }
+  return 1;
+}
+
+function buildTailoredDescription(
+  tpl: QuestTemplate,
+  playerLevel: number,
+  ctx?: QuestHeroContext
+): { description: string; contextNote: string } {
+  const race = ctx?.playerRace ?? 'human';
+  const gender = ctx?.playerGender ?? 'male';
+  const addr = getHeroAddressTokens(race, gender);
+  const fDetail = FACTION_DETAILS[tpl.faction];
+  const fRep = ctx?.factions?.[tpl.faction] ?? 0;
+  const rivalRep = fDetail?.rival ? ctx?.factions?.[fDetail.rival] ?? 0 : 0;
+  const isPledged = ctx?.allegianceFaction === tpl.faction;
+  const tier = getQuestTierForLevel(playerLevel);
+  const balSummary = getWorldBalanceSummary(ctx?.worldBalance);
+
+  let lead = '';
+  if (ctx?.playerRace) {
+    if (fRep < 0 && tpl.faction !== 'shadow_veil') {
+      lead = `Though ${fDetail?.shortName ?? tpl.faction} views you with distrust (${fRep} Rep), ${addr.casual}, completing this may mend your name. `;
+    } else if (isPledged) {
+      lead = `Sworn ${addr.kin} of ${fDetail?.shortName ?? tpl.faction}: `;
+    } else if (fRep >= 80) {
+      lead = `By request for an honored ${addr.raceLabel}, ${addr.honorific}: `;
+    } else if (addr.isMonster && tpl.faction !== 'monster_horde' && tpl.faction !== 'shadow_veil' && tpl.faction !== 'ashen_order') {
+      lead = `Even a ${addr.raceLabel} can earn ${fDetail?.shortName ?? tpl.faction} coin by steady deeds. `;
+    } else if (rivalRep >= 60 && fDetail?.rival) {
+      lead = `We know you've aided ${FACTION_DETAILS[fDetail.rival].shortName}, ${addr.casual}—prove where your loyalties lie. `;
+    } else if (tpl.allowedRaces?.includes(race)) {
+      lead = `Tailored for a ${addr.raceFlavorPrefix}: `;
+    }
+  }
+
+  let balanceTail = '';
+  if (ctx?.worldBalance) {
+    const b = ctx.worldBalance;
+    if (b.orderChaos <= -30 && (tpl.faction === 'guild' || tpl.faction === 'hearthwardens' || tpl.faction === 'dawnblade')) {
+      balanceTail = ' (Urgent: rising frontier chaos raises the stakes.)';
+    } else if (b.mortalWildborn <= -30 && tpl.faction === 'monster_horde') {
+      balanceTail = ' (The free warrens rally behind our growing strength!)';
+    } else if (b.mercyRuthless <= -30 && tpl.faction === 'shadow_veil') {
+      balanceTail = ' (Feared blades draw premium shadow pay.)';
+    }
+  }
+
+  const tags: string[] = [`${tier.label} · Lv.${Math.max(1, inferTemplateMinLevel(tpl))}+`];
+  if (ctx?.playerRace) {
+    tags.push(`${addr.raceLabel} (${gender === 'female' ? 'F' : 'M'})`);
+  }
+  if (ctx?.factions) {
+    tags.push(`${fDetail?.shortName ?? tpl.faction} ${fRep >= 0 ? `+${fRep}` : fRep} Rep`);
+  }
+  if (fDetail?.rival) {
+    tags.push(`Rival: ${FACTION_DETAILS[fDetail.rival].shortName}`);
+  }
+  if (balSummary.eraTag !== 'Fragile Equilibrium') {
+    tags.push(balSummary.eraTag);
+  }
+
+  return {
+    description: `${lead}${tpl.description}${balanceTail}`,
+    contextNote: tags.join(' · '),
+  };
+}
+
 function templateMatchesRace(tpl: QuestTemplate, playerRace?: RaceId): boolean {
   if (!playerRace) {
     // Preserve default full pool when no race filter provided
@@ -810,29 +971,72 @@ function materializeTemplate(
   day: number,
   playerLevel: number,
   salt: number,
-  playerRace?: RaceId
+  playerRace?: RaceId,
+  ctx?: QuestHeroContext
 ): Quest {
+  const effectiveRace = ctx?.playerRace ?? playerRace;
+  const effectiveGender = ctx?.playerGender ?? 'male';
+  const mergedCtx: QuestHeroContext | undefined =
+    ctx || effectiveRace
+      ? {
+          ...ctx,
+          playerRace: effectiveRace,
+          playerGender: effectiveGender,
+        }
+      : undefined;
+
   const scale = 1 + Math.floor((day + playerLevel) / 4) * 0.25;
   const targetCount = tpl.noScaleCount
     ? tpl.baseCount
     : Math.max(1, Math.round(tpl.baseCount * (tpl.objectiveType === 'survive_night' ? 1 : scale)));
-  const isAnimal = playerRace ? getOriginKindForRace(playerRace) === 'animal' : false;
+  const isAnimal = effectiveRace ? getOriginKindForRace(effectiveRace) === 'animal' : false;
+  const balSummary = getWorldBalanceSummary(mergedCtx?.worldBalance);
+  const fRep = mergedCtx?.factions?.[tpl.faction] ?? 0;
+  const standingBonus = fRep >= 150 ? 1.2 : fRep >= 80 ? 1.12 : fRep >= 30 ? 1.05 : 1.0;
+  const minLv = inferTemplateMinLevel(tpl);
+  const tier = getQuestTierForLevel(Math.max(playerLevel, minLv));
+  const { description, contextNote } = buildTailoredDescription(tpl, playerLevel, mergedCtx);
+  const repAmount = Math.round(
+    tpl.repAmount * (mergedCtx?.allegianceFaction === tpl.faction ? 1.15 : 1)
+  );
+
+  const choices = buildQuestResolutionChoices({
+    factionId: tpl.faction,
+    objectiveType: tpl.objectiveType,
+    title: tpl.title,
+    giverName: tpl.giverName,
+    townName: mergedCtx?.townName ?? FACTION_DETAILS[tpl.faction]?.seat.split('&')[0].trim(),
+    baseRep: repAmount,
+    playerRace: effectiveRace ?? 'human',
+    playerGender: effectiveGender,
+    isNpcPersonal: false,
+  });
+
   return {
     id: `q_off_${Date.now().toString(36)}_${salt}_${Math.random().toString(36).slice(2, 5)}`,
     title: tpl.title,
     giverName: tpl.giverName,
-    description: tpl.description,
+    giverTownName: mergedCtx?.townName,
+    description,
     category: tpl.category,
     factionId: tpl.faction,
-    hintText: tpl.hintText,
+    minLevel: minLv,
+    minRep: tpl.minRep,
+    tierLabel: tier.label,
+    contextNote,
+    hintText: tpl.hintText ?? 'Complete the objective, then choose how to resolve it in your Journal (M) to shape World Balance.',
     objectiveType: tpl.objectiveType,
     targetKey: tpl.targetKey,
     targetCount,
     progress: 0,
-    rewardGold: isAnimal || tpl.baseGold === 0 ? 0 : Math.max(1000, Math.round(tpl.baseGold * 48 * scale)),
+    rewardGold:
+      isAnimal || tpl.baseGold === 0
+        ? 0
+        : Math.max(1000, Math.round(tpl.baseGold * 48 * scale * standingBonus * balSummary.bountyGoldMult)),
     rewardXp: Math.round(tpl.baseXp * scale * (isAnimal ? 1.18 : 1)),
     rewardSoulShards: tpl.soulShards ?? (isAnimal ? 1 : undefined),
-    rewardRep: { faction: tpl.faction, amount: tpl.repAmount },
+    rewardRep: { faction: tpl.faction, amount: repAmount },
+    choices,
     completed: false,
     claimed: false,
   };
@@ -842,13 +1046,24 @@ export function generateOfflineQuests(
   day: number,
   playerLevel: number,
   count = 3,
-  playerRace?: RaceId
+  playerRace?: RaceId,
+  ctx?: QuestHeroContext
 ): Quest[] {
-  const matching = OFFLINE_TEMPLATES.filter((t) => templateMatchesRace(t, playerRace));
-  const raceSpecials = playerRace
-    ? matching.filter((t) => t.allowedRaces?.includes(playerRace) || t.allowedOrigins?.includes(getOriginKindForRace(playerRace)))
+  const effectiveRace = ctx?.playerRace ?? playerRace;
+  const matching = OFFLINE_TEMPLATES.filter(
+    (t) => templateMatchesRace(t, effectiveRace) && inferTemplateMinLevel(t) <= playerLevel + 3
+  );
+  const baseMatching =
+    matching.length >= count ? matching : OFFLINE_TEMPLATES.filter((t) => templateMatchesRace(t, effectiveRace));
+
+  const raceSpecials = effectiveRace
+    ? baseMatching.filter(
+        (t) =>
+          t.allowedRaces?.includes(effectiveRace) ||
+          t.allowedOrigins?.includes(getOriginKindForRace(effectiveRace))
+      )
     : [];
-  const generalPool = matching.filter((t) => !raceSpecials.includes(t));
+  const generalPool = baseMatching.filter((t) => !raceSpecials.includes(t));
 
   const out: Quest[] = [];
   const workingSpecials = [...raceSpecials];
@@ -858,14 +1073,14 @@ export function generateOfflineQuests(
   if (workingSpecials.length > 0 && count > 0) {
     const idx = Math.floor(Math.random() * workingSpecials.length);
     const tpl = workingSpecials.splice(idx, 1)[0];
-    out.push(materializeTemplate(tpl, day, playerLevel, 0, playerRace));
+    out.push(materializeTemplate(tpl, day, playerLevel, 0, effectiveRace, ctx));
   }
 
   const combined = [...workingSpecials, ...workingGeneral];
   for (let i = out.length; i < count && combined.length > 0; i++) {
     const idx = Math.floor(Math.random() * combined.length);
     const tpl = combined.splice(idx, 1)[0];
-    out.push(materializeTemplate(tpl, day, playerLevel, i, playerRace));
+    out.push(materializeTemplate(tpl, day, playerLevel, i, effectiveRace, ctx));
   }
   return out;
 }
@@ -875,21 +1090,115 @@ export function generateFactionQuest(
   day: number,
   playerLevel: number,
   excludeTitles: string[] = [],
-  playerRace?: RaceId
+  playerRace?: RaceId,
+  ctx?: QuestHeroContext,
+  preferredTitle?: string
 ): Quest {
+  const effectiveRace = ctx?.playerRace ?? playerRace;
   const matching = OFFLINE_TEMPLATES.filter(
-    (t) => t.faction === factionId && templateMatchesRace(t, playerRace)
+    (t) => t.faction === factionId && templateMatchesRace(t, effectiveRace)
   );
   const fallbackFaction = OFFLINE_TEMPLATES.filter((t) => t.faction === factionId);
   const basePool = matching.length > 0 ? matching : fallbackFaction;
-  const fresh = basePool.filter((t) => !excludeTitles.includes(t.title));
-  const pool = fresh.length > 0 ? fresh : basePool.length > 0 ? basePool : OFFLINE_TEMPLATES;
+
+  if (preferredTitle) {
+    const exact = basePool.find((t) => t.title === preferredTitle);
+    if (exact) {
+      return {
+        ...materializeTemplate(exact, day, playerLevel, Math.floor(Math.random() * 999), effectiveRace, ctx),
+        category: 'faction',
+        factionId,
+      };
+    }
+  }
+
+  const levelFit = basePool.filter((t) => inferTemplateMinLevel(t) <= playerLevel + 2);
+  const sizedPool = levelFit.length > 0 ? levelFit : basePool;
+  const fresh = sizedPool.filter((t) => !excludeTitles.includes(t.title));
+  const pool = fresh.length > 0 ? fresh : sizedPool.length > 0 ? sizedPool : OFFLINE_TEMPLATES;
   const tpl = pool[Math.floor(Math.random() * pool.length)];
   return {
-    ...materializeTemplate(tpl, day, playerLevel, Math.floor(Math.random() * 999), playerRace),
+    ...materializeTemplate(tpl, day, playerLevel, Math.floor(Math.random() * 999), effectiveRace, ctx),
     category: 'faction',
     factionId,
   };
+}
+
+export interface FactionBoardEntry {
+  quest: Quest;
+  locked: boolean;
+  lockReason?: string;
+  alreadyActive: boolean;
+  isRedemption?: boolean;
+}
+
+/**
+ * Returns the full browsable quest slate tailored for a specific faction,
+ * taking into account the hero's level, race, gender, standing, allegiance, and world balance.
+ */
+export function getFactionQuestBoard(
+  factionId: FactionId,
+  day: number,
+  playerLevel: number,
+  ctx?: QuestHeroContext,
+  activeTitles: string[] = []
+): FactionBoardEntry[] {
+  const effectiveRace = ctx?.playerRace;
+  const fRep = ctx?.factions?.[factionId] ?? 0;
+  const matching = OFFLINE_TEMPLATES.filter(
+    (t) => t.faction === factionId && templateMatchesRace(t, effectiveRace)
+  );
+  const fallback = OFFLINE_TEMPLATES.filter((t) => t.faction === factionId);
+  const pool = matching.length > 0 ? matching : fallback;
+
+  const sorted = [...pool].sort((a, b) => inferTemplateMinLevel(a) - inferTemplateMinLevel(b));
+
+  const entries: FactionBoardEntry[] = sorted.map((tpl, idx) => {
+    const minLv = inferTemplateMinLevel(tpl);
+    const isApex = tpl.objectiveType === 'slay_boss';
+    const requiredRep = tpl.minRep ?? (isApex ? 30 : 0);
+    const alreadyActive = activeTitles.includes(tpl.title);
+    const isRedemption = fRep < 0 && minLv <= 4 && !isApex;
+
+    let locked = false;
+    let lockReason: string | undefined;
+    if (playerLevel < minLv) {
+      locked = true;
+      lockReason = `Requires Lv.${minLv}`;
+    } else if (fRep < 0 && !isRedemption && factionId !== 'shadow_veil') {
+      locked = true;
+      lockReason = `Hostile (${fRep} Rep) — complete a low-tier redemption task first`;
+    } else if (requiredRep > 0 && fRep < requiredRep) {
+      locked = true;
+      lockReason = `Requires Friendly (${requiredRep}+ Rep)`;
+    }
+
+    const q = {
+      ...materializeTemplate(tpl, day, playerLevel, idx, effectiveRace, ctx),
+      id: `preview_${factionId}_${idx}_${tpl.title.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+      category: 'faction' as QuestCategory,
+      factionId,
+      minLevel: minLv,
+      minRep: requiredRep,
+    };
+
+    return {
+      quest: q,
+      locked,
+      lockReason,
+      alreadyActive,
+      isRedemption,
+    };
+  });
+
+  // Always guarantee at least 1 unlocked redemption contract if hostile
+  if (fRep < 0 && entries.length > 0 && entries.every((e) => e.locked)) {
+    entries[0].locked = false;
+    entries[0].lockReason = undefined;
+    entries[0].isRedemption = true;
+  }
+
+  return entries;
 }
 
 export function getQuestTemplateCount(): number {

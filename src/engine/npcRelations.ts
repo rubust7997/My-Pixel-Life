@@ -209,6 +209,9 @@ export function getOrInitRelationship(
     romanceToday: 0,
     lastInteractionDay: day,
     metDay: day,
+    introduced: false,
+    rememberedDeeds: [],
+    questsCompletedForNpc: 0,
   };
   relations[npc.id] = created;
   return created;

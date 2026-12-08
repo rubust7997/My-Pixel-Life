@@ -26,6 +26,7 @@ import {
   THREEFOLD_ENDINGS,
 } from '../engine/isekaiSaga';
 import { ALL_LANGUAGE_IDS, getComprehensionTier, LANGUAGE_META } from '../engine/languages';
+import { formatBalanceShiftTags, getWorldBalanceSummary } from '../engine/questConsequences';
 import { CoinAmount } from './CoinAmount';
 import {
   PixelCornerRivets,
@@ -73,7 +74,7 @@ interface JournalPauseModalProps {
   onToggleMute?: () => void;
   musicEnabled?: boolean;
   onToggleMusic?: () => void;
-  onClaimQuest: (questId: string) => void;
+  onClaimQuest: (questId: string, choiceId?: string) => void;
   onGenerateOfflineQuest: () => void;
   onSaveGame: () => void;
   onReplayIntro?: () => void;
@@ -141,6 +142,10 @@ export function JournalPauseModal({
   const postWorld = useMemo(
     () => getPostEndingWorldState(threefoldEnding, consequences),
     [threefoldEnding, consequences]
+  );
+  const balanceSummary = useMemo(
+    () => getWorldBalanceSummary(consequences?.worldBalance),
+    [consequences?.worldBalance]
   );
 
   const activeQuests = useMemo(
@@ -541,6 +546,54 @@ export function JournalPauseModal({
                         <li key={idx}>• {line}</li>
                       ))}
                     </ul>
+                    {/* 3-Axis World Balance Ledger */}
+                    <div className="pt-1.5 mt-1 border-t border-[#7c5c32]/50 space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px] font-display font-bold text-[#4a2610]">
+                        <span>World Balance</span>
+                        <span className="font-mono-tabular text-[#6e1a17]">{balanceSummary.eraTag}</span>
+                      </div>
+                      <div className="space-y-1 text-[9px] font-mono-tabular text-[#3d2815]">
+                        {[
+                          { left: 'Chaos', right: 'Order', val: balanceSummary.balance.orderChaos, label: balanceSummary.orderLabel },
+                          { left: 'Ruthless', right: 'Mercy', val: balanceSummary.balance.mercyRuthless, label: balanceSummary.mercyLabel },
+                          { left: 'Wildborn', right: 'Mortal', val: balanceSummary.balance.mortalWildborn, label: balanceSummary.kinLabel },
+                        ].map((ax) => {
+                          const pos = Math.round(((ax.val + 100) / 200) * 100);
+                          return (
+                            <div key={ax.left} className="space-y-0.5">
+                              <div className="flex justify-between">
+                                <span>{ax.left}</span>
+                                <span className="font-semibold">
+                                  {ax.label} ({ax.val > 0 ? `+${ax.val}` : ax.val})
+                                </span>
+                                <span>{ax.right}</span>
+                              </div>
+                              <div className="h-2 bg-[#b99b6a] border border-[#5c4022] relative">
+                                <div className="absolute left-1/2 top-0 bottom-0 w-px bg-[#5c4022]/70" />
+                                <div
+                                  className="absolute top-[-1px] bottom-[-1px] w-2 bg-[#6e1a17] border border-[#f5e7c6]"
+                                  style={{ left: `calc(${pos}% - 4px)` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {consequences?.choiceHistory && consequences.choiceHistory.length > 0 && (
+                        <div className="pt-1 space-y-0.5">
+                          <div className="text-[9px] font-display font-bold uppercase tracking-wider text-[#5c3518]">
+                            Recent Decisions
+                          </div>
+                          {consequences.choiceHistory.slice(0, 4).map((rec, rIdx) => (
+                            <div key={rIdx} className="text-[9px] text-[#352212] leading-snug bg-[#f5e7c6]/50 border border-[#8c6b3f]/60 px-1.5 py-0.5">
+                              <span className="font-semibold text-[#5c2b10]">Day {rec.day} · {rec.questTitle}:</span>{' '}
+                              {rec.choiceLabel}
+                              {rec.summary ? <span className="text-[#61472c]"> ({rec.summary})</span> : null}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                     {postWorld.active && (
                       <div className="mt-1 pt-1.5 border-t border-[#7c5c32]/50 space-y-1">
                         <div className="text-[10px] font-display font-bold text-[#1f5e32]">
@@ -1023,6 +1076,14 @@ export function JournalPauseModal({
                   {selectedQuest.description.slice(1)}
                 </p>
 
+                {(selectedQuest.contextNote || selectedQuest.giverTownName) && (
+                  <div className="clear-both text-[10px] font-mono-tabular text-[#5c3b1e] bg-[#d6be93]/55 border border-[#8c6b3f]/65 px-2.5 py-1">
+                    <span className="font-bold">Issuer:</span> {selectedQuest.giverName}
+                    {selectedQuest.giverTownName ? ` (${selectedQuest.giverTownName})` : ''}
+                    {selectedQuest.contextNote ? ` · ${selectedQuest.contextNote}` : ''}
+                  </div>
+                )}
+
                 {selectedQuest.hintText && (
                   <p className="clear-both text-xs italic text-[#593c20] border-l-2 border-[#8c6534] pl-2.5 leading-relaxed">
                     {selectedQuest.hintText}
@@ -1054,12 +1115,14 @@ export function JournalPauseModal({
                 {/* Stipend & Honor Ledger */}
                 <div className="border-t border-b border-[#8c6b3f]/55 py-3 space-y-1.5">
                   <div className="font-display text-xs font-bold text-[#4a3018]">
-                    Stipend &amp; Honors
+                    Base Stipend &amp; Honors
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-tabular text-[#2a1b0e]">
-                    <span className="inline-flex items-center gap-1 bg-[#2b1d12] px-2 py-0.5 border border-[#7c5c32]">
-                      <CoinAmount copper={selectedQuest.rewardGold} />
-                    </span>
+                    {selectedQuest.rewardGold > 0 && (
+                      <span className="inline-flex items-center gap-1 bg-[#2b1d12] px-2 py-0.5 border border-[#7c5c32]">
+                        <CoinAmount copper={selectedQuest.rewardGold} />
+                      </span>
+                    )}
                     <span className="font-semibold text-[#5e3a10]">+{selectedQuest.rewardXp} Experience</span>
                     {selectedQuest.rewardSoulShards ? (
                       <span className="font-semibold text-[#5c2575]">
@@ -1077,20 +1140,125 @@ export function JournalPauseModal({
                   </div>
                 </div>
 
-                {/* Claim Action */}
+                {/* Claim Action — Branching Resolution Choices when present */}
                 {selectedQuest.completed && !selectedQuest.claimed && (
-                  <button
-                    type="button"
-                    onClick={() => onClaimQuest(selectedQuest.id)}
-                    className="rpg-btn-emerald w-full py-2.5 px-4 text-xs font-display font-bold tracking-wide cursor-pointer inline-flex items-center justify-center gap-2"
-                  >
-                    <PixelWaxSeal variant="gold" size={18} />
-                    Seal &amp; Claim Bounty
-                  </button>
+                  selectedQuest.choices && selectedQuest.choices.length > 0 ? (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="font-display text-xs font-bold text-[#4a1c12]">
+                          Choose Resolution &amp; Consequence
+                        </span>
+                        {selectedQuest.returnToGiver && selectedQuest.giverNpcId && (
+                          <span className="text-[10px] font-mono-tabular text-[#1f5430]">
+                            Tip: Return to {selectedQuest.giverName} for +4 bonus trust
+                          </span>
+                        )}
+                      </div>
+                      <div className="space-y-1.5">
+                        {selectedQuest.choices.map((ch) => {
+                          const balTags = formatBalanceShiftTags(ch.balanceShift);
+                          const repTags = Object.entries(ch.repDeltas ?? {})
+                            .filter(([, d]) => Boolean(d))
+                            .map(([fid, d]) => {
+                              const short = FACTION_DETAILS[fid as FactionId]?.shortName ?? fid;
+                              return `${(d as number) > 0 ? `+${d}` : d} ${short}`;
+                            });
+                          const estGold = Math.round(selectedQuest.rewardGold * (ch.goldMult ?? 1));
+                          const toneBorder =
+                            ch.tone === 'noble'
+                              ? 'border-[#2f6e3f] bg-[#e6f0e1]/80 hover:bg-[#d8ebd0]'
+                              : ch.tone === 'shadow'
+                                ? 'border-[#7a2420] bg-[#eed7d2]/80 hover:bg-[#e8c6be]'
+                                : ch.tone === 'kindred' || ch.tone === 'wild'
+                                  ? 'border-[#4c6e26] bg-[#e8edd6]/80 hover:bg-[#dce6c2]'
+                                  : 'border-[#7c5c32] bg-[#f5e7c6]/80 hover:bg-[#ebdab0]';
+                          return (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              onClick={() => onClaimQuest(selectedQuest.id, ch.id)}
+                              className={`w-full text-left p-2.5 border-2 transition-colors cursor-pointer space-y-1 ${toneBorder}`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-display text-xs font-bold text-[#24150a]">
+                                  {ch.label}
+                                </span>
+                                <span className="text-[10px] font-mono-tabular font-semibold text-[#4a3018] whitespace-nowrap">
+                                  {selectedQuest.rewardGold > 0
+                                    ? `${Math.round((ch.goldMult ?? 1) * 100)}% coin`
+                                    : `${Math.round((ch.xpMult ?? 1) * 100)}% XP`}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-[#3b2616] leading-snug">{ch.summary}</p>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-mono-tabular text-[#4f341b]">
+                                {selectedQuest.rewardGold > 0 && estGold !== selectedQuest.rewardGold && (
+                                  <span className="bg-[#2b1d12] px-1.5 py-0.2 border border-[#7c5c32] inline-flex items-center">
+                                    <CoinAmount copper={estGold} />
+                                  </span>
+                                )}
+                                {repTags.map((rt, i) => (
+                                  <span
+                                    key={i}
+                                    className={rt.startsWith('-') ? 'text-[#8a1c19] font-semibold' : 'text-[#1e542e] font-semibold'}
+                                  >
+                                    {rt}
+                                  </span>
+                                ))}
+                                {balTags.map((bt, i) => (
+                                  <span key={`b_${i}`} className="text-[#5c2b10]">
+                                    [{bt}]
+                                  </span>
+                                ))}
+                                {ch.npcAffinityDelta ? (
+                                  <span className={ch.npcAffinityDelta < 0 ? 'text-[#8a1c19]' : 'text-[#1e542e]'}>
+                                    {ch.npcAffinityDelta > 0 ? `+${ch.npcAffinityDelta}` : ch.npcAffinityDelta} NPC trust
+                                  </span>
+                                ) : null}
+                                {ch.bountyDelta && ch.bountyDelta < 0 ? (
+                                  <span className="text-[#1e542e] font-semibold">
+                                    {ch.bountyDelta}c bounty
+                                  </span>
+                                ) : null}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onClaimQuest(selectedQuest.id)}
+                      className="rpg-btn-emerald w-full py-2.5 px-4 text-xs font-display font-bold tracking-wide cursor-pointer inline-flex items-center justify-center gap-2"
+                    >
+                      <PixelWaxSeal variant="gold" size={18} />
+                      Seal &amp; Claim Bounty
+                    </button>
+                  )
+                )}
+                {!selectedQuest.completed && !selectedQuest.claimed && selectedQuest.choices && selectedQuest.choices.length > 0 && (
+                  <div className="text-[11px] text-[#593c20] bg-[#d6be93]/40 border border-[#8c6b3f]/50 px-2.5 py-1.5">
+                    <span className="font-display font-bold text-[#3d2410]">Consequences Await:</span>{' '}
+                    When completed, choose from {selectedQuest.choices.length} branching outcomes that shift faction rivalries, NPC trust, and World Balance.
+                  </div>
                 )}
                 {selectedQuest.claimed && (
-                  <div className="text-xs font-mono-tabular text-[#1e542e] font-semibold">
-                    Stipend paid in full and entered into the Bastion rolls.
+                  <div className="p-2.5 bg-[#e6eedf]/75 border border-[#3d7a50] space-y-1 text-xs">
+                    <div className="font-mono-tabular text-[#1e542e] font-semibold">
+                      {selectedQuest.chosenResolutionLabel
+                        ? `Sealed · Choice: ${selectedQuest.chosenResolutionLabel}`
+                        : 'Stipend paid in full and entered into the Bastion rolls.'}
+                    </div>
+                    {selectedQuest.chosenEpilogue && (
+                      <p className="text-[11px] italic text-[#2c1c10] leading-snug">
+                        &ldquo;{selectedQuest.chosenEpilogue}&rdquo;
+                      </p>
+                    )}
+                    {selectedQuest.worldImpactSummary && (
+                      <div className="text-[10px] font-mono-tabular text-[#4a321c]">
+                        Impact: {selectedQuest.worldImpactSummary}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
