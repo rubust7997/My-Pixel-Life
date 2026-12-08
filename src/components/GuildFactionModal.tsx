@@ -16,6 +16,13 @@ import {
 } from '../engine/isekaiSaga';
 import { getFactionQuestBoard } from '../engine/questGen';
 import { getWorldBalanceSummary } from '../engine/questConsequences';
+import {
+  getComprehensionTier,
+  getFactionLanguage,
+  LANGUAGE_META,
+  normalizeLanguageMap,
+  translateCompactSpeech,
+} from '../engine/languages';
 import { CoinAmount } from './CoinAmount';
 import { PixelCornerRivets, PixelFiligreeRule, PixelHudIcon, PixelWaxSeal } from './MedievalChrome';
 
@@ -59,6 +66,10 @@ export function GuildFactionModal({
   const [selectedBoardFaction, setSelectedBoardFaction] = useState<FactionId | null>(null);
   const [contractNotice, setContractNotice] = useState<string | null>(null);
 
+  const playerLangs = useMemo(
+    () => normalizeLanguageMap(character.race, character.languages),
+    [character.race, character.languages]
+  );
   const rankLabel = getGuildRankLabel(character.guildPoints);
   const activeAllegiance = character.allegianceFaction
     ? FACTION_DETAILS[character.allegianceFaction] ?? null
@@ -232,6 +243,10 @@ export function GuildFactionModal({
           {selectedBoardFaction && (() => {
             const fd = FACTION_DETAILS[selectedBoardFaction];
             const fRep = character.factions[selectedBoardFaction] ?? 0;
+            const boardLangId = getFactionLanguage(selectedBoardFaction);
+            const boardLangMeta = LANGUAGE_META[boardLangId];
+            const boardFluency = playerLangs[boardLangId] ?? 0;
+            const boardComp = getComprehensionTier(boardFluency);
             const activeCount = activeQuests.filter(
               (q) => !q.claimed && q.category === 'faction' && q.factionId === selectedBoardFaction
             ).length;
@@ -242,9 +257,18 @@ export function GuildFactionModal({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3e2f1f] pb-2.5">
                   <div>
-                    <div className="font-display text-sm font-bold flex items-center gap-2" style={{ color: fd.accentColor }}>
+                    <div className="font-display text-sm font-bold flex flex-wrap items-center gap-2" style={{ color: fd.accentColor }}>
                       <ScrollText className="w-4 h-4" />
-                      {fd.name} · Available Contracts
+                      <span>{fd.name} · Available Contracts</span>
+                      <span
+                        className="px-1.5 py-0.5 text-[10px] font-mono-tabular font-semibold border bg-[#120d09]"
+                        style={{
+                          color: boardFluency >= 85 ? '#87d699' : boardFluency >= 50 ? '#f2cf78' : '#f0a76a',
+                          borderColor: boardFluency >= 85 ? '#3d7a50' : boardFluency >= 50 ? '#8c6e2f' : '#8c5328',
+                        }}
+                      >
+                        Written in {boardLangMeta.name} · {boardFluency}% {boardComp.label}
+                      </span>
                     </div>
                     <p className="text-[11px] text-[#bfa989] font-mono-tabular mt-0.5">
                       Holding {activeCount} / 2 active · Standing: {fRep} Rep ({getFactionRankTitle(selectedBoardFaction, fRep)})
@@ -255,6 +279,11 @@ export function GuildFactionModal({
                         </>
                       )}
                     </p>
+                    {boardFluency < 50 && (
+                      <p className="text-[10px] italic text-[#d4b079] mt-1">
+                        Some contract prose is obscured — buy a {boardLangMeta.shortName} Phrasebook at any stall or open Journal (M) → Study Desk.
+                      </p>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -269,6 +298,10 @@ export function GuildFactionModal({
                   {selectedBoardEntries.map((entry) => {
                     const q = entry.quest;
                     const disabled = entry.locked || entry.alreadyActive || activeCount >= 2;
+                    const displayDesc =
+                      boardFluency < 85
+                        ? translateCompactSpeech(q.description, boardLangId, boardFluency).text
+                        : q.description;
                     return (
                       <div
                         key={q.id}
@@ -292,7 +325,7 @@ export function GuildFactionModal({
                               Redemption Path — unlocks trust while hostile
                             </div>
                           )}
-                          <p className="text-[11px] text-[#d6cab3] leading-snug">{q.description}</p>
+                          <p className="text-[11px] text-[#d6cab3] leading-snug">{displayDesc}</p>
                           {q.contextNote && (
                             <div className="text-[10px] font-mono-tabular text-[#a89275]">
                               {q.contextNote}
@@ -466,6 +499,18 @@ export function GuildFactionModal({
                         </p>
                         <div className="text-[10px] font-mono-tabular text-[#cbb692] mt-0.5 truncate">
                           Rank: <span style={{ color: f.accentColor }}>{rankTitle}</span>
+                          {(() => {
+                            const fl = getFactionLanguage(f.id);
+                            const fFlu = playerLangs[fl] ?? 0;
+                            return (
+                              <span
+                                className="ml-1.5"
+                                style={{ color: fFlu >= 85 ? '#87d699' : fFlu >= 50 ? '#f2cf78' : '#f0a76a' }}
+                              >
+                                · {LANGUAGE_META[fl].shortName} {fFlu}%
+                              </span>
+                            );
+                          })()}
                         </div>
                       </div>
                       <PixelWaxSeal variant={f.sealVariant} size={28} title={f.name} />

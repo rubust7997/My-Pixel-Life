@@ -100,11 +100,17 @@ export function getConsumableTimingMeta(
   accentColor: string;
 } {
   if (opts.isRecipeBook) {
+    const isPhrasebook = itemId.startsWith('phrasebook_');
+    const isMasterTome = itemId.startsWith('tome_');
     return {
       kind: 'study',
-      durationSec: 2.6,
-      label: `Studying ${itemName}...`,
-      accentColor: '#f7d66d',
+      durationSec: isPhrasebook ? 1.6 : isMasterTome ? 3.6 : 2.6,
+      label: isPhrasebook
+        ? `Reviewing ${itemName}...`
+        : isMasterTome
+          ? `Deciphering ${itemName}...`
+          : `Studying ${itemName}...`,
+      accentColor: isMasterTome ? '#c99df2' : '#f7d66d',
     };
   }
 

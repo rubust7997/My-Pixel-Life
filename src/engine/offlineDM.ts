@@ -8,7 +8,19 @@ import {
   getNpcProfileSummary,
   getQuestionDeckForNpc,
 } from './npcChatEngine';
-import { getNpcSpokenLanguage, LANGUAGE_META, translateTextForLanguageFluency } from './languages';
+import { getNpcSpokenLanguage, LANGUAGE_META, LANGUAGE_STUDY_ITEMS, translateTextForLanguageFluency } from './languages';
+
+function bookVendorEntry(id: string, maxCount = 2): ProfessionTradeItem {
+  const b = LANGUAGE_STUDY_ITEMS[id];
+  return {
+    id: b.id,
+    label: b.name,
+    baseCost: b.baseCopper,
+    defaultCount: 1,
+    maxCount,
+    summary: `+${b.fluencyGain}% ${LANGUAGE_META[b.languageId].shortName} (to ${b.maxFluency}%) · +${b.studyCharges} Prep`,
+  };
+}
 
 export { classifyChatIntent, getElderRavenPrompts, getNpcProfileSummary, getQuestionDeckForNpc };
 
@@ -166,9 +178,14 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'runestone', label: 'Runestone Shard', baseCost: 2600, defaultCount: 1, maxCount: 3, summary: 'Runic ward stone' },
       { id: 'mana_vial', label: 'Aether Vial', baseCost: 2800, defaultCount: 1, maxCount: 3, summary: 'Restores +55 Mana' },
       { id: 'glowcap_elixir', label: 'Glowcap Elixir', baseCost: 3200, defaultCount: 1, maxCount: 2, summary: 'Restores +75 Mana & +25 HP' },
-      { id: 'primer_ashen', label: 'Ashen Cant Grimoire', baseCost: 1800, defaultCount: 1, maxCount: 2, summary: '+22% Ashen Cant fluency' },
-      { id: 'primer_wildborn', label: 'Warren Pictograph Scroll', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Warrenspeak fluency' },
-      { id: 'primer_common', label: 'Crown Common Lexicon', baseCost: 1500, defaultCount: 1, maxCount: 2, summary: '+22% Crown Common fluency' },
+      bookVendorEntry('phrasebook_ashen', 3),
+      bookVendorEntry('phrasebook_wildborn', 3),
+      bookVendorEntry('phrasebook_common', 3),
+      bookVendorEntry('primer_ashen', 2),
+      bookVendorEntry('primer_wildborn', 2),
+      bookVendorEntry('primer_common', 2),
+      bookVendorEntry('tome_ashen', 1),
+      bookVendorEntry('tome_wildborn', 1),
     ];
   }
 
@@ -204,6 +221,8 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'repair_kit', label: 'Field Repair Kit', baseCost: 2600, defaultCount: 1, maxCount: 2, summary: 'Restores gear & structures in the field' },
       { id: 'iron_lantern', label: 'Wrought Iron Lantern', baseCost: 2400, defaultCount: 1, maxCount: 2, summary: 'Stormproof brass & iron light' },
       { id: 'smithing_codex', label: 'Guild Smithing Codex', baseCost: 4400, defaultCount: 1, maxCount: 1, summary: 'Teaches Iron Hardware, Lanterns & Traps' },
+      bookVendorEntry('phrasebook_dwarvish', 3),
+      bookVendorEntry('primer_dwarvish', 2),
     ];
   }
 
@@ -221,6 +240,10 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'meat_pie', label: 'Savory Meat Pie', baseCost: 2400, defaultCount: 1, maxCount: 3, summary: 'Golden pastry supper' },
       { id: 'cookbook_bakery', label: 'Hearth & Oven Cookbook', baseCost: 3400, defaultCount: 1, maxCount: 1, summary: 'Teaches Honey Cake, Pastries & Pottage' },
       { id: 'manual_brewing', label: "Cooper's Brewing Manual", baseCost: 3800, defaultCount: 1, maxCount: 1, summary: 'Teaches Tavern Ale, Mead & Cider' },
+      bookVendorEntry('phrasebook_common', 3),
+      bookVendorEntry('phrasebook_elvish', 2),
+      bookVendorEntry('phrasebook_dwarvish', 2),
+      bookVendorEntry('phrasebook_wildborn', 2),
     ];
   }
 
@@ -275,6 +298,9 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'mandrake_seed', label: 'Mandrake Spores', baseCost: 1200, defaultCount: 2, maxCount: 4, summary: 'Grow rare arcane mandrake' },
       { id: 'apothecary_bench', label: 'Apothecary Herb Bench', baseCost: 2800, defaultCount: 1, maxCount: 1, summary: 'Compounds poultices at home' },
       { id: 'herbal_compendium', label: 'Monastery Herbal Compendium', baseCost: 4000, defaultCount: 1, maxCount: 1, summary: 'Teaches Salves, Draughts & Poultices' },
+      bookVendorEntry('phrasebook_elvish', 3),
+      bookVendorEntry('primer_elvish', 2),
+      bookVendorEntry('phrasebook_ashen', 2),
     ];
   }
 
@@ -317,6 +343,9 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'cured_jerky', label: 'Smoked Trail Jerky', baseCost: 1600, defaultCount: 1, maxCount: 4, summary: '24-day smoked trail rations' },
       { id: 'warmth_balm', label: 'Tallow Warmth Balm', baseCost: 1400, defaultCount: 1, maxCount: 3, summary: 'Guards against frost & sleet' },
       { id: 'campfire', label: 'Campfire Kit', baseCost: 1000, defaultCount: 1, maxCount: 2, summary: 'Stone-ringed fire for cooking & warmth' },
+      bookVendorEntry('phrasebook_beast', 3),
+      bookVendorEntry('primer_beast', 2),
+      bookVendorEntry('phrasebook_wildborn', 2),
     ];
   }
 
@@ -426,12 +455,24 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'glowcap_mushroom', label: 'Glowcap Shroom', baseCost: 1200, defaultCount: 2, maxCount: 4, summary: 'Luminous mana fungus' },
       { id: 'glowcap_elixir', label: 'Glowcap Elixir', baseCost: 3200, defaultCount: 1, maxCount: 2, summary: 'Restores +75 Mana & +25 HP' },
       { id: 'mana_vial', label: 'Aether Vial', baseCost: 2800, defaultCount: 1, maxCount: 3, summary: 'Restores +55 Mana' },
-      { id: 'primer_common', label: 'Crown Common Lexicon', baseCost: 1400, defaultCount: 1, maxCount: 2, summary: '+22% Crown Common fluency' },
-      { id: 'primer_elvish', label: 'Sylvan Elvish Leaf-Codex', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Sylvan Elvish fluency' },
-      { id: 'primer_dwarvish', label: 'Khazad Stone-Primer', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Khazad Runetongue fluency' },
-      { id: 'primer_wildborn', label: 'Warren Pictograph Scroll', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Warrenspeak fluency' },
-      { id: 'primer_ashen', label: 'Ashen Cant Grimoire', baseCost: 1800, defaultCount: 1, maxCount: 2, summary: '+22% Ashen Cant fluency' },
-      { id: 'primer_beast', label: 'Beast-Track & Scent Notes', baseCost: 1500, defaultCount: 1, maxCount: 2, summary: '+22% Primal Beast-Speech fluency' },
+      bookVendorEntry('phrasebook_common', 3),
+      bookVendorEntry('phrasebook_elvish', 3),
+      bookVendorEntry('phrasebook_dwarvish', 3),
+      bookVendorEntry('phrasebook_wildborn', 3),
+      bookVendorEntry('phrasebook_ashen', 3),
+      bookVendorEntry('phrasebook_beast', 3),
+      bookVendorEntry('primer_common', 2),
+      bookVendorEntry('primer_elvish', 2),
+      bookVendorEntry('primer_dwarvish', 2),
+      bookVendorEntry('primer_wildborn', 2),
+      bookVendorEntry('primer_ashen', 2),
+      bookVendorEntry('primer_beast', 2),
+      bookVendorEntry('tome_common', 1),
+      bookVendorEntry('tome_elvish', 1),
+      bookVendorEntry('tome_dwarvish', 1),
+      bookVendorEntry('tome_wildborn', 1),
+      bookVendorEntry('tome_ashen', 1),
+      bookVendorEntry('tome_beast', 1),
     ];
   }
 
@@ -443,10 +484,16 @@ export function getProfessionTradeCatalog(npc: {
       { id: 'brick_wall', label: 'Fired Brick Wall', baseCost: 1400, defaultCount: 4, maxCount: 8, summary: 'Kiln masonry wall' },
       { id: 'stone_roof', label: 'Slate Stone Roof', baseCost: 1300, defaultCount: 4, maxCount: 8, summary: 'Blueprint roofing' },
       { id: 'torch_post', label: 'Brazier Torch', baseCost: 800, defaultCount: 3, maxCount: 6, summary: 'Lights night fog' },
-      { id: 'primer_common', label: 'Crown Common Lexicon', baseCost: 1400, defaultCount: 1, maxCount: 2, summary: '+22% Crown Common fluency' },
-      { id: 'primer_elvish', label: 'Sylvan Elvish Leaf-Codex', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Sylvan Elvish fluency' },
-      { id: 'primer_dwarvish', label: 'Khazad Stone-Primer', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Khazad Runetongue fluency' },
-      { id: 'primer_beast', label: 'Beast-Track & Scent Notes', baseCost: 1500, defaultCount: 1, maxCount: 2, summary: '+22% Primal Beast-Speech fluency' },
+      bookVendorEntry('phrasebook_common', 3),
+      bookVendorEntry('primer_common', 2),
+      bookVendorEntry('primer_elvish', 2),
+      bookVendorEntry('primer_dwarvish', 2),
+      bookVendorEntry('primer_wildborn', 2),
+      bookVendorEntry('primer_beast', 2),
+      bookVendorEntry('tome_common', 1),
+      bookVendorEntry('tome_elvish', 1),
+      bookVendorEntry('tome_dwarvish', 1),
+      bookVendorEntry('tome_beast', 1),
       {
         id: 'leather_pack',
         label: BACKPACK_DEFS.leather_pack.name,
@@ -492,11 +539,18 @@ export function getProfessionTradeCatalog(npc: {
         backpackId: 'ironbound_pack',
         summary: `${BACKPACK_DEFS.ironbound_pack.cols}x${BACKPACK_DEFS.ironbound_pack.rows} grid · +${BACKPACK_DEFS.ironbound_pack.carryBonus} lbs`,
       },
-      { id: 'primer_common', label: 'Crown Common Lexicon', baseCost: 1400, defaultCount: 1, maxCount: 2, summary: '+22% Crown Common fluency' },
-      { id: 'primer_elvish', label: 'Sylvan Elvish Leaf-Codex', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Sylvan Elvish fluency' },
-      { id: 'primer_dwarvish', label: 'Khazad Stone-Primer', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Khazad Runetongue fluency' },
-      { id: 'primer_wildborn', label: 'Warren Pictograph Scroll', baseCost: 1600, defaultCount: 1, maxCount: 2, summary: '+22% Warrenspeak fluency' },
-      { id: 'primer_beast', label: 'Beast-Track & Scent Notes', baseCost: 1500, defaultCount: 1, maxCount: 2, summary: '+22% Primal Beast-Speech fluency' },
+      bookVendorEntry('phrasebook_common', 4),
+      bookVendorEntry('phrasebook_elvish', 3),
+      bookVendorEntry('phrasebook_dwarvish', 3),
+      bookVendorEntry('phrasebook_wildborn', 3),
+      bookVendorEntry('phrasebook_ashen', 3),
+      bookVendorEntry('phrasebook_beast', 3),
+      bookVendorEntry('primer_common', 2),
+      bookVendorEntry('primer_elvish', 2),
+      bookVendorEntry('primer_dwarvish', 2),
+      bookVendorEntry('primer_wildborn', 2),
+      bookVendorEntry('primer_ashen', 2),
+      bookVendorEntry('primer_beast', 2),
       { id: 'woven_cloth', label: 'Woven Cloth', baseCost: 1600, defaultCount: 1, maxCount: 4, summary: 'Tailored fabric bolt' },
       { id: 'woven_rug', label: 'Tapestry Floor Rug', baseCost: 1800, defaultCount: 1, maxCount: 2, summary: 'Walkable crimson floor rug' },
       { id: 'candelabra', label: 'Brass Candelabra', baseCost: 1500, defaultCount: 1, maxCount: 2, summary: 'Warm interior lighting' },

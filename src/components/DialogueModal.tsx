@@ -98,9 +98,15 @@ import {
 import {
   getComprehensionTier,
   getFluencyGainForInteraction,
+  getLanguageStudyItemMeta,
+  getLanguageTradeModifier,
   getNpcSpokenLanguage,
+  getPracticeFluencyGain,
+  isLanguageStudyItem,
   LANGUAGE_META,
   normalizeLanguageMap,
+  translateCompactSpeech,
+  translateTextForLanguageFluency,
 } from '../engine/languages';
 import { formatCurrency } from '../engine/currency';
 import { PaperDollPortrait, PixelCanvasIcon } from './PixelCanvasIcon';
@@ -190,6 +196,22 @@ interface DialogueModalProps {
   onDuelStarted?: () => void;
   onIntimacyStarted?: () => void;
   onPracticeLanguage?: (langId: LanguageId, delta: number, sourceLabel?: string) => { newFluency: number; gained: number };
+  onStudyLanguageBook?: (itemId: string) => {
+    ok: boolean;
+    message: string;
+    languageId?: LanguageId;
+    newFluency?: number;
+    gained?: number;
+    chargesAdded?: number;
+    totalCharges?: number;
+  };
+  onPracticeNpcLanguage?: () => {
+    languageId: LanguageId;
+    newFluency: number;
+    gained: number;
+    usedStudyCharge: boolean;
+    remainingCharges: number;
+  };
   playerTitle?: string;
   threefoldEnding?: ThreefoldEndingId | null;
   consequences?: WorldConsequences;
@@ -263,6 +285,8 @@ export function DialogueModal({
   onDuelStarted,
   onIntimacyStarted,
   onPracticeLanguage,
+  onStudyLanguageBook,
+  onPracticeNpcLanguage,
   playerTitle,
   threefoldEnding = null,
   consequences,
@@ -377,6 +401,25 @@ export function DialogueModal({
   const spokenLangMeta = LANGUAGE_META[spokenLangId];
   const currentFluency = localLanguages[spokenLangId] ?? (npc.faction === 'patron' ? 10 : 100);
   const compTier = getComprehensionTier(currentFluency);
+  const [localStudyCharges, setLocalStudyCharges] = useState<number>(
+    () => Math.max(0, Math.min(3, character.languageStudyCharges?.[spokenLangId] ?? 0))
+  );
+
+  useEffect(() => {
+    setLocalStudyCharges(Math.max(0, Math.min(3, character.languageStudyCharges?.[spokenLangId] ?? 0)));
+  }, [character.languageStudyCharges, spokenLangId, npc.id]);
+
+  const matchingStudyBooks = useMemo(
+    () =>
+      character.inventory
+        .filter((it) => {
+          if (it.count <= 0) return false;
+          const m = getLanguageStudyItemMeta(it.id);
+          return m?.languageId === spokenLangId;
+        })
+        .map((it) => ({ item: it, meta: getLanguageStudyItemMeta(it.id)! })),
+    [character.inventory, spokenLangId]
+  );
 
   const childrenNames = useMemo(() => childrenList.map((c) => c.name), [childrenList]);
 
@@ -493,9 +536,16 @@ export function DialogueModal({
         playerGender: character.gender ?? 'male',
         recognition,
       });
+      const translatedFirst =
+        currentFluency < 85
+          ? translateTextForLanguageFluency(firstMeet.text, spokenLangId, currentFluency, {
+              isPatron: npc.faction === 'patron',
+              speakerName: npc.name,
+            }).text
+          : firstMeet.text;
       return {
         ...base,
-        text: firstMeet.text,
+        text: translatedFirst,
         mood: firstMeet.mood,
       };
     }
@@ -767,6 +817,104 @@ export function DialogueModal({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Language Barrier & Quick-Study Strip */}
+        {currentFluency < 85 && (
+          <div className="bg-[#1b140d] border border-[#7d5d33] px-3 py-2.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <BookOpen className="w-3.5 h-3.5 text-[#f0cf7b] shrink-0" />
+                <span className="font-display font-bold text-[#f5e7c6]">
+                  Language Barrier · {spokenLangMeta.name}
+                </span>
+                <span className="font-mono-tabular text-[11px] font-semibold" style={{ color: compTier.color }}>
+                  {currentFluency}% ({compTier.label})
+                </span>
+              </div>
+              {localStudyCharges > 0 ? (
+                <span className="px-2 py-0.5 text-[10px] font-mono-tabular font-semibold bg-[#162b1c] border border-[#3e7d50] text-[#8ce0a3]">
+                  Prepared ×{localStudyCharges} (+50% NPC practice)
+                </span>
+              ) : (
+                <span className="text-[10px] font-mono-tabular text-[#bfa989]">
+                  Study a book before practicing for +50% fluency
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <div className="h-2 bg-[#0c0906] border border-[#4a3925] relative overflow-hidden">
+                <div
+                  className="h-full transition-all"
+                  style={{
+                    width: `${currentFluency}%`,
+                    background: 'linear-gradient(90deg, #b8732a 0%, #f0cf7b 65%, #73c98a 100%)',
+                  }}
+                />
+                <div className="absolute left-[25%] top-0 bottom-0 w-px bg-[#f5e7c6]/45" aria-hidden="true" />
+                <div className="absolute left-[50%] top-0 bottom-0 w-px bg-[#f5e7c6]/45" aria-hidden="true" />
+                <div className="absolute left-[85%] top-0 bottom-0 w-px bg-[#f5e7c6]/45" aria-hidden="true" />
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] font-mono-tabular">
+                <span className={currentFluency >= 25 ? 'text-[#8ce0a3]' : 'text-[#9e8969]'}>
+                  {currentFluency >= 25 ? '✓' : '○'} 25% Trade &amp; Quests
+                </span>
+                <span className={currentFluency >= 50 ? 'text-[#8ce0a3]' : 'text-[#9e8969]'}>
+                  {currentFluency >= 50 ? '✓' : '○'} 50% Full Prices &amp; Romance
+                </span>
+                <span className={currentFluency >= 85 ? 'text-[#8ce0a3]' : 'text-[#9e8969]'}>
+                  {currentFluency >= 85 ? '✓' : '○'} 85% Fluent
+                </span>
+              </div>
+            </div>
+
+            {matchingStudyBooks.length > 0 && onStudyLanguageBook ? (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {matchingStudyBooks.map(({ item, meta }) => {
+                  const atCap = currentFluency >= meta.maxFluency && localStudyCharges >= 3;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={atCap}
+                      onClick={() => {
+                        const res = onStudyLanguageBook(item.id);
+                        setTradeFeedback(res.message);
+                        if (res.ok && res.newFluency !== undefined) {
+                          setLocalLanguages((prev) => ({ ...prev, [spokenLangId]: res.newFluency! }));
+                          if (res.totalCharges !== undefined) {
+                            setLocalStudyCharges(res.totalCharges);
+                          }
+                          setTurns((prev) => [
+                            ...prev,
+                            {
+                              speaker: playerName,
+                              text: `[Studied ${meta.name}: ${spokenLangMeta.shortName} ${res.newFluency}%${res.chargesAdded ? ` · +${res.chargesAdded} Prepared Practice` : ''}]`,
+                              mood: 'Studious',
+                            },
+                          ]);
+                        }
+                      }}
+                      className="px-2 py-1 text-[11px] font-semibold bg-[#2c2013] hover:bg-[#3d2d1a] border border-[#c49a52] text-[#f7e2a8] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      {ITEM_SPRITES[item.id] && <PixelCanvasIcon grid={ITEM_SPRITES[item.id]} size={16} />}
+                      <span>
+                        Study {meta.name} (×{item.count})
+                      </span>
+                      <span className="text-[10px] font-mono-tabular text-[#8ce0a3]">
+                        +{meta.fluencyGain}% · cap {meta.maxFluency}%
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-[10px] italic text-[#bfa989]">
+                Buy a {spokenLangMeta.shortName} Phrasebook below (always unlocked, even at 0% fluency!), craft one by hand, or drill notes in Journal (M) → Tongues.
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Personal Relationship Strip & Sims Social Actions */}
         <div className="rpg-inset p-3 space-y-2.5">
@@ -1199,12 +1347,20 @@ export function DialogueModal({
                                 };
                               });
                             }
+                            const rawEpilogue = res.epilogueLine ?? res.message;
+                            const displayEpilogue =
+                              currentFluency < 85 && res.epilogueLine
+                                ? translateTextForLanguageFluency(res.epilogueLine, spokenLangId, currentFluency, {
+                                    isPatron: npc.faction === 'patron',
+                                    speakerName: npc.name,
+                                  }).text
+                                : rawEpilogue;
                             setTurns((prev) => [
                               ...prev,
                               { speaker: playerName, text: `[Decision] ${ch.label}` },
                               {
                                 speaker: npc.name,
-                                text: res.epilogueLine ?? res.message,
+                                text: displayEpilogue,
                                 mood: ch.tone === 'shadow' ? 'uneasy' : 'grateful',
                               },
                             ]);
@@ -1259,7 +1415,11 @@ export function DialogueModal({
 
             {npcQuestPanelOpen && !npcReadyQuest && npcInProgressQuest && (
               <div className="space-y-1.5 text-xs text-[#d6cab3]">
-                <p>{npcInProgressQuest.description}</p>
+                <p>
+                  {currentFluency < 85
+                    ? translateCompactSpeech(npcInProgressQuest.description, spokenLangId, currentFluency).text
+                    : npcInProgressQuest.description}
+                </p>
                 <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[#f0cf7b]">
                   <span>Progress</span>
                   <span>
@@ -1277,66 +1437,104 @@ export function DialogueModal({
               </div>
             )}
 
-            {npcQuestPanelOpen && !npcReadyQuest && !npcInProgressQuest && npcQuestOffer?.available && npcQuestOffer.quest && onAcceptNpcQuest && (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-display font-bold text-[#f6ecd7]">
-                      {npcQuestOffer.quest.title}
-                    </span>
-                    <span className="text-[10px] font-mono-tabular text-[#d9b462]">
-                      {npcQuestOffer.quest.tierLabel ?? 'Novice'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#e0d2b8] leading-snug">
-                    {npcQuestOffer.quest.description}
-                  </p>
-                  {npcQuestOffer.quest.contextNote && (
-                    <div className="text-[10px] font-mono-tabular text-[#a89275]">
-                      {npcQuestOffer.quest.contextNote}
+            {npcQuestPanelOpen && !npcReadyQuest && !npcInProgressQuest && npcQuestOffer?.available && npcQuestOffer.quest && onAcceptNpcQuest && (() => {
+              const questLangLocked = npc.faction !== 'patron' && currentFluency < 25;
+              const displayOfferDesc =
+                currentFluency < 85
+                  ? translateCompactSpeech(npcQuestOffer.quest.description, spokenLangId, currentFluency).text
+                  : npcQuestOffer.quest.description;
+              return (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-display font-bold text-[#f6ecd7]">
+                        {npcQuestOffer.quest.title}
+                      </span>
+                      <span className="text-[10px] font-mono-tabular text-[#d9b462]">
+                        {npcQuestOffer.quest.tierLabel ?? 'Novice'}
+                      </span>
+                      {currentFluency < 85 && (
+                        <span className="text-[10px] font-mono-tabular text-[#f0a76a]">
+                          · {spokenLangMeta.shortName} {currentFluency}%
+                        </span>
+                      )}
                     </div>
-                  )}
-                  <div className="text-[11px] font-mono-tabular text-[#f0cf7b] flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    {npcQuestOffer.quest.rewardGold > 0 && (
-                      <CoinAmount copper={npcQuestOffer.quest.rewardGold} />
+                    <p className="text-xs text-[#e0d2b8] leading-snug">
+                      {displayOfferDesc}
+                    </p>
+                    {npcQuestOffer.quest.contextNote && (
+                      <div className="text-[10px] font-mono-tabular text-[#a89275]">
+                        {npcQuestOffer.quest.contextNote}
+                      </div>
                     )}
-                    <span>+{npcQuestOffer.quest.rewardXp} XP</span>
-                    {npcQuestOffer.quest.rewardRep && (
-                      <span className="text-[#87d699]">
-                        +{npcQuestOffer.quest.rewardRep.amount} {factionMeta.shortName} Rep
-                      </span>
-                    )}
-                    {npcQuestOffer.quest.choices && (
-                      <span className="text-[#c9b4f0]">
-                        · {npcQuestOffer.quest.choices.length} branching outcomes
-                      </span>
-                    )}
+                    <div className="text-[11px] font-mono-tabular text-[#f0cf7b] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      {npcQuestOffer.quest.rewardGold > 0 && (
+                        <CoinAmount copper={npcQuestOffer.quest.rewardGold} />
+                      )}
+                      <span>+{npcQuestOffer.quest.rewardXp} XP</span>
+                      {npcQuestOffer.quest.rewardRep && (
+                        <span className="text-[#87d699]">
+                          +{npcQuestOffer.quest.rewardRep.amount} {factionMeta.shortName} Rep
+                        </span>
+                      )}
+                      {npcQuestOffer.quest.choices && (
+                        <span className="text-[#c9b4f0]">
+                          · {npcQuestOffer.quest.choices.length} branching outcomes
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const q = npcQuestOffer.quest!;
-                    const res = onAcceptNpcQuest(q);
-                    if (res.ok) {
-                      setTurns((prev) => [
-                        ...prev,
-                        { speaker: playerName, text: `I'll take care of "${q.title}" for you.` },
-                        {
-                          speaker: npc.name,
-                          text: `Much obliged, ${playerName}! Return to me once it's done and we'll decide how best to settle it.`,
-                          mood: 'relieved',
-                        },
-                      ]);
-                      setTradeFeedback(res.message);
+                  <button
+                    type="button"
+                    disabled={questLangLocked}
+                    onClick={() => {
+                      if (questLangLocked) return;
+                      const q = npcQuestOffer.quest!;
+                      const res = onAcceptNpcQuest(q);
+                      if (res.ok) {
+                        const rawReply = `Much obliged, ${playerName}! Return to me once it's done and we'll decide how best to settle it.`;
+                        const npcReply =
+                          currentFluency < 85
+                            ? translateTextForLanguageFluency(rawReply, spokenLangId, currentFluency, {
+                                isPatron: npc.faction === 'patron',
+                                speakerName: npc.name,
+                              }).text
+                            : rawReply;
+                        setTurns((prev) => [
+                          ...prev,
+                          { speaker: playerName, text: `I'll take care of "${q.title}" for you.` },
+                          {
+                            speaker: npc.name,
+                            text: npcReply,
+                            mood: 'relieved',
+                          },
+                        ]);
+                        setTradeFeedback(res.message);
+                      }
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
+                      questLangLocked
+                        ? 'bg-[#120e0b] border border-[#4a3925] text-[#bfa073] cursor-not-allowed'
+                        : 'rpg-btn text-[#f7e2a8] cursor-pointer'
+                    }`}
+                    title={
+                      questLangLocked
+                        ? `Study a ${spokenLangMeta.shortName} Phrasebook or practice to reach 25% fluency before accepting this favor.`
+                        : undefined
                     }
-                  }}
-                  className="rpg-btn px-3 py-1.5 text-xs font-semibold text-[#f7e2a8] whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Accept Quest
-                </button>
-              </div>
-            )}
+                  >
+                    {questLangLocked ? (
+                      <>
+                        <Lock className="w-3 h-3" />
+                        Requires 25% {spokenLangMeta.shortName}
+                      </>
+                    ) : (
+                      'Accept Quest'
+                    )}
+                  </button>
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -1475,23 +1673,39 @@ export function DialogueModal({
                           npc.factionId
                         )
                       : null;
+                  const isStudyBook = !isPack && isLanguageStudyItem(entry.id);
+                  const langTrade = getLanguageTradeModifier(currentFluency, {
+                    isStudyItem: isStudyBook,
+                    isBasicSurvival: !isPack && MARKET_ITEM_META[entry.id]?.category === 'food',
+                    languageName: spokenLangMeta.shortName,
+                  });
                   const availableStock = quote ? quote.stock : 99;
                   const count = quote ? Math.max(1, Math.min(entry.defaultCount, availableStock)) : entry.defaultCount;
                   const unitCost = quote
-                    ? Math.max(1, Math.round(quote.buyPrice * conseqProfile.shopPriceMult))
-                    : Math.max(1, Math.round(entry.baseCost * (discount.hostile ? 1 : discount.mult) * conseqProfile.shopPriceMult));
+                    ? Math.max(1, Math.round(quote.buyPrice * conseqProfile.shopPriceMult * langTrade.priceMult))
+                    : Math.max(
+                        1,
+                        Math.round(
+                          entry.baseCost *
+                            (discount.hostile ? 1 : discount.mult) *
+                            conseqProfile.shopPriceMult *
+                            langTrade.priceMult
+                        )
+                      );
                   const cost = unitCost * count;
 
                   const packLock =
                     isPack && entry.backpackId ? getBackpackAccessGate(entry.backpackId, character) : null;
-                  const lockReason = packLock ?? quote?.lockedReason ?? null;
+                  const lockReason =
+                    packLock ?? quote?.lockedReason ?? (!langTrade.allowed ? langTrade.note : null);
                   const outOfStock = !isPack && availableStock <= 0;
                   const alreadyOwnedPack = isPack && entry.backpackId ? ownedPacks.includes(entry.backpackId) : false;
                   const isEquippedPack = isPack && character.equippedBackpackId === entry.backpackId;
                   const fitsPack = isPack ? true : canFitItemInPack(character, entry.id);
                   const canAfford = playerGold >= cost;
+                  const repBlocked = isStudyBook ? factionRep < -25 : discount.hostile;
                   const disabled =
-                    discount.hostile ||
+                    repBlocked ||
                     Boolean(lockReason) ||
                     outOfStock ||
                     alreadyOwnedPack ||
@@ -1501,7 +1715,11 @@ export function DialogueModal({
                   return (
                     <div
                       key={entry.id}
-                      className="bg-[#17120e] border border-[#3a2d1e] px-2.5 py-2 flex items-center justify-between gap-2"
+                      className={`border px-2.5 py-2 flex items-center justify-between gap-2 ${
+                        langTrade.isStudyBypass
+                          ? 'bg-[#1a1f16] border-[#4f7a46]'
+                          : 'bg-[#17120e] border-[#3a2d1e]'
+                      }`}
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         {ITEM_SPRITES[entry.id] ? (
@@ -1522,6 +1740,11 @@ export function DialogueModal({
                                 <Lock className="w-2.5 h-2.5" />
                                 {lockReason}
                               </span>
+                            ) : langTrade.isStudyBypass ? (
+                              <span className="font-mono-tabular text-[#8ce0a3]">
+                                Illustrated Book · No fluency needed
+                                {quote ? ` · Stock ${quote.stock}` : ''}
+                              </span>
                             ) : quote ? (
                               <span className="font-mono-tabular">
                                 Stock {quote.stock} ·{' '}
@@ -1536,12 +1759,20 @@ export function DialogueModal({
                                 >
                                   {quote.demandTag}
                                 </span>
+                                {langTrade.surchargePct > 0 && (
+                                  <span className="text-[#f0a76a]"> · +{langTrade.surchargePct}% lang fee</span>
+                                )}
                                 {quote.transportPct > 0 ? ` · +${quote.transportPct}% route` : ''}
                                 {quote.weatherNote ? ` · ${quote.weatherNote}` : ''}
                               </span>
                             ) : (
-                              entry.summary ??
-                              (isPack && entry.backpackId ? BACKPACK_DEFS[entry.backpackId].description : '')
+                              <>
+                                {entry.summary ??
+                                  (isPack && entry.backpackId ? BACKPACK_DEFS[entry.backpackId].description : '')}
+                                {langTrade.surchargePct > 0 && (
+                                  <span className="text-[#f0a76a]"> · +{langTrade.surchargePct}% lang fee</span>
+                                )}
+                              </>
                             )}
                           </div>
                         </div>
@@ -1924,30 +2155,77 @@ export function DialogueModal({
             <Sparkles className="w-3 h-3 text-[#f0cf7b]" />
             Ask for Quest
           </button>
-          {currentFluency < 100 && practiceUses < 2 && onPracticeLanguage && (
-            <button
-              type="button"
-              onClick={() => {
-                const gain = getFluencyGainForInteraction(currentFluency, 'practice');
-                const res = onPracticeLanguage(spokenLangId, gain, `practicing with ${npc.name}`);
-                setLocalLanguages((prev) => ({ ...prev, [spokenLangId]: res.newFluency }));
-                setPracticeUses((u) => u + 1);
-                setTurns((prev) => [
-                  ...prev,
-                  { speaker: playerName, text: `[Practiced ${spokenLangMeta.name} phrases]` },
-                  {
-                    speaker: npc.name,
-                    text: `${npc.name.split(' ')[0]} slows down and repeats clear ${spokenLangMeta.shortName} words for you (+${res.gained}% fluency → ${res.newFluency}%).`,
-                    mood: 'Patient',
-                  },
-                ]);
-              }}
-              className="rpg-btn-gold px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-              Practice {spokenLangMeta.shortName} ({currentFluency}%)
-            </button>
-          )}
+          {currentFluency < 100 && practiceUses < 2 && (onPracticeNpcLanguage || onPracticeLanguage) && (() => {
+            const hasPrep = localStudyCharges > 0;
+            const estGain = getPracticeFluencyGain(currentFluency, hasPrep);
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onPracticeNpcLanguage) {
+                    const res = onPracticeNpcLanguage();
+                    setLocalLanguages((prev) => ({ ...prev, [spokenLangId]: res.newFluency }));
+                    setLocalStudyCharges(res.remainingCharges);
+                    setPracticeUses((u) => u + 1);
+                    setTurns((prev) => [
+                      ...prev,
+                      {
+                        speaker: playerName,
+                        text: res.usedStudyCharge
+                          ? `[Rehearsed prepared ${spokenLangMeta.name} study notes]`
+                          : `[Practiced ${spokenLangMeta.name} phrases cold]`,
+                      },
+                      {
+                        speaker: npc.name,
+                        text: res.usedStudyCharge
+                          ? `${npc.name.split(' ')[0]} nods impressed as your book notes click into spoken rhythm (+${res.gained}% Prepared boost → ${res.newFluency}%).`
+                          : `${npc.name.split(' ')[0]} slows down and repeats clear ${spokenLangMeta.shortName} words for you (+${res.gained}% fluency → ${res.newFluency}%).`,
+                        mood: res.usedStudyCharge ? 'Impressed' : 'Patient',
+                      },
+                    ]);
+                  } else if (onPracticeLanguage) {
+                    const gain = getFluencyGainForInteraction(currentFluency, 'practice');
+                    const res = onPracticeLanguage(spokenLangId, gain, `practicing with ${npc.name}`);
+                    setLocalLanguages((prev) => ({ ...prev, [spokenLangId]: res.newFluency }));
+                    setPracticeUses((u) => u + 1);
+                    setTurns((prev) => [
+                      ...prev,
+                      { speaker: playerName, text: `[Practiced ${spokenLangMeta.name} phrases]` },
+                      {
+                        speaker: npc.name,
+                        text: `${npc.name.split(' ')[0]} slows down and repeats clear ${spokenLangMeta.shortName} words for you (+${res.gained}% fluency → ${res.newFluency}%).`,
+                        mood: 'Patient',
+                      },
+                    ]);
+                  }
+                }}
+                className="rpg-btn-gold px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                title={
+                  hasPrep
+                    ? `Consumes 1 Prepared Practice charge for +${estGain}% fluency (+50% boost!)`
+                    : currentFluency < 15
+                      ? `Cold practice below 15% only gives +${estGain}%. Study a Phrasebook or Journal notes first for +50%!`
+                      : `Rehearse spoken ${spokenLangMeta.name} for +${estGain}% fluency`
+                }
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>
+                  Practice {spokenLangMeta.shortName} ({currentFluency}%)
+                </span>
+                {hasPrep ? (
+                  <span className="text-[10px] font-mono-tabular text-[#173d21] bg-[#9ae8b0] px-1">
+                    Prepared! +{estGain}%
+                  </span>
+                ) : currentFluency < 15 ? (
+                  <span className="text-[10px] font-normal opacity-85">
+                    (+{estGain}% · study first for +50%)
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-mono-tabular opacity-90">+{estGain}%</span>
+                )}
+              </button>
+            );
+          })()}
           {(npc.isElder || npc.occupation === 'elder') && onOpenMessenger && (
             <button
               type="button"

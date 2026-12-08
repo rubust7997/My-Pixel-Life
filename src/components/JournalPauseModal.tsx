@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Flame, Skull, Sparkles, X } from 'lucide-react';
+import { BookOpen, Flame, Lock, Skull, Sparkles, X } from 'lucide-react';
 import {
   ActiveWorldEvent,
   AdoptionPendingState,
@@ -7,6 +7,7 @@ import {
   CompletedWorldEventRecord,
   FactionId,
   FamilyChild,
+  InventoryItem,
   LanguageId,
   NpcRelationship,
   PlayableOriginKind,
@@ -25,9 +26,19 @@ import {
   getPostEndingWorldState,
   THREEFOLD_ENDINGS,
 } from '../engine/isekaiSaga';
-import { ALL_LANGUAGE_IDS, getComprehensionTier, LANGUAGE_META } from '../engine/languages';
+import {
+  ALL_LANGUAGE_IDS,
+  getComprehensionTier,
+  getFactionLanguage,
+  getStudyItemsForLanguage,
+  LANGUAGE_META,
+  LANGUAGE_PHRASEBOOK_ENTRIES,
+  translateCompactSpeech,
+} from '../engine/languages';
+import { ITEM_SPRITES } from '../engine/pixelArt';
 import { formatBalanceShiftTags, getWorldBalanceSummary } from '../engine/questConsequences';
 import { CoinAmount } from './CoinAmount';
+import { PixelCanvasIcon } from './PixelCanvasIcon';
 import {
   PixelCornerRivets,
   PixelFiligreeRule,
@@ -63,6 +74,11 @@ interface JournalPauseModalProps {
   consequences?: WorldConsequences;
   factions?: Partial<Record<FactionId, number>>;
   languages?: Partial<Record<LanguageId, number>>;
+  inventory?: InventoryItem[];
+  languageStudyCharges?: Partial<Record<LanguageId, number>>;
+  languageStudyLastDay?: Partial<Record<LanguageId, number>>;
+  onStudyLanguageBook?: (itemId: string) => { ok: boolean; message: string };
+  onReviewLanguageNotes?: (langId: LanguageId) => { ok: boolean; message: string };
   activeWorldEvent?: ActiveWorldEvent | null;
   completedEvents?: CompletedWorldEventRecord[];
   onTriggerWorldEvent?: (kind?: WorldEventKind) => void;
@@ -82,7 +98,7 @@ interface JournalPauseModalProps {
   onClose: () => void;
 }
 
-type TomeTab = 'saga' | 'active' | 'claimed' | 'events' | 'relations' | 'chronicle' | 'options';
+type TomeTab = 'saga' | 'tongues' | 'active' | 'claimed' | 'events' | 'relations' | 'chronicle' | 'options';
 
 export function JournalPauseModal({
   mode,
@@ -112,6 +128,11 @@ export function JournalPauseModal({
   consequences,
   factions,
   languages,
+  inventory = [],
+  languageStudyCharges,
+  languageStudyLastDay,
+  onStudyLanguageBook,
+  onReviewLanguageNotes,
   activeWorldEvent = null,
   completedEvents = [],
   onTriggerWorldEvent,
@@ -133,6 +154,8 @@ export function JournalPauseModal({
   const [tab, setTab] = useState<TomeTab>('active');
   const [selectedQuestId, setSelectedQuestId] = useState<string | null>(null);
   const [endingNotice, setEndingNotice] = useState<string | null>(null);
+  const [selectedLang, setSelectedLang] = useState<LanguageId>('ashen');
+  const [studyFeedback, setStudyFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const campaignChapters = useMemo(() => getCampaignChapters(originKind), [originKind]);
   const conseqProfile = useMemo(
@@ -319,6 +342,7 @@ export function JournalPauseModal({
               {(
                 [
                   { id: 'saga', label: `Saga (${completedSagaCount}/${campaignChapters.length})` },
+                  { id: 'tongues', label: 'Tongues' },
                   { id: 'active', label: `Active (${activeQuests.length})` },
                   { id: 'claimed', label: `Claimed (${claimedQuests.length})` },
                   { id: 'events', label: activeWorldEvent ? 'Events • Live' : `Events (${completedEvents.length})` },
@@ -347,7 +371,250 @@ export function JournalPauseModal({
 
             {/* Scrollable Parchment Index List */}
             <div className="flex-1 min-h-0 overflow-y-auto rpg-parchment-scroll pr-1.5 mt-2 divide-y divide-[#8c6b3f]/35">
-              {tab === 'saga' ? (
+              {tab === 'tongues' ? (() => {
+                const langMeta = LANGUAGE_META[selectedLang];
+                const flu = Math.max(0, Math.min(100, Math.round(languages?.[selectedLang] ?? 0)));
+                const compTier = getComprehensionTier(flu);
+                const charges = Math.max(0, Math.min(3, languageStudyCharges?.[selectedLang] ?? 0));
+                const reviewedToday = day !== undefined && languageStudyLastDay?.[selectedLang] === day;
+                const studyBooks = getStudyItemsForLanguage(selectedLang);
+                const phrases = LANGUAGE_PHRASEBOOK_ENTRIES[selectedLang] ?? [];
+                return (
+                  <div className="py-2 space-y-3 text-[#2d1e12]">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-display text-xs font-bold text-[#3b2214] inline-flex items-center gap-1.5">
+                        <BookOpen className="w-3.5 h-3.5 text-[#6e1a17]" />
+                        Language Study Desk (6 Realms)
+                      </div>
+                      <span className="text-[10px] font-mono-tabular text-[#5c3b1e]">
+                        Study books → +50% NPC practice
+                      </span>
+                    </div>
+
+                    {/* 6 Tongue Selector Grid */}
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {ALL_LANGUAGE_IDS.map((lid) => {
+                        const m = LANGUAGE_META[lid];
+                        const v = Math.max(0, Math.min(100, Math.round(languages?.[lid] ?? 0)));
+                        const t = getComprehensionTier(v);
+                        const ch = Math.max(0, Math.min(3, languageStudyCharges?.[lid] ?? 0));
+                        const ownedCount = getStudyItemsForLanguage(lid).reduce(
+                          (acc, b) => acc + (inventory.find((i) => i.id === b.id)?.count ?? 0),
+                          0
+                        );
+                        const active = lid === selectedLang;
+                        return (
+                          <button
+                            key={lid}
+                            type="button"
+                            onClick={() => {
+                              setSelectedLang(lid);
+                              setStudyFeedback(null);
+                            }}
+                            className={`text-left p-2 border cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[#bfa06a]/65 border-[#6e1a17]'
+                                : 'bg-[#cfb485]/35 border-[#8c6b3f]/50 hover:bg-[#c8aa76]/55'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1 text-[11px] font-mono-tabular">
+                              <span className="font-display font-bold text-[#24150a] truncate">{m.shortName}</span>
+                              <span className="font-bold text-[#4a2b12] shrink-0">{v}%</span>
+                            </div>
+                            <div className="h-1.5 bg-[#a88a59] border border-[#5e4423] mt-1">
+                              <div
+                                className="h-full"
+                                style={{
+                                  width: `${v}%`,
+                                  backgroundColor: v >= 85 ? '#2d6b38' : v >= 50 ? '#8c6118' : '#8c3123',
+                                }}
+                              />
+                            </div>
+                            <div className="mt-1 flex items-center justify-between text-[9px] font-mono-tabular text-[#573d24]">
+                              <span>{t.label}</span>
+                              <span>
+                                {ch > 0 ? `Prep ×${ch}` : ''}
+                                {ch > 0 && ownedCount > 0 ? ' · ' : ''}
+                                {ownedCount > 0 ? `${ownedCount} book${ownedCount === 1 ? '' : 's'}` : ''}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {studyFeedback && (
+                      <div
+                        className={`px-2.5 py-1.5 text-[11px] border ${
+                          studyFeedback.ok
+                            ? 'bg-[#d8e6cc] border-[#3d6b42] text-[#1c4221]'
+                            : 'bg-[#ecd5cf] border-[#8c2d23] text-[#5e1812]'
+                        }`}
+                      >
+                        {studyFeedback.text}
+                      </div>
+                    )}
+
+                    {/* Selected Tongue Study Sheet */}
+                    <div className="p-2.5 bg-[#cfb485]/45 border border-[#7c5c32] space-y-2.5">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="font-display text-sm font-bold text-[#24150a]">
+                            {langMeta.name}
+                          </div>
+                          <div className="text-[10px] font-mono-tabular text-[#573d24]">
+                            {flu}% · {compTier.label} · Prepared Practice: <strong>{charges}/3</strong>
+                          </div>
+                        </div>
+                        {onReviewLanguageNotes && (
+                          <button
+                            type="button"
+                            disabled={reviewedToday || flu >= 100}
+                            onClick={() => {
+                              const res = onReviewLanguageNotes(selectedLang);
+                              setStudyFeedback({ ok: res.ok, text: res.message });
+                            }}
+                            className="px-2.5 py-1 text-[10px] font-semibold bg-[#3b2214] hover:bg-[#522f1c] border border-[#8c6534] text-[#f5e3ba] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                          >
+                            {flu >= 100
+                              ? 'Mastered'
+                              : reviewedToday
+                                ? `Reviewed Today (Day ${day})`
+                                : 'Daily Self-Study Review'}
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Fluency Bar with Milestones */}
+                      <div className="space-y-1">
+                        <div className="h-2.5 bg-[#a88a59] border border-[#5c4022] relative overflow-hidden">
+                          <div
+                            className="h-full transition-all"
+                            style={{
+                              width: `${flu}%`,
+                              background: 'linear-gradient(90deg, #8c3123 0%, #9e6b18 55%, #2d6b38 100%)',
+                            }}
+                          />
+                          <div className="absolute left-[25%] top-0 bottom-0 w-px bg-[#24150a]/60" aria-hidden="true" />
+                          <div className="absolute left-[50%] top-0 bottom-0 w-px bg-[#24150a]/60" aria-hidden="true" />
+                          <div className="absolute left-[85%] top-0 bottom-0 w-px bg-[#24150a]/60" aria-hidden="true" />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[9px] font-mono-tabular">
+                          <span className={flu >= 25 ? 'text-[#1c5227] font-bold' : 'text-[#5c4329]'}>
+                            {flu >= 25 ? '✓' : '○'} 25% Trade/Quests
+                          </span>
+                          <span className={flu >= 50 ? 'text-[#1c5227] font-bold' : 'text-[#5c4329]'}>
+                            {flu >= 50 ? '✓' : '○'} 50% Full Prices/Romance
+                          </span>
+                          <span className={flu >= 85 ? 'text-[#1c5227] font-bold' : 'text-[#5c4329]'}>
+                            {flu >= 85 ? '✓' : '○'} 85% Fluent
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* 3-Tier Study Material Checklist */}
+                      <div className="space-y-1.5 pt-1 border-t border-[#8c6b3f]/45">
+                        <div className="font-display text-[11px] font-bold text-[#3b2214]">
+                          Study Materials (3 Tiers)
+                        </div>
+                        {studyBooks.map((book) => {
+                          const owned = inventory.find((i) => i.id === book.id)?.count ?? 0;
+                          const outgrown = flu >= book.maxFluency && charges >= 3;
+                          return (
+                            <div
+                              key={book.id}
+                              className="p-1.5 bg-[#dec9a0]/55 border border-[#8c6b3f]/55 flex items-center justify-between gap-2"
+                            >
+                              <div className="flex items-start gap-2 min-w-0">
+                                {ITEM_SPRITES[book.id] && (
+                                  <div className="w-7 h-7 bg-[#24170c] border border-[#6e522e] flex items-center justify-center shrink-0">
+                                    <PixelCanvasIcon grid={ITEM_SPRITES[book.id]} size={20} />
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="text-[11px] font-bold text-[#24150a] truncate">
+                                    {book.name}{' '}
+                                    {owned > 0 && (
+                                      <span className="font-mono-tabular text-[#1c5227]">(×{owned})</span>
+                                    )}
+                                  </div>
+                                  <div className="text-[9px] font-mono-tabular text-[#573d24]">
+                                    {book.tierLabel} · +{book.fluencyGain}% (to {book.maxFluency}%) · +{book.studyCharges} Prep
+                                  </div>
+                                  <div className="text-[9px] italic text-[#63492c] truncate">
+                                    {book.whereToFind}
+                                  </div>
+                                </div>
+                              </div>
+                              {owned > 0 && onStudyLanguageBook ? (
+                                <button
+                                  type="button"
+                                  disabled={outgrown}
+                                  onClick={() => {
+                                    const res = onStudyLanguageBook(book.id);
+                                    setStudyFeedback({ ok: res.ok, text: res.message });
+                                  }}
+                                  className="px-2 py-1 text-[10px] font-semibold bg-[#1f542e] hover:bg-[#2a6e3d] border border-[#12331b] text-[#f2fae8] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                                >
+                                  {outgrown ? 'Outgrown' : 'Study Now'}
+                                </button>
+                              ) : (
+                                <span className="text-[9px] font-mono-tabular text-[#6e5536] whitespace-nowrap shrink-0">
+                                  {flu >= book.maxFluency ? 'Mastered tier' : '0 in pack'}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Phrasebook & Vocabulary Cards */}
+                      <div className="space-y-1 pt-1 border-t border-[#8c6b3f]/45">
+                        <div className="font-display text-[11px] font-bold text-[#3b2214]">
+                          Phrasebook &amp; Gestures
+                        </div>
+                        {phrases.map((entry, idx) => {
+                          const unlocked = flu >= entry.unlockFluency;
+                          return (
+                            <div
+                              key={idx}
+                              className={`p-1.5 border text-[10px] ${
+                                unlocked
+                                  ? 'bg-[#e6d5b2]/60 border-[#8c6b3f]/50'
+                                  : 'bg-[#bda273]/40 border-[#7d6038]/50 text-[#5c4329]'
+                              }`}
+                            >
+                              {unlocked ? (
+                                <>
+                                  <div className="flex flex-wrap items-baseline justify-between gap-1">
+                                    <span className="font-display font-bold text-[#24150a]">
+                                      &ldquo;{entry.phrase}&rdquo;
+                                    </span>
+                                    <span className="font-mono-tabular text-[9px] text-[#6e1a17]">
+                                      [{entry.pronunciation}]
+                                    </span>
+                                  </div>
+                                  <div className="text-[#2d1e12]">{entry.meaning}</div>
+                                  <div className="text-[9px] italic text-[#573d24]">
+                                    Gesture: {entry.gesture}
+                                  </div>
+                                </>
+                              ) : (
+                                <div className="flex items-center gap-1.5 italic">
+                                  <Lock className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    Locked phrase — reach {entry.unlockFluency}% {langMeta.shortName} fluency to decipher
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })() : tab === 'saga' ? (
                 <div className="py-2 space-y-3 text-[#2d1e12]">
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[#4a321c] font-semibold">
@@ -915,8 +1182,17 @@ export function JournalPauseModal({
 
                   {languages && (
                     <div>
-                      <div className="font-display text-xs font-bold text-[#3b2214] mb-1">
-                        Known Tongues (6 Realms)
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <div className="font-display text-xs font-bold text-[#3b2214]">
+                          Known Tongues (6 Realms)
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setTab('tongues')}
+                          className="text-[10px] font-semibold text-[#6e1a17] underline cursor-pointer"
+                        >
+                          Open Study Desk →
+                        </button>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                         {ALL_LANGUAGE_IDS.map((lid) => {
@@ -924,7 +1200,16 @@ export function JournalPauseModal({
                           const val = Math.max(0, Math.min(100, Math.round(languages[lid] ?? 0)));
                           const tier = getComprehensionTier(val);
                           return (
-                            <div key={lid} className="p-1.5 bg-[#cfb485]/35 border border-[#8c6b3f]/45 text-[11px]">
+                            <button
+                              key={lid}
+                              type="button"
+                              onClick={() => {
+                                setSelectedLang(lid);
+                                setStudyFeedback(null);
+                                setTab('tongues');
+                              }}
+                              className="text-left p-1.5 bg-[#cfb485]/35 hover:bg-[#c4a56f]/55 border border-[#8c6b3f]/45 text-[11px] cursor-pointer transition-colors"
+                            >
                               <div className="flex items-center justify-between gap-1 font-mono-tabular">
                                 <span className="font-bold text-[#24150a] truncate">{meta.name}</span>
                                 <span className="text-[#5c3b1e] shrink-0">
@@ -934,7 +1219,7 @@ export function JournalPauseModal({
                               <div className="h-1.5 bg-[#b89b6a] border border-[#6e522e] mt-1">
                                 <div className="h-full bg-[#3d6b42]" style={{ width: `${val}%` }} />
                               </div>
-                            </div>
+                            </button>
                           );
                         })}
                       </div>
@@ -1069,12 +1354,44 @@ export function JournalPauseModal({
                 <PixelFiligreeRule tone="parchment" />
 
                 {/* Manuscript Prose Body with Drop Cap */}
-                <p className="text-sm text-[#2c1c10] leading-relaxed">
-                  <span className="float-left font-display text-4xl font-extrabold leading-[0.82] pr-2 pt-1 text-[#8a1c19]">
-                    {selectedQuest.description.charAt(0)}
-                  </span>
-                  {selectedQuest.description.slice(1)}
-                </p>
+                {(() => {
+                  const qFaction = selectedQuest.factionId ?? selectedQuest.rewardRep?.faction;
+                  const qLangId = qFaction ? getFactionLanguage(qFaction) : null;
+                  const qFluency =
+                    qLangId && languages ? Math.max(0, Math.min(100, Math.round(languages[qLangId] ?? 100))) : 100;
+                  const isObscured = Boolean(qLangId && !selectedQuest.claimed && qFluency < 85);
+                  const bodyText = isObscured && qLangId
+                    ? translateCompactSpeech(selectedQuest.description, qLangId, qFluency).text
+                    : selectedQuest.description;
+                  return (
+                    <div className="space-y-2">
+                      {isObscured && qLangId && (
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono-tabular bg-[#d6be93]/70 border border-[#8c6534] px-2 py-1 text-[#5c2b10]">
+                          <span>
+                            Inscribed in <strong>{LANGUAGE_META[qLangId].name}</strong> · {qFluency}% ({getComprehensionTier(qFluency).label})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedLang(qLangId);
+                              setStudyFeedback(null);
+                              setTab('tongues');
+                            }}
+                            className="underline font-semibold text-[#6e1a17] cursor-pointer"
+                          >
+                            Study Tongue
+                          </button>
+                        </div>
+                      )}
+                      <p className="text-sm text-[#2c1c10] leading-relaxed">
+                        <span className="float-left font-display text-4xl font-extrabold leading-[0.82] pr-2 pt-1 text-[#8a1c19]">
+                          {bodyText.charAt(0)}
+                        </span>
+                        {bodyText.slice(1)}
+                      </p>
+                    </div>
+                  );
+                })()}
 
                 {(selectedQuest.contextNote || selectedQuest.giverTownName) && (
                   <div className="clear-both text-[10px] font-mono-tabular text-[#5c3b1e] bg-[#d6be93]/55 border border-[#8c6b3f]/65 px-2.5 py-1">

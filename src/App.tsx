@@ -2463,6 +2463,8 @@ export default function App() {
           playerGold={sim.character.gold}
           factions={sim.character.factions}
           lawRecords={sim.getAllSettlementLawRecords()}
+          languages={sim.character.languages}
+          playerRace={sim.character.race}
           onPayBounty={(townName) => {
             const res = sim.paySettlementBounty(townName);
             if (res.ok) {
@@ -2542,6 +2544,27 @@ export default function App() {
           consequences={hud?.consequences ?? sim.worldSave.consequences}
           factions={sim.character.factions}
           languages={sim.character.languages}
+          inventory={sim.character.inventory}
+          languageStudyCharges={sim.character.languageStudyCharges}
+          languageStudyLastDay={sim.character.languageStudyLastDay}
+          onStudyLanguageBook={(itemId) => {
+            const res = sim.studyLanguageItem(itemId);
+            if (res.ok) {
+              persistCurrentProgress();
+              sim.emitHud();
+              setUiRevision((v) => v + 1);
+            }
+            return res;
+          }}
+          onReviewLanguageNotes={(langId) => {
+            const res = sim.reviewLanguageNotes(langId);
+            if (res.ok) {
+              persistCurrentProgress();
+              sim.emitHud();
+              setUiRevision((v) => v + 1);
+            }
+            return res;
+          }}
           activeWorldEvent={sim.worldSave.activeWorldEvent ?? null}
           completedEvents={sim.worldSave.completedEvents ?? []}
           onTriggerWorldEvent={(kind) => {
@@ -2894,6 +2917,24 @@ export default function App() {
               const res = sim.learnLanguage(langId, delta, sourceLabel);
               if (res.gained > 0) {
                 persistCurrentProgress();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onStudyLanguageBook={(itemId: string) => {
+              const res = sim.studyLanguageItem(itemId);
+              if (res.ok) {
+                persistCurrentProgress();
+                sim.emitHud();
+                setUiRevision((v) => v + 1);
+              }
+              return res;
+            }}
+            onPracticeNpcLanguage={() => {
+              const res = sim.practiceLanguageWithNpc(activeNpc);
+              if (res.gained > 0 || res.usedStudyCharge) {
+                persistCurrentProgress();
+                sim.emitHud();
                 setUiRevision((v) => v + 1);
               }
               return res;

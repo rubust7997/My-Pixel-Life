@@ -64,7 +64,12 @@ import {
 import { getDefaultWeaponSprite } from './customDefaults';
 import { getInitialFactionStandings, isAnimalRace, isMonsterRace } from './isekaiSaga';
 export { getOriginKind as getOriginKindForRace, isAnimalRace, isMonsterRace } from './isekaiSaga';
-import { getInitialLanguageProficiencies } from './languages';
+import {
+  getInitialLanguageProficiencies,
+  getStarterPhrasebookForRace,
+  isLanguageStudyItem,
+  LANGUAGE_STUDY_ITEMS,
+} from './languages';
 
 export const RACES: Record<RaceId, RaceDef> = {
   // ---- HUMANOID LINEAGES ----
@@ -736,7 +741,7 @@ export function evaluateFoodForRace(race: RaceId = 'human', itemId: string): Eva
   const carcass = CARCASS_NUTRITION[itemId];
 
   // Books, scrolls, blueprints, tools, materials are handled separately
-  if (item?.unlocksRecipeIds || itemId.startsWith('primer_') || itemId.startsWith('bp_')) {
+  if (item?.unlocksRecipeIds || isLanguageStudyItem(itemId) || itemId.startsWith('bp_')) {
     return {
       allowed: false,
       isDietaryItem: false,
@@ -3768,48 +3773,18 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     restoreFood: 30,
     perishDays: 10,
   },
-  primer_common: {
-    id: 'primer_common',
-    name: 'Crown Common Lexicon',
-    category: 'consumable',
-    weight: 0.5,
-    description: 'Illustrated frontier phrasebook. Study from inventory or hotbar to gain +22% Crown Common fluency.',
-  },
-  primer_elvish: {
-    id: 'primer_elvish',
-    name: 'Sylvan Elvish Leaf-Codex',
-    category: 'consumable',
-    weight: 0.5,
-    description: 'Pressed-bark grammar scroll. Study from inventory or hotbar to gain +22% Sylvan Elvish fluency.',
-  },
-  primer_dwarvish: {
-    id: 'primer_dwarvish',
-    name: 'Khazad Stone-Primer',
-    category: 'consumable',
-    weight: 0.6,
-    description: 'Chisel-marked rune slate of the crag guilds. Study to gain +22% Khazad Runetongue fluency.',
-  },
-  primer_wildborn: {
-    id: 'primer_wildborn',
-    name: 'Warren Pictograph Scroll',
-    category: 'consumable',
-    weight: 0.4,
-    description: 'Charcoal hide glyphs of goblin and orc warrens. Study to gain +22% Warrenspeak fluency.',
-  },
-  primer_ashen: {
-    id: 'primer_ashen',
-    name: 'Ashen Cant Grimoire',
-    category: 'consumable',
-    weight: 0.5,
-    description: 'Cinder-stitched treatise on Old-Flame idioms. Study to gain +22% Ashen Cant fluency.',
-  },
-  primer_beast: {
-    id: 'primer_beast',
-    name: 'Beast-Track & Scent Notes',
-    category: 'consumable',
-    weight: 0.4,
-    description: 'Field notes on wolf calls, stag posture, and raven omens. Study to gain +22% Primal Beast-Speech fluency.',
-  },
+  ...Object.fromEntries(
+    Object.values(LANGUAGE_STUDY_ITEMS).map((book) => [
+      book.id,
+      {
+        id: book.id,
+        name: book.name,
+        category: 'consumable' as const,
+        weight: book.weight,
+        description: book.description,
+      },
+    ])
+  ),
 };
 
 export const FISH_SPECIES = ['raw_fish', 'raw_pike', 'raw_perch', 'raw_carp'] as const;
@@ -4572,6 +4547,49 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     category: 'survival',
     station: 'smoke_rack',
     ingredients: [{ id: 'cheese', count: 1 }, { id: 'wood', count: 1 }],
+  },
+  // ---- CRAFTABLE LANGUAGE STUDY MATERIALS (Pocket Phrasebooks & Field Flashcards) ----
+  {
+    id: 'r_phrasebook_common',
+    outputId: 'phrasebook_common',
+    outputCount: 1,
+    category: 'survival',
+    ingredients: [{ id: 'wood', count: 2 }, { id: 'charcoal', count: 1 }],
+  },
+  {
+    id: 'r_phrasebook_elvish',
+    outputId: 'phrasebook_elvish',
+    outputCount: 1,
+    category: 'survival',
+    ingredients: [{ id: 'birch_bark', count: 2 }, { id: 'sunleaf_herb', count: 1 }],
+  },
+  {
+    id: 'r_phrasebook_dwarvish',
+    outputId: 'phrasebook_dwarvish',
+    outputCount: 1,
+    category: 'survival',
+    ingredients: [{ id: 'stone', count: 2 }, { id: 'charcoal', count: 1 }],
+  },
+  {
+    id: 'r_phrasebook_wildborn',
+    outputId: 'phrasebook_wildborn',
+    outputCount: 1,
+    category: 'survival',
+    ingredients: [{ id: 'raw_hide', count: 1 }, { id: 'charcoal', count: 1 }],
+  },
+  {
+    id: 'r_phrasebook_ashen',
+    outputId: 'phrasebook_ashen',
+    outputCount: 1,
+    category: 'survival',
+    ingredients: [{ id: 'shadow_herb', count: 1 }, { id: 'bone_shard', count: 1 }, { id: 'wood', count: 1 }],
+  },
+  {
+    id: 'r_phrasebook_beast',
+    outputId: 'phrasebook_beast',
+    outputCount: 1,
+    category: 'survival',
+    ingredients: [{ id: 'raw_hide', count: 1 }, { id: 'wood', count: 2 }],
   },
 ];
 
@@ -6926,6 +6944,7 @@ export function createDefaultCharacter(
             makeItem('fishing_rod', 1),
             makeItem('repair_hammer', 1),
             makeItem('wheat_seed', 3),
+            ...(getStarterPhrasebookForRace(race) ? [makeItem(getStarterPhrasebookForRace(race)!, 1)] : []),
           ]
         : [
             makeItem('wood', 12),
@@ -6944,6 +6963,7 @@ export function createDefaultCharacter(
             makeItem('fishing_rod', 1),
             makeItem('repair_hammer', 1),
             makeItem('wheat_seed', 3),
+            ...(getStarterPhrasebookForRace(race) ? [makeItem(getStarterPhrasebookForRace(race)!, 1)] : []),
           ],
     equippedBackpackId: 'satchel',
     ownedBackpacks: ['satchel'],

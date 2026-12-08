@@ -7932,6 +7932,105 @@ export const SPRITE_ITEM_RECIPE_BOOK: PixelGrid16 = parseSprite16(
   { o: '#141013', R: '#7a2b2b', Y: '#e8c456', W: '#ede3cc', P: '#bfa882' }
 );
 
+function makeLanguageBookSprite(
+  tier: 'phrasebook' | 'primer' | 'tome',
+  cover: string,
+  shade: string,
+  accent: string
+): PixelGrid16 {
+  if (tier === 'phrasebook') {
+    // Tied pocket pamphlet / flashcards
+    return parseSprite16(
+      [
+        '................',
+        '....oooooooo....',
+        '...oWWWWWWWWo...',
+        '...oWCCCCCCWo...',
+        '..ooWCAWWACWoo..',
+        '..oPWWWWWWWWPo..',
+        '..oPWWAAAAWWPo..',
+        '..oPWWWWWWWWPo..',
+        '..oPWWCCCCWWPo..',
+        '..oPWWSSSSWWPo..',
+        '..oPWWWWWWWWPo..',
+        '...oPPPPPPPPo...',
+        '....oooooooo....',
+        '................',
+        '................',
+        '................',
+      ],
+      { o: '#141013', C: cover, S: shade, A: accent, W: '#f0e4ca', P: '#c2ab82' }
+    );
+  }
+  if (tier === 'tome') {
+    // Heavy gilded master tome with metal corners & glowing gem clasp
+    return parseSprite16(
+      [
+        '..oooooooooooo..',
+        '.oGGCCCCCCCCGGo.',
+        '.oGSCCCCCCCCSGo.',
+        '.oGSCCAAAACCSGo.',
+        '.oGSCAWWWWACSGo.',
+        '.oGSCAWGGWACSGo.',
+        '.oGSCAWWWWACSGo.',
+        '.oGSCCAAAACCSGo.',
+        '.oGSCCCCCCCCSGo.',
+        '.oGGSSSSSSSSGGo.',
+        '.oSSWWWWWWWWPPo.',
+        '.oSSPPPPPPPPPPo.',
+        '..oooooooooooo..',
+        '.....oAAo.......',
+        '.....oGGo.......',
+        '......oo........',
+      ],
+      { o: '#120e12', C: cover, S: shade, A: accent, G: '#e8c456', W: '#f5ebd6', P: '#b59d78' }
+    );
+  }
+  // Illustrated leather primer with emblem & ribbon bookmark
+  return parseSprite16(
+    [
+      '................',
+      '..ooooooooooo...',
+      '.oSSCCCCCCCCCo..',
+      '.oSSCCAAAACCCo..',
+      '.oSSCAWWWWACCo..',
+      '.oSSCCAAAACCCo..',
+      '.oSSCCCCCCCCCo..',
+      '.oSSCCCCCCCCCo..',
+      '.oSSWWWWWWWWPo..',
+      '.oSSPPPPPPPPPo..',
+      '.oSSSSSSSSSSSo..',
+      '..ooooooooooo...',
+      '........oAAo....',
+      '........oAAo....',
+      '.........oo.....',
+      '................',
+    ],
+    { o: '#141013', C: cover, S: shade, A: accent, W: '#f2e8d0', P: '#bfa882' }
+  );
+}
+
+export const SPRITE_ITEM_PHRASEBOOK_COMMON = makeLanguageBookSprite('phrasebook', '#8c5e2a', '#593a17', '#f2cf78');
+export const SPRITE_ITEM_PHRASEBOOK_ELVISH = makeLanguageBookSprite('phrasebook', '#2d6b47', '#1a422b', '#7be0a5');
+export const SPRITE_ITEM_PHRASEBOOK_DWARVISH = makeLanguageBookSprite('phrasebook', '#7a4b2b', '#4d2d18', '#e8a86b');
+export const SPRITE_ITEM_PHRASEBOOK_WILDBORN = makeLanguageBookSprite('phrasebook', '#4f6b24', '#314514', '#a3d95b');
+export const SPRITE_ITEM_PHRASEBOOK_ASHEN = makeLanguageBookSprite('phrasebook', '#54346b', '#331e42', '#c99df2');
+export const SPRITE_ITEM_PHRASEBOOK_BEAST = makeLanguageBookSprite('phrasebook', '#2d5c6b', '#1b3a45', '#8cd4e8');
+
+export const SPRITE_ITEM_PRIMER_COMMON = makeLanguageBookSprite('primer', '#8c5e2a', '#523414', '#f2cf78');
+export const SPRITE_ITEM_PRIMER_ELVISH = makeLanguageBookSprite('primer', '#296b45', '#173d27', '#7be0a5');
+export const SPRITE_ITEM_PRIMER_DWARVISH = makeLanguageBookSprite('primer', '#7d4427', '#4a2614', '#e8a86b');
+export const SPRITE_ITEM_PRIMER_WILDBORN = makeLanguageBookSprite('primer', '#4c6e22', '#2c4211', '#a3d95b');
+export const SPRITE_ITEM_PRIMER_ASHEN = makeLanguageBookSprite('primer', '#572f75', '#321947', '#c99df2');
+export const SPRITE_ITEM_PRIMER_BEAST = makeLanguageBookSprite('primer', '#275f73', '#163845', '#8cd4e8');
+
+export const SPRITE_ITEM_TOME_COMMON = makeLanguageBookSprite('tome', '#7a4b1e', '#45280d', '#f7dc88');
+export const SPRITE_ITEM_TOME_ELVISH = makeLanguageBookSprite('tome', '#1f5c3a', '#103620', '#96f0b9');
+export const SPRITE_ITEM_TOME_DWARVISH = makeLanguageBookSprite('tome', '#6b361c', '#3d1d0d', '#f2ba82');
+export const SPRITE_ITEM_TOME_WILDBORN = makeLanguageBookSprite('tome', '#3e5e18', '#22360a', '#b9eb73');
+export const SPRITE_ITEM_TOME_ASHEN = makeLanguageBookSprite('tome', '#472166', '#27103b', '#dbb5ff');
+export const SPRITE_ITEM_TOME_BEAST = makeLanguageBookSprite('tome', '#1d4f63', '#0e2d3a', '#a3e4f5');
+
 export const SPRITE_ITEM_WILD_APPLE: PixelGrid16 = parseSprite16(
   [
     '................',
@@ -8560,12 +8659,24 @@ const RAW_ITEM_SPRITES: Record<string, PixelGrid16> = {
   manual_brewing: SPRITE_ITEM_RECIPE_BOOK,
   herbal_compendium: SPRITE_ITEM_RECIPE_BOOK,
   smithing_codex: SPRITE_ITEM_RECIPE_BOOK,
-  primer_common: SPRITE_ITEM_RECIPE_BOOK,
-  primer_elvish: SPRITE_ITEM_RECIPE_BOOK,
-  primer_dwarvish: SPRITE_ITEM_RECIPE_BOOK,
-  primer_wildborn: SPRITE_ITEM_BLUEPRINT,
-  primer_ashen: SPRITE_ITEM_RECIPE_BOOK,
-  primer_beast: SPRITE_ITEM_BLUEPRINT,
+  phrasebook_common: SPRITE_ITEM_PHRASEBOOK_COMMON,
+  phrasebook_elvish: SPRITE_ITEM_PHRASEBOOK_ELVISH,
+  phrasebook_dwarvish: SPRITE_ITEM_PHRASEBOOK_DWARVISH,
+  phrasebook_wildborn: SPRITE_ITEM_PHRASEBOOK_WILDBORN,
+  phrasebook_ashen: SPRITE_ITEM_PHRASEBOOK_ASHEN,
+  phrasebook_beast: SPRITE_ITEM_PHRASEBOOK_BEAST,
+  primer_common: SPRITE_ITEM_PRIMER_COMMON,
+  primer_elvish: SPRITE_ITEM_PRIMER_ELVISH,
+  primer_dwarvish: SPRITE_ITEM_PRIMER_DWARVISH,
+  primer_wildborn: SPRITE_ITEM_PRIMER_WILDBORN,
+  primer_ashen: SPRITE_ITEM_PRIMER_ASHEN,
+  primer_beast: SPRITE_ITEM_PRIMER_BEAST,
+  tome_common: SPRITE_ITEM_TOME_COMMON,
+  tome_elvish: SPRITE_ITEM_TOME_ELVISH,
+  tome_dwarvish: SPRITE_ITEM_TOME_DWARVISH,
+  tome_wildborn: SPRITE_ITEM_TOME_WILDBORN,
+  tome_ashen: SPRITE_ITEM_TOME_ASHEN,
+  tome_beast: SPRITE_ITEM_TOME_BEAST,
   wild_apple: SPRITE_ITEM_WILD_APPLE,
   juniper_berry: SPRITE_ITEM_JUNIPER,
   frostbloom_herb: SPRITE_ITEM_FROSTBLOOM,

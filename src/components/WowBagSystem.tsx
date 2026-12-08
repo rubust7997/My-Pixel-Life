@@ -1,3 +1,4 @@
+import { isLanguageStudyItem } from '../engine/languages';
 import { useEffect, useMemo, useState } from 'react';
 import {
   X,
@@ -295,7 +296,7 @@ function renderEntryIcon(entry: WowBagEntry, size = 28) {
 function isUsableItem(item?: InventoryItem, race: RaceId = 'human'): boolean {
   if (!item) return false;
   if (item.unlocksRecipeIds && item.unlocksRecipeIds.length > 0) return true;
-  if (item.id.startsWith('primer_')) return true;
+  if (isLanguageStudyItem(item.id)) return true;
   const dietEval = evaluateFoodForRace(race, item.id);
   if (dietEval.allowed) return true;
   return Boolean(
@@ -310,7 +311,7 @@ function isUsableItem(item?: InventoryItem, race: RaceId = 'human'): boolean {
 
 function getUseVerbForItem(item?: InventoryItem, race: RaceId = 'human'): string {
   if (!item) return 'Use';
-  if (item.unlocksRecipeIds?.length || item.id.startsWith('primer_')) return 'Study';
+  if (item.unlocksRecipeIds?.length || isLanguageStudyItem(item.id)) return 'Study';
   if (race === 'skeleton' && (item.id === 'bone_shard' || item.id === 'shadow_herb' || item.id === 'phoenix_ash')) {
     return 'Mend';
   }

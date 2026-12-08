@@ -190,9 +190,16 @@ import {
 } from './isekaiSaga';
 import {
   getComprehensionTier,
-  getFluencyGainForInteraction,
+  getLanguageStudyItemMeta,
+  getLanguageTradeModifier,
+  getNpcSpokenLanguage,
+  getPracticeFluencyGain,
+  getSettlementLanguage,
+  isLanguageStudyItem,
   LANGUAGE_META,
   normalizeLanguageMap,
+  translateCompactSpeech,
+  translateTextForLanguageFluency,
 } from './languages';
 import { generateFactionQuest, QuestHeroContext } from './questGen';
 import {
@@ -1582,6 +1589,15 @@ export class GameSimulation {
     if (this.character.discoveredRecipes.includes(recipeId)) {
       return { ok: false, message: 'Already learned this recipe.' };
     }
+    const npcLang = getNpcSpokenLanguage(npc);
+    const fluency = this.getPlayerLanguageFluency(npcLang);
+    if (npc.faction !== 'patron' && fluency < 40) {
+      const lm = LANGUAGE_META[npcLang];
+      return {
+        ok: false,
+        message: `Language Barrier: Requires 40% ${lm.shortName} (have ${fluency}%) to follow ${npc.name.split(' ')[0]}'s recipe lesson. Study a ${lm.shortName} phrasebook or primer first!`,
+      };
+    }
     if (this.character.gold < costGold) {
       return { ok: false, message: `Need ${formatCurrency(costGold)}.` };
     }
@@ -1747,15 +1763,9 @@ export class GameSimulation {
     const item = this.character.inventory.find((i) => i.id === itemId);
     if (!item || item.count <= 0) return;
 
-    if (itemId.startsWith('primer_') && item.category === 'consumable') {
-      const langId = itemId.replace('primer_', '') as LanguageId;
-      if (LANGUAGE_META[langId]) {
-        if (!this.consumeItem(itemId, 1)) return;
-        this.learnLanguage(langId, 22, item.name);
-        sfx.levelUp();
-        this.emitHud();
-        return;
-      }
+    if (isLanguageStudyItem(itemId) && item.category === 'consumable') {
+      this.studyLanguageItem(itemId);
+      return;
     }
 
     const unlockIds = item.unlocksRecipeIds ?? ITEM_CATALOG[item.id]?.unlocksRecipeIds;
@@ -1864,16 +1874,29 @@ export class GameSimulation {
 
     const unlockIds = item.unlocksRecipeIds ?? ITEM_CATALOG[item.id]?.unlocksRecipeIds;
     const isCodex = item.category === 'consumable' && Boolean(unlockIds && unlockIds.length > 0);
-    const isPrimer =
-      item.category === 'consumable' &&
-      itemId.startsWith('primer_') &&
-      Boolean(LANGUAGE_META[itemId.replace('primer_', '') as LanguageId]);
+    const studyBookMeta = item.category === 'consumable' ? getLanguageStudyItemMeta(itemId) : null;
+    const isPrimer = Boolean(studyBookMeta);
 
-    if (isPrimer) {
-      const langId = itemId.replace('primer_', '') as LanguageId;
-      const curFluency = this.character.languages?.[langId] ?? 0;
-      if (LANGUAGE_META[langId] && curFluency >= 100) {
-        this.spawnFloatingText(this.player.x, this.player.y - 18, `Already Fluent in ${LANGUAGE_META[langId].shortName}!`, '#87d699', 0.95);
+    if (studyBookMeta) {
+      const curFluency = this.getPlayerLanguageFluency(studyBookMeta.languageId);
+      const curCharges = this.character.languageStudyCharges?.[studyBookMeta.languageId] ?? 0;
+      const lm = LANGUAGE_META[studyBookMeta.languageId];
+      if (curFluency >= 100) {
+        this.spawnFloatingText(this.player.x, this.player.y - 18, `Already Fluent in ${lm.shortName}!`, '#87d699', 0.95);
+        return false;
+      }
+      if (curFluency >= studyBookMeta.maxFluency && curCharges >= 3) {
+        const nextTier =
+          studyBookMeta.tier === 'phrasebook'
+            ? `an Illustrated Primer (${lm.primerName})`
+            : `a Master ${lm.shortName} Tome`;
+        this.spawnFloatingText(
+          this.player.x,
+          this.player.y - 18,
+          `Outgrew ${studyBookMeta.tierLabel} (cap ${studyBookMeta.maxFluency}%) — seek ${nextTier}!`,
+          '#f0cf7b',
+          0.95
+        );
         return false;
       }
     }
@@ -5287,6 +5310,38 @@ export class GameSimulation {
           this.spawnDrop(en.x, en.y, 'soul_shard', 1);
         }
         if (en.kind === 'necromancer') this.spawnDrop(en.x, en.y, 'runestone', 1);
+      }
+
+      // Cultural language books & study material drops
+      if (!this.isAnimalPlayer()) {
+        const dropRoll = Math.random();
+        if (en.kind === 'goblin_raider' || en.kind === 'kobold_scout' || en.kind === 'orc_brute') {
+          if (en.isElite && dropRoll < 0.24) this.spawnDrop(en.x, en.y, 'primer_wildborn', 1);
+          else if (dropRoll < 0.14) this.spawnDrop(en.x, en.y, 'phrasebook_wildborn', 1);
+        } else if (en.kind === 'bandit_raider') {
+          if (en.isElite && dropRoll < 0.22) this.spawnDrop(en.x, en.y, 'primer_common', 1);
+          else if (dropRoll < 0.14) this.spawnDrop(en.x, en.y, 'phrasebook_common', 1);
+        } else if (en.kind === 'necromancer') {
+          if (dropRoll < 0.28) this.spawnDrop(en.x, en.y, 'primer_ashen', 1);
+          else if (dropRoll < 0.52) this.spawnDrop(en.x, en.y, 'phrasebook_ashen', 1);
+        } else if (en.kind === 'crypt_knight' || en.kind === 'bone_archer') {
+          if (dropRoll < 0.09) this.spawnDrop(en.x, en.y, 'phrasebook_ashen', 1);
+        } else if (en.kind === 'forest_dryad') {
+          if (en.isElite && dropRoll < 0.26) this.spawnDrop(en.x, en.y, 'primer_elvish', 1);
+          else if (dropRoll < 0.18) this.spawnDrop(en.x, en.y, 'phrasebook_elvish', 1);
+        } else if (en.kind === 'bone_golem') {
+          if (dropRoll < 0.22) this.spawnDrop(en.x, en.y, 'primer_dwarvish', 1);
+          else if (dropRoll < 0.36) this.spawnDrop(en.x, en.y, 'phrasebook_dwarvish', 1);
+        } else if (en.kind === 'blight_hound' || en.kind === 'sun_griffin') {
+          if (dropRoll < 0.12) this.spawnDrop(en.x, en.y, 'phrasebook_beast', 1);
+        } else if (en.kind === 'mimic_chest') {
+          const primers = ['primer_common', 'primer_elvish', 'primer_dwarvish', 'primer_wildborn', 'primer_ashen', 'primer_beast'];
+          if (dropRoll < 0.45) this.spawnDrop(en.x, en.y, primers[Math.floor(Math.random() * primers.length)], 1);
+        } else if (en.kind === 'demon_general' || en.kind === 'ember_phoenix' || en.kind === 'frost_wyvern') {
+          if (dropRoll < 0.35) this.spawnDrop(en.x, en.y, en.kind === 'frost_wyvern' ? 'tome_beast' : 'tome_ashen', 1);
+        } else if (en.kind === 'demon_king') {
+          this.spawnDrop(en.x, en.y, 'tome_ashen', 1);
+        }
       }
 
       // Active world event progress tracking
@@ -9449,8 +9504,20 @@ export class GameSimulation {
         const a = nearby[i];
         const b = nearby.find((other, idx) => idx !== i && Math.hypot(other.x - a.x, other.y - a.y) < 92);
         if (b) {
-          const line = getNpcSocialAmbientLine(a, b);
-          this.spawnFloatingText(a.x, a.y - 24, line, '#efe5d1', 0.78);
+          const rawLine = getNpcSocialAmbientLine(a, b);
+          const spLang = getNpcSpokenLanguage(a);
+          const flu = this.getPlayerLanguageFluency(spLang);
+          const tr = translateCompactSpeech(rawLine, spLang, flu);
+          this.spawnFloatingText(
+            a.x,
+            a.y - 24,
+            tr.obscured ? `[${LANGUAGE_META[spLang].shortName}] ${tr.text}` : tr.text,
+            tr.obscured ? LANGUAGE_META[spLang].accentColor : '#efe5d1',
+            0.78
+          );
+          if (flu < 20 && Math.random() < 0.25) {
+            this.learnLanguage(spLang, 1, 'listening nearby');
+          }
           emitted = true;
           break;
         }
@@ -9459,7 +9526,7 @@ export class GameSimulation {
         const speaker = nearby[Math.floor(Math.random() * nearby.length)];
         const conseq = this.ensureWorldConsequences();
         const karmaScore = (this.character.factions[speaker.factionId] ?? 0) - conseq.innocentsSlain * 25;
-        const remark = selectAmbientNpcRemark({
+        const rawRemark = selectAmbientNpcRemark({
           npc: speaker,
           weather: this.worldSave.weather,
           phase,
@@ -9468,7 +9535,16 @@ export class GameSimulation {
           karma: karmaScore,
           threefoldEnding: this.worldSave.threefoldEnding ?? null,
         });
-        this.spawnFloatingText(speaker.x, speaker.y - 24, remark, '#e8dcc4', 0.76);
+        const spLang = getNpcSpokenLanguage(speaker);
+        const flu = this.getPlayerLanguageFluency(spLang);
+        const tr = translateCompactSpeech(rawRemark, spLang, flu);
+        this.spawnFloatingText(
+          speaker.x,
+          speaker.y - 24,
+          tr.obscured ? `[${LANGUAGE_META[spLang].shortName}] ${tr.text}` : tr.text,
+          tr.obscured ? LANGUAGE_META[spLang].accentColor : '#e8dcc4',
+          0.76
+        );
       }
     }
   }
@@ -9480,8 +9556,16 @@ export class GameSimulation {
     const pSpouse = pIsF ? 'wife' : 'husband';
     const isSpouse = this.worldSave.spouseNpcId === npc.id;
 
+    const finalizeGreeting = (raw: string): string => {
+      const lang = getNpcSpokenLanguage(npc);
+      const flu = this.getPlayerLanguageFluency(lang);
+      const tr = translateCompactSpeech(raw, lang, flu);
+      if (!tr.obscured) return raw;
+      return `[${LANGUAGE_META[lang].shortName} ${flu}%] ${tr.text}`;
+    };
+
     if (isSpouse) {
-      return `Welcome back, my ${pSpouse}! Stay safe out past the walls, ${this.character.name}.`;
+      return finalizeGreeting(`Welcome back, my ${pSpouse}! Stay safe out past the walls, ${this.character.name}.`);
     }
 
     const rel = this.worldSave.npcRelations?.[npc.id];
@@ -9499,17 +9583,17 @@ export class GameSimulation {
     if (!introduced && npc.faction !== 'patron') {
       if (recognition.recognizedOnSight) {
         if (recognition.tier === 'dreaded') {
-          return `*Steps back in alarm.* Wait—that's ${this.character.name}! ${recognition.reason}!`;
+          return finalizeGreeting(`*Steps back in alarm.* Wait—that's ${this.character.name}! ${recognition.reason}!`);
         }
         if (recognition.tier === 'notorious') {
-          return `Hold on... I know that face. ${this.character.name}, isn't it? Keep your hands clear.`;
+          return finalizeGreeting(`Hold on... I know that face. ${this.character.name}, isn't it? Keep your hands clear.`);
         }
         if (recognition.tier === 'legend') {
-          return `Wait—are you ${this.character.name}?! ${recognition.reason}! An honor, ${pLord}!`;
+          return finalizeGreeting(`Wait—are you ${this.character.name}?! ${recognition.reason}! An honor, ${pLord}!`);
         }
-        return `Wait—you're ${this.character.name}! Word of your deeds reached ${npc.townName ?? 'us'}, ${pLad}!`;
+        return finalizeGreeting(`Wait—you're ${this.character.name}! Word of your deeds reached ${npc.townName ?? 'us'}, ${pLad}!`);
       }
-      return `Hail, stranger—don't believe we've met yet. Speak with me [E] to introduce yourself.`;
+      return finalizeGreeting(`Hail, stranger—don't believe we've met yet. Speak with me [E] to introduce yourself.`);
     }
 
     const greetings: Record<string, string[]> = {
@@ -9551,7 +9635,7 @@ export class GameSimulation {
     } else if (standing === 'Honored') {
       g = `${npc.name} nods with respect. "Your deeds echo through the frontier, ${pLad}. How can I serve?"`;
     }
-    return g;
+    return finalizeGreeting(g);
   }
 
   private updateWatchtowers(dt: number) {
@@ -11140,10 +11224,23 @@ export class GameSimulation {
       outcome.affinityDelta >= 0 ? '#86e09c' : '#ef8a7e',
       0.95
     );
+    const npcLang = getNpcSpokenLanguage(npc);
+    const curFluency = this.getPlayerLanguageFluency(npcLang);
+    const translatedReply = translateTextForLanguageFluency(outcome.reply, npcLang, curFluency, {
+      isPatron: npc.faction === 'patron',
+      speakerName: npc.name,
+    });
+    if (curFluency < 100) {
+      this.learnLanguage(npcLang, 2, `meeting ${npc.name}`);
+    }
+    const finalReply = translatedReply.obscured
+      ? `${translatedReply.text} [${LANGUAGE_META[npcLang].shortName} ${curFluency}% — ${translatedReply.comprehensionLabel}]`
+      : outcome.reply;
+
     this.emitHud();
     return {
       ok: true,
-      reply: outcome.reply,
+      reply: finalReply,
       mood: outcome.mood,
       affinityDelta: outcome.affinityDelta,
       balanceTags,
@@ -16301,12 +16398,26 @@ export class GameSimulation {
     const quote = quoteItemInSettlement(itemId, settlement, towns, town, this.worldSave.weather, this.character, npc.factionId);
     if (quote.lockedReason) return { ok: false, message: quote.lockedReason };
     if (quote.stock < count) return { ok: false, message: `Only ${quote.stock} left in town stock.` };
+    const npcLang = getNpcSpokenLanguage(npc);
+    const npcFluency = this.getPlayerLanguageFluency(npcLang);
+    const isStudy = isLanguageStudyItem(itemId);
+    const isBasicFood = MARKET_ITEM_META[itemId]?.category === 'food';
+    const langTrade = getLanguageTradeModifier(npcFluency, {
+      isStudyItem: isStudy,
+      isBasicSurvival: isBasicFood,
+      languageName: LANGUAGE_META[npcLang].shortName,
+    });
+    if (!langTrade.allowed) {
+      return { ok: false, message: langTrade.note ?? 'Language barrier prevents this purchase.' };
+    }
     const priceMult =
       getConsequenceProfile(
         this.worldSave.consequences,
         this.character.factions,
         this.worldSave.threefoldEnding
-      ).shopPriceMult * lawPricing.multiplier;
+      ).shopPriceMult *
+      lawPricing.multiplier *
+      langTrade.priceMult;
     const totalCost = Math.max(1, Math.round(quote.buyPrice * priceMult)) * count;
     if (this.character.gold < totalCost) return { ok: false, message: `Requires ${formatCurrency(totalCost)}.` };
     if (!canFitItemInPack(this.character, itemId)) {
@@ -16318,9 +16429,15 @@ export class GameSimulation {
     this.addItem(itemId, count);
     sfx.catchFish();
     this.emitHud();
+    const feeNote =
+      langTrade.surchargePct > 0
+        ? ` (includes +${langTrade.surchargePct}% ${LANGUAGE_META[npcLang].shortName} barrier fee)`
+        : langTrade.isStudyBypass
+          ? ' (pointed at illustrated cover!)'
+          : '';
     return {
       ok: true,
-      message: `Bought ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} for ${formatCurrency(totalCost)}.`,
+      message: `Bought ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} for ${formatCurrency(totalCost)}${feeNote}.`,
     };
   }
 
@@ -16350,6 +16467,14 @@ export class GameSimulation {
     }
     if ((this.character.factions[npc.factionId] ?? 0) < 0) {
       return { ok: false, message: 'Refused due to Unfriendly faction standing.' };
+    }
+    const sellLang = getNpcSpokenLanguage(npc);
+    const sellFluency = this.getPlayerLanguageFluency(sellLang);
+    if (sellFluency < 25) {
+      return {
+        ok: false,
+        message: `Language Barrier: Reach 25% ${LANGUAGE_META[sellLang].shortName} (have ${sellFluency}%) to haggle sales with ${npc.name.split(' ')[0]}. Buy a Phrasebook first!`,
+      };
     }
     const inventoryItem = this.character.inventory.find((item) => item.id === itemId);
     const freshness = inventoryItem?.perishDays ? inventoryItem.freshness ?? 100 : 100;
@@ -16566,12 +16691,26 @@ export class GameSimulation {
     const quote = quoteItemInSettlement(itemId, settlement, towns, town, weather, this.character, factionId);
     if (quote.lockedReason) return { ok: false, message: quote.lockedReason };
     if (quote.stock < count) return { ok: false, message: `Only ${quote.stock} left at this stall.` };
+    const stallLang = getSettlementLanguage({ name: town.name, kind: town.kind, factionId });
+    const stallFluency = this.getPlayerLanguageFluency(stallLang);
+    const isStudy = isLanguageStudyItem(itemId);
+    const isBasicFood = MARKET_ITEM_META[itemId]?.category === 'food';
+    const langTrade = getLanguageTradeModifier(stallFluency, {
+      isStudyItem: isStudy,
+      isBasicSurvival: isBasicFood,
+      languageName: LANGUAGE_META[stallLang].shortName,
+    });
+    if (!langTrade.allowed) {
+      return { ok: false, message: langTrade.note ?? 'Language barrier prevents this purchase.' };
+    }
     const priceMult =
       getConsequenceProfile(
         this.worldSave.consequences,
         this.character.factions,
         this.worldSave.threefoldEnding
-      ).shopPriceMult * lawPricing.multiplier;
+      ).shopPriceMult *
+      lawPricing.multiplier *
+      langTrade.priceMult;
     const totalCost = Math.max(1, Math.round(quote.buyPrice * priceMult)) * count;
     if (this.character.gold < totalCost) return { ok: false, message: `Requires ${formatCurrency(totalCost)}.` };
     if (!canFitItemInPack(this.character, itemId)) {
@@ -16585,7 +16724,7 @@ export class GameSimulation {
     this.emitHud();
     return {
       ok: true,
-      message: `Bought ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} for ${formatCurrency(totalCost)}.`,
+      message: `Bought ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} for ${formatCurrency(totalCost)}${langTrade.surchargePct > 0 ? ` (+${langTrade.surchargePct}% ${LANGUAGE_META[stallLang].shortName} fee)` : ''}.`,
     };
   }
 
@@ -16750,6 +16889,15 @@ export class GameSimulation {
     if (!bp) return { ok: false, message: 'Unknown blueprint.' };
     const known = this.character.knownBlueprints ?? [];
     if (known.includes(blueprintId)) return { ok: false, message: 'Already learned.' };
+    const bpLang = getNpcSpokenLanguage(npc);
+    const bpFluency = this.getPlayerLanguageFluency(bpLang);
+    if (npc.faction !== 'patron' && bpFluency < 40) {
+      const lm = LANGUAGE_META[bpLang];
+      return {
+        ok: false,
+        message: `Language Barrier: Requires 40% ${lm.shortName} (have ${bpFluency}%) to study technical blueprints from ${npc.name.split(' ')[0]}.`,
+      };
+    }
     const rep = this.character.factions[bp.requiredFaction] ?? 0;
     if (rep < bp.requiredRep) {
       return {
@@ -17760,6 +17908,7 @@ export class GameSimulation {
       townName: town.name,
       isElder: true,
       faction: elderNpc?.faction ?? 'hearthwardens',
+      factionId,
       factionName: FACTION_META[factionId].name,
       factionStanding: factionRep >= 80 ? 'Honored' : factionRep >= 30 ? 'Friendly' : factionRep < 0 ? 'Unfriendly' : 'Neutral',
       factionRep,
@@ -17769,6 +17918,7 @@ export class GameSimulation {
       playerName: this.character.name,
       playerGender: this.character.gender ?? 'male',
       playerRace: this.character.race,
+      playerLanguages: normalizeLanguageMap(this.character.race, this.character.languages),
       playerClass: this.character.specializedClass ?? undefined,
       playerHpPct: Math.round((this.player.hp / Math.max(1, this.getEffectiveStats().maxHp)) * 100),
       playerLevel: this.character.stats.level,
@@ -18144,6 +18294,33 @@ export class GameSimulation {
     const npc = this.npcs.find((n) => n.id === npcId && !n.dead);
     if (!npc) return null;
     const relation = this.getNpcRelationship(npc);
+    const npcLang = getNpcSpokenLanguage(npc);
+    const npcFluency = this.getPlayerLanguageFluency(npcLang);
+    const lm = LANGUAGE_META[npcLang];
+    if (npc.faction !== 'patron') {
+      if ((action === 'flirt' || action === 'joke' || action === 'sweet_words') && npcFluency < 25) {
+        return {
+          ok: false,
+          reply: `${npc.name.split(' ')[0]} blinks in confusion at your gestures. [Requires 25% ${lm.shortName} — have ${npcFluency}%. Study a ${lm.shortName} phrasebook first!]`,
+          mood: 'Puzzled',
+          affinityDelta: 0,
+          romanceDelta: 0,
+          prevStatus: relation.status,
+          newStatus: relation.status,
+        };
+      }
+      if ((action === 'deep_talk' || action === 'propose' || action === 'marry') && npcFluency < 50) {
+        return {
+          ok: false,
+          reply: `Your words tangle before ${npc.name.split(' ')[0]} can grasp your heart. [Requires 50% Conversational ${lm.shortName} — have ${npcFluency}%.]`,
+          mood: 'Uncertain',
+          affinityDelta: 0,
+          romanceDelta: 0,
+          prevStatus: relation.status,
+          newStatus: relation.status,
+        };
+      }
+    }
     const homeStatus = this.getPlayerHomeStatus();
     const res = executeSocialInteraction({
       npc,
@@ -18160,6 +18337,16 @@ export class GameSimulation {
       hasActivePregnancy: Boolean(this.worldSave.pregnancy),
       hasPendingAdoption: Boolean(this.worldSave.pendingAdoption),
     });
+    if (npcFluency < 85 && res.reply) {
+      const tr = translateTextForLanguageFluency(res.reply, npcLang, npcFluency, {
+        isPatron: npc.faction === 'patron',
+        speakerName: npc.name,
+      });
+      res.reply = tr.text;
+    }
+    if (res.ok && npcFluency < 100 && (action === 'chat_warm' || action === 'compliment' || action === 'joke' || action === 'deep_talk')) {
+      this.learnLanguage(npcLang, 1, `chatting with ${npc.name}`);
+    }
 
     if (res.triggerMarriage) {
       this.worldSave.spouseNpcId = npc.id;
@@ -18282,9 +18469,15 @@ export class GameSimulation {
     }
     this.addXp(6);
     this.emitHud();
+    const giftLang = getNpcSpokenLanguage(npc);
+    const giftFluency = this.getPlayerLanguageFluency(giftLang);
+    const translatedGiftReply = translateTextForLanguageFluency(reaction.reply, giftLang, giftFluency, {
+      isPatron: npc.faction === 'patron',
+      speakerName: npc.name,
+    });
     return {
       ok: true,
-      reply: reaction.reply,
+      reply: translatedGiftReply.text,
       mood: reaction.mood,
       affinityDelta: reaction.affinityDelta,
       romanceDelta: reaction.romanceDelta,
@@ -19935,6 +20128,11 @@ export class GameSimulation {
     return true;
   }
 
+  public getPlayerLanguageFluency(langId: LanguageId): number {
+    this.character.languages = normalizeLanguageMap(this.character.race, this.character.languages);
+    return Math.max(0, Math.min(100, Math.round(this.character.languages[langId] ?? 0)));
+  }
+
   public learnLanguage(langId: LanguageId, delta: number, sourceLabel?: string): { newFluency: number; gained: number } {
     this.character.languages = normalizeLanguageMap(this.character.race, this.character.languages);
     const prev = this.character.languages[langId] ?? 0;
@@ -19967,6 +20165,166 @@ export class GameSimulation {
       this.emitHud();
     }
     return { newFluency: next, gained };
+  }
+
+  /**
+   * Study a language phrasebook, illustrated primer, or master grammar tome from the player's inventory.
+   * Respects the book's tier mastery cap (50% / 85% / 100%) and adds Prepared Practice charges (+50% boost when practicing with NPCs!).
+   */
+  public studyLanguageItem(itemId: string): {
+    ok: boolean;
+    message: string;
+    languageId?: LanguageId;
+    newFluency?: number;
+    gained?: number;
+    chargesAdded?: number;
+    totalCharges?: number;
+  } {
+    const book = getLanguageStudyItemMeta(itemId);
+    if (!book) return { ok: false, message: 'Not a language study book.' };
+    if (this.getItemCount(itemId) < 1) {
+      return { ok: false, message: `You do not have ${book.name} in your pack.` };
+    }
+    const langMeta = LANGUAGE_META[book.languageId];
+    const curFluency = this.getPlayerLanguageFluency(book.languageId);
+    if (!this.character.languageStudyCharges) this.character.languageStudyCharges = {};
+    const curCharges = Math.max(0, Math.min(3, this.character.languageStudyCharges[book.languageId] ?? 0));
+
+    if (curFluency >= 100) {
+      return { ok: false, message: `Already 100% fluent in ${langMeta.name}!` };
+    }
+    const cappedGain = Math.max(0, Math.min(book.fluencyGain, book.maxFluency - curFluency));
+    const nextCharges = Math.min(3, curCharges + book.studyCharges);
+    const chargesAdded = nextCharges - curCharges;
+
+    if (cappedGain <= 0 && chargesAdded <= 0) {
+      const nextHint =
+        book.tier === 'phrasebook'
+          ? `Seek an Illustrated Primer (${langMeta.primerName}) to study past ${book.maxFluency}%.`
+          : `Seek a Master ${langMeta.shortName} Tome to study past ${book.maxFluency}%.`;
+      return {
+        ok: false,
+        message: `You've outgrown ${book.name} (cap ${book.maxFluency}%). ${nextHint}`,
+      };
+    }
+
+    if (!this.consumeItem(itemId, 1)) {
+      return { ok: false, message: `Could not read ${book.name}.` };
+    }
+    const learned = cappedGain > 0 ? this.learnLanguage(book.languageId, cappedGain, book.name) : { newFluency: curFluency, gained: 0 };
+    this.character.languageStudyCharges[book.languageId] = nextCharges;
+    sfx.levelUp();
+
+    const prepNote = chargesAdded > 0 ? ` · +${chargesAdded} Prepared Practice (+50% NPC practice)` : '';
+    const capNote =
+      learned.newFluency >= book.maxFluency && book.maxFluency < 100
+        ? ` (reached ${book.tierLabel} cap ${book.maxFluency}%)`
+        : '';
+    const msg =
+      learned.gained > 0
+        ? `Studied ${book.name}: ${langMeta.shortName} +${learned.gained}% → ${learned.newFluency}%${capNote}${prepNote}.`
+        : `Reviewed ${book.name} for NPC practice prep (+${chargesAdded} Prepared Practice; at ${book.maxFluency}% book cap).`;
+    this.callbacks.onChronicle('Language Study', msg, 'system');
+    this.emitHud();
+    return {
+      ok: true,
+      message: msg,
+      languageId: book.languageId,
+      newFluency: learned.newFluency,
+      gained: learned.gained,
+      chargesAdded,
+      totalCharges: nextCharges,
+    };
+  }
+
+  /**
+   * Once-per-day reflective self-study review from the Journal Study Desk.
+   * Ensures travelers and wild animals can always study slowly even without coin.
+   */
+  public reviewLanguageNotes(langId: LanguageId): {
+    ok: boolean;
+    message: string;
+    newFluency: number;
+    gained: number;
+    totalCharges: number;
+  } {
+    const langMeta = LANGUAGE_META[langId];
+    const curFluency = this.getPlayerLanguageFluency(langId);
+    if (!this.character.languageStudyLastDay) this.character.languageStudyLastDay = {};
+    if (!this.character.languageStudyCharges) this.character.languageStudyCharges = {};
+    const curCharges = Math.max(0, Math.min(3, this.character.languageStudyCharges[langId] ?? 0));
+
+    if (curFluency >= 100) {
+      return { ok: false, message: `Already fluent in ${langMeta.name}!`, newFluency: 100, gained: 0, totalCharges: curCharges };
+    }
+    if (this.character.languageStudyLastDay[langId] === this.worldSave.day) {
+      return {
+        ok: false,
+        message: `You already drilled ${langMeta.shortName} notes today (Day ${this.worldSave.day}). Return tomorrow or read a book!`,
+        newFluency: curFluency,
+        gained: 0,
+        totalCharges: curCharges,
+      };
+    }
+    const ownsBook = this.character.inventory.some((it) => {
+      const m = getLanguageStudyItemMeta(it.id);
+      return m?.languageId === langId && it.count > 0;
+    });
+    const isAnimal = this.isAnimalPlayer();
+    const maxCap = isAnimal ? 85 : ownsBook ? 65 : 35;
+    const rawGain = isAnimal ? 6 : ownsBook ? 6 : 4;
+    const gain = Math.max(0, Math.min(rawGain, maxCap - curFluency));
+    this.character.languageStudyLastDay[langId] = this.worldSave.day;
+    const nextCharges = Math.min(3, curCharges + 1);
+    this.character.languageStudyCharges[langId] = nextCharges;
+    const res = gain > 0 ? this.learnLanguage(langId, gain, 'self-study notes') : { newFluency: curFluency, gained: 0 };
+    sfx.build();
+    const message =
+      res.gained > 0
+        ? `Drilled ${langMeta.name} (${res.gained > 0 ? `+${res.gained}% → ${res.newFluency}%` : `${res.newFluency}%`}) & gained +1 Prepared Practice!`
+        : `Refreshed ${langMeta.name} pronunciation (+1 Prepared Practice; carry a book or practice with natives to pass ${maxCap}%).`;
+    this.emitHud();
+    return {
+      ok: true,
+      message,
+      newFluency: res.newFluency,
+      gained: res.gained,
+      totalCharges: nextCharges,
+    };
+  }
+
+  /**
+   * Practice spoken dialogue directly with a native-speaking NPC.
+   * Consumes 1 Prepared Study charge (if earned from reading a book) for a +50% fluency bonus!
+   */
+  public practiceLanguageWithNpc(npc: WorldNPC): {
+    languageId: LanguageId;
+    newFluency: number;
+    gained: number;
+    usedStudyCharge: boolean;
+    remainingCharges: number;
+  } {
+    const langId = getNpcSpokenLanguage(npc);
+    const curFluency = this.getPlayerLanguageFluency(langId);
+    if (!this.character.languageStudyCharges) this.character.languageStudyCharges = {};
+    const curCharges = Math.max(0, this.character.languageStudyCharges[langId] ?? 0);
+    const usedStudyCharge = curCharges > 0 && curFluency < 100;
+    const delta = getPracticeFluencyGain(curFluency, usedStudyCharge);
+    if (usedStudyCharge) {
+      this.character.languageStudyCharges[langId] = Math.max(0, curCharges - 1);
+    }
+    const learned = this.learnLanguage(
+      langId,
+      delta,
+      usedStudyCharge ? `prepared practice with ${npc.name}` : `practicing with ${npc.name}`
+    );
+    return {
+      languageId: langId,
+      newFluency: learned.newFluency,
+      gained: learned.gained,
+      usedStudyCharge,
+      remainingCharges: this.character.languageStudyCharges[langId] ?? 0,
+    };
   }
 
   public adjustAnimalDualFavor(kingdomDelta: number, monsterDelta: number, reason?: string) {

@@ -28,6 +28,14 @@ import {
 } from '../engine/economy';
 import { formatCurrency } from '../engine/currency';
 import { getConsequenceProfile } from '../engine/isekaiSaga';
+import {
+  getComprehensionTier,
+  getLanguageTradeModifier,
+  getSettlementLanguage,
+  isLanguageStudyItem,
+  LANGUAGE_META,
+  normalizeLanguageMap,
+} from '../engine/languages';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { CoinAmount } from './CoinAmount';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
@@ -41,7 +49,7 @@ const SPEC_LABELS: Record<TownSpecialization, string> = {
 };
 
 type StallMode = 'sell' | 'buy';
-type StallFilter = 'all' | 'food' | 'raw' | 'processed' | 'medical' | 'tool';
+type StallFilter = 'all' | 'books' | 'food' | 'raw' | 'processed' | 'medical' | 'tool';
 
 type SelectedSellTarget =
   | { kind: 'item'; itemId: string }
@@ -69,6 +77,7 @@ interface MarketStallModalProps {
 
 const FILTER_LABELS: { id: StallFilter; label: string }[] = [
   { id: 'all', label: 'All' },
+  { id: 'books', label: 'Books & Study' },
   { id: 'food', label: 'Provisions' },
   { id: 'raw', label: 'Raw Goods' },
   { id: 'processed', label: 'Crafted' },
@@ -76,8 +85,16 @@ const FILTER_LABELS: { id: StallFilter; label: string }[] = [
   { id: 'tool', label: 'Tools & Build' },
 ];
 
-function matchesStallFilter(category: MarketItemMeta['category'] | undefined, filter: StallFilter): boolean {
+function matchesStallFilter(
+  category: MarketItemMeta['category'] | undefined,
+  filter: StallFilter,
+  itemId?: string
+): boolean {
   if (filter === 'all') return true;
+  if (filter === 'books') {
+    if (!itemId) return false;
+    return isLanguageStudyItem(itemId) || Boolean(ITEM_CATALOG[itemId]?.unlocksRecipeIds?.length);
+  }
   if (filter === 'medical') return category === 'medical' || category === 'arcane';
   if (filter === 'tool') return category === 'tool' || category === 'structure';
   return category === filter;
@@ -99,6 +116,14 @@ export function MarketStallModal({
   const standing = getFactionStanding(rep);
   const unfriendly = rep < 0;
   const shopPriceMult = getConsequenceProfile(consequences, character.factions, threefoldEnding).shopPriceMult;
+  const stallLangId = getSettlementLanguage({
+    name: town.name,
+    kind: town.kind,
+    factionId,
+  });
+  const stallLangMeta = LANGUAGE_META[stallLangId];
+  const stallFluency = normalizeLanguageMap(character.race, character.languages)[stallLangId] ?? 0;
+  const stallCompTier = getComprehensionTier(stallFluency);
 
   const [mode, setMode] = useState<StallMode>('sell');
   const [filter, setFilter] = useState<StallFilter>('all');
@@ -117,7 +142,7 @@ export function MarketStallModal({
     return character.inventory.filter((it) => {
       if (it.count <= 0 || it.id === 'gold_coin') return false;
       const meta = MARKET_ITEM_META[it.id];
-      return matchesStallFilter(meta?.category ?? (it.category === 'consumable' ? 'food' : 'raw'), filter);
+      return matchesStallFilter(meta?.category ?? (it.category === 'consumable' ? 'food' : 'raw'), filter, it.id);
     });
   }, [character.inventory, filter]);
 
@@ -136,22 +161,33 @@ export function MarketStallModal({
 
   const buyableEntries = useMemo(() => {
     return Object.keys(MARKET_ITEM_META)
-      .filter((id) => matchesStallFilter(MARKET_ITEM_META[id].category, filter))
+      .filter((id) => matchesStallFilter(MARKET_ITEM_META[id].category, filter, id))
       .map((id) => {
+        const meta = MARKET_ITEM_META[id];
         const quote = quoteItemInSettlement(id, settlement, towns, town, weather, character, factionId);
-        const unitBuyPrice = Math.max(1, Math.round(quote.buyPrice * shopPriceMult));
+        const isStudy = isLanguageStudyItem(id);
+        const langTrade = getLanguageTradeModifier(stallFluency, {
+          isStudyItem: isStudy,
+          isBasicSurvival: meta.category === 'food',
+          languageName: stallLangMeta.shortName,
+        });
+        const unitBuyPrice = Math.max(1, Math.round(quote.buyPrice * shopPriceMult * langTrade.priceMult));
+        const effectiveLock = quote.lockedReason ?? (!langTrade.allowed ? langTrade.note : null);
         return {
           id,
           name: ITEM_CATALOG[id]?.name ?? id,
           desc: ITEM_CATALOG[id]?.description ?? '',
-          meta: MARKET_ITEM_META[id],
+          meta,
+          isStudy,
+          langTrade,
+          effectiveLock,
           quote,
           unitBuyPrice,
         };
       })
-      .filter((e) => e.quote.stock > 0 || e.quote.demandTag === 'Shortage')
+      .filter((e) => e.quote.stock > 0 || e.quote.demandTag === 'Shortage' || (filter === 'books' && e.isStudy))
       .sort((a, b) => b.quote.stock - a.quote.stock || a.name.localeCompare(b.name));
-  }, [character, factionId, filter, settlement, shopPriceMult, town, towns, weather]);
+  }, [character, factionId, filter, settlement, shopPriceMult, stallFluency, stallLangMeta.shortName, town, towns, weather]);
 
   // Resolve active Sell Target (falls back safely if item count dropped to 0)
   const resolvedSell: SelectedSellTarget | null = useMemo(() => {
@@ -344,6 +380,30 @@ export function MarketStallModal({
             ))}
           </div>
         </div>
+
+        {stallFluency < 50 && (
+          <div className="mx-5 mt-3 px-3 py-2 text-[11px] bg-[#21180e] border border-[#8c6534] text-[#e8cf9d] flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <span>
+              <strong className="text-[#f2cf78]">Language Barrier ({stallLangMeta.name} · {stallFluency}% {stallCompTier.label}):</strong>{' '}
+              {stallFluency < 25
+                ? 'General wares require 25% fluency. Rations carry a +18% gesture fee, while Language Books are always unlocked at normal price!'
+                : 'Halting trade adds +8% misunderstanding fee until 50% fluency. Language Books have no fee.'}
+            </span>
+            {mode !== 'buy' || filter !== 'books' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('buy');
+                  setFilter('books');
+                  setFeedback(null);
+                }}
+                className="px-2 py-0.5 text-[10px] font-semibold bg-[#362615] hover:bg-[#4a341c] border border-[#c99e52] text-[#f7e2a8] cursor-pointer whitespace-nowrap"
+              >
+                Browse Study Books
+              </button>
+            ) : null}
+          </div>
+        )}
 
         {feedback && (
           <div
@@ -542,10 +602,10 @@ export function MarketStallModal({
                       <div className="min-w-0">
                         <div className="text-xs font-semibold text-[#f6ecd7] truncate">{entry.name}</div>
                         <div className="text-[11px] text-[#9e8969] font-mono-tabular truncate">
-                          {entry.quote.lockedReason ? (
+                          {entry.effectiveLock ? (
                             <span className="text-[#f0cf7b] inline-flex items-center gap-1">
                               <Lock className="w-3 h-3" />
-                              {entry.quote.lockedReason}
+                              {entry.effectiveLock}
                             </span>
                           ) : (
                             <>
@@ -561,6 +621,12 @@ export function MarketStallModal({
                               >
                                 {entry.quote.demandTag}
                               </span>
+                              {entry.langTrade.isStudyBypass && (
+                                <span className="text-[#86d496]"> · No fluency needed</span>
+                              )}
+                              {entry.langTrade.surchargePct > 0 && (
+                                <span className="text-[#f0a76a]"> · +{entry.langTrade.surchargePct}% lang</span>
+                              )}
                             </>
                           )}
                         </div>
@@ -787,8 +853,16 @@ export function MarketStallModal({
                         {activeBuyEntry.quote.transportPct > 0 ? ` · +${activeBuyEntry.quote.transportPct}% route` : ''}
                       </span>
                     </div>
-                    {activeBuyEntry.quote.lockedReason && (
-                      <div className="text-[#f0cf7b] pt-1">{activeBuyEntry.quote.lockedReason}</div>
+                    {activeBuyEntry.langTrade.isStudyBypass && (
+                      <div className="text-[#86d496] pt-1">
+                        Illustrated book — buy by pointing &amp; coin (no fluency required)
+                      </div>
+                    )}
+                    {!activeBuyEntry.effectiveLock && activeBuyEntry.langTrade.surchargePct > 0 && (
+                      <div className="text-[#f0a76a] pt-1">{activeBuyEntry.langTrade.note}</div>
+                    )}
+                    {activeBuyEntry.effectiveLock && (
+                      <div className="text-[#f0cf7b] pt-1">{activeBuyEntry.effectiveLock}</div>
                     )}
                   </div>
 
@@ -844,34 +918,39 @@ export function MarketStallModal({
                       <CoinAmount copper={totalBuyCost} />
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    disabled={
-                      unfriendly ||
-                      Boolean(activeBuyEntry.quote.lockedReason) ||
-                      activeBuyEntry.quote.stock < clampedBuyQty ||
-                      character.gold < totalBuyCost ||
-                      !buyFitsPack
-                    }
-                    onClick={() => {
-                      const res = onBuyItem(activeBuyEntry.id, clampedBuyQty);
-                      setFeedback({ ok: res.ok, text: res.message });
-                      setQty(1);
-                    }}
-                    className="rpg-btn-gold w-full py-2.5 px-4 text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
-                  >
-                    {unfriendly
-                      ? 'Refused (Unfriendly)'
-                      : activeBuyEntry.quote.lockedReason
-                        ? 'Locked'
-                        : activeBuyEntry.quote.stock <= 0
-                          ? 'Sold Out'
-                          : !buyFitsPack
-                            ? 'Pack Full'
-                            : character.gold < totalBuyCost
-                              ? 'Not Enough Coin'
-                              : `Buy ${clampedBuyQty}x ${activeBuyEntry.name}`}
-                  </button>
+                  {(() => {
+                    const repBlocked = activeBuyEntry.isStudy ? rep < -25 : unfriendly;
+                    return (
+                      <button
+                        type="button"
+                        disabled={
+                          repBlocked ||
+                          Boolean(activeBuyEntry.effectiveLock) ||
+                          activeBuyEntry.quote.stock < clampedBuyQty ||
+                          character.gold < totalBuyCost ||
+                          !buyFitsPack
+                        }
+                        onClick={() => {
+                          const res = onBuyItem(activeBuyEntry.id, clampedBuyQty);
+                          setFeedback({ ok: res.ok, text: res.message });
+                          setQty(1);
+                        }}
+                        className="rpg-btn-gold w-full py-2.5 px-4 text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {repBlocked
+                          ? 'Refused (Hostile)'
+                          : activeBuyEntry.effectiveLock
+                            ? 'Locked'
+                            : activeBuyEntry.quote.stock <= 0
+                              ? 'Sold Out'
+                              : !buyFitsPack
+                                ? 'Pack Full'
+                                : character.gold < totalBuyCost
+                                  ? 'Not Enough Coin'
+                                  : `Buy ${clampedBuyQty}x ${activeBuyEntry.name}`}
+                      </button>
+                    );
+                  })()}
                 </div>
               </>
             ) : (

@@ -14,12 +14,21 @@ import {
 } from 'lucide-react';
 import {
   FactionId,
+  LanguageId,
+  RaceId,
   RegionId,
   SettlementCrimeType,
   SettlementLawRecord,
 } from '../types/game';
 import { FACTION_META } from '../engine/catalog';
 import { formatCurrency } from '../engine/currency';
+import {
+  getComprehensionTier,
+  getSettlementLanguage,
+  LANGUAGE_META,
+  normalizeLanguageMap,
+  translateCompactSpeech,
+} from '../engine/languages';
 import { REGION_DEFS, REGION_ORDER } from '../engine/regions';
 import {
   ALL_SETTLEMENT_LAW_NAMES,
@@ -46,6 +55,8 @@ interface SettlementLawsModalProps {
   playerGold: number;
   factions: Record<FactionId, number>;
   lawRecords: Record<string, SettlementLawRecord>;
+  languages?: Partial<Record<LanguageId, number>>;
+  playerRace?: RaceId;
   onPayBounty: (townName: string) => { ok: boolean; message: string; paid?: number };
   onClose: () => void;
 }
@@ -93,6 +104,8 @@ export function SettlementLawsModal({
   playerGold,
   factions,
   lawRecords,
+  languages,
+  playerRace = 'human',
   onPayBounty,
   onClose,
 }: SettlementLawsModalProps) {
@@ -169,6 +182,26 @@ export function SettlementLawsModal({
         : 0;
   const canPayRecord = payoutRequired > 0 && playerGold >= payoutRequired;
   const isHere = currentTownName === selectedTown;
+  const langMap = useMemo(
+    () => normalizeLanguageMap(playerRace, languages),
+    [playerRace, languages]
+  );
+  const charterLangId = getSettlementLanguage({
+    name: charter.townName,
+    factionId: charter.factionId,
+    isMonsterSettlement: charter.isMonsterSettlement,
+  });
+  const charterLangMeta = LANGUAGE_META[charterLangId];
+  const charterFluency = langMap[charterLangId] ?? 100;
+  const charterComp = getComprehensionTier(charterFluency);
+  const displayMotto =
+    charterFluency < 85
+      ? translateCompactSpeech(charter.motto, charterLangId, charterFluency).text
+      : charter.motto;
+  const displayCustomsNote =
+    charterFluency < 85
+      ? translateCompactSpeech(charter.customsNote, charterLangId, charterFluency).text
+      : charter.customsNote;
 
   const handleSelectTown = (townName: string) => {
     setSelectedTown(townName);
@@ -334,6 +367,15 @@ export function SettlementLawsModal({
                         In Jurisdiction
                       </span>
                     )}
+                    <span
+                      className="px-2 py-0.5 text-[10px] font-mono-tabular font-semibold border bg-[#120d09]"
+                      style={{
+                        color: charterFluency >= 85 ? '#86e09c' : charterFluency >= 50 ? '#f2cf78' : '#f0a76a',
+                        borderColor: charterFluency >= 85 ? '#3c7a4e' : charterFluency >= 50 ? '#8c6e2f' : '#8c5328',
+                      }}
+                    >
+                      {charterLangMeta.shortName} · {charterFluency}% {charterComp.label}
+                    </span>
                   </div>
                   <p className="text-xs text-[#bfa989]">
                     Magistrate: <span className="text-[#efe5d1] font-medium">{charter.magistrateTitle}</span>
@@ -342,7 +384,7 @@ export function SettlementLawsModal({
                     <span className="mx-1.5 text-[#665036]">·</span>
                     Faction: <span className="text-[#efe5d1]">{factionMeta?.name ?? charter.factionId}</span>
                   </p>
-                  <p className="text-xs italic text-[#d1b47b]">&ldquo;{charter.motto}&rdquo;</p>
+                  <p className="text-xs italic text-[#d1b47b]">&ldquo;{displayMotto}&rdquo;</p>
                 </div>
 
                 <span
@@ -357,9 +399,16 @@ export function SettlementLawsModal({
                 </span>
               </div>
 
-              <p className="text-xs text-[#d6c8b0] leading-relaxed border-t border-[#3b2d1f] pt-2.5">
-                {charter.customsNote}
-              </p>
+              <div className="border-t border-[#3b2d1f] pt-2.5 space-y-1">
+                <p className="text-xs text-[#d6c8b0] leading-relaxed">
+                  {displayCustomsNote}
+                </p>
+                {charterFluency < 85 && (
+                  <p className="text-[10px] italic text-[#bfa073]">
+                    Charter decree inscribed in {charterLangMeta.name}. Fine tables and statute titles remain translated by magistrate tallies; reach 85% fluency to read full local custom notes.
+                  </p>
+                )}
+              </div>
 
               {/* Charter Metrics Strip */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-xs font-mono-tabular">

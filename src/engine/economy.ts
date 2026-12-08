@@ -20,6 +20,7 @@ import {
   WorldSave,
 } from '../types/game';
 import { getFactionStanding, getSeasonForDay, SEASON_META } from './catalog';
+import { isLanguageStudyItem, LANGUAGE_STUDY_ITEMS } from './languages';
 
 export interface BlueprintDef {
   id: string;
@@ -1893,6 +1894,35 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
     producedBy: ['mining_forge'],
     consumedBy: [],
   },
+  ...Object.fromEntries(
+    Object.values(LANGUAGE_STUDY_ITEMS).map((book) => {
+      const producedBy: TownSpecialization[] =
+        book.tier === 'phrasebook'
+          ? ['hearth_trade', 'agrarian_mill', 'mining_forge', 'marsh_apothecary']
+          : book.languageId === 'dwarvish'
+            ? ['mining_forge', 'hearth_trade']
+            : book.languageId === 'elvish'
+              ? ['agrarian_mill', 'marsh_apothecary']
+              : book.languageId === 'ashen'
+                ? ['marsh_apothecary', 'hearth_trade']
+                : book.languageId === 'wildborn'
+                  ? ['hearth_trade', 'marsh_apothecary']
+                  : book.languageId === 'beast'
+                    ? ['agrarian_mill', 'hearth_trade']
+                    : ['hearth_trade', 'agrarian_mill'];
+      return [
+        book.id,
+        {
+          id: book.id,
+          baseValue: book.baseCopper,
+          targetStock: book.tier === 'phrasebook' ? 5 : book.tier === 'primer' ? 3 : 2,
+          category: 'processed' as const,
+          producedBy,
+          consumedBy: [],
+        },
+      ];
+    })
+  ),
   wild_apple: {
     id: 'wild_apple',
     baseValue: 6,
@@ -2234,6 +2264,18 @@ export function ensureAllSettlementEconomies(worldSave: WorldSave, towns: TownIn
   for (const t of towns) {
     if (!worldSave.economyState[t.name]) {
       worldSave.economyState[t.name] = createSettlementEconomy(t, worldSave.day);
+    } else {
+      // Backfill newly added language study books into existing saved settlement stocks
+      const econ = worldSave.economyState[t.name];
+      for (const book of Object.values(LANGUAGE_STUDY_ITEMS)) {
+        if (econ.stock[book.id] === undefined) {
+          const meta = MARKET_ITEM_META[book.id];
+          const base = meta?.producedBy.includes(econ.specialization)
+            ? Math.max(2, Math.round((meta.targetStock ?? 2) * 1.25))
+            : Math.max(1, Math.round((meta?.targetStock ?? 2) * 0.65));
+          econ.stock[book.id] = base;
+        }
+      }
     }
   }
   return worldSave.economyState;
@@ -2710,7 +2752,7 @@ export function quoteItemInSettlement(
   const sellPrice = Math.max(1, Math.round(Math.max(25, marketVal * sellBonus) * freshnessMult));
 
   let lockedReason: string | null = null;
-  if (rep < 0) {
+  if (rep < 0 && !(isLanguageStudyItem(itemId) && rep >= -25)) {
     lockedReason = `Unfriendly (${getFactionStanding(rep)})`;
   } else if (meta.requiredRep && rep < meta.requiredRep) {
     lockedReason = `Requires ${meta.requiredRep} ${factionId} Rep`;

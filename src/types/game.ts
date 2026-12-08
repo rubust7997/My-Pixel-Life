@@ -659,6 +659,8 @@ export interface CharacterSave {
   factions: Record<FactionId, number>;
   allegianceFaction?: FactionId | null;
   languages?: Partial<Record<LanguageId, number>>;
+  languageStudyCharges?: Partial<Record<LanguageId, number>>;
+  languageStudyLastDay?: Partial<Record<LanguageId, number>>;
   animalSkillLevels?: Partial<Record<AnimalSkillId, number>>;
   classTalents?: Partial<Record<ClassSkillId, number>>;
   talentRespecCount?: number;
