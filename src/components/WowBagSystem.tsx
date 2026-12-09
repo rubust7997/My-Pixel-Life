@@ -1,6 +1,6 @@
 import { isLanguageStudyItem } from '../engine/languages';
 import { isBoatInventoryItemId } from '../engine/strongholdFactions';
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   X,
   Search,
@@ -336,7 +336,7 @@ interface WowBagBarProps {
   onToggleBag: (bagIndex: number) => void;
 }
 
-export function WowBagBar({
+export const WowBagBar = memo(function WowBagBar({
   character,
   openBagIndices,
   onToggleAllBags,
@@ -447,7 +447,7 @@ export function WowBagBar({
       </button>
     </div>
   );
-}
+});
 
 /* =========================== FLOATING BAG WINDOWS =========================== */
 
@@ -468,7 +468,7 @@ interface WowBagWindowsProps {
   onDropPackEntry: (kind: 'weapon' | 'shield' | 'armor' | 'item', id: string) => void;
 }
 
-export function WowBagWindows({
+export const WowBagWindows = memo(function WowBagWindows({
   character,
   might,
   carryBonus,
@@ -1257,4 +1257,4 @@ export function WowBagWindows({
       )}
     </div>
   );
-}
+});

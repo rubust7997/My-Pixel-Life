@@ -356,6 +356,7 @@ export const HEAT_MELT_TILES = new Set<TileType>([
 export class InfiniteWorldStore {
   public seed: number;
   public regionId: RegionId = 'heartlands';
+  public terrainRevision = 0;
   public overrides = new Map<string, TileOverride>();
   private overridesNum = new Map<number, TileOverride>();
   public snowTiles = new Map<string, { preTile: TileType; snowTile: TileType }>();
@@ -5253,6 +5254,7 @@ export class InfiniteWorldStore {
       }
     }
 
+    this.terrainRevision += 1;
     return newNpcs;
   }
 
@@ -5356,12 +5358,17 @@ export class InfiniteWorldStore {
     const entry = { preTile: cur, snowTile: mapped };
     this.snowTiles.set(`${tx},${ty}`, entry);
     this.snowTilesNum.set(nKey, entry);
+    this.terrainRevision += 1;
     return true;
   }
 
   public meltSnowAt(tx: number, ty: number): boolean {
     this.snowTilesNum.delete((tx + 131072) * 262144 + (ty + 131072));
-    return this.snowTiles.delete(`${tx},${ty}`);
+    if (this.snowTiles.delete(`${tx},${ty}`)) {
+      this.terrainRevision += 1;
+      return true;
+    }
+    return false;
   }
 
   public tickSnowAndMelt(opts: {
@@ -5427,6 +5434,9 @@ export class InfiniteWorldStore {
       }
     }
 
+    if (snowed > 0 || melted > 0) {
+      this.terrainRevision += 1;
+    }
     return { snowed, melted };
   }
 
@@ -5521,6 +5531,7 @@ export class InfiniteWorldStore {
     const ov: TileOverride = { tx, ty, tile, hp, maxHp };
     this.overrides.set(`${tx},${ty}`, ov);
     this.overridesNum.set(nKey, ov);
+    this.terrainRevision += 1;
   }
 
   public restoreBaseTile(tx: number, ty: number): TileType {
@@ -5534,6 +5545,7 @@ export class InfiniteWorldStore {
     this.writeTileRaw(tx, ty, base);
     this.overrides.delete(key);
     this.overridesNum.delete(nKey);
+    this.terrainRevision += 1;
     return base;
   }
 }

@@ -369,12 +369,50 @@ textarea:focus-visible {
   50% { filter: drop-shadow(0 0 12px rgba(235, 68, 52, 0.92)); }
 }
 
+@keyframes rpg-banner-enter {
+  0% { opacity: 0; transform: translateY(-10px) scale(0.985); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes rpg-cursor-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+@keyframes rpg-continue-bounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(3px); }
+}
+
 .rpg-low-hp-pulse {
   animation: rpg-orb-pulse 1.3s ease-in-out infinite;
 }
 
+.rpg-banner-enter {
+  animation: rpg-banner-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.rpg-type-cursor {
+  display: inline-block;
+  width: 6px;
+  height: 12px;
+  margin-left: 3px;
+  vertical-align: -1px;
+  background-color: #f0cf7b;
+  animation: rpg-cursor-blink 0.8s steps(2, start) infinite;
+}
+
+.rpg-continue-tri {
+  display: inline-block;
+  color: #f0cf7b;
+  animation: rpg-continue-bounce 0.9s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .rpg-low-hp-pulse {
+  .rpg-low-hp-pulse,
+  .rpg-banner-enter,
+  .rpg-type-cursor,
+  .rpg-continue-tri {
     animation: none;
   }
   .rpg-btn,

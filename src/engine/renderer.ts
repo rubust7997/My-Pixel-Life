@@ -72,6 +72,8 @@ export interface RenderState {
   timeOfDay: number;
   weather: WeatherType;
   regionId?: RegionId;
+  zoneKey?: string;
+  terrainRevision?: number;
   getTile: (tx: number, ty: number) => TileType;
   getElevation?: (tx: number, ty: number) => ElevationLevel;
   isHillRamp?: (tx: number, ty: number) => boolean;
@@ -3852,6 +3854,7 @@ interface AnimatedCliffTile {
 interface BakedTerrainBlock {
   key: string;
   hash: number;
+  rev?: number;
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   animatedTiles: Array<{ tx: number; ty: number; tile: TileType }>;
@@ -3866,6 +3869,10 @@ let vpBufMinTx = 0;
 let vpBufMinTy = 0;
 let vpBufW = 0;
 let vpBufH = 0;
+let vpBufMaxTx = -1;
+let vpBufMaxTy = -1;
+let vpBufZoneKey = '';
+let vpBufRev = -1;
 let vpTiles: TileType[] = [];
 let vpTileIds = new Int32Array(0);
 let vpElevs = new Uint8Array(0);
@@ -3934,19 +3941,36 @@ export function renderGameWorld(
   const snapMinTy = Math.min(startTy - 2, bMinY * BLOCK_TILES - 2);
   const snapMaxTy = Math.max(endTy + 2, (bMaxY + 1) * BLOCK_TILES + 1);
 
-  ensureVpBufferSize(snapMinTx, snapMaxTx, snapMinTy, snapMaxTy);
+  const zoneTag = state.zoneKey ?? `${zKind}:${regionId}:${zw}x${zh}`;
+  const rev = state.terrainRevision;
+  const canSkipVpFill =
+    rev !== undefined &&
+    vpBufRev === rev &&
+    vpBufZoneKey === zoneTag &&
+    vpBufMinTx === snapMinTx &&
+    vpBufMaxTx === snapMaxTx &&
+    vpBufMinTy === snapMinTy &&
+    vpBufMaxTy === snapMaxTy;
+
   const rawGetElev = state.getElevation;
-  for (let ty = snapMinTy; ty <= snapMaxTy; ty++) {
-    const rowOff = (ty - vpBufMinTy) * vpBufW;
-    const outBoundsY = state.zoneBounds && (ty < 0 || ty >= zh);
-    for (let tx = snapMinTx; tx <= snapMaxTx; tx++) {
-      const idx = rowOff + (tx - vpBufMinTx);
-      const outBounds = outBoundsY || (state.zoneBounds && (tx < 0 || tx >= zw));
-      const tile: TileType = outBounds ? 'stone_wall' : state.getTile(tx, ty);
-      vpTiles[idx] = tile;
-      vpTileIds[idx] = outBounds ? -1 : getTileNumericId(tile);
-      vpElevs[idx] = isOverworld && rawGetElev ? rawGetElev(tx, ty) : 0;
-      vpStairs[idx] = 0;
+  if (!canSkipVpFill) {
+    ensureVpBufferSize(snapMinTx, snapMaxTx, snapMinTy, snapMaxTy);
+    vpBufMaxTx = snapMaxTx;
+    vpBufMaxTy = snapMaxTy;
+    vpBufZoneKey = zoneTag;
+    vpBufRev = rev ?? -1;
+    for (let ty = snapMinTy; ty <= snapMaxTy; ty++) {
+      const rowOff = (ty - vpBufMinTy) * vpBufW;
+      const outBoundsY = state.zoneBounds && (ty < 0 || ty >= zh);
+      for (let tx = snapMinTx; tx <= snapMaxTx; tx++) {
+        const idx = rowOff + (tx - vpBufMinTx);
+        const outBounds = outBoundsY || (state.zoneBounds && (tx < 0 || tx >= zw));
+        const tile: TileType = outBounds ? 'stone_wall' : state.getTile(tx, ty);
+        vpTiles[idx] = tile;
+        vpTileIds[idx] = outBounds ? -1 : getTileNumericId(tile);
+        vpElevs[idx] = isOverworld && rawGetElev ? rawGetElev(tx, ty) : 0;
+        vpStairs[idx] = 0;
+      }
     }
   }
 
@@ -4020,25 +4044,30 @@ export function renderGameWorld(
         continue;
       }
 
-      // Compute deterministic hash over the 12x12 neighborhood (1-tile paint halo + 1-tile neighbor check)
-      let hash = 2166136261;
-      for (let ty = bStartTy - 2; ty <= bEndTy + 2; ty++) {
-        const rowOff = (ty - vpBufMinTy) * vpBufW;
-        for (let tx = bStartTx - 2; tx <= bEndTx + 2; tx++) {
-          const idx = rowOff + (tx - vpBufMinTx);
-          const v = (vpTileIds[idx] & 0xffff) | ((vpElevs[idx] & 0x7) << 16);
-          hash = Math.imul(hash ^ v, 16777619);
-        }
-      }
-
-      const bKey = `${zKind}:${regionId}:${zw}x${zh}:${bx},${by}`;
+      const bKey = `${zoneTag}:${bx},${by}`;
       let block = bakedBlockCache.get(bKey);
       if (block) {
         // Refresh LRU order
         bakedBlockCache.delete(bKey);
         bakedBlockCache.set(bKey, block);
       }
-      if (!block || block.hash !== hash) {
+
+      const revFresh = Boolean(block && rev !== undefined && block.rev === rev);
+      let hash = block ? block.hash : 0;
+      if (!revFresh) {
+        // Compute deterministic hash over the 12x12 neighborhood (1-tile paint halo + 1-tile neighbor check)
+        hash = 2166136261;
+        for (let ty = bStartTy - 2; ty <= bEndTy + 2; ty++) {
+          const rowOff = (ty - vpBufMinTy) * vpBufW;
+          for (let tx = bStartTx - 2; tx <= bEndTx + 2; tx++) {
+            const idx = rowOff + (tx - vpBufMinTx);
+            const v = (vpTileIds[idx] & 0xffff) | ((vpElevs[idx] & 0x7) << 16);
+            hash = Math.imul(hash ^ v, 16777619);
+          }
+        }
+      }
+
+      if (!block || (!revFresh && block.hash !== hash)) {
         if (!block) {
           if (bakedBlockCache.size >= MAX_BAKED_BLOCKS) {
             const oldest = bakedBlockCache.keys().next().value;
@@ -4052,6 +4081,7 @@ export function renderGameWorld(
           block = {
             key: bKey,
             hash,
+            rev,
             canvas,
             ctx: bctx,
             animatedTiles: [],
@@ -4061,6 +4091,7 @@ export function renderGameWorld(
           bakedBlockCache.set(bKey, block);
         } else {
           block.hash = hash;
+          block.rev = rev;
           block.animatedTiles.length = 0;
           block.animatedWater.length = 0;
           block.animatedCliffs.length = 0;
@@ -4176,6 +4207,8 @@ export function renderGameWorld(
             }
           }
         }
+      } else if (block && rev !== undefined) {
+        block.rev = rev;
       }
 
       ctx.drawImage(block.canvas, bStartTx * TILE_SIZE, bStartTy * TILE_SIZE);
@@ -4772,9 +4805,9 @@ export function renderGameWorld(
 
   for (const tree of visibleTrees) {
     const dims = TREE_SIZE_DIMENSIONS[tree.sizeVariant ?? 'standard'];
-    const treeElev = isOverworld && state.getElevation ? state.getElevation(tree.tx, tree.ty) : 0;
+    const treeElev = isOverworld && rawGetElev ? fastGetElev(tree.tx, tree.ty) : 0;
     const onSouthCliff =
-      treeElev > 0 && state.getElevation ? state.getElevation(tree.tx, tree.ty + 1) < treeElev : false;
+      treeElev > 0 && rawGetElev ? fastGetElev(tree.tx, tree.ty + 1) < treeElev : false;
     const treeLift = treeElev * 3 + (onSouthCliff ? 6 : 0);
     const baseCenterX = tree.tx * TILE_SIZE + 16;
     const baseY = tree.ty * TILE_SIZE + 26;

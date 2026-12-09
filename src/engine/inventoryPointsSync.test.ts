@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDefaultCharacter } from './catalog';
-import { getAvailableTalentPoints, getSpentTalentPoints } from './classTalents';
+import { getAvailableTalentPoints, getSpentTalentPoints } from './classSkillTrees';
 import { GameSimulation, HudSnapshot, SimulationCallbacks } from './simulation';
 import { createNewWorldSave } from './storage';
 import { collectUnequippedBagEntries } from '../components/WowBagSystem';
@@ -72,7 +72,7 @@ test('timed consumable usage consumes item, updates inventory immutably, saves, 
 
   // Step simulation forward past bread consumption duration
   for (let i = 0; i < 60; i++) {
-    sim.step(0.1);
+    sim.step(0.1, null);
   }
 
   assert.notEqual(sim.character.inventory, invBeforeUse);
@@ -120,7 +120,7 @@ test('animal skill upgrade decrements skillPoints immutably and emits updated HU
   const levelsBefore = sim.character.animalSkillLevels;
   const savesBefore = getSaveCalls();
 
-  const ok = sim.upgradeAnimalSkill('wolf_fang_lunge');
+  const ok = sim.upgradeAnimalSkill('wolf_pounce');
   assert.equal(ok, true);
   assert.notEqual(sim.character.stats, statsBefore);
   assert.notEqual(sim.character.animalSkillLevels, levelsBefore);

@@ -1325,14 +1325,12 @@ export function drawWaterTileAnimatedOverlay(
   time: number,
   timeOfDay: number
 ) {
-  const pal = getProvinceCliffPalette(regionId);
   const px = tx * TILE_PX;
   const py = ty * TILE_PX;
 
-  // Base subtle animated wave ripples (replaces drawTile water flicker cleanly)
-  const wave = Math.sin(time * 2.4 + tx * 0.8 + ty * 0.6);
-  const wShift = Math.round(wave * 2);
   if (!nLand && !sLand && !wLand && !eLand) {
+    const wave = Math.sin(time * 2.4 + tx * 0.8 + ty * 0.6);
+    const wShift = Math.round(wave * 2);
     ctx.fillStyle = wave > 0.15 ? '#2b587a' : '#1b3b54';
     ctx.fillRect(px + 4, py + 7 + wShift, 9, 1);
     ctx.fillRect(px + 17, py + 21 - wShift, 8, 1);
@@ -1353,6 +1351,7 @@ export function drawWaterTileAnimatedOverlay(
     return;
   }
 
+  const pal = PROVINCE_PALETTES[regionId] ?? PROVINCE_PALETTES.heartlands;
   const foamPulse = Math.floor((time * 2.2) % 4);
   const foamShift = ((tx + ty + foamPulse) & 3) >= 2 ? 1 : 0;
   ctx.fillStyle = pal.waterFoam;
@@ -2095,6 +2094,37 @@ export function findNearestCliffStair(
   return bestAny;
 }
 
+const CHEVRON_PTS: Record<'up' | 'down' | 'left' | 'right', ReadonlyArray<readonly [number, number]>> = {
+  up: [
+    [-1, -3],
+    [-3, -1],
+    [1, -1],
+    [-5, 1],
+    [3, 1],
+  ],
+  down: [
+    [-5, -3],
+    [3, -3],
+    [-3, -1],
+    [1, -1],
+    [-1, 1],
+  ],
+  left: [
+    [-3, -1],
+    [-1, -3],
+    [-1, 1],
+    [1, -5],
+    [1, 3],
+  ],
+  right: [
+    [1, -1],
+    [-1, -3],
+    [-1, 1],
+    [-3, -5],
+    [-3, 3],
+  ],
+};
+
 function drawPixelChevron(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -2105,57 +2135,14 @@ function drawPixelChevron(
 ) {
   const x = Math.round(cx);
   const y = Math.round(cy);
-  const drawPts = (pts: ReadonlyArray<[number, number]>, color: string) => {
-    ctx.fillStyle = color;
-    for (let i = 0; i < pts.length; i++) {
-      ctx.fillRect(x + pts[i][0], y + pts[i][1], 2, 2);
-    }
-  };
-
-  if (dir === 'up') {
-    const core: Array<[number, number]> = [
-      [-1, -3],
-      [-3, -1],
-      [1, -1],
-      [-5, 1],
-      [3, 1],
-    ];
-    ctx.fillStyle = outline;
-    for (const [ox, oy] of core) ctx.fillRect(x + ox - 1, y + oy - 1, 4, 4);
-    drawPts(core, fill);
-  } else if (dir === 'down') {
-    const core: Array<[number, number]> = [
-      [-5, -3],
-      [3, -3],
-      [-3, -1],
-      [1, -1],
-      [-1, 1],
-    ];
-    ctx.fillStyle = outline;
-    for (const [ox, oy] of core) ctx.fillRect(x + ox - 1, y + oy - 1, 4, 4);
-    drawPts(core, fill);
-  } else if (dir === 'left') {
-    const core: Array<[number, number]> = [
-      [-3, -1],
-      [-1, -3],
-      [-1, 1],
-      [1, -5],
-      [1, 3],
-    ];
-    ctx.fillStyle = outline;
-    for (const [ox, oy] of core) ctx.fillRect(x + ox - 1, y + oy - 1, 4, 4);
-    drawPts(core, fill);
-  } else {
-    const core: Array<[number, number]> = [
-      [1, -1],
-      [-1, -3],
-      [-1, 1],
-      [-3, -5],
-      [-3, 3],
-    ];
-    ctx.fillStyle = outline;
-    for (const [ox, oy] of core) ctx.fillRect(x + ox - 1, y + oy - 1, 4, 4);
-    drawPts(core, fill);
+  const core = CHEVRON_PTS[dir];
+  ctx.fillStyle = outline;
+  for (let i = 0; i < core.length; i++) {
+    ctx.fillRect(x + core[i][0] - 1, y + core[i][1] - 1, 4, 4);
+  }
+  ctx.fillStyle = fill;
+  for (let i = 0; i < core.length; i++) {
+    ctx.fillRect(x + core[i][0], y + core[i][1], 2, 2);
   }
 }
 
@@ -2185,6 +2172,8 @@ export function drawHillStairIndicators(
   const pElev = getElev(ptx, pty);
   const bob = Math.sin(time * 3.4) * 2.2;
   const glowPulse = 0.5 + 0.5 * Math.sin(time * 2.5);
+  const haloAlphaStr = (isNightish ? 0.28 + glowPulse * 0.14 : 0.14 + glowPulse * 0.06).toFixed(2);
+  const haloFill = `rgba(255, 214, 108, ${haloAlphaStr})`;
 
   ctx.save();
 
@@ -2193,20 +2182,24 @@ export function drawHillStairIndicators(
     for (let tx = startTx; tx <= endTx; tx++) {
       const e = getElev(tx, ty);
       if (e === 0) continue;
+      // Fast O(1) neighbor elevation check skips interior plateau tiles without invoking hasEdgeStair
+      const dropN = getElev(tx, ty - 1) < e;
+      const dropW = getElev(tx - 1, ty) < e;
+      const dropE = getElev(tx + 1, ty) < e;
+      if (!dropN && !dropW && !dropE) continue;
       if (getTile && !canRenderCliffOnTile(getTile(tx, ty))) continue;
       const px = tx * TILE_PX;
 
       // North (back-of-hill) stairs — always visible peek markers even through foliage
-      if (hasEdgeStair(tx, ty, 'N')) {
-        const leftAlso = getElev(tx - 1, ty) === e && hasEdgeStair(tx - 1, ty, 'N');
+      if (dropN && hasEdgeStair(tx, ty, 'N')) {
+        const leftAlso = getElev(tx - 1, ty) === e && getElev(tx - 1, ty - 1) < e && hasEdgeStair(tx - 1, ty, 'N');
         if (!leftAlso) {
-          const rightAlso = getElev(tx + 1, ty) === e && hasEdgeStair(tx + 1, ty, 'N');
+          const rightAlso = getElev(tx + 1, ty) === e && getElev(tx + 1, ty - 1) < e && hasEdgeStair(tx + 1, ty, 'N');
           const midX = rightAlso ? px + TILE_PX : px + 16;
           const dist = Math.hypot(midX - playerX, py - playerY);
 
           // Subtle warm lantern glow on flanking back-ridge bollards
-          const haloAlpha = isNightish ? 0.28 + glowPulse * 0.14 : 0.14 + glowPulse * 0.06;
-          ctx.fillStyle = `rgba(255, 214, 108, ${haloAlpha.toFixed(3)})`;
+          ctx.fillStyle = haloFill;
           ctx.beginPath();
           ctx.arc(px + 2, py - 4, isNightish ? 9 : 6, 0, Math.PI * 2);
           ctx.arc((rightAlso ? px + TILE_PX * 2 : px + TILE_PX) - 2, py - 4, isNightish ? 9 : 6, 0, Math.PI * 2);
@@ -2231,10 +2224,10 @@ export function drawHillStairIndicators(
       }
 
       // West side stair subtle ridge marker
-      if (hasEdgeStair(tx, ty, 'W')) {
-        const topAlso = getElev(tx, ty - 1) === e && hasEdgeStair(tx, ty - 1, 'W');
+      if (dropW && hasEdgeStair(tx, ty, 'W')) {
+        const topAlso = getElev(tx, ty - 1) === e && getElev(tx - 1, ty - 1) < e && hasEdgeStair(tx, ty - 1, 'W');
         if (!topAlso) {
-          const botAlso = getElev(tx, ty + 1) === e && hasEdgeStair(tx, ty + 1, 'W');
+          const botAlso = getElev(tx, ty + 1) === e && getElev(tx - 1, ty + 1) < e && hasEdgeStair(tx, ty + 1, 'W');
           const midY = botAlso ? py + TILE_PX : py + 16;
           const dist = Math.hypot(px - playerX, midY - playerY);
           const chevronAlpha = dist < 220 ? 0.85 : dist < 380 ? 0.48 : 0.24;
@@ -2246,10 +2239,10 @@ export function drawHillStairIndicators(
       }
 
       // East side stair subtle ridge marker
-      if (hasEdgeStair(tx, ty, 'E')) {
-        const topAlso = getElev(tx, ty - 1) === e && hasEdgeStair(tx, ty - 1, 'E');
+      if (dropE && hasEdgeStair(tx, ty, 'E')) {
+        const topAlso = getElev(tx, ty - 1) === e && getElev(tx + 1, ty - 1) < e && hasEdgeStair(tx, ty - 1, 'E');
         if (!topAlso) {
-          const botAlso = getElev(tx, ty + 1) === e && hasEdgeStair(tx, ty + 1, 'E');
+          const botAlso = getElev(tx, ty + 1) === e && getElev(tx + 1, ty + 1) < e && hasEdgeStair(tx, ty + 1, 'E');
           const midY = botAlso ? py + TILE_PX : py + 16;
           const dist = Math.hypot(px + TILE_PX - playerX, midY - playerY);
           const chevronAlpha = dist < 220 ? 0.85 : dist < 380 ? 0.48 : 0.24;

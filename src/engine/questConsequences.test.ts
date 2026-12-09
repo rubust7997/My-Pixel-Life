@@ -12,6 +12,7 @@ import {
 } from './questConsequences';
 import { getFactionQuestBoard } from './questGen';
 import { createEmptyLawRecord } from './settlementLaws';
+import { getNpcSpokenLanguage } from './languages';
 import { GameSimulation, SimulationCallbacks } from './simulation';
 import { createNewWorldSave } from './storage';
 import { TILE_SIZE } from './worldGen';
@@ -183,7 +184,15 @@ test('NPC introductions start unintroduced, update affinity/world balance, and d
   assert.equal(offerBefore.requiresIntro, true);
   assert.equal(offerBefore.quest ?? null, null);
 
-  // Introduce politely -> marks introduced, shifts affinity & orderChaos positively
+  // Cannot introduce if hero does not know NPC's language (< 25% fluency)
+  const npcLang = getNpcSpokenLanguage(npc);
+  sim.character.languages = { ...(sim.character.languages ?? {}), [npcLang]: 10 };
+  const blockedIntro = sim.introduceToNpc(npc, 'polite');
+  assert.equal(blockedIntro.ok, false, 'Introduction must be refused when hero lacks 25% language fluency');
+  assert.equal(isNpcIntroduced(npc, sim.getNpcRelationship(npc)), false);
+
+  // Learn enough language -> introduce politely -> marks introduced, shifts affinity & orderChaos positively
+  sim.character.languages[npcLang] = 35;
   const beforeOrder = sim.worldSave.consequences?.worldBalance?.orderChaos ?? 0;
   const introRes = sim.introduceToNpc(npc, 'polite');
   assert.equal(introRes.ok, true);
@@ -234,6 +243,8 @@ test('personal NPC quest lifecycle and branching resolution shift world balance,
   sim.character.stats.level = 6;
   const npc = sim.npcs.find((n) => !n.dead && n.faction !== 'patron' && Boolean(n.townName));
   assert.ok(npc && npc.townName);
+  const questNpcLang = getNpcSpokenLanguage(npc);
+  sim.character.languages = { ...(sim.character.languages ?? {}), [questNpcLang]: 50 };
 
   sim.introduceToNpc(npc, 'polite');
   const offer = sim.getNpcQuestOffer(npc);

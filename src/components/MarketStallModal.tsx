@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Lock, Minus, Plus, Scale, ShoppingBag, Store, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Lock, Minus, Plus, Scale, ShoppingBag, TrendingDown, TrendingUp, X } from 'lucide-react';
 import {
   CharacterSave,
   FactionId,
@@ -9,11 +9,13 @@ import {
   TownSpecialization,
   WeatherType,
   WorldConsequences,
+  WorldNPC,
 } from '../types/game';
 import {
   canFitItemInPack,
   FACTION_META,
   getFactionStanding,
+  getSeasonForDay,
   isArmorEquipped,
   isWeaponEquipped,
   ITEM_CATALOG,
@@ -21,6 +23,8 @@ import {
 import {
   appraiseEquipmentValue,
   getQualityLabel,
+  getTownShortages,
+  getTownSurpluses,
   MARKET_ITEM_META,
   MarketItemMeta,
   quoteItemInSettlement,
@@ -36,10 +40,18 @@ import {
   LANGUAGE_META,
   normalizeLanguageMap,
 } from '../engine/languages';
+import { sfx } from '../engine/audio';
+import {
+  buildMerchantCounterReaction,
+  buildMerchantGreetingLine,
+  getVoicePitchForSpeaker,
+  resolveMerchantPersona,
+} from '../engine/merchantDialogue';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { CoinAmount } from './CoinAmount';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
 import { PixelCornerRivets } from './MedievalChrome';
+import { HdPortraitStage, SceneTopBar } from './HdPortraitStage';
 
 const SPEC_LABELS: Record<TownSpecialization, string> = {
   hearth_trade: 'Frontier Trade Post',
@@ -66,10 +78,13 @@ interface MarketStallModalProps {
     weather: WeatherType;
     factionId: FactionId;
     isRemoteStall: boolean;
+    merchantNpc?: WorldNPC | null;
   };
   onBuyItem: (itemId: string, count: number) => { ok: boolean; message: string };
   onSellItem: (itemId: string, count: number) => { ok: boolean; message: string };
   onSellEquip: (kind: 'weapon' | 'shield' | 'armor', equipId: string) => { ok: boolean; message: string };
+  day?: number;
+  phase?: string;
   consequences?: WorldConsequences;
   threefoldEnding?: ThreefoldEndingId | null;
   onClose: () => void;
@@ -106,11 +121,13 @@ export function MarketStallModal({
   onBuyItem,
   onSellItem,
   onSellEquip,
+  day = 1,
+  phase = 'Day',
   consequences,
   threefoldEnding,
   onClose,
 }: MarketStallModalProps) {
-  const { town, settlement, towns, weather, factionId, isRemoteStall } = marketContext;
+  const { town, settlement, towns, weather, factionId, isRemoteStall, merchantNpc } = marketContext;
   const factionMeta = FACTION_META[factionId] ?? FACTION_META.guild;
   const rep = character.factions[factionId] ?? 0;
   const standing = getFactionStanding(rep);
@@ -125,9 +142,41 @@ export function MarketStallModal({
   const stallFluency = normalizeLanguageMap(character.race, character.languages)[stallLangId] ?? 0;
   const stallCompTier = getComprehensionTier(stallFluency);
 
+  const merchantPersona = useMemo(
+    () => resolveMerchantPersona(town.name, settlement.specialization, merchantNpc),
+    [town.name, settlement.specialization, merchantNpc]
+  );
+  const voicePitch = useMemo(
+    () =>
+      getVoicePitchForSpeaker({
+        speakerName: merchantPersona.name,
+        gender: merchantPersona.gender,
+        race: merchantPersona.race,
+        occupation: merchantPersona.occupation,
+      }),
+    [merchantPersona]
+  );
+  const townShortages = useMemo(() => getTownShortages(settlement, 3), [settlement]);
+  const townSurpluses = useMemo(() => getTownSurpluses(settlement, 3), [settlement]);
+
   const [mode, setMode] = useState<StallMode>('sell');
   const [filter, setFilter] = useState<StallFilter>('all');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [counterLine, setCounterLine] = useState<string>(() =>
+    buildMerchantGreetingLine({
+      merchantName: merchantPersona.name,
+      townName: town.name,
+      playerName: character.name,
+      guildPoints: character.guildPoints ?? 0,
+      rep,
+      standing,
+      fluency: stallFluency,
+      langName: stallLangMeta.shortName,
+      weather,
+      shortageNames: townShortages.map((s) => ITEM_CATALOG[s.itemId]?.name ?? s.itemId),
+      surplusNames: townSurpluses.map((s) => ITEM_CATALOG[s.itemId]?.name ?? s.itemId),
+    })
+  );
   const [selectedSell, setSelectedSell] = useState<SelectedSellTarget | null>(() => {
     const first = character.inventory.find((it) => it.count > 0 && it.id !== 'gold_coin');
     return first ? { kind: 'item', itemId: first.id } : null;
@@ -137,6 +186,10 @@ export function MarketStallModal({
     return firstStock ? firstStock[0] : 'bread';
   });
   const [qty, setQty] = useState<number>(1);
+
+  useEffect(() => {
+    sfx.voiceBlip(voicePitch);
+  }, [voicePitch]);
 
   const sellableItems = useMemo(() => {
     return character.inventory.filter((it) => {
@@ -189,7 +242,6 @@ export function MarketStallModal({
       .sort((a, b) => b.quote.stock - a.quote.stock || a.name.localeCompare(b.name));
   }, [character, factionId, filter, settlement, shopPriceMult, stallFluency, stallLangMeta.shortName, town, towns, weather]);
 
-  // Resolve active Sell Target (falls back safely if item count dropped to 0)
   const resolvedSell: SelectedSellTarget | null = useMemo(() => {
     if (selectedSell?.kind === 'item') {
       if (character.inventory.some((i) => i.id === selectedSell.itemId && i.count > 0)) return selectedSell;
@@ -216,12 +268,38 @@ export function MarketStallModal({
     setSelectedSell(target);
     setQty(1);
     setFeedback(null);
+    if (target.kind === 'item') {
+      const it = character.inventory.find((i) => i.id === target.itemId);
+      const q = quoteItemInSettlement(target.itemId, settlement, towns, town, weather, character, factionId, it?.freshness ?? 100);
+      setCounterLine(
+        buildMerchantCounterReaction({
+          event: 'inspect_sell',
+          itemName: it?.name ?? target.itemId,
+          demandTag: q.demandTag,
+          fluency: stallFluency,
+        })
+      );
+      sfx.voiceBlip(voicePitch);
+    }
   };
 
   const selectBuyTarget = (id: string) => {
     setSelectedBuyId(id);
     setQty(1);
     setFeedback(null);
+    const entry = buyableEntries.find((b) => b.id === id);
+    if (entry) {
+      setCounterLine(
+        buildMerchantCounterReaction({
+          event: 'inspect_buy',
+          itemName: entry.name,
+          demandTag: entry.quote.demandTag,
+          fluency: stallFluency,
+          isStudyBook: entry.isStudy,
+        })
+      );
+      sfx.voiceBlip(voicePitch);
+    }
   };
 
   // Details for active Sell item
@@ -288,47 +366,163 @@ export function MarketStallModal({
     : 1;
   const totalBuyCost = activeBuyEntry ? activeBuyEntry.unitBuyPrice * clampedBuyQty : 0;
   const buyFitsPack = activeBuyEntry ? canFitItemInPack(character, activeBuyEntry.id) : true;
+  const rawSeason = getSeasonForDay(day);
+  const seasonLabel = rawSeason.charAt(0).toUpperCase() + rawSeason.slice(1);
+  const stallMood = unfriendly
+    ? 'angry'
+    : feedback
+      ? feedback.ok
+        ? 'happy'
+        : 'wary'
+      : mode === 'buy'
+        ? 'warm'
+        : 'neutral';
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-4">
-      <div className="rpg-panel relative max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
-        <PixelCornerRivets size={8} />
-        {/* Header */}
-        <div className="rpg-header-band flex items-center justify-between px-5 py-3.5 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="rpg-slot w-10 h-10 flex items-center justify-center shrink-0">
-              <Store className="w-5 h-5 text-[#e6c16c]" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#f6ecd7] truncate">
-                {isRemoteStall ? `Outpost Stall · Linked to ${town.name}` : `${town.name} Market Stall`}
-              </h2>
-              <p className="text-xs text-[#bfa989] flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono-tabular">
-                <span>{SPEC_LABELS[settlement.specialization]}</span>
-                <span aria-hidden="true">·</span>
-                <span className={unfriendly ? 'text-[#ea867e]' : 'text-[#86d496]'}>
+    <div className="fixed inset-0 z-50 bg-black/84 flex items-center justify-center p-2 sm:p-4">
+      <div className="rpg-panel relative max-w-4xl w-full max-h-[94vh] flex flex-col overflow-hidden">
+        <PixelCornerRivets size={10} tone="gold" />
+
+        <SceneTopBar
+          day={day}
+          season={seasonLabel}
+          locationName={isRemoteStall ? `Outpost Counter · ${town.name}` : `${town.name} · Market Stall`}
+          phase={phase}
+          weather={weather}
+        />
+
+        {/* HD Merchant Portrait + Atmospheric Market Awning Stage */}
+        <HdPortraitStage
+          npc={{
+            id: merchantNpc?.id ?? `stall_${town.name}`,
+            name: merchantPersona.name,
+            spriteKey: merchantNpc?.spriteKey ?? 'merchant',
+            occupation: merchantPersona.occupation,
+            race: merchantPersona.race,
+            gender: merchantPersona.gender,
+            roleTitle: `${merchantPersona.title} · ${SPEC_LABELS[settlement.specialization]}`,
+          }}
+          moodText={stallMood}
+          sceneOverride="market"
+          phase={phase}
+          weather={weather}
+          heightClassName="h-[185px] sm:h-[210px]"
+          nameplateRight={
+            <div className="text-right font-mono-tabular text-[11px] space-y-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+              <div className="flex items-center justify-end gap-2">
+                <span className={unfriendly ? 'text-[#ea867e] font-semibold' : 'text-[#86d496] font-semibold'}>
                   {factionMeta.shortName}: {standing}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  Stall Purse <CoinAmount copper={settlement.treasuryGold} />
+                <span className="text-[#6b5334]" aria-hidden="true">|</span>
+                <span style={{ color: stallCompTier.color }} className="font-semibold">
+                  {stallLangMeta.shortName} {stallFluency}%
                 </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  Yours <CoinAmount copper={character.gold} />
-                </span>
-              </p>
+              </div>
+              <div className="text-[#d8c8ad]">
+                Stall <CoinAmount copper={settlement.treasuryGold} />
+                <span className="text-[#6b5334] mx-1.5" aria-hidden="true">·</span>
+                Purse <CoinAmount copper={character.gold} />
+              </div>
             </div>
-          </div>
+          }
+        >
           <button
             type="button"
             onClick={onClose}
-            className="rpg-btn p-1.5 text-[#d6cab3] cursor-pointer shrink-0"
+            className="rpg-btn absolute top-2.5 right-3 z-20 p-1.5 text-[#f0e4cd] cursor-pointer"
             aria-label="Close market stall"
           >
             <X className="w-4 h-4" />
           </button>
+        </HdPortraitStage>
+
+        {/* DS-Style Framed Counter Speech Box */}
+        <div
+          className="px-4 sm:px-5 py-3 border-b-2 border-[#6b502d] shrink-0 flex items-center justify-between gap-3"
+          style={{
+            backgroundColor: '#120f0d',
+            backgroundImage:
+              'radial-gradient(rgba(235, 198, 122, 0.055) 1px, transparent 1px), linear-gradient(180deg, rgba(34, 26, 18, 0.85) 0%, rgba(14, 11, 9, 0.98) 100%)',
+            backgroundSize: '8px 8px, 100% 100%',
+          }}
+        >
+          <p className="text-xs sm:text-sm text-[#f5ecd9] leading-relaxed">{counterLine}</p>
+          <span className="rpg-continue-tri text-xs leading-none select-none shrink-0" aria-hidden="true">
+            ▼
+          </span>
         </div>
+
+        {/* Town Needs & Surpluses Market Ticker */}
+        {(townShortages.length > 0 || townSurpluses.length > 0) && (
+          <div className="px-4 sm:px-5 py-2 border-b border-[#3a2d1e] bg-[#16120e] flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono-tabular shrink-0">
+            {townShortages.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[#86e09c] font-semibold">
+                  <TrendingUp className="w-3 h-3" />
+                  High Demand (Sell High):
+                </span>
+                {townShortages.map((s) => {
+                  const label = ITEM_CATALOG[s.itemId]?.name ?? s.itemId;
+                  const carried = character.inventory.some((i) => i.id === s.itemId && i.count > 0);
+                  return (
+                    <button
+                      key={`sh_${s.itemId}`}
+                      type="button"
+                      onClick={() => {
+                        sfx.pageTurn();
+                        if (carried) {
+                          setMode('sell');
+                          setFilter('all');
+                          selectSellTarget({ kind: 'item', itemId: s.itemId });
+                        } else {
+                          setMode('buy');
+                          setFilter('all');
+                          selectBuyTarget(s.itemId);
+                        }
+                      }}
+                      className={`px-1.5 py-0.5 border text-[10px] cursor-pointer ${
+                        carried
+                          ? 'bg-[#172b1d] border-[#4b8a5b] text-[#a6f0b9] hover:brightness-115'
+                          : 'bg-[#1a140e] border-[#4f3d28] text-[#d9c7a8] hover:border-[#a87e42]'
+                      }`}
+                      title={carried ? 'You have this in pack — click to sell at shortage bonus!' : 'Click to inspect shortage price'}
+                    >
+                      {label}
+                      {carried ? ' (In Pack!)' : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {townSurpluses.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[#f0cf7b] font-semibold">
+                  <TrendingDown className="w-3 h-3" />
+                  Surplus (Buy Cheap):
+                </span>
+                {townSurpluses.map((s) => {
+                  const label = ITEM_CATALOG[s.itemId]?.name ?? s.itemId;
+                  return (
+                    <button
+                      key={`su_${s.itemId}`}
+                      type="button"
+                      onClick={() => {
+                        sfx.pageTurn();
+                        setMode('buy');
+                        setFilter('all');
+                        selectBuyTarget(s.itemId);
+                      }}
+                      className="px-1.5 py-0.5 border border-[#614a2b] bg-[#1a140e] text-[#ebd5a2] hover:border-[#cfa15a] text-[10px] cursor-pointer"
+                      title="Click to inspect surplus stock for caravan profit elsewhere"
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Mode & Category Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 border-b border-[#4a3925] rpg-tex-stone shrink-0">
@@ -336,6 +530,7 @@ export function MarketStallModal({
             <button
               type="button"
               onClick={() => {
+                sfx.pageTurn();
                 setMode('sell');
                 setQty(1);
                 setFeedback(null);
@@ -350,6 +545,7 @@ export function MarketStallModal({
             <button
               type="button"
               onClick={() => {
+                sfx.pageTurn();
                 setMode('buy');
                 setQty(1);
                 setFeedback(null);
@@ -393,6 +589,7 @@ export function MarketStallModal({
               <button
                 type="button"
                 onClick={() => {
+                  sfx.pageTurn();
                   setMode('buy');
                   setFilter('books');
                   setFeedback(null);
@@ -418,9 +615,9 @@ export function MarketStallModal({
         )}
 
         {/* Two-Pane Select & Trade Workbench */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 p-5 overflow-y-auto flex-1 min-h-0 bg-[#120e0b]">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 p-4 sm:p-5 overflow-y-auto flex-1 min-h-0 bg-[#120e0b]">
           {/* Left Selection List */}
-          <div className="md:col-span-7 rpg-inset p-2.5 space-y-1.5 max-h-[52vh] overflow-y-auto">
+          <div className="md:col-span-7 rpg-inset p-2.5 space-y-1.5 max-h-[50vh] overflow-y-auto">
             {mode === 'sell' ? (
               sellableItems.length === 0 &&
               spareWeapons.length === 0 &&
@@ -465,7 +662,7 @@ export function MarketStallModal({
                               <span
                                 className={
                                   quote.demandTag === 'Shortage'
-                                    ? 'text-[#86d496]'
+                                    ? 'text-[#86d496] font-semibold'
                                     : quote.demandTag === 'Surplus'
                                       ? 'text-[#f0cf7b]'
                                       : 'text-[#d6c8b0]'
@@ -641,7 +838,7 @@ export function MarketStallModal({
             )}
           </div>
 
-          {/* Right Counter Inspector */}
+          {/* Right Merchant Brass Scale & Appraisal Ledger */}
           <div className="md:col-span-5 rpg-inset p-4 flex flex-col justify-between gap-4">
             {mode === 'sell' ? (
               activeSellItem && activeSellQuote ? (
@@ -666,11 +863,11 @@ export function MarketStallModal({
 
                     <div className="bg-[#17120e] border border-[#3a2d1e] p-3 space-y-1.5 text-xs font-mono-tabular">
                       <div className="flex justify-between">
-                        <span className="text-[#bfa989]">Unit Offer</span>
+                        <span className="text-[#bfa989]">Counter Offer</span>
                         <CoinAmount copper={activeSellQuote.sellPrice} />
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-[#bfa989]">Demand</span>
+                        <span className="text-[#bfa989]">Local Demand</span>
                         <span
                           className={
                             activeSellQuote.demandTag === 'Shortage'
@@ -692,12 +889,18 @@ export function MarketStallModal({
                           </span>
                         </div>
                       )}
+                      <div className="flex justify-between border-t border-[#2d2318] pt-1.5">
+                        <span className="text-[#bfa989]">Purse After Sale</span>
+                        <span className="text-[#8ce0a3]">
+                          <CoinAmount copper={character.gold + (selectedSellBatch?.totalPayout ?? 0)} />
+                        </span>
+                      </div>
                     </div>
 
-                    {/* Quantity Selector */}
+                    {/* Brass Weight Selector */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs text-[#bfa989]">
-                        <span>Select Quantity</span>
+                        <span>Place on Scale</span>
                         <span className="font-mono-tabular text-[#f6ecd7] font-semibold">
                           {clampedSellQty} / {activeSellItem.count}
                         </span>
@@ -744,7 +947,7 @@ export function MarketStallModal({
 
                   <div className="space-y-2 border-t border-[#4a3925] pt-3">
                     <div className="flex items-center justify-between text-xs font-mono-tabular">
-                      <span className="text-[#bfa989]">Total Payout</span>
+                      <span className="text-[#bfa989]">Scale Payout</span>
                       <span className="text-sm font-bold text-[#f0cf7b]">
                         <CoinAmount copper={selectedSellBatch?.totalPayout ?? 0} />
                       </span>
@@ -755,6 +958,27 @@ export function MarketStallModal({
                       onClick={() => {
                         const res = onSellItem(activeSellItem.id, clampedSellQty);
                         setFeedback({ ok: res.ok, text: res.message });
+                        if (res.ok) {
+                          sfx.coinClink(clampedSellQty > 1);
+                          setCounterLine(
+                            buildMerchantCounterReaction({
+                              event: 'sold',
+                              itemName: activeSellItem.name,
+                              demandTag: activeSellQuote.demandTag,
+                              fluency: stallFluency,
+                              count: selectedSellBatch?.count ?? clampedSellQty,
+                            })
+                          );
+                        } else {
+                          setCounterLine(
+                            buildMerchantCounterReaction({
+                              event: 'failed',
+                              itemName: activeSellItem.name,
+                              fluency: stallFluency,
+                              failReason: res.message,
+                            })
+                          );
+                        }
                         setQty(1);
                       }}
                       className="rpg-btn-emerald w-full py-2.5 px-4 font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
@@ -765,7 +989,7 @@ export function MarketStallModal({
                           ? activeSellCapacity <= 0
                             ? 'Stall Bin Full'
                             : 'Stall Purse Too Low'
-                          : `Sell ${selectedSellBatch.count}x ${activeSellItem.name}`}
+                          : `Seal Sale · ${selectedSellBatch.count}x ${activeSellItem.name}`}
                     </button>
                   </div>
                 </>
@@ -795,9 +1019,17 @@ export function MarketStallModal({
                             </div>
                           </div>
                         </div>
-                        <div className="bg-[#17120e] border border-[#3a2d1e] p-3 flex justify-between text-xs font-mono-tabular">
-                          <span className="text-[#bfa989]">Merchant Offer</span>
-                          <CoinAmount copper={price} />
+                        <div className="bg-[#17120e] border border-[#3a2d1e] p-3 space-y-1.5 text-xs font-mono-tabular">
+                          <div className="flex justify-between">
+                            <span className="text-[#bfa989]">Merchant Offer</span>
+                            <CoinAmount copper={price} />
+                          </div>
+                          <div className="flex justify-between border-t border-[#2d2318] pt-1.5">
+                            <span className="text-[#bfa989]">Purse After Sale</span>
+                            <span className="text-[#8ce0a3]">
+                              <CoinAmount copper={character.gold + price} />
+                            </span>
+                          </div>
                         </div>
                       </div>
                       <button
@@ -806,6 +1038,16 @@ export function MarketStallModal({
                         onClick={() => {
                           const res = onSellEquip(resolvedSell.kind as 'weapon' | 'shield' | 'armor', eq.id);
                           setFeedback({ ok: res.ok, text: res.message });
+                          if (res.ok) {
+                            sfx.coinClink(true);
+                            setCounterLine(
+                              buildMerchantCounterReaction({
+                                event: 'sold',
+                                itemName: eq.name,
+                                fluency: stallFluency,
+                              })
+                            );
+                          }
                         }}
                         className="rpg-btn-emerald w-full py-2.5 px-4 font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
@@ -816,7 +1058,7 @@ export function MarketStallModal({
                 })()
               ) : (
                 <div className="text-xs text-[#9e8969] my-auto text-center">
-                  Select an item from your pack on the left to appraise and sell.
+                  Select an item from your pack on the left to appraise and lay on the counter.
                 </div>
               )
             ) : activeBuyEntry ? (
@@ -843,7 +1085,7 @@ export function MarketStallModal({
 
                   <div className="bg-[#17120e] border border-[#3a2d1e] p-3 space-y-1.5 text-xs font-mono-tabular">
                     <div className="flex justify-between">
-                      <span className="text-[#bfa989]">Unit Price</span>
+                      <span className="text-[#bfa989]">Counter Tag</span>
                       <CoinAmount copper={activeBuyEntry.unitBuyPrice} />
                     </div>
                     <div className="flex justify-between">
@@ -864,6 +1106,14 @@ export function MarketStallModal({
                     {activeBuyEntry.effectiveLock && (
                       <div className="text-[#f0cf7b] pt-1">{activeBuyEntry.effectiveLock}</div>
                     )}
+                    <div className="flex justify-between border-t border-[#2d2318] pt-1.5">
+                      <span className="text-[#bfa989]">Purse Remaining</span>
+                      <span className={character.gold >= totalBuyCost ? 'text-[#f0cf7b]' : 'text-[#ea867e]'}>
+                        {character.gold >= totalBuyCost
+                          ? <CoinAmount copper={character.gold - totalBuyCost} />
+                          : `Short ${formatCurrency(totalBuyCost - character.gold)}`}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="space-y-1.5">
@@ -933,6 +1183,28 @@ export function MarketStallModal({
                         onClick={() => {
                           const res = onBuyItem(activeBuyEntry.id, clampedBuyQty);
                           setFeedback({ ok: res.ok, text: res.message });
+                          if (res.ok) {
+                            sfx.coinClink(clampedBuyQty > 1);
+                            setCounterLine(
+                              buildMerchantCounterReaction({
+                                event: 'bought',
+                                itemName: activeBuyEntry.name,
+                                demandTag: activeBuyEntry.quote.demandTag,
+                                fluency: stallFluency,
+                                isStudyBook: activeBuyEntry.isStudy,
+                                count: clampedBuyQty,
+                              })
+                            );
+                          } else {
+                            setCounterLine(
+                              buildMerchantCounterReaction({
+                                event: 'failed',
+                                itemName: activeBuyEntry.name,
+                                fluency: stallFluency,
+                                failReason: res.message,
+                              })
+                            );
+                          }
                           setQty(1);
                         }}
                         className="rpg-btn-gold w-full py-2.5 px-4 text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
@@ -947,7 +1219,7 @@ export function MarketStallModal({
                                 ? 'Pack Full'
                                 : character.gold < totalBuyCost
                                   ? 'Not Enough Coin'
-                                  : `Buy ${clampedBuyQty}x ${activeBuyEntry.name}`}
+                                  : `Purchase ${clampedBuyQty}x ${activeBuyEntry.name}`}
                       </button>
                     );
                   })()}

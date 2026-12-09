@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { AnimalKind, CharacterGender, CharacterSave, Enemy, EnemyKind, PaperDollView, PixelGrid16, RaceId, WeaponKind, WorldAnimal } from '../types/game';
 import {
   DEFAULT_HERO_SPRITE,
@@ -25,7 +25,7 @@ interface PixelCanvasIconProps {
   className?: string;
 }
 
-export function PixelCanvasIcon({ grid, size = 32, className = '' }: PixelCanvasIconProps) {
+export const PixelCanvasIcon = memo(function PixelCanvasIcon({ grid, size = 32, className = '' }: PixelCanvasIconProps) {
   const ref = useRef<HTMLCanvasElement | null>(null);
   const dim = grid.length === 1024 ? 32 : 16;
 
@@ -70,7 +70,7 @@ export function PixelCanvasIcon({ grid, size = 32, className = '' }: PixelCanvas
       className={`pixelated shrink-0 ${className}`}
     />
   );
-}
+});
 
 interface LayeredHeroIconProps {
   character: CharacterSave;
@@ -98,7 +98,7 @@ interface LayeredHeroIconProps {
   animTime?: number;
 }
 
-export function LayeredHeroIcon({
+export const LayeredHeroIcon = memo(function LayeredHeroIcon({
   character,
   size = 36,
   className = '',
@@ -265,7 +265,7 @@ export function LayeredHeroIcon({
       className={`pixelated shrink-0 ${className}`}
     />
   );
-}
+});
 
 interface PaperDollPortraitProps {
   id: string;

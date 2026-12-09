@@ -252,11 +252,19 @@ test('social courtship gates, gift reactions, intro replies, recipes, and elder 
   const proposeLow = sim.performNpcSocialAction(villager.id, 'propose');
   assert.ok(proposeLow && !proposeLow.ok, 'Propose should be blocked below 50% fluency');
 
-  // Reset to 0% for introduction, gift translation, and recipe gate
+  // Reset to 0% for introduction barrier, gift translation, and recipe gate
   sim.character.languages.common = 0;
-  const intro = sim.introduceToNpc(villager, 'polite');
-  assert.ok(intro.reply.includes('*('), `Intro reply should include obscured gesture hint at 0%: ${intro.reply}`);
-  assert.ok((sim.character.languages.common ?? 0) >= 2, 'First meeting should grant passive +2% exposure');
+  const blockedIntro = sim.introduceToNpc(villager, 'polite');
+  assert.equal(blockedIntro.ok, false, 'Introduction should be blocked below 25% fluency');
+  assert.equal(blockedIntro.relationship.introduced, false);
+  assert.ok(blockedIntro.reply.includes('*('), `Intro reply should include obscured gesture hint at 0%: ${blockedIntro.reply}`);
+  assert.ok((sim.character.languages.common ?? 0) >= 2, 'Blocked intro attempt should still grant passive +2% listening exposure');
+
+  // At 25% fluency (Halting), formal introduction succeeds
+  sim.character.languages.common = 25;
+  const acceptedIntro = sim.introduceToNpc(villager, 'polite');
+  assert.equal(acceptedIntro.ok, true);
+  assert.equal(acceptedIntro.relationship.introduced, true);
 
   sim.character.languages.common = 0;
   sim.addItem('bread', 1);

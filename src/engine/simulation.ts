@@ -28,6 +28,7 @@ import {
   FloorMapData,
   FoodQuality,
   HotbarSlot,
+  InventoryItem,
   LanguageId,
   MessengerBirdFlight,
   MountId,
@@ -482,9 +483,11 @@ export interface HudSnapshot {
   structuresCount: number;
   killsTotal: number;
   nearestNpcName: string | null;
+  nearestNpcRole: string | null;
   nearestStationLabel: string | null;
   detectedClass: string;
   skillPoints: number;
+  guildPoints: number;
   activeMount: string;
   townHint: string | null;
   zoneLabel: string | null;
@@ -531,6 +534,15 @@ export interface HudSnapshot {
     targetCount: number;
     completed: boolean;
   } | null;
+  activeTrackedQuest: {
+    id: string;
+    title: string;
+    categoryLabel: string;
+    giverName?: string;
+    progress: number;
+    targetCount: number;
+    completed: boolean;
+  } | null;
   originKind: PlayableOriginKind;
   isAnimal: boolean;
   heroTitle: string;
@@ -564,6 +576,7 @@ export interface HudSnapshot {
   playerFaction?: PlayerFactionProfile | null;
   activeTerritoryName?: string | null;
   respawnTargets?: RespawnTarget[];
+  characterRevision?: number;
 }
 
 export interface RespawnTarget {
@@ -612,6 +625,24 @@ export class GameSimulation {
   public character: CharacterSave;
   public worldSave: WorldSave;
   public callbacks: SimulationCallbacks;
+  public characterRevision = 0;
+  private cachedHomeStatus: {
+    hasHouse: boolean;
+    hasBed: boolean;
+    overridesSize: number;
+    buildingsCount: number;
+    strongholdsCount: number;
+    interiorMapsSize: number;
+    time: number;
+  } | null = null;
+
+  public markCharacterDirty() {
+    this.characterRevision += 1;
+  }
+
+  public invalidateHomeStatusCache() {
+    this.cachedHomeStatus = null;
+  }
 
   public worldStore!: InfiniteWorldStore;
   public tileOverrides = new Map<string, TileOverride>();
@@ -1717,6 +1748,7 @@ export class GameSimulation {
             }
           : i
       );
+      this.characterRevision += 1;
       this.advanceQuestProgress('gather', itemId, count);
       return true;
     }
@@ -1744,6 +1776,7 @@ export class GameSimulation {
         ...(craftHistory ? { craftHistory } : {}),
       },
     ];
+    this.characterRevision += 1;
     this.advanceQuestProgress('gather', itemId, count);
     return true;
   }
@@ -1760,9 +1793,10 @@ export class GameSimulation {
     }
     const prevLevel = this.character.professions[skill] ?? 1;
     const nextXp = (this.character.professionXp[skill] ?? 0) + Math.max(1, Math.round(xp));
-    this.character.professionXp[skill] = nextXp;
+    this.character.professionXp = { ...this.character.professionXp, [skill]: nextXp };
     const nextLevel = Math.max(prevLevel, getProfessionLevelFromXp(nextXp));
-    this.character.professions[skill] = nextLevel;
+    this.character.professions = { ...this.character.professions, [skill]: nextLevel };
+    this.characterRevision += 1;
     const leveledUp = nextLevel > prevLevel;
     if (leveledUp) {
       const label = PROFESSION_META[skill]?.label ?? skill;
@@ -1778,7 +1812,8 @@ export class GameSimulation {
       this.character.discoveredRecipes = getDiscoveredStarterRecipes();
     }
     if (this.character.discoveredRecipes.includes(recipeId)) return false;
-    this.character.discoveredRecipes.push(recipeId);
+    this.character.discoveredRecipes = [...this.character.discoveredRecipes, recipeId];
+    this.characterRevision += 1;
     sfx.levelUp();
     this.spawnFloatingText(this.player.x, this.player.y - 22, 'New Recipe Learned!', '#f7d66d', 1.1);
     if (sourceLabel) {
@@ -1811,7 +1846,8 @@ export class GameSimulation {
       return { ok: false, message: `Need ${formatCurrency(costGold)}.` };
     }
     this.character.gold -= costGold;
-    this.character.discoveredRecipes.push(recipeId);
+    this.character.discoveredRecipes = [...this.character.discoveredRecipes, recipeId];
+    this.characterRevision += 1;
     sfx.levelUp();
     this.spawnFloatingText(this.player.x, this.player.y - 22, 'Recipe Learned!', '#63e6be', 1.1);
     this.callbacks.onChronicle(
@@ -1837,6 +1873,7 @@ export class GameSimulation {
         i === idx ? { ...it, count: remaining } : it
       );
     }
+    this.characterRevision += 1;
     return true;
   }
 
@@ -1845,6 +1882,18 @@ export class GameSimulation {
   }
 
   public getPlayerHomeStatus(): { hasHouse: boolean; hasBed: boolean } {
+    const cached = this.cachedHomeStatus;
+    if (
+      cached &&
+      cached.overridesSize === this.tileOverrides.size &&
+      cached.buildingsCount === this.buildings.length &&
+      cached.strongholdsCount === this.strongholds.length &&
+      cached.interiorMapsSize === this.interiorMaps.size &&
+      this.simTime - cached.time < 1.5
+    ) {
+      return { hasHouse: cached.hasHouse, hasBed: cached.hasBed };
+    }
+
     let hasHouse = false;
     let hasBed = false;
 
@@ -1900,6 +1949,15 @@ export class GameSimulation {
       }
     }
 
+    this.cachedHomeStatus = {
+      hasHouse,
+      hasBed,
+      overridesSize: this.tileOverrides.size,
+      buildingsCount: this.buildings.length,
+      strongholdsCount: this.strongholds.length,
+      interiorMapsSize: this.interiorMaps.size,
+      time: this.simTime,
+    };
     return { hasHouse, hasBed };
   }
 
@@ -2242,32 +2300,49 @@ export class GameSimulation {
     // Chilly ambient weather gently slows food spoilage
     const spoilRateMult = env.ambientTemp <= 3 ? 0.65 : env.ambientTemp >= 20 ? 1.15 : 1.0;
     const spoiledAdded: { name: string; count: number }[] = [];
-
-    for (let i = this.character.inventory.length - 1; i >= 0; i--) {
-      const item = this.character.inventory[i];
+    let changed = false;
+    const nextInventory = this.character.inventory.reduce<InventoryItem[]>((acc, item) => {
       const perishDays = item.perishDays ?? ITEM_CATALOG[item.id]?.perishDays;
-      if (!perishDays || perishDays <= 0) continue;
-      item.perishDays = perishDays;
+      if (!perishDays || perishDays <= 0) {
+        acc.push(item);
+        return acc;
+      }
       const prev = item.freshness ?? 100;
       const next = prev - (elapsedDays / perishDays) * 100 * spoilRateMult;
       if (next <= 0) {
         spoiledAdded.push({ name: item.name, count: item.count });
-        this.character.inventory.splice(i, 1);
-      } else {
-        item.freshness = Math.max(1, Math.round(next * 10) / 10);
+        changed = true;
+        return acc;
       }
-    }
+      const rounded = Math.max(1, Math.round(next * 10) / 10);
+      if (rounded !== item.freshness || item.perishDays !== perishDays) {
+        changed = true;
+        acc.push({ ...item, perishDays, freshness: rounded });
+      } else {
+        acc.push(item);
+      }
+      return acc;
+    }, []);
 
     if (spoiledAdded.length > 0) {
       const totalSpoiled = spoiledAdded.reduce((acc, s) => acc + s.count, 0);
-      const existingSpoiled = this.character.inventory.find((i) => i.id === 'spoiled_food');
-      if (existingSpoiled) {
-        existingSpoiled.count += totalSpoiled;
+      const existingIdx = nextInventory.findIndex((i) => i.id === 'spoiled_food');
+      if (existingIdx >= 0) {
+        const cur = nextInventory[existingIdx];
+        nextInventory[existingIdx] = { ...cur, count: cur.count + totalSpoiled };
       } else if (ITEM_CATALOG.spoiled_food) {
-        this.character.inventory.push({ ...ITEM_CATALOG.spoiled_food, count: totalSpoiled });
+        nextInventory.push({ ...ITEM_CATALOG.spoiled_food, count: totalSpoiled });
       }
       const names = spoiledAdded.map((s) => `${s.count}x ${s.name}`).join(', ');
       this.callbacks.onChronicle('Provisions Spoiled', `${names} spoiled into Scraps (compost into Wheat Seeds).`, 'system');
+    }
+
+    if (changed) {
+      this.character.inventory = nextInventory;
+      this.characterRevision += 1;
+      if (spoiledAdded.length > 0) {
+        this.emitHud();
+      }
     }
   }
 
@@ -2412,6 +2487,7 @@ export class GameSimulation {
       }
       this.spawnDrop(this.player.x + dx, this.player.y + dy, id, item.count);
       this.spawnFloatingText(this.player.x, this.player.y - 20, `Dropped ${item.name}`, '#b8b3a8', 0.9);
+      this.characterRevision += 1;
       this.emitHud();
       return true;
     }
@@ -2420,13 +2496,18 @@ export class GameSimulation {
       const w = this.character.weapons.find((x) => x.id === id);
       if (!w) return false;
       this.character.weapons = this.character.weapons.filter((x) => x.id !== id);
-      if (this.character.backpackGrid) delete this.character.backpackGrid[`weapon:${id}`];
+      if (this.character.backpackGrid) {
+        const nextGrid = { ...this.character.backpackGrid };
+        delete nextGrid[`weapon:${id}`];
+        this.character.backpackGrid = nextGrid;
+      }
       this.character.hotbar = this.character.hotbar.map((s) =>
         s && s.kind === 'weapon' && s.refId === id ? null : s
       );
       const scrapId = w.material === 'wood' ? 'wood' : 'iron_ingot';
       this.spawnDrop(this.player.x + dx, this.player.y + dy, scrapId, 1);
       this.spawnFloatingText(this.player.x, this.player.y - 20, `Salvaged ${w.name}`, '#b8b3a8', 0.9);
+      this.characterRevision += 1;
       this.emitHud();
       return true;
     }
@@ -2435,13 +2516,18 @@ export class GameSimulation {
       const s = this.character.shields.find((x) => x.id === id);
       if (!s) return false;
       this.character.shields = this.character.shields.filter((x) => x.id !== id);
-      if (this.character.backpackGrid) delete this.character.backpackGrid[`shield:${id}`];
+      if (this.character.backpackGrid) {
+        const nextGrid = { ...this.character.backpackGrid };
+        delete nextGrid[`shield:${id}`];
+        this.character.backpackGrid = nextGrid;
+      }
       this.character.hotbar = this.character.hotbar.map((slot) =>
         slot && slot.kind === 'shield' && slot.refId === id ? null : slot
       );
       const scrapId = s.material === 'wood' ? 'wood' : 'iron_ingot';
       this.spawnDrop(this.player.x + dx, this.player.y + dy, scrapId, 1);
       this.spawnFloatingText(this.player.x, this.player.y - 20, `Salvaged ${s.name}`, '#b8b3a8', 0.9);
+      this.characterRevision += 1;
       this.emitHud();
       return true;
     }
@@ -2451,10 +2537,15 @@ export class GameSimulation {
     const a = this.character.armors.find((x) => x.id === id);
     if (!a) return false;
     this.character.armors = this.character.armors.filter((x) => x.id !== id);
-    if (this.character.backpackGrid) delete this.character.backpackGrid[`armor:${id}`];
+    if (this.character.backpackGrid) {
+      const nextGrid = { ...this.character.backpackGrid };
+      delete nextGrid[`armor:${id}`];
+      this.character.backpackGrid = nextGrid;
+    }
     const scrapId = a.material === 'wood' ? 'wood' : 'iron_ingot';
     this.spawnDrop(this.player.x + dx, this.player.y + dy, scrapId, 1);
     this.spawnFloatingText(this.player.x, this.player.y - 20, `Salvaged ${a.name}`, '#b8b3a8', 0.9);
+    this.characterRevision += 1;
     this.emitHud();
     return true;
   }
@@ -2472,13 +2563,18 @@ export class GameSimulation {
       if (w.isUnique) return { ok: false, message: 'Unique relics cannot be salvaged.' };
       const yields = computeGearSalvageYield({ kind: 'weapon', weapon: w });
       this.character.weapons = this.character.weapons.filter((x) => x.id !== id);
-      if (this.character.backpackGrid) delete this.character.backpackGrid[`weapon:${id}`];
+      if (this.character.backpackGrid) {
+        const nextGrid = { ...this.character.backpackGrid };
+        delete nextGrid[`weapon:${id}`];
+        this.character.backpackGrid = nextGrid;
+      }
       this.character.hotbar = this.character.hotbar.map((s) =>
         s && s.kind === 'weapon' && s.refId === id ? null : s
       );
       for (const y of yields) this.addItem(y.id, y.count);
       this.addXp(15);
       sfx.chopOrMine(true);
+      this.characterRevision += 1;
       this.emitHud();
       const summary = yields.map((y) => `${ITEM_CATALOG[y.id]?.name ?? y.id} x${y.count}`).join(', ');
       return { ok: true, message: `Salvaged ${w.name} -> ${summary}.` };
@@ -2493,13 +2589,18 @@ export class GameSimulation {
       if (s.isUnique) return { ok: false, message: 'Unique relics cannot be salvaged.' };
       const yields = computeGearSalvageYield({ kind: 'shield', shield: s });
       this.character.shields = this.character.shields.filter((x) => x.id !== id);
-      if (this.character.backpackGrid) delete this.character.backpackGrid[`shield:${id}`];
+      if (this.character.backpackGrid) {
+        const nextGrid = { ...this.character.backpackGrid };
+        delete nextGrid[`shield:${id}`];
+        this.character.backpackGrid = nextGrid;
+      }
       this.character.hotbar = this.character.hotbar.map((slot) =>
         slot && slot.kind === 'shield' && slot.refId === id ? null : slot
       );
       for (const y of yields) this.addItem(y.id, y.count);
       this.addXp(15);
       sfx.chopOrMine(true);
+      this.characterRevision += 1;
       this.emitHud();
       const summary = yields.map((y) => `${ITEM_CATALOG[y.id]?.name ?? y.id} x${y.count}`).join(', ');
       return { ok: true, message: `Salvaged ${s.name} -> ${summary}.` };
@@ -2513,13 +2614,18 @@ export class GameSimulation {
     if (a.isUnique) return { ok: false, message: 'Unique relics cannot be salvaged.' };
     const yields = computeGearSalvageYield({ kind: 'armor', armor: a });
     this.character.armors = this.character.armors.filter((x) => x.id !== id);
-    if (this.character.backpackGrid) delete this.character.backpackGrid[`armor:${id}`];
+    if (this.character.backpackGrid) {
+      const nextGrid = { ...this.character.backpackGrid };
+      delete nextGrid[`armor:${id}`];
+      this.character.backpackGrid = nextGrid;
+    }
     for (const y of yields) this.addItem(y.id, y.count);
     if (a.armorClass === 'cloth') {
       this.grantProfessionXp('tailoring', 10);
     }
     this.addXp(15);
     sfx.chopOrMine(true);
+    this.characterRevision += 1;
     this.emitHud();
     const summary = yields.map((y) => `${ITEM_CATALOG[y.id]?.name ?? y.id} x${y.count}`).join(', ');
     return { ok: true, message: `Salvaged ${a.name} -> ${summary}.` };
@@ -3103,14 +3209,22 @@ export class GameSimulation {
 
   public addXp(amount: number) {
     if (this.character.stats.level >= MAX_CHARACTER_LEVEL) {
-      this.character.stats.xp = 0;
-      this.character.stats.xpToNext = getXpRequiredForLevel(MAX_CHARACTER_LEVEL);
+      this.character.stats = {
+        ...this.character.stats,
+        xp: 0,
+        xpToNext: getXpRequiredForLevel(MAX_CHARACTER_LEVEL),
+      };
+      this.characterRevision += 1;
       return;
     }
     const talentXpMult = amount > 0 ? this.getClassTalentBonuses().xpMult : 1;
     const xpMult = amount > 0 ? aggregateSurvivalBuffBonuses(this.survivalBuffs).xpMult * talentXpMult : 1;
     const scaled = amount > 0 ? Math.max(1, Math.round(amount * xpMult)) : amount;
-    this.character.stats.xp += scaled;
+    this.character.stats = {
+      ...this.character.stats,
+      xp: this.character.stats.xp + scaled,
+    };
+    this.characterRevision += 1;
     while (
       this.character.stats.level < MAX_CHARACTER_LEVEL &&
       this.character.stats.xp >= this.character.stats.xpToNext
@@ -11754,6 +11868,35 @@ export class GameSimulation {
       day: this.worldSave.day,
     });
 
+    const npcLang = getNpcSpokenLanguage(npc);
+    const curFluency = this.getPlayerLanguageFluency(npcLang);
+    if (npc.faction !== 'patron' && curFluency < 25) {
+      const barrierLine = `I cannot understand your tongue well enough to share names yet. Study a ${LANGUAGE_META[npcLang].name} phrasebook or reach 25% fluency before we formally introduce ourselves.`;
+      const translatedBarrier = translateTextForLanguageFluency(barrierLine, npcLang, curFluency, {
+        isPatron: false,
+        speakerName: npc.name,
+      });
+      this.learnLanguage(npcLang, 2, `listening to ${npc.name}`);
+      const newFluency = this.getPlayerLanguageFluency(npcLang);
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 24,
+        `${LANGUAGE_META[npcLang].shortName} ${newFluency}% / 25% to introduce`,
+        '#e8b468',
+        1.0
+      );
+      this.emitHud();
+      return {
+        ok: false,
+        reply: `${translatedBarrier.text} [${LANGUAGE_META[npcLang].shortName} ${curFluency}% — Need 25% to introduce yourself]`,
+        mood: 'wary',
+        affinityDelta: 0,
+        balanceTags: [],
+        recognitionBadge: recognition.badgeLabel,
+        relationship: { ...rel },
+      };
+    }
+
     const outcome = resolveNpcIntroduction({
       npc,
       style,
@@ -11787,8 +11930,6 @@ export class GameSimulation {
       outcome.affinityDelta >= 0 ? '#86e09c' : '#ef8a7e',
       0.95
     );
-    const npcLang = getNpcSpokenLanguage(npc);
-    const curFluency = this.getPlayerLanguageFluency(npcLang);
     const translatedReply = translateTextForLanguageFluency(outcome.reply, npcLang, curFluency, {
       isPatron: npc.faction === 'patron',
       speakerName: npc.name,
@@ -14607,6 +14748,8 @@ export class GameSimulation {
         'system'
       );
     }
+    this.invalidateHomeStatusCache();
+    this.characterRevision += 1;
     this.emitHud();
   }
 
@@ -15018,6 +15161,11 @@ export class GameSimulation {
     const eventDirection = evInRegion ? formatCompassDirection(activeEv.centerTx - tx, activeEv.centerTy - ty) : null;
 
     const mainQ = this.worldSave.quests.find((q) => q.category === 'main' && !q.claimed) ?? null;
+    const sideCandidates = this.worldSave.quests.filter((q) => q.category !== 'main' && !q.claimed);
+    const trackedQ =
+      sideCandidates.find((q) => q.completed) ??
+      sideCandidates[0] ??
+      null;
     const raceDef = RACES[this.character.race] ?? RACES.human;
     const enc = this.getEncumbranceState();
     const env = this.getEnvironmentSurvivalInfo();
@@ -15062,9 +15210,11 @@ export class GameSimulation {
       structuresCount: this.tileOverrides.size,
       killsTotal: this.worldSave.killsTotal,
       nearestNpcName: nearest ? nearest.name : null,
+      nearestNpcRole: nearest ? nearest.roleTitle : null,
       nearestStationLabel: interactTile ? interactTile.label : null,
       detectedClass: this.character.specializedClass || detectFightingStyle(this.character.combatStyle),
       skillPoints: this.character.stats.skillPoints,
+      guildPoints: this.character.guildPoints ?? 0,
       activeMount: this.character.activeMount,
       townHint: isMonsterRace(this.character.race) ? monsterTownHint ?? townHint : townHint,
       zoneLabel,
@@ -15101,6 +15251,24 @@ export class GameSimulation {
             progress: mainQ.progress,
             targetCount: mainQ.targetCount,
             completed: mainQ.completed,
+          }
+        : null,
+      activeTrackedQuest: trackedQ
+        ? {
+            id: trackedQ.id,
+            title: trackedQ.title,
+            categoryLabel:
+              trackedQ.category === 'bounty'
+                ? 'Guild Bounty'
+                : trackedQ.category === 'faction'
+                  ? 'Faction Commission'
+                  : trackedQ.category === 'event'
+                    ? 'World Crisis'
+                    : 'Side Favor',
+            giverName: trackedQ.giverName,
+            progress: trackedQ.progress,
+            targetCount: trackedQ.targetCount,
+            completed: trackedQ.completed,
           }
         : null,
       originKind: getOriginKind(this.character.race),
@@ -15162,6 +15330,7 @@ export class GameSimulation {
         ? nearStronghold.factionName ?? this.worldSave.playerFaction?.name ?? nearStronghold.name
         : null,
       respawnTargets: this.isDead ? this.getRespawnTargets() : undefined,
+      characterRevision: this.characterRevision,
     });
   }
 
@@ -15266,6 +15435,10 @@ export class GameSimulation {
       timeOfDay: this.worldSave.timeOfDay,
       weather: this.worldSave.weather,
       regionId: this.activeRegionId,
+      zoneKey: isOverworld
+        ? `overworld:${this.activeRegionId}:${this.worldStore.seed}`
+        : `${this.currentZone.kind}:${this.currentZone.id}:${this.currentZone.floor}:${this.worldStore.seed}`,
+      terrainRevision: isOverworld ? this.worldStore.terrainRevision : undefined,
       getTile: (tx, ty) => this.getTile(tx, ty),
       getElevation: isOverworld ? (tx, ty) => this.worldStore.getElevation(tx, ty) : undefined,
       isHillRamp: isOverworld ? (tx, ty) => this.worldStore.isHillRamp(tx, ty) : undefined,
@@ -17482,6 +17655,7 @@ export class GameSimulation {
     weather: WeatherType;
     factionId: FactionId;
     isRemoteStall: boolean;
+    merchantNpc?: WorldNPC | null;
   } {
     const refTx =
       this.currentZone.kind === 'overworld'
@@ -17512,6 +17686,25 @@ export class GameSimulation {
         : town.kind === 'marsh_haven'
           ? 'ashen_order'
           : 'hearthwardens';
+    const merchantNpc =
+      this.npcs
+        .filter(
+          (n) =>
+            !n.dead &&
+            n.canTrade &&
+            (n.townName === town!.name ||
+              (this.currentZone.kind === 'overworld' &&
+                Math.hypot(n.x - this.player.x, n.y - this.player.y) <= 14 * TILE_SIZE))
+        )
+        .sort((a, b) => {
+          const scoreA =
+            (a.occupation === 'merchant' ? 0 : 1) * 10000 +
+            Math.hypot(a.x - this.player.x, a.y - this.player.y);
+          const scoreB =
+            (b.occupation === 'merchant' ? 0 : 1) * 10000 +
+            Math.hypot(b.x - this.player.x, b.y - this.player.y);
+          return scoreA - scoreB;
+        })[0] ?? null;
     return {
       town,
       settlement: econMap[town.name],
@@ -17519,6 +17712,7 @@ export class GameSimulation {
       weather: this.worldSave.weather,
       factionId,
       isRemoteStall: !exactTown,
+      merchantNpc,
     };
   }
 
@@ -19735,6 +19929,7 @@ export class GameSimulation {
       ...curLevels,
       [skillId]: cur + 1,
     };
+    this.characterRevision += 1;
     sfx.levelUp();
     this.spawnFloatingText(this.player.x, this.player.y - 24, `${def.name} Lv.${cur + 1}!`, '#7be0a5', 1.1);
     this.callbacks.onSaveProgress?.();
@@ -19774,6 +19969,7 @@ export class GameSimulation {
       this.player.mana = Math.min(eff.maxMana, this.player.mana + 20);
     }
 
+    this.characterRevision += 1;
     sfx.levelUp();
     this.spawnFloatingText(
       this.player.x,
@@ -19809,6 +20005,7 @@ export class GameSimulation {
     const eff = this.getEffectiveStats();
     this.player.hp = Math.min(this.player.hp, eff.maxHp);
     this.player.mana = Math.min(this.player.mana, eff.maxMana);
+    this.characterRevision += 1;
     sfx.build();
     this.spawnFloatingText(this.player.x, this.player.y - 24, `Talents Reset (+${spent} TP)`, '#f5d482', 1.15);
     this.callbacks.onChronicle(
@@ -21081,6 +21278,7 @@ export class GameSimulation {
       ...(this.character.languageStudyCharges ?? {}),
       [book.languageId]: nextCharges,
     };
+    this.characterRevision += 1;
     sfx.levelUp();
 
     const prepNote = chargesAdded > 0 ? ` · +${chargesAdded} Prepared Practice (+50% NPC practice)` : '';

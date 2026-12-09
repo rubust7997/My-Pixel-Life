@@ -562,6 +562,51 @@ class SoundFX {
     setTimeout(() => this.playTone(523, 659, 0.2, 'triangle', 0.12), 110);
     setTimeout(() => this.playTone(659, 784, 0.3, 'triangle', 0.14), 220);
   }
+
+  private lastVoiceBlipMs = 0;
+
+  voiceBlip(pitchFactor = 1.0) {
+    if (this.muted) return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastVoiceBlipMs < 46) return;
+    this.lastVoiceBlipMs = nowMs;
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    const baseFreq = Math.max(170, Math.min(540, 290 * pitchFactor));
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.09, now + 0.032);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1250, now);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.034, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.038);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.042);
+  }
+
+  pageTurn() {
+    this.playTone(340, 520, 0.055, 'sine', 0.045);
+    setTimeout(() => this.playTone(460, 290, 0.045, 'triangle', 0.03), 24);
+  }
+
+  coinClink(heavy = false) {
+    const start = heavy ? 1120 : 1480;
+    this.playTone(start, start * 1.18, 0.075, 'triangle', 0.085);
+    setTimeout(() => this.playTone(start * 1.38, start * 1.5, 0.095, 'sine', 0.065), 42);
+  }
+
+  waxStamp() {
+    this.playTone(170, 82, 0.12, 'triangle', 0.11);
+    setTimeout(() => this.playTone(540, 740, 0.15, 'sine', 0.065), 35);
+  }
 }
 
 export const sfx = new SoundFX();

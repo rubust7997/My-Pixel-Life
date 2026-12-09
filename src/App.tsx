@@ -48,6 +48,7 @@ import {
   getProfessionLevel,
   getRandomFishSpecies,
   getArmorGridSize,
+  getGuildRankLabel,
   getRecipeProfessionSkill,
   isArmorEquipped,
   isRecipeDiscovered,
@@ -89,7 +90,6 @@ import { JournalPauseModal } from './components/JournalPauseModal';
 import { CharacterEquipModal } from './components/CharacterEquipModal';
 import { GuildFactionModal } from './components/GuildFactionModal';
 import { WorkstationModal } from './components/WorkstationModal';
-import { MountVendorModal } from './components/MountVendorModal';
 import { BestiaryModal } from './components/BestiaryModal';
 import { DeedSignModal } from './components/DeedSignModal';
 import { VillageTrialModal } from './components/VillageTrialModal';
@@ -186,7 +186,6 @@ export default function App() {
   }, []);
   const [activeNpc, setActiveNpc] = useState<WorldNPC | null>(null);
   const [activeChild, setActiveChild] = useState<FamilyChild | null>(null);
-  const [activeMountVendor, setActiveMountVendor] = useState<WorldNPC | null>(null);
   const [activeStation, setActiveStation] = useState<WorkstationKind | null>(null);
   const [activeStationTile, setActiveStationTile] = useState<{ tx: number; ty: number } | null>(null);
   const [activeChestKey, setActiveChestKey] = useState<string | null>(null);
@@ -265,9 +264,11 @@ export default function App() {
     structuresCount: 0,
     killsTotal: 0,
     nearestNpcName: null,
+    nearestNpcRole: null,
     nearestStationLabel: null,
     detectedClass: 'Traveler',
     skillPoints: 3,
+    guildPoints: 10,
     talentPoints: 0,
     activeMount: 'none',
     townHint: null,
@@ -298,6 +299,7 @@ export default function App() {
     eventDistanceTiles: null,
     eventDirection: null,
     activeMainQuest: null,
+    activeTrackedQuest: null,
     originKind: 'humanoid',
     isAnimal: false,
     heroTitle: 'Summoned Traveler',
@@ -323,11 +325,154 @@ export default function App() {
     respawnTargets: [],
   });
 
-  const [, setUiRevision] = useState(0);
+  const [uiRevision, setUiRevision] = useState(0);
+  const [milestoneBanner, setMilestoneBanner] = useState<{
+    id: string;
+    kicker: string;
+    title: string;
+    subtitle?: string;
+    tone?: 'gold' | 'emerald' | 'crimson';
+  } | null>(null);
+  const milestoneTrackRef = useRef<{
+    seeded: boolean;
+    level: number;
+    rank: string;
+    regions: number;
+    weather: string;
+    mainReadyId: string | null;
+    trackedReadyId: string | null;
+  }>({
+    seeded: false,
+    level: 1,
+    rank: getGuildRankLabel(10),
+    regions: 1,
+    weather: 'clear',
+    mainReadyId: null,
+    trackedReadyId: null,
+  });
+
+  const triggerMilestoneBanner = useCallback(
+    (banner: { kicker: string; title: string; subtitle?: string; tone?: 'gold' | 'emerald' | 'crimson' }) => {
+      const id = `mb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      setMilestoneBanner({ id, ...banner });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!milestoneBanner) return;
+    const t = window.setTimeout(() => {
+      setMilestoneBanner((cur) => (cur?.id === milestoneBanner.id ? null : cur));
+    }, 4600);
+    return () => window.clearTimeout(t);
+  }, [milestoneBanner]);
+
+  useEffect(() => {
+    if (screen !== 'PLAYING' || !simRef.current) {
+      milestoneTrackRef.current.seeded = false;
+      return;
+    }
+    const rank = getGuildRankLabel(hud.guildPoints ?? 0);
+    const regions = hud.discoveredRegions?.length ?? 1;
+    const mainReadyId = hud.activeMainQuest?.completed ? hud.activeMainQuest.id : null;
+    const trackedReadyId = hud.activeTrackedQuest?.completed ? hud.activeTrackedQuest.id : null;
+    const prev = milestoneTrackRef.current;
+
+    if (!prev.seeded) {
+      milestoneTrackRef.current = {
+        seeded: true,
+        level: hud.level,
+        rank,
+        regions,
+        weather: hud.weather,
+        mainReadyId,
+        trackedReadyId,
+      };
+      return;
+    }
+
+    if (hud.level > prev.level) {
+      triggerMilestoneBanner({
+        kicker: 'Level Ascended',
+        title: `Level ${hud.level} · ${hud.detectedClass}`,
+        subtitle: `${hud.heroTitle} grows stronger across ${hud.regionName}`,
+        tone: 'gold',
+      });
+    } else if (rank !== prev.rank) {
+      sfx.waxStamp();
+      triggerMilestoneBanner({
+        kicker: "Adventurers' Guild Promotion",
+        title: rank,
+        subtitle: 'New bounties, prestige & frontier commissions unlocked',
+        tone: 'gold',
+      });
+    } else if (regions > prev.regions) {
+      sfx.pageTurn();
+      triggerMilestoneBanner({
+        kicker: 'New Province Charted',
+        title: hud.regionName,
+        subtitle: hud.regionSubtitle,
+        tone: 'emerald',
+      });
+    } else if (hud.weather === 'blood_moon' && prev.weather !== 'blood_moon') {
+      triggerMilestoneBanner({
+        kicker: 'Crimson Omen',
+        title: 'The Blood Moon Rises',
+        subtitle: 'Fiercer beasts prowl the frontier until dawn',
+        tone: 'crimson',
+      });
+    } else if (
+      (mainReadyId && mainReadyId !== prev.mainReadyId) ||
+      (trackedReadyId && trackedReadyId !== prev.trackedReadyId)
+    ) {
+      sfx.waxStamp();
+      const qTitle = mainReadyId ? hud.activeMainQuest?.title : hud.activeTrackedQuest?.title;
+      triggerMilestoneBanner({
+        kicker: 'Commission Fulfilled',
+        title: qTitle ?? 'Contract Complete',
+        subtitle: 'Return to the patron or open Journal (M) to claim reward',
+        tone: 'emerald',
+      });
+    }
+
+    milestoneTrackRef.current = {
+      seeded: true,
+      level: hud.level,
+      rank,
+      regions,
+      weather: hud.weather,
+      mainReadyId,
+      trackedReadyId,
+    };
+  }, [
+    screen,
+    hud.level,
+    hud.guildPoints,
+    hud.discoveredRegions,
+    hud.weather,
+    hud.activeMainQuest,
+    hud.activeTrackedQuest,
+    hud.detectedClass,
+    hud.heroTitle,
+    hud.regionName,
+    hud.regionSubtitle,
+    triggerMilestoneBanner,
+  ]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const simRef = useRef<GameSimulation | null>(null);
   const mpRef = useRef<MultiplayerClient | null>(null);
+  const characterViewRef = useRef<{
+    sim: GameSimulation | null;
+    rev: number;
+    uiRev: number;
+    view: CharacterSave | null;
+  }>({ sim: null, rev: -1, uiRev: -1, view: null });
+
+  const getMinimapSnapshot = useCallback(
+    () => (simRef.current ? simRef.current.getMinimapSnapshot(24) : null),
+    []
+  );
 
   const addChronicle = useCallback(
     (speaker: string, text: string, tone: ChronicleEntry['tone']) => {
@@ -347,8 +492,8 @@ export default function App() {
 
   const persistCurrentProgress = useCallback(() => {
     const sim = simRef.current;
-  const characterView = sim ? cloneCharacterView(sim.character) : null;
     if (!sim) return;
+    sim.markCharacterDirty();
     const updatedChars = upsertCharacter(sim.character);
     setCharacters(updatedChars);
     if (!coopRoomCode) {
@@ -463,11 +608,7 @@ export default function App() {
           onHudUpdate: (snapshot) => setHud(snapshot),
           onOpenNpc: (npc) => {
             if (simRef.current) simRef.current.paused = true;
-            if (npc.faction === 'stablemaster') {
-              setActiveMountVendor(npc);
-            } else {
-              setActiveNpc(npc);
-            }
+            setActiveNpc(npc);
           },
           onOpenChild: (child) => {
             if (simRef.current) simRef.current.paused = true;
@@ -578,7 +719,6 @@ export default function App() {
       setActiveModal(null);
       setActiveNpc(null);
       setActiveChild(null);
-      setActiveMountVendor(null);
       setActiveStation(null);
       setActiveDeedSign(null);
       setActiveStrongholdBanner(null);
@@ -637,7 +777,6 @@ export default function App() {
       activeModal ||
         activeNpc ||
         activeChild ||
-        activeMountVendor ||
         activeStation ||
         activeChestKey ||
         activeDeedSign ||
@@ -653,7 +792,6 @@ export default function App() {
     activeModal,
     activeNpc,
     activeChild,
-    activeMountVendor,
     activeStation,
     activeChestKey,
     activeDeedSign,
@@ -692,7 +830,6 @@ export default function App() {
         if (originIntroOpen || activeScriptedEvent) return;
         if (activeStrongholdBanner) setActiveStrongholdBanner(null);
         else if (activeDeedSign) setActiveDeedSign(null);
-        else if (activeMountVendor) setActiveMountVendor(null);
         else if (activeNpc) setActiveNpc(null);
         else if (activeChild) setActiveChild(null);
         else if (activeChestKey) setActiveChestKey(null);
@@ -713,7 +850,6 @@ export default function App() {
         (!activeModal || activeModal === 'character') &&
         !activeNpc &&
         !activeChild &&
-        !activeMountVendor &&
         !activeStation &&
         !activeChestKey &&
         !activeDeedSign &&
@@ -747,7 +883,6 @@ export default function App() {
         activeModal ||
         activeNpc ||
         activeChild ||
-        activeMountVendor ||
         activeStation ||
         activeChestKey ||
         activeDeedSign ||
@@ -860,18 +995,12 @@ export default function App() {
 
     let raf = 0;
     let last = performance.now();
-    let frameAccumulator = 0;
-    const frameInterval = 1000 / 60;
     const loop = (now: number) => {
       const elapsed = now - last;
       last = now;
-      if (document.hidden) {
-        frameAccumulator = 0;
-      } else {
-        frameAccumulator += elapsed;
-        if (frameAccumulator >= frameInterval) {
-          const dt = frameAccumulator / 1000;
-          frameAccumulator %= frameInterval;
+      if (!document.hidden) {
+        const dt = Math.min(Math.max(elapsed, 0) / 1000, 0.05);
+        if (dt > 0) {
           simRef.current?.step(dt, canvasRef.current);
         }
       }
@@ -892,7 +1021,6 @@ export default function App() {
     characterInitialTab,
     activeNpc,
     activeChild,
-    activeMountVendor,
     activeStation,
     activeChestKey,
     activeDeedSign,
@@ -1090,6 +1218,22 @@ export default function App() {
   }
 
   const sim = simRef.current;
+  let characterView: CharacterSave | null = null;
+  if (sim) {
+    const cache = characterViewRef.current;
+    if (
+      cache.sim !== sim ||
+      cache.rev !== sim.characterRevision ||
+      cache.uiRev !== uiRevision ||
+      !cache.view
+    ) {
+      cache.sim = sim;
+      cache.rev = sim.characterRevision;
+      cache.uiRev = uiRevision;
+      cache.view = cloneCharacterView(sim.character);
+    }
+    characterView = cache.view;
+  }
 
   const canPayForgeCost = (cost: ForgeCost) => {
     if (!sim) return false;
@@ -1460,7 +1604,7 @@ export default function App() {
           coopConnectionError={coopConnectionError}
           minimapOpen={minimapOpen}
           onToggleMinimap={() => setMinimapOpen((v) => !v)}
-          getMinimapSnapshot={() => (simRef.current ? simRef.current.getMinimapSnapshot(24) : null)}
+          getMinimapSnapshot={getMinimapSnapshot}
           onToggleMute={() => {
             sfx.muted = !sfx.muted;
             setMuted(sfx.muted);
@@ -1525,6 +1669,8 @@ export default function App() {
             mpRef.current?.send({ type: 'chat:send', text });
           }}
           onCancelTimedAction={() => sim.cancelTimedAction(false)}
+          milestoneBanner={milestoneBanner}
+          onDismissBanner={() => setMilestoneBanner(null)}
           onRespawn={(targetId) => {
             sim.reviveAtTarget(targetId);
             persistCurrentProgress();
@@ -1541,7 +1687,6 @@ export default function App() {
         (!activeModal || activeModal === 'character') &&
         !activeNpc &&
         !activeChild &&
-        !activeMountVendor &&
         !activeStation &&
         !activeChestKey &&
         !activeDeedSign &&
@@ -2228,6 +2373,8 @@ export default function App() {
         <MarketStallModal
           character={characterView}
           marketContext={sim.getNearestMarketContext()}
+          day={hud.day}
+          phase={hud.phaseLabel}
           consequences={sim.worldSave.consequences}
           threefoldEnding={sim.worldSave.threefoldEnding}
           onBuyItem={(itemId, count) => {
@@ -2724,31 +2871,6 @@ export default function App() {
         />
       )}
 
-      {/* Mount Stablemaster Vendor Modal */}
-      {sim && characterView && activeMountVendor && (
-        <MountVendorModal
-          vendor={activeMountVendor}
-          character={characterView}
-          worldMounts={sim.mounts}
-          playerX={sim.player.x}
-          playerY={sim.player.y}
-          onBuyMount={(mountId) => {
-            const ok = sim.buyMountFromVendor(mountId, activeMountVendor);
-            if (ok) {
-              persistCurrentProgress();
-              sim.emitHud();
-              setUiRevision((v) => v + 1);
-            }
-            return ok;
-          }}
-          onOpenAiDialogue={() => {
-            setActiveNpc(activeMountVendor);
-            setActiveMountVendor(null);
-          }}
-          onClose={() => setActiveMountVendor(null)}
-        />
-      )}
-
       {/* Bestiary Modal */}
       {sim && characterView && activeModal === 'bestiary' && (
         <BestiaryModal character={characterView} onClose={() => setActiveModal(null)} />
@@ -2790,6 +2912,17 @@ export default function App() {
             innInfo={activeNpcInn}
             doctorInfo={activeNpcDoctor}
             lawRecord={activeNpcLaw}
+            worldMounts={sim.mounts}
+            playerPos={{ x: sim.player.x, y: sim.player.y }}
+            onBuyMount={(mountId) => {
+              const ok = sim.buyMountFromVendor(mountId, activeNpc);
+              if (ok) {
+                persistCurrentProgress();
+                sim.emitHud();
+                setUiRevision((v) => v + 1);
+              }
+              return ok;
+            }}
             activeQuests={sim.worldSave.quests}
             npcQuestOffer={sim.getNpcQuestOffer(activeNpc)}
             onIntroduce={(style) => {
@@ -3067,6 +3200,9 @@ export default function App() {
             }
             const ptx = Math.floor(sim.player.x / TILE_SIZE);
             sim.player.facing = ptx >= 0 ? 1 : -1;
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
           }}
           onCancel={() => setFishingOpen(false)}
         />

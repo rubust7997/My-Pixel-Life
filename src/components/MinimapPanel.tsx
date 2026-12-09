@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { EyeOff } from 'lucide-react';
 import { drawMinimapCanvas, MinimapSnapshot } from '../engine/minimap';
 import { PixelCornerRivets, PixelHudIcon } from './MedievalChrome';
@@ -12,9 +12,17 @@ interface MinimapPanelProps {
 
 const MINIMAP_PIXEL_SIZE = 152;
 
-export function MinimapPanel({ open, onToggle, getSnapshot, tickKey }: MinimapPanelProps) {
+export const MinimapPanel = memo(function MinimapPanel({
+  open,
+  onToggle,
+  getSnapshot,
+  tickKey,
+}: MinimapPanelProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const snapshot = open ? getSnapshot() : null;
+  const snapshot = useMemo(
+    () => (open ? getSnapshot() : null),
+    [open, getSnapshot, tickKey]
+  );
 
   useEffect(() => {
     if (!open || !snapshot || !canvasRef.current) return;
@@ -152,4 +160,4 @@ export function MinimapPanel({ open, onToggle, getSnapshot, tickKey }: MinimapPa
       </div>
     </div>
   );
-}
+});

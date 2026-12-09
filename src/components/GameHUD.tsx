@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { CharacterSave, ChronicleEntry, HotbarSlot } from '../types/game';
 import { HudSnapshot } from '../engine/simulation';
-import { MOUNTS, ANIMAL_SKILLS } from '../engine/catalog';
+import { getGuildRankLabel, MOUNTS, ANIMAL_SKILLS } from '../engine/catalog';
 import {
   CLASS_SKILL_BY_ID,
   getSkillCooldownForRank,
@@ -79,6 +79,14 @@ interface GameHUDProps {
   onCancelTimedAction?: () => void;
   onSendChat: (text: string) => void;
   onRespawn: (targetId?: string) => void;
+  milestoneBanner?: {
+    id: string;
+    kicker: string;
+    title: string;
+    subtitle?: string;
+    tone?: 'gold' | 'emerald' | 'crimson';
+  } | null;
+  onDismissBanner?: () => void;
 }
 
 export function GameHUD({
@@ -108,6 +116,8 @@ export function GameHUD({
   onCancelTimedAction,
   onSendChat,
   onRespawn,
+  milestoneBanner = null,
+  onDismissBanner,
 }: GameHUDProps) {
   const [chatText, setChatText] = useState('');
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null);
@@ -241,11 +251,51 @@ export function GameHUD({
     return `${m}:${s.toString().padStart(2, '0')}`;
   };
 
+  const rankLabel = getGuildRankLabel(hud.guildPoints ?? character.guildPoints ?? 0);
+
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2.5 md:p-3.5">
-      {/* Top-Center Floating World Boss Bar & Active Frontier Event Banner */}
-      {(hud.activeBoss || hud.activeWorldEvent) && (
+      {/* Top-Center Isekai Milestone Fanfare, Boss Bar & Active Frontier Event Banner */}
+      {(milestoneBanner || hud.activeBoss || hud.activeWorldEvent) && (
         <div className="pointer-events-none fixed top-2.5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 w-[min(460px,calc(100vw-24px))]">
+          {milestoneBanner && (
+            <button
+              type="button"
+              onClick={onDismissBanner}
+              title="Click to dismiss"
+              className={`pointer-events-auto rpg-hud-plate rpg-banner-enter w-full px-4 py-2 text-center space-y-0.5 cursor-pointer shadow-[0_10px_28px_rgba(0,0,0,0.85)] ${
+                milestoneBanner.tone === 'crimson'
+                  ? 'border-[#9e2c26]'
+                  : milestoneBanner.tone === 'emerald'
+                    ? 'border-[#4d9964]'
+                    : 'border-[#cfa15a]'
+              }`}
+            >
+              <PixelCornerRivets
+                size={10}
+                tone={milestoneBanner.tone === 'crimson' ? 'crimson' : 'gold'}
+              />
+              <div
+                className={`text-[10px] font-mono-tabular uppercase tracking-widest font-semibold ${
+                  milestoneBanner.tone === 'crimson'
+                    ? 'text-[#f2958d]'
+                    : milestoneBanner.tone === 'emerald'
+                      ? 'text-[#92e6a8]'
+                      : 'text-[#f0cf7b]'
+                }`}
+              >
+                {milestoneBanner.kicker}
+              </div>
+              <div className="font-display text-sm sm:text-base font-bold text-[#f9efd8] truncate">
+                {milestoneBanner.title}
+              </div>
+              {milestoneBanner.subtitle && (
+                <div className="text-[11px] text-[#cbb899] truncate">
+                  {milestoneBanner.subtitle}
+                </div>
+              )}
+            </button>
+          )}
           {hud.activeBoss && (() => {
             const b = hud.activeBoss;
             const hpPct = Math.max(0, Math.min(100, b.maxHp > 0 ? (b.hp / b.maxHp) * 100 : 0));
@@ -359,6 +409,15 @@ export function GameHUD({
                 <span className="font-display font-bold text-[#f5ead4] tracking-wide">{character.name}</span>
                 <span className="text-[#8d7657] mx-1.5" aria-hidden="true">·</span>
                 <span className="text-[#d6c29d] font-medium">{hud.detectedClass}</span>
+                <span className="text-[#8d7657] mx-1.5" aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => onOpenModal('guild')}
+                  title="Adventurers' Guild Rank & Reputation (J)"
+                  className="text-[11px] font-mono-tabular font-semibold text-[#f0cf7b] hover:text-[#fff0c2] cursor-pointer"
+                >
+                  {rankLabel}
+                </button>
                 {allegianceDetail && (
                   <>
                     <span className="text-[#8d7657] mx-1.5" aria-hidden="true">·</span>
@@ -606,7 +665,7 @@ export function GameHUD({
           </div>
         </div>
 
-        {/* Subtle Clickable One-Line Main Saga Tracker */}
+        {/* Subtle Clickable Main Saga & Tracked Commission Strip */}
         {hud.activeMainQuest && (
           <button
             type="button"
@@ -624,6 +683,34 @@ export function GameHUD({
             ) : (
               <span className="font-mono-tabular text-[#cbb692] shrink-0">
                 {hud.activeMainQuest.progress}/{hud.activeMainQuest.targetCount}
+              </span>
+            )}
+          </button>
+        )}
+        {hud.activeTrackedQuest && (
+          <button
+            type="button"
+            onClick={() => onOpenModal('quests')}
+            title="Open Active Quests & Commissions (M)"
+            className={`pointer-events-auto rpg-hud-plate px-2.5 py-1 flex items-center gap-2 text-[11px] max-w-full cursor-pointer transition-colors ${
+              hud.activeTrackedQuest.completed
+                ? 'border-[#4d9964] hover:border-[#86e09c]'
+                : 'hover:border-[#cfa15a]'
+            }`}
+          >
+            <span className="text-[9px] font-mono-tabular uppercase tracking-wider text-[#d9b462] shrink-0">
+              {hud.activeTrackedQuest.categoryLabel}
+            </span>
+            <span className="text-[#6e5a42] shrink-0" aria-hidden="true">·</span>
+            <span className="font-medium text-[#efe5d1] truncate">
+              {hud.activeTrackedQuest.title}
+            </span>
+            <span className="text-[#6e5a42] shrink-0" aria-hidden="true">·</span>
+            {hud.activeTrackedQuest.completed ? (
+              <span className="font-mono-tabular font-bold text-[#86e09c] shrink-0">Turn In!</span>
+            ) : (
+              <span className="font-mono-tabular text-[#cbb692] shrink-0">
+                {hud.activeTrackedQuest.progress}/{hud.activeTrackedQuest.targetCount}
               </span>
             )}
           </button>
@@ -781,7 +868,7 @@ export function GameHUD({
               open={minimapOpen}
               onToggle={onToggleMinimap}
               getSnapshot={getMinimapSnapshot}
-              tickKey={`${hud.coords.tx},${hud.coords.ty},${hud.zoneKind},${hud.enemyCount},${hud.colonistCount}`}
+              tickKey={`${hud.coords.tx},${hud.coords.ty},${hud.zoneKind},${hud.enemyCount},${hud.colonistCount},${hud.structuresCount}`}
             />
           </div>
         </div>
@@ -923,6 +1010,11 @@ export function GameHUD({
                 E
               </span>
               <span>Speak with {hud.nearestNpcName}</span>
+              {hud.nearestNpcRole && (
+                <span className="text-[10px] font-sans font-normal text-[#cbb692]">
+                  · {hud.nearestNpcRole}
+                </span>
+              )}
             </div>
           )}
           {!hud.nearestNpcName && hud.nearestStationLabel && (
