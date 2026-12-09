@@ -119,6 +119,36 @@ type ActiveModal =
   | 'atlas'
   | null;
 
+function cloneCharacterView(c: CharacterSave): CharacterSave {
+  return {
+    ...c,
+    stats: { ...c.stats },
+    combatStyle: { ...c.combatStyle },
+    equippedArmor: { ...c.equippedArmor },
+    factions: { ...c.factions },
+    inventory: c.inventory.map((it) => ({ ...it })),
+    weapons: [...c.weapons],
+    shields: [...c.shields],
+    armors: [...c.armors],
+    spells: [...c.spells],
+    hotbar: [...c.hotbar],
+    ownedBackpacks: c.ownedBackpacks ? [...c.ownedBackpacks] : undefined,
+    backpackGrid: c.backpackGrid ? { ...c.backpackGrid } : undefined,
+    knownBlueprints: c.knownBlueprints ? [...c.knownBlueprints] : undefined,
+    discoveredRecipes: c.discoveredRecipes ? [...c.discoveredRecipes] : undefined,
+    studiedTreatises: c.studiedTreatises ? [...c.studiedTreatises] : undefined,
+    professions: c.professions ? { ...c.professions } : undefined,
+    professionXp: c.professionXp ? { ...c.professionXp } : undefined,
+    animalSkillLevels: c.animalSkillLevels ? { ...c.animalSkillLevels } : undefined,
+    classTalents: c.classTalents ? { ...c.classTalents } : undefined,
+    languages: c.languages ? { ...c.languages } : undefined,
+    languageStudyCharges: c.languageStudyCharges ? { ...c.languageStudyCharges } : undefined,
+    languageStudyLastDay: c.languageStudyLastDay ? { ...c.languageStudyLastDay } : undefined,
+    animalDualFavor: c.animalDualFavor ? { ...c.animalDualFavor } : undefined,
+    firstFlameShards: c.firstFlameShards ? { ...c.firstFlameShards } : undefined,
+  };
+}
+
 export default function App() {
   const [screen, setScreen] = useState<'TITLE_MENU' | 'PLAYING'>('TITLE_MENU');
   const [characters, setCharacters] = useState<CharacterSave[]>(() => loadCharacters());
@@ -286,6 +316,11 @@ export default function App() {
     demolishMode: false,
     activeLawSettlement: null,
     totalRealmBounty: 0,
+    activeBoat: null,
+    nearestBoatName: null,
+    playerFaction: null,
+    activeTerritoryName: null,
+    respawnTargets: [],
   });
 
   const [, setUiRevision] = useState(0);
@@ -312,6 +347,7 @@ export default function App() {
 
   const persistCurrentProgress = useCallback(() => {
     const sim = simRef.current;
+  const characterView = sim ? cloneCharacterView(sim.character) : null;
     if (!sim) return;
     const updatedChars = upsertCharacter(sim.character);
     setCharacters(updatedChars);
@@ -579,6 +615,20 @@ export default function App() {
       simRef.current.showHillStairIndicators = gameOptions.showHillStairIndicators;
     }
   }, [gameOptions.showHillStairIndicators]);
+
+  // Persist exact tile & pixel coordinates cleanly whenever the user leaves or reloads mid-session
+  useEffect(() => {
+    if (screen !== 'PLAYING') return;
+    const flushSave = () => {
+      persistCurrentProgress();
+    };
+    window.addEventListener('beforeunload', flushSave);
+    window.addEventListener('pagehide', flushSave);
+    return () => {
+      window.removeEventListener('beforeunload', flushSave);
+      window.removeEventListener('pagehide', flushSave);
+    };
+  }, [screen, persistCurrentProgress]);
 
   // Sync simulation pause state whenever any modal is open
   useEffect(() => {
@@ -1398,10 +1448,10 @@ export default function App() {
         className="block w-full h-full cursor-crosshair"
       />
 
-      {sim && (
+      {sim && characterView && (
         <GameHUD
           hud={hud}
-          character={sim.character}
+          character={characterView}
           chronicles={chronicles}
           muted={muted}
           musicEnabled={musicEnabled}
@@ -1445,7 +1495,9 @@ export default function App() {
             sim.emitHud();
           }}
           onDropHotbar={(slotIdx, slot) => {
-            sim.character.hotbar[slotIdx] = slot;
+            sim.character.hotbar = sim.character.hotbar.map((existing, i) =>
+              i === slotIdx ? slot : existing
+            );
             persistCurrentProgress();
             sim.emitHud();
             setUiRevision((v) => v + 1);
@@ -1473,12 +1525,18 @@ export default function App() {
             mpRef.current?.send({ type: 'chat:send', text });
           }}
           onCancelTimedAction={() => sim.cancelTimedAction(false)}
-          onRespawn={() => sim.reviveAtHearth()}
+          onRespawn={(targetId) => {
+            sim.reviveAtTarget(targetId);
+            persistCurrentProgress();
+            sim.emitHud();
+            setUiRevision((v) => v + 1);
+          }}
         />
       )}
 
       {/* Floating WoW-Style Bag Windows (non-blocking during gameplay & usable beside Character Sheet) */}
       {sim &&
+        characterView &&
         openBagIndices.length > 0 &&
         (!activeModal || activeModal === 'character') &&
         !activeNpc &&
@@ -1493,8 +1551,8 @@ export default function App() {
           const eff = sim.getEffectiveStats();
           return (
             <WowBagWindows
-              character={sim.character}
-              might={eff.might ?? sim.character.stats.might}
+              character={characterView}
+              might={eff.might ?? characterView.stats.might}
               carryBonus={eff.carryBonus ?? 0}
               openBagIndices={openBagIndices}
               elevated={activeModal === 'character'}
@@ -1529,7 +1587,9 @@ export default function App() {
               }}
               onUseConsumable={useConsumableById}
               onAssignHotbar={(slotIdx, slot: HotbarSlot) => {
-                sim.character.hotbar[slotIdx] = slot;
+                sim.character.hotbar = sim.character.hotbar.map((existing, i) =>
+                  i === slotIdx ? slot : existing
+                );
                 persistCurrentProgress();
                 sim.emitHud();
                 setUiRevision((v) => v + 1);
@@ -1544,9 +1604,9 @@ export default function App() {
         })()}
 
       {/* Item-Bound Pixel Studio Modal (Mirror / Anvil / Forge / Beast Groomer / Lectern) */}
-      {sim && activeModal === 'pixel' && (
+      {sim && characterView && activeModal === 'pixel' && (
         <PixelStudioModal
-          character={sim.character}
+          character={characterView}
           initialTarget={studioTarget}
           studioMode={studioMode}
           anvilOnlyEquipped={studioAnvilOnly}
@@ -1818,9 +1878,9 @@ export default function App() {
       )}
 
       {/* Character Sheet, Stats, Paper-Doll Equipment & Specialization Modal */}
-      {sim && activeModal === 'character' && (
+      {sim && characterView && activeModal === 'character' && (
         <CharacterEquipModal
-          character={sim.character}
+          character={characterView}
           effectiveStats={sim.getEffectiveStats()}
           heroTitle={hud?.heroTitle}
           initialTab={characterInitialTab}
@@ -1834,8 +1894,11 @@ export default function App() {
               return;
             }
             if (sim.character.stats.skillPoints <= 0) return;
-            sim.character.stats.skillPoints -= 1;
-            sim.character.stats[stat] = (sim.character.stats[stat] ?? (stat === 'gathering' ? 2 : 0)) + 1;
+            sim.character.stats = {
+              ...sim.character.stats,
+              skillPoints: sim.character.stats.skillPoints - 1,
+              [stat]: (sim.character.stats[stat] ?? (stat === 'gathering' ? 2 : 0)) + 1,
+            };
             sfx.build();
             persistCurrentProgress();
             sim.emitHud();
@@ -1845,11 +1908,14 @@ export default function App() {
             if (sim.character.stats.level < 10 || sim.character.specializedClass) return;
             const spec = LEVEL10_SPECIALIZATIONS[chosenClass];
             sim.character.specializedClass = specTitle;
-            if (spec.statBoost.might) sim.character.stats.might += spec.statBoost.might;
-            if (spec.statBoost.agility) sim.character.stats.agility += spec.statBoost.agility;
-            if (spec.statBoost.arcana) sim.character.stats.arcana += spec.statBoost.arcana;
-            if (spec.statBoost.stealth) sim.character.stats.stealth += spec.statBoost.stealth;
-            if (spec.statBoost.defense) sim.character.stats.defense += spec.statBoost.defense;
+            sim.character.stats = {
+              ...sim.character.stats,
+              might: sim.character.stats.might + (spec.statBoost.might ?? 0),
+              agility: sim.character.stats.agility + (spec.statBoost.agility ?? 0),
+              arcana: sim.character.stats.arcana + (spec.statBoost.arcana ?? 0),
+              stealth: sim.character.stats.stealth + (spec.statBoost.stealth ?? 0),
+              defense: sim.character.stats.defense + (spec.statBoost.defense ?? 0),
+            };
             sfx.levelUp();
             addChronicle(
               'Ascension',
@@ -1913,7 +1979,9 @@ export default function App() {
             setUiRevision((v) => v + 1);
           }}
           onAssignHotbar={(slotIdx, slot: HotbarSlot) => {
-            sim.character.hotbar[slotIdx] = slot;
+            sim.character.hotbar = sim.character.hotbar.map((existing, i) =>
+              i === slotIdx ? slot : existing
+            );
             persistCurrentProgress();
             sim.emitHud();
             setUiRevision((v) => v + 1);
@@ -1947,9 +2015,9 @@ export default function App() {
       )}
 
       {/* Modular Template & Material-Slot Weapon / Armor / Shield Forge Modal */}
-      {sim && activeModal === 'modular_forge' && (
+      {sim && characterView && activeModal === 'modular_forge' && (
         <ModularForgeModal
-          character={sim.character}
+          character={characterView}
           initialCategory={modularForgeCfg.category}
           initialTemplateId={modularForgeCfg.templateId}
           stationTitle={modularForgeCfg.stationTitle}
@@ -2126,12 +2194,14 @@ export default function App() {
       )}
 
       {/* Realm Factions & Standings Ledger */}
-      {sim && activeModal === 'guild' && (
+      {sim && characterView && activeModal === 'guild' && (
         <GuildFactionModal
-          character={sim.character}
+          character={characterView}
           day={sim.worldSave.day}
           activeQuests={sim.worldSave.quests}
           consequences={sim.worldSave.consequences}
+          playerFaction={sim.worldSave.playerFaction ?? null}
+          strongholds={sim.strongholds}
           onPledgeAllegiance={(factionId: FactionId) => {
             if ((sim.character.factions[factionId] ?? 0) < 0) return;
             const res = sim.pledgeFactionAllegiance(factionId);
@@ -2154,9 +2224,9 @@ export default function App() {
       )}
 
       {/* Interactive Market Stall Modal */}
-      {sim && activeStation === 'market_stall' && (
+      {sim && characterView && activeStation === 'market_stall' && (
         <MarketStallModal
-          character={sim.character}
+          character={characterView}
           marketContext={sim.getNearestMarketContext()}
           consequences={sim.worldSave.consequences}
           threefoldEnding={sim.worldSave.threefoldEnding}
@@ -2192,13 +2262,13 @@ export default function App() {
       )}
 
       {/* Two-Way Chest Storage Modal */}
-      {sim && activeChestKey && (() => {
+      {sim && characterView && activeChestKey && (() => {
         const chestSession = sim.getChestSession(activeChestKey);
         if (!chestSession) return null;
         return (
           <ChestModal
             session={chestSession}
-            character={sim.character}
+            character={characterView}
             onTakeItem={(itemId, count) => {
               const res = sim.transferChestToPlayer(activeChestKey, itemId, count);
               if (res.ok) {
@@ -2254,10 +2324,11 @@ export default function App() {
 
       {/* Interactive Furniture / Utility Tool Modal (Bookshelf, Weapon Rack, Grain Sacks) */}
       {sim &&
+        characterView &&
         (activeStation === 'bookshelf' || activeStation === 'weapon_rack' || activeStation === 'grain_sacks') && (
           <FurnitureToolModal
             kind={activeStation as FurnitureToolKind}
-            character={sim.character}
+            character={characterView}
             onStudyTreatise={(treatiseId, title, xpReward) => {
               const res = sim.studyTreatiseAtBookshelf(treatiseId, title, xpReward);
               persistCurrentProgress();
@@ -2296,6 +2367,7 @@ export default function App() {
 
       {/* Functional Workstation Modal */}
       {sim &&
+        characterView &&
         activeStation &&
         activeStation !== 'market_stall' &&
         activeStation !== 'bookshelf' &&
@@ -2303,7 +2375,7 @@ export default function App() {
         activeStation !== 'grain_sacks' && (
           <WorkstationModal
             kind={activeStation}
-            character={sim.character}
+            character={characterView}
             onCraftRecipe={(id, count) => craftRecipeById(id, activeStation, count ?? 1)}
             onHardenEquipped={(kind, id) => {
             if (sim.getItemCount('iron_ingot') < 1 || sim.getItemCount('wood') < 1) {
@@ -2440,9 +2512,9 @@ export default function App() {
       )}
 
       {/* Bare-Handed Field Crafting Modal */}
-      {sim && activeModal === 'craft' && (
+      {sim && characterView && activeModal === 'craft' && (
         <CraftingBuildModal
-          character={sim.character}
+          character={characterView}
           demolishMode={Boolean(hud.demolishMode)}
           onToggleDemolishMode={() => {
             if (!isAnimalRace(sim.character.race)) {
@@ -2455,16 +2527,16 @@ export default function App() {
       )}
 
       {/* Realm Codex of Settlement Laws & Bounties */}
-      {sim && activeModal === 'laws' && (
+      {sim && characterView && activeModal === 'laws' && (
         <SettlementLawsModal
           activeRegionId={hud.activeRegionId}
           currentTownName={hud.activeLawSettlement?.townName ?? null}
           currentDay={hud.day}
-          playerGold={sim.character.gold}
-          factions={sim.character.factions}
+          playerGold={characterView.gold}
+          factions={characterView.factions}
           lawRecords={sim.getAllSettlementLawRecords()}
-          languages={sim.character.languages}
-          playerRace={sim.character.race}
+          languages={characterView.languages}
+          playerRace={characterView.race}
           onPayBounty={(townName) => {
             const res = sim.paySettlementBounty(townName);
             if (res.ok) {
@@ -2512,7 +2584,7 @@ export default function App() {
       )}
 
       {/* Journal & Pause Modal */}
-      {sim && (activeModal === 'quests' || activeModal === 'pause') && (
+      {sim && characterView && (activeModal === 'quests' || activeModal === 'pause') && (
         <JournalPauseModal
           mode={activeModal}
           quests={sim.worldSave.quests}
@@ -2528,8 +2600,8 @@ export default function App() {
           homeStatus={sim.getPlayerHomeStatus()}
           day={hud?.day ?? sim.worldSave.day}
           seasonLabel={hud?.seasonLabel}
-          heroName={sim.character.name}
-          heroLevel={hud?.level ?? sim.character.stats.level}
+          heroName={characterView.name}
+          heroLevel={hud?.level ?? characterView.stats.level}
           heroClass={hud?.detectedClass}
           heroTitle={hud?.heroTitle}
           killsTotal={hud?.killsTotal}
@@ -2538,15 +2610,15 @@ export default function App() {
           demonKingDefeatedCount={sim.worldSave.demonKingDefeatedCount ?? 0}
           firstFlameShards={
             hud?.firstFlameShards ??
-            sim.character.firstFlameShards ?? { order: 0, instinct: 0, balance: 0 }
+            characterView.firstFlameShards ?? { order: 0, instinct: 0, balance: 0 }
           }
           threefoldEnding={hud?.threefoldEnding ?? sim.worldSave.threefoldEnding ?? null}
           consequences={hud?.consequences ?? sim.worldSave.consequences}
-          factions={sim.character.factions}
-          languages={sim.character.languages}
-          inventory={sim.character.inventory}
-          languageStudyCharges={sim.character.languageStudyCharges}
-          languageStudyLastDay={sim.character.languageStudyLastDay}
+          factions={characterView.factions}
+          languages={characterView.languages}
+          inventory={characterView.inventory}
+          languageStudyCharges={characterView.languageStudyCharges}
+          languageStudyLastDay={characterView.languageStudyLastDay}
           onStudyLanguageBook={(itemId) => {
             const res = sim.studyLanguageItem(itemId);
             if (res.ok) {
@@ -2653,10 +2725,10 @@ export default function App() {
       )}
 
       {/* Mount Stablemaster Vendor Modal */}
-      {sim && activeMountVendor && (
+      {sim && characterView && activeMountVendor && (
         <MountVendorModal
           vendor={activeMountVendor}
-          character={sim.character}
+          character={characterView}
           worldMounts={sim.mounts}
           playerX={sim.player.x}
           playerY={sim.player.y}
@@ -2678,12 +2750,12 @@ export default function App() {
       )}
 
       {/* Bestiary Modal */}
-      {sim && activeModal === 'bestiary' && (
-        <BestiaryModal character={sim.character} onClose={() => setActiveModal(null)} />
+      {sim && characterView && activeModal === 'bestiary' && (
+        <BestiaryModal character={characterView} onClose={() => setActiveModal(null)} />
       )}
 
       {/* NPC Dialogue Modal */}
-      {sim && activeNpc && (() => {
+      {sim && characterView && activeNpc && (() => {
         const activeNpcEcon = sim.getSettlementEconomyForNpc(activeNpc);
         const activeNpcInn = sim.getInnSleepInfo(activeNpc);
         const activeNpcDoctor = sim.getDoctorTreatmentInfo(activeNpc);
@@ -2695,11 +2767,11 @@ export default function App() {
           <DialogueModal
             key={activeNpc.id}
             npc={activeNpc}
-            character={sim.character}
-            factionRep={sim.character.factions[activeNpc.factionId] ?? 0}
-            playerName={sim.character.name}
-            playerLevel={sim.character.stats.level}
-            playerGold={sim.character.gold}
+            character={characterView}
+            factionRep={characterView.factions[activeNpc.factionId] ?? 0}
+            playerName={characterView.name}
+            playerLevel={characterView.stats.level}
+            playerGold={characterView.gold}
             worldContext={{
               day: hud.day,
               phase: hud.phaseLabel,
@@ -3036,10 +3108,29 @@ export default function App() {
             colonistCount={sim.colonists.length}
             supplies={supplies}
             inboundCaravans={inboundCaravans}
+            playerFaction={sim.worldSave.playerFaction ?? null}
             onRename={(id, newName) => {
               sim.renameStronghold(id, newName);
               setActiveStrongholdBanner((prev) => (prev ? { ...prev, name: newName } : null));
               persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }}
+            onUpdateBannerConfig={(id, opts) => {
+              const updated = sim.updateStrongholdConfig(id, opts);
+              if (updated) {
+                setActiveStrongholdBanner(updated);
+              }
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+            }}
+            onFoundFaction={(opts) => {
+              sim.foundOrUpdatePlayerFaction(opts);
+              const updatedMarker = sim.strongholds.find((s) => s.id === activeStrongholdBanner.id);
+              if (updatedMarker) {
+                setActiveStrongholdBanner({ ...updatedMarker });
+              }
+              persistCurrentProgress();
+              sim.emitHud();
               setUiRevision((v) => v + 1);
             }}
             onRallyColonists={(id) => {

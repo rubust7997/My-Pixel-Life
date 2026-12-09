@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CRAFTING_RECIPES, createDefaultCharacter, ITEM_CATALOG } from './catalog';
+import { CRAFTING_RECIPES, createDefaultCharacter, DISCOVERABLE_RECIPE_HINTS, ITEM_CATALOG } from './catalog';
 import { ensureAllSettlementEconomies, MARKET_ITEM_META } from './economy';
 import {
   ALL_LANGUAGE_IDS,
@@ -266,8 +266,8 @@ test('social courtship gates, gift reactions, intro replies, recipes, and elder 
 
   // Recipe learning requires 40% fluency
   sim.character.gold = 50000;
-  const known = new Set(sim.character.knownRecipes ?? []);
-  const unknownRecipe = CRAFTING_RECIPES.find((r) => r.discoverable && !known.has(r.id));
+  const known = new Set(sim.character.discoveredRecipes ?? []);
+  const unknownRecipe = CRAFTING_RECIPES.find((r) => DISCOVERABLE_RECIPE_HINTS[r.id] && !known.has(r.id));
   assert.ok(unknownRecipe, 'Expected at least one unknown discoverable recipe');
   const recipeRes = sim.learnRecipeFromNpc(villager, unknownRecipe.id, 100);
   assert.equal(recipeRes.ok, false);

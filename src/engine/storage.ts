@@ -369,6 +369,10 @@ export function loadWorlds(): WorldSave[] {
             demonKingDefeatedCount: w.demonKingDefeatedCount ?? 0,
             activeWorldEvent: w.activeWorldEvent ?? null,
             completedEvents: Array.isArray(w.completedEvents) ? w.completedEvents : [],
+            strongholds: Array.isArray(w.strongholds) ? w.strongholds : [],
+            boats: Array.isArray(w.boats) ? w.boats : [],
+            playerFaction: w.playerFaction ?? null,
+            savedPlayerPos: w.savedPlayerPos ?? null,
           };
         });
       }
@@ -483,6 +487,10 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
     demonKingDefeatedCount: 0,
     activeWorldEvent: null,
     completedEvents: [],
+    strongholds: [],
+    boats: [],
+    playerFaction: null,
+    savedPlayerPos: null,
     killsTotal: 0,
     updatedAt: Date.now(),
   };

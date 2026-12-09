@@ -2869,7 +2869,7 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     name: 'Stronghold Banner',
     category: 'structure',
     weight: 2.5,
-    description: 'Claims an 18-tile stronghold zone, displays your bastion name, and rallies colonists.',
+    description: 'Claims a 24x24 frontier land chunk, flies your custom heraldic crest, founds your player faction, and serves as a Respawn Beacon.',
     tileToPlace: 'stronghold_banner',
   },
   candelabra: {
@@ -3773,6 +3773,27 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     restoreFood: 30,
     perishDays: 10,
   },
+  boat_rowboat: {
+    id: 'boat_rowboat',
+    name: 'Oak Timber Rowboat',
+    category: 'tool',
+    weight: 6.5,
+    description: 'Clinker-built oak skiff with ash oars. Use near water or a wharf to launch, board ([E]/[V]), and row coastal waters.',
+  },
+  boat_longship: {
+    id: 'boat_longship',
+    name: 'Nordic Pine Longship',
+    category: 'tool',
+    weight: 9.0,
+    description: 'Swift dragon-prowed galley built for Frostfang fjords and rough seas. Faster ocean speed & sturdy hull.',
+  },
+  boat_cog: {
+    id: 'boat_cog',
+    name: 'Guild Merchant Cog',
+    category: 'tool',
+    weight: 11.0,
+    description: 'Broad-beamed square-rigged medieval carrack flying your faction banner. Built for long coastal voyages.',
+  },
   ...Object.fromEntries(
     Object.values(LANGUAGE_STUDY_ITEMS).map((book) => [
       book.id,
@@ -4041,6 +4062,9 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   { id: 'r_weapon_rack', outputId: 'weapon_rack', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 4 }, { id: 'iron_ingot', count: 1 }] },
   { id: 'r_grain_sacks', outputId: 'grain_sacks', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'woven_cloth', count: 1 }, { id: 'wheat_grain', count: 2 }] },
   { id: 'r_raven_coop', outputId: 'raven_coop', outputCount: 1, category: 'defense', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 6 }, { id: 'stone', count: 3 }, { id: 'feathers', count: 2 }] },
+  { id: 'r_boat_rowboat', outputId: 'boat_rowboat', outputCount: 1, category: 'tools', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 12 }, { id: 'pine_resin', count: 3 }, { id: 'iron_hardware', count: 2 }] },
+  { id: 'r_boat_longship', outputId: 'boat_longship', outputCount: 1, category: 'tools', station: 'carpenter_bench', ingredients: [{ id: 'softwood_pine', count: 16 }, { id: 'pine_resin', count: 5 }, { id: 'woven_cloth', count: 4 }, { id: 'iron_ingot', count: 3 }] },
+  { id: 'r_boat_cog', outputId: 'boat_cog', outputCount: 1, category: 'tools', station: 'carpenter_bench', ingredients: [{ id: 'wood', count: 20 }, { id: 'ironwood_log', count: 6 }, { id: 'woven_cloth', count: 6 }, { id: 'iron_hardware', count: 4 }] },
 
   // Stonemason's Banker Bench: Stone Walls, Fired Brick Masonry, Slate & Clay Roofs, Gates & Towers
   { id: 'r_stone_wall', outputId: 'stone_wall', outputCount: 2, category: 'defense', station: 'mason_bench', ingredients: [{ id: 'stone', count: 4 }, { id: 'lime_mortar', count: 1 }] },

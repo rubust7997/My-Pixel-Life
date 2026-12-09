@@ -1,5 +1,6 @@
 import {
   BiomeType,
+  BoatKind,
   Colonist,
   ColonistRole,
   CropPlot,
@@ -16,6 +17,7 @@ import {
   TownInfo,
   TreeSizeVariant,
   WeatherType,
+  WorldBoat,
   WorldMount,
   WorldNPC,
 } from '../types/game';
@@ -101,6 +103,79 @@ function fbm(x: number, y: number, seed: number): number {
   return val;
 }
 
+export function getOceanCoastTile(
+  tx: number,
+  ty: number,
+  seed: number,
+  regionId: RegionId
+): 'deep_ocean' | 'water' | null {
+  const waveA = (smoothNoise(tx * 0.045, ty * 0.045, seed + 3103) - 0.5) * 14;
+  const waveB = (smoothNoise(tx * 0.09 + 11, ty * 0.09 - 7, seed + 4127) - 0.5) * 6;
+  const ripple = waveA + waveB;
+
+  if (regionId === 'heartlands') {
+    // Crownsea Reach: expansive southeastern sea; Crownsea Quay sits at (170, 162) facing East
+    const dockBlend = Math.exp(-((ty - 162) * (ty - 162)) / 240);
+    const coastX = Math.round(173 + ripple * (1 - dockBlend * 0.88) + Math.max(0, 185 - ty) * 0.25 * (1 - dockBlend));
+    const coastY = Math.round(145 + ripple * 0.7);
+    if (tx >= coastX && ty >= coastY) {
+      const depth = Math.min(tx - coastX, ty - coastY);
+      return depth >= 4 ? 'deep_ocean' : 'water';
+    }
+    return null;
+  }
+
+  if (regionId === 'frostfang_reach') {
+    // Rimed Sound: icy northern sea; Skald's Haven wharf at (288, 118) facing North
+    const dockBlend = Math.exp(-((tx - 288) * (tx - 288)) / 260);
+    const coastY = Math.round(115 + ripple * (1 - dockBlend * 0.88) - Math.max(0, 260 - tx) * 0.28 * (1 - dockBlend));
+    const coastX = Math.round(240 + ripple * 0.65);
+    if (tx >= coastX && ty <= coastY) {
+      const depth = Math.min(coastY - ty, tx - coastX);
+      return depth >= 4 ? 'deep_ocean' : 'water';
+    }
+    return null;
+  }
+
+  if (regionId === 'thornmire_fen') {
+    // Miresea Gulf: broad eastern bayou-sea off Reedport Landing (dock 296, 236 facing East)
+    const dockBlend = Math.exp(-((ty - 236) * (ty - 236)) / 240);
+    const coastX = Math.round(299 + ripple * (1 - dockBlend * 0.88) + Math.max(0, 210 - ty) * 0.25 * (1 - dockBlend));
+    const coastY = Math.round(184 + ripple * 0.7);
+    if (tx >= coastX && ty >= coastY) {
+      const depth = Math.min(tx - coastX, ty - coastY);
+      return depth >= 4 ? 'deep_ocean' : 'water';
+    }
+    return null;
+  }
+
+  if (regionId === 'suncrest_highlands') {
+    // Gilded Bay: azure southern/eastern limestone coast off Sunpier Ferry (dock 302, 256 facing East)
+    const dockBlend = Math.exp(-((ty - 256) * (ty - 256)) / 240);
+    const coastX = Math.round(305 + ripple * (1 - dockBlend * 0.88) + Math.max(0, 224 - ty) * 0.25 * (1 - dockBlend));
+    const coastY = Math.round(202 + ripple * 0.7);
+    if (tx >= coastX && ty >= coastY) {
+      const depth = Math.min(tx - coastX, ty - coastY);
+      return depth >= 4 ? 'deep_ocean' : 'water';
+    }
+    return null;
+  }
+
+  if (regionId === 'ashen_marches') {
+    // Cindersea Reach: western volcanic sea off Cindersea Jetty (dock 66, 66 facing West)
+    const dockBlend = Math.exp(-((ty - 66) * (ty - 66)) / 240);
+    const coastX = Math.round(63 - ripple * (1 - dockBlend * 0.88) - Math.max(0, ty - 110) * 0.28 * (1 - dockBlend));
+    const coastY = Math.round(134 + ripple * 0.7);
+    if (tx <= coastX && ty <= coastY) {
+      const depth = Math.min(coastX - tx, coastY - ty);
+      return depth >= 4 ? 'deep_ocean' : 'water';
+    }
+    return null;
+  }
+
+  return null;
+}
+
 export function computeBiomeAndBaseTile(
   tx: number,
   ty: number,
@@ -113,6 +188,17 @@ export function computeBiomeAndBaseTile(
       biome: regionId === 'ashen_marches' ? 'blighted_ruins' : regionId === 'thornmire_fen' ? 'mire_marsh' : 'shattered_crags',
       tile: 'stone_wall',
     };
+  }
+
+  const oceanTile = getOceanCoastTile(tx, ty, seed, regionId);
+  if (oceanTile) {
+    const seaBiome: BiomeType =
+      regionId === 'thornmire_fen'
+        ? 'mire_marsh'
+        : regionId === 'frostfang_reach' || regionId === 'ashen_marches'
+          ? 'shattered_crags'
+          : 'ashen_meadow';
+    return { biome: seaBiome, tile: oceanTile };
   }
 
   const elev = fbm(tx * 0.055, ty * 0.055, seed);
@@ -295,6 +381,7 @@ export class InfiniteWorldStore {
   public npcs: WorldNPC[] = [];
   public towns: TownInfo[] = [];
   public mounts: WorldMount[] = [];
+  public boats: WorldBoat[] = [];
   public villageCrops = new Map<string, CropPlot>();
   public buildingKinds = new Map<string, 'hall' | 'smithy' | 'millhouse' | 'cottage' | 'sawmill' | 'tannery' | 'storehouse' | 'apothecary' | 'butchery' | 'fishery' | 'tavern' | 'brewery'>();
   public buildingWalls = new Map<string, TileType>();
@@ -1418,6 +1505,7 @@ export class InfiniteWorldStore {
         const idx = this.nodes.indexOf(node);
         if (idx >= 0) this.nodes.splice(idx, 1);
       }
+      if (cur === 'deep_ocean' || cur === 'dock_plank' || cur === 'mooring_post') return;
       if (
         cur === 'water' ||
         cur === 'marsh' ||
@@ -3988,6 +4076,9 @@ export class InfiniteWorldStore {
     }
     if (
       tile === 'water' ||
+      tile === 'deep_ocean' ||
+      tile === 'dock_plank' ||
+      tile === 'mooring_post' ||
       tile === 'ice_sheet' ||
       tile === 'stone_floor' ||
       tile === 'wood_floor' ||
@@ -4767,6 +4858,7 @@ export class InfiniteWorldStore {
       // Connect Grotfang Warren south gate down to the Suncrest Way east highway & west gate toward Cinderbarrow
       this.carveWindingRoad(heartWarren.tx, heartWarren.ty + 9, heartWarren.tx, HEARTH_TY, 'dirt_path', 1);
       this.carveWindingRoad(heartWarren.tx - 9, heartWarren.ty, 90, 22, 'dirt_path', 1);
+      this.stampOceanDockAndBoats(region);
       return;
     }
 
@@ -4861,6 +4953,184 @@ export class InfiniteWorldStore {
       const startTx = useWestGate ? regionWarren.tx - 9 : regionWarren.tx;
       const startTy = useWestGate ? regionWarren.ty : regionWarren.ty + 9;
       this.carveWindingRoad(startTx, startTy, townAnchor.tx, townAnchor.ty, 'dirt_path', 1);
+    }
+
+    this.stampOceanDockAndBoats(region);
+  }
+
+  private stampOceanDockAndBoats(region: ReturnType<typeof getRegionDef>) {
+    const coast = region.oceanCoast;
+    if (!coast) return;
+
+    const { dockTx, dockTy, pierDir, pierLength, seaName } = coast;
+    const dx = pierDir === 'E' ? 1 : pierDir === 'W' ? -1 : 0;
+    const dy = pierDir === 'S' ? 1 : pierDir === 'N' ? -1 : 0;
+    const px = dy !== 0 ? 1 : 0;
+    const py = dx !== 0 ? 1 : 0;
+
+    // Ensure dock chunks exist
+    const endTx = dockTx + dx * (pierLength + 6);
+    const endTy = dockTy + dy * (pierLength + 6);
+    const minCx = Math.floor((Math.min(dockTx, endTx) - 6) / CHUNK_SIZE);
+    const maxCx = Math.floor((Math.max(dockTx, endTx) + 6) / CHUNK_SIZE);
+    const minCy = Math.floor((Math.min(dockTy, endTy) - 6) / CHUNK_SIZE);
+    const maxCy = Math.floor((Math.max(dockTy, endTy) + 6) / CHUNK_SIZE);
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        this.ensureChunkExistsBare(cx, cy);
+      }
+    }
+
+    this.removeNodesInRadius(dockTx, dockTy, 6.5);
+
+    // Landward cobbled quay plaza behind the dockhead
+    for (let back = -3; back <= 0; back++) {
+      for (let lat = -2; lat <= 2; lat++) {
+        const qx = dockTx + dx * back + px * lat;
+        const qy = dockTy + dy * back + py * lat;
+        const cur = this.getTileRawUnsafe(qx, qy);
+        if (cur === 'water' || cur === 'deep_ocean') continue;
+        this.writeBaseAndTileRaw(qx, qy, back === 0 || Math.abs(lat) <= 1 ? 'cobble_path' : 'stone_floor', 220, 220);
+      }
+    }
+
+    // Quay lanterns & harbor sign
+    const lanternLeftX = dockTx - dx + px * 2;
+    const lanternLeftY = dockTy - dy + py * 2;
+    const lanternRightX = dockTx - dx - px * 2;
+    const lanternRightY = dockTy - dy - py * 2;
+    this.writeTileRaw(lanternLeftX, lanternLeftY, 'iron_lantern', 110, 110);
+    this.writeTileRaw(lanternRightX, lanternRightY, 'iron_lantern', 110, 110);
+
+    const signTx = dockTx - dx * 2 + px * 2;
+    const signTy = dockTy - dy * 2 + py * 2;
+    this.writeTileRaw(signTx, signTy, 'profession_sign', 80, 80);
+    this.signLabels.set(`${signTx},${signTy}`, {
+      title: `${seaName} Wharf`,
+      profession: 'Harbour Pier & Moorings',
+    });
+
+    // Walkable timber pier planks extending cleanly into surf & deep ocean
+    for (let step = 0; step <= pierLength; step++) {
+      for (let lat = -1; lat <= 1; lat++) {
+        const tx = dockTx + dx * step + px * lat;
+        const ty = dockTy + dy * step + py * lat;
+        if (!isInsideRegionBounds(tx, ty, this.regionId, 2)) continue;
+        const n = this.nodeMap.get(`${tx},${ty}`);
+        if (n) {
+          this.nodeMap.delete(`${tx},${ty}`);
+          const idx = this.nodes.indexOf(n);
+          if (idx >= 0) this.nodes.splice(idx, 1);
+        }
+        this.writeBaseAndTileRaw(tx, ty, 'dock_plank', 180, 180);
+      }
+      if (step > 1 && (step === 3 || step === pierLength)) {
+        for (const side of [-1, 1]) {
+          const bx = dockTx + dx * step + px * side;
+          const by = dockTy + dy * step + py * side;
+          if (step === pierLength) {
+            this.writeTileRaw(bx, by, 'torch_post', 65, 65);
+          } else {
+            this.writeTileRaw(bx, by, 'mooring_post', 140, 140);
+          }
+        }
+      }
+    }
+
+    // Connect nearest town/landmark overland road directly into the dock plaza
+    const approachTx = dockTx - dx * 3;
+    const approachTy = dockTy - dy * 3;
+    const nearestTown = region.settlements.reduce(
+      (best, cur) =>
+        Math.hypot(cur.tx - approachTx, cur.ty - approachTy) <
+        Math.hypot(best.tx - approachTx, best.ty - approachTy)
+          ? cur
+          : best,
+      region.settlements[0]
+    );
+    if (nearestTown) {
+      const anchor = this.getGateRoadAnchorForTown(nearestTown, approachTx, approachTy);
+      this.carveWindingRoad(anchor.tx, anchor.ty, approachTx, approachTy, 'cobble_path', 2);
+    }
+
+    // Spawn two starter medieval boats floating moored beside the outer pier berths
+    const primaryBerthStep = Math.max(4, pierLength - 1);
+    const secondaryBerthStep = Math.max(2, pierLength - 4);
+    const berthATx = dockTx + dx * primaryBerthStep + px * 3;
+    const berthATy = dockTy + dy * primaryBerthStep + py * 3;
+    const berthBTx = dockTx + dx * secondaryBerthStep - px * 3;
+    const berthBTy = dockTy + dy * secondaryBerthStep - py * 3;
+
+    const ensureBerthWater = (bx: number, by: number) => {
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          const t = this.getTileRawUnsafe(bx + ox, by + oy);
+          if (t !== 'water' && t !== 'deep_ocean' && t !== 'dock_plank') {
+            this.writeBaseAndTileRaw(bx + ox, by + oy, 'water');
+          }
+        }
+      }
+    };
+    ensureBerthWater(berthATx, berthATy);
+    ensureBerthWater(berthBTx, berthBTy);
+
+    const flagshipKind: BoatKind =
+      this.regionId === 'frostfang_reach' || this.regionId === 'ashen_marches'
+        ? 'longship'
+        : 'cog';
+    const flagshipName =
+      this.regionId === 'heartlands'
+        ? 'Crownsea Swallow'
+        : this.regionId === 'frostfang_reach'
+          ? 'Rimewolf Longship'
+          : this.regionId === 'thornmire_fen'
+            ? 'Mirelily Cog'
+            : this.regionId === 'suncrest_highlands'
+              ? 'Gilded Sunbeam'
+              : 'Cinderkeel Galley';
+
+    const pushBoat = (boat: WorldBoat) => {
+      if (!this.boats.some((b) => b.id === boat.id)) {
+        this.boats.push(boat);
+      }
+    };
+
+    pushBoat({
+      id: `boat_dock_${this.regionId}_flagship`,
+      boatKind: flagshipKind,
+      name: flagshipName,
+      regionId: this.regionId,
+      x: berthATx * TILE_SIZE + 16,
+      y: berthATy * TILE_SIZE + 16,
+      facing: dx !== 0 ? dx : 1,
+      mooredAtDock: true,
+    });
+    pushBoat({
+      id: `boat_dock_${this.regionId}_skiff`,
+      boatKind: 'rowboat',
+      name: `${seaName.split(' ')[0]} Oak Skiff`,
+      regionId: this.regionId,
+      x: berthBTx * TILE_SIZE + 16,
+      y: berthBTy * TILE_SIZE + 16,
+      facing: dx !== 0 ? dx : -1,
+      mooredAtDock: true,
+    });
+
+    // Also place a small river skiff by Oakhaven Guildhall's fishery cove if real river water exists there
+    if (this.regionId === 'heartlands') {
+      const fisher = this.npcs.find((n) => n.townName === 'Oakhaven Guildhall' && n.occupation === 'fisherman');
+      if (fisher?.fishingWaterTx !== undefined && fisher.fishingWaterTy !== undefined) {
+        pushBoat({
+          id: 'boat_oakhaven_river_skiff',
+          boatKind: 'rowboat',
+          name: 'Oakhaven River Skiff',
+          regionId: 'heartlands',
+          x: fisher.fishingWaterTx * TILE_SIZE + 16,
+          y: fisher.fishingWaterTy * TILE_SIZE + 16,
+          facing: 1,
+          mooredAtDock: true,
+        });
+      }
     }
   }
 
@@ -5353,7 +5623,9 @@ export function isTileSolid(tile: TileType): boolean {
     tile === 'tanning_vat' ||
     tile === 'grain_sacks' ||
     tile === 'butcher_block' ||
-    tile === 'water'
+    tile === 'mooring_post' ||
+    tile === 'water' ||
+    tile === 'deep_ocean'
   );
 }
 

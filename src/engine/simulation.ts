@@ -7,7 +7,9 @@ import {
   AnimalSkillId,
   ArmorDef,
   ArmorSlot,
+  BannerCrest,
   BiomeType,
+  BoatKind,
   CaravanEscort,
   CharacterSave,
   ChestContainer,
@@ -33,6 +35,7 @@ import {
   PaperDollView,
   Particle,
   PlayableOriginKind,
+  PlayerFactionProfile,
   PlayerTimedAction,
   PregnancyState,
   ProfessionSkillKey,
@@ -44,6 +47,7 @@ import {
   RemoteMissive,
   RemotePlayer,
   ResourceNode,
+  SavedPlayerPosition,
   ScriptedEventState,
   SeasonId,
   SettlementCrimeType,
@@ -68,6 +72,7 @@ import {
   WeatherType,
   WorkstationKind,
   WorldAnimal,
+  WorldBoat,
   WorldConsequences,
   WorldDrop,
   WorldEventKind,
@@ -76,6 +81,14 @@ import {
   WorldSave,
   ZoneLocation,
 } from '../types/game';
+import {
+  BOAT_ITEM_SPECS,
+  computeStrongholdClaimBounds,
+  createDefaultBannerCrest,
+  getBoatSpeedForKind,
+  isBoatInventoryItemId,
+  isTileInClaimBounds,
+} from './strongholdFactions';
 import { sfx } from './audio';
 import { isPlayerKillSource, type EnemyKillSource } from './combatRewards';
 import {
@@ -276,6 +289,7 @@ import {
   computeOffMapBearings,
   formatCompassDirection,
   getMinimapTileColor,
+  MinimapClaimZone,
   MinimapMarker,
   MinimapSnapshot,
 } from './minimap';
@@ -545,6 +559,24 @@ export interface HudSnapshot {
     ruleCount: number;
   } | null;
   totalRealmBounty?: number;
+  activeBoat?: { id: string; name: string; kind: BoatKind } | null;
+  nearestBoatName?: string | null;
+  playerFaction?: PlayerFactionProfile | null;
+  activeTerritoryName?: string | null;
+  respawnTargets?: RespawnTarget[];
+}
+
+export interface RespawnTarget {
+  kind: 'hearth' | 'stronghold';
+  id: string;
+  name: string;
+  regionId: RegionId;
+  regionName: string;
+  tx: number;
+  ty: number;
+  factionName?: string;
+  isDefault?: boolean;
+  crest?: BannerCrest;
 }
 
 export interface SimulationCallbacks {
@@ -586,6 +618,10 @@ export class GameSimulation {
   public crops = new Map<string, CropPlot>();
   public colonists: Colonist[] = [];
   public mounts: WorldMount[] = [];
+  public boats: WorldBoat[] = [];
+  public activeBoatId: string | null = null;
+  public nearestBoatId: string | null = null;
+  private boatWakeTimer = 0;
   public animals: WorldAnimal[] = [];
   public drops: WorldDrop[] = [];
   public enemies: Enemy[] = [];
@@ -1014,7 +1050,10 @@ export class GameSimulation {
     this.player.wetness = 0;
     this.isDead = false;
 
-    this.activeRegionId = this.worldSave.activeRegionId ?? 'heartlands';
+    this.activeRegionId =
+      this.worldSave.savedPlayerPos?.regionId ?? this.worldSave.activeRegionId ?? 'heartlands';
+    this.activeBoatId = null;
+    this.nearestBoatId = null;
     if (!this.worldSave.regions) this.worldSave.regions = {};
     if (!Array.isArray(this.worldSave.discoveredRegions) || this.worldSave.discoveredRegions.length === 0) {
       this.worldSave.discoveredRegions = [this.activeRegionId];
@@ -1075,10 +1114,49 @@ export class GameSimulation {
       apiaryReadyDay: this.worldSave.apiaryReadyDay ? { ...this.worldSave.apiaryReadyDay } : {},
       snareTrapReadyDay: this.worldSave.snareTrapReadyDay ? { ...this.worldSave.snareTrapReadyDay } : {},
       snowPreTiles: this.worldStore.exportSnowPreTiles(),
+      boats: this.boats.map((b) => ({ ...b })),
+      exactPlayerPos:
+        this.currentZone.kind === 'overworld'
+          ? {
+              x: this.player.x,
+              y: this.player.y,
+              facing: this.player.facing,
+              facingView: this.player.facingView,
+              activeBoatId: this.activeBoatId,
+            }
+          : {
+              x: this.overworldReturnPos.x,
+              y: this.overworldReturnPos.y,
+              facing: this.player.facing,
+              facingView: this.player.facingView,
+              activeBoatId: null,
+            },
       playerSpawn: {
-        tx: Math.floor(this.player.x / TILE_SIZE),
-        ty: Math.floor(this.player.y / TILE_SIZE),
+        tx: Math.floor(
+          (this.currentZone.kind === 'overworld' ? this.player.x : this.overworldReturnPos.x) / TILE_SIZE
+        ),
+        ty: Math.floor(
+          (this.currentZone.kind === 'overworld' ? this.player.y : this.overworldReturnPos.y) / TILE_SIZE
+        ),
       },
+    };
+  }
+
+  private captureSavedPlayerPosition(): SavedPlayerPosition {
+    return {
+      x: this.player.x,
+      y: this.player.y,
+      tx: Math.floor(this.player.x / TILE_SIZE),
+      ty: Math.floor(this.player.y / TILE_SIZE),
+      regionId: this.activeRegionId,
+      facing: this.player.facing,
+      facingView: this.player.facingView,
+      zoneKind: this.currentZone.kind,
+      zoneId: this.currentZone.id,
+      zoneFloor: this.currentZone.floor,
+      returnTx: this.currentZone.returnTx,
+      returnTy: this.currentZone.returnTy,
+      activeBoatId: this.activeBoatId,
     };
   }
 
@@ -1223,7 +1301,27 @@ export class GameSimulation {
       : useTopLevelFallback
         ? this.worldSave.strongholds ?? []
         : [];
-    this.strongholds = Array.isArray(rawStrongholds) ? rawStrongholds.map((s) => ({ ...s })) : [];
+    this.strongholds = Array.isArray(rawStrongholds)
+      ? rawStrongholds.map((s) => this.ensureStrongholdDefaults({ ...s }, regionId))
+      : [];
+
+    const rawBoats = savedRegion
+      ? savedRegion.boats ?? []
+      : useTopLevelFallback
+        ? this.worldSave.boats ?? []
+        : [];
+    const hydratedBoats: WorldBoat[] = Array.isArray(rawBoats) ? rawBoats.map((b) => ({ ...b })) : [];
+    const seenBoatIds = new Set(hydratedBoats.map((b) => b.id));
+    for (const starterBoat of this.worldStore.boats) {
+      if (!seenBoatIds.has(starterBoat.id)) {
+        hydratedBoats.push({ ...starterBoat });
+        seenBoatIds.add(starterBoat.id);
+      }
+    }
+    for (const boat of hydratedBoats) {
+      this.ensureBoatOnWater(boat);
+    }
+    this.boats = hydratedBoats;
 
     const rawAnimals = savedRegion ? savedRegion.animals ?? [] : useTopLevelFallback ? this.worldSave.animals ?? [] : [];
     this.animals = Array.isArray(rawAnimals) ? rawAnimals.filter((a) => !a.dead).map((a) => ({ ...a })) : [];
@@ -1367,7 +1465,13 @@ export class GameSimulation {
         : [];
     this.breachedStructures = Array.isArray(rawBreached) ? rawBreached.map((b) => ({ ...b })) : [];
 
-    // Resolve arrival spawn coordinates safely inside bounds
+    // Resolve arrival coordinates safely inside bounds (restores exact logout/relog block & zone when available)
+    const savedPos =
+      isInitialLoad && !arrivalGateId && this.worldSave.savedPlayerPos?.regionId === regionId
+        ? this.worldSave.savedPlayerPos
+        : null;
+    const regionExact = !arrivalGateId ? savedRegion?.exactPlayerPos : null;
+
     let spawnTx = regionDef.defaultSpawn.tx;
     let spawnTy = regionDef.defaultSpawn.ty;
     if (arrivalGateId) {
@@ -1378,6 +1482,15 @@ export class GameSimulation {
         spawnTx = gate.tx + inwardDx;
         spawnTy = gate.ty + inwardDy;
       }
+    } else if (savedPos) {
+      spawnTx = savedPos.returnTx ?? savedPos.tx ?? spawnTx;
+      spawnTy = savedPos.returnTy ?? savedPos.ty ?? spawnTy;
+    } else if (regionExact) {
+      spawnTx = Math.floor(regionExact.x / TILE_SIZE);
+      spawnTy = Math.floor(regionExact.y / TILE_SIZE);
+    } else if (savedRegion?.playerSpawn) {
+      spawnTx = savedRegion.playerSpawn.tx;
+      spawnTy = savedRegion.playerSpawn.ty;
     } else if (isInitialLoad && regionId === 'heartlands') {
       spawnTx = HEARTH_TX;
       spawnTy = HEARTH_TY + 2;
@@ -1401,12 +1514,94 @@ export class GameSimulation {
     this.particles = [];
     this.skillEffects = [];
     this.floatingTexts = [];
-    this.player.x = spawnTx * TILE_SIZE + 16;
-    this.player.y = spawnTy * TILE_SIZE + 16;
-    this.ensureNotStuck(this.player, 10, (tx, ty) => this.worldStore.getTile(tx, ty));
+    this.activeBoatId = null;
+
+    let restoredExactInsideZone = false;
+    if (savedPos && savedPos.zoneKind === 'interior' && savedPos.zoneId) {
+      const floorNum = savedPos.zoneFloor ?? 1;
+      const rTx = savedPos.returnTx ?? spawnTx;
+      const rTy = savedPos.returnTy ?? spawnTy;
+      const key = `${savedPos.zoneId}:${floorNum}`;
+      const existingInterior = this.interiorMaps.get(key);
+      if (existingInterior) {
+        const bInfo = this.getBuildingInfoForDoor(rTx, rTy);
+        this.currentInteriorBuildingKind = bInfo.kind;
+        this.overworldReturnPos = { x: rTx * TILE_SIZE + 16, y: rTy * TILE_SIZE + 16 };
+        this.currentZone = {
+          kind: 'interior',
+          id: savedPos.zoneId,
+          name: bInfo.label,
+          floor: floorNum,
+          returnTx: rTx,
+          returnTy: rTy,
+        };
+        this.player.x = savedPos.x;
+        this.player.y = savedPos.y;
+        this.player.facing = savedPos.facing ?? 1;
+        this.player.facingView = savedPos.facingView ?? 'center';
+        this.ensureNotStuck(this.player, 10, (tx, ty) => this.getTile(tx, ty));
+        restoredExactInsideZone = true;
+      }
+    } else if (savedPos && savedPos.zoneKind === 'dungeon' && savedPos.zoneId) {
+      const floorNum = savedPos.zoneFloor ?? 1;
+      const rTx = savedPos.returnTx ?? spawnTx;
+      const rTy = savedPos.returnTy ?? spawnTy;
+      const key = `${savedPos.zoneId}:${floorNum}`;
+      const existingDungeon = this.dungeonMaps.get(key);
+      if (existingDungeon) {
+        this.overworldReturnPos = { x: rTx * TILE_SIZE + 16, y: rTy * TILE_SIZE + 16 };
+        this.currentZone = {
+          kind: 'dungeon',
+          id: savedPos.zoneId,
+          name: savedPos.zoneId.startsWith('mine_') ? 'Ironvein Mine' : 'Ashen Crypt',
+          floor: floorNum,
+          returnTx: rTx,
+          returnTy: rTy,
+        };
+        this.player.x = savedPos.x;
+        this.player.y = savedPos.y;
+        this.player.facing = savedPos.facing ?? 1;
+        this.player.facingView = savedPos.facingView ?? 'center';
+        this.ensureNotStuck(this.player, 10, (tx, ty) => this.getTile(tx, ty));
+        restoredExactInsideZone = true;
+      }
+    }
+
+    if (!restoredExactInsideZone) {
+      const targetPos = savedPos && (!savedPos.zoneKind || savedPos.zoneKind === 'overworld')
+        ? savedPos
+        : regionExact ?? null;
+      if (targetPos && typeof targetPos.x === 'number' && typeof targetPos.y === 'number') {
+        this.player.x = targetPos.x;
+        this.player.y = targetPos.y;
+        this.player.facing = targetPos.facing ?? 1;
+        this.player.facingView = targetPos.facingView ?? 'center';
+        const boatMatch = targetPos.activeBoatId
+          ? this.boats.find((b) => b.id === targetPos.activeBoatId)
+          : undefined;
+        if (boatMatch) {
+          this.activeBoatId = boatMatch.id;
+          boatMatch.mooredAtDock = false;
+          boatMatch.x = this.player.x;
+          boatMatch.y = this.player.y;
+          this.ensureBoatOnWater(boatMatch);
+          this.player.x = boatMatch.x;
+          this.player.y = boatMatch.y;
+        } else {
+          this.ensureNotStuck(this.player, 10, (tx, ty) => this.worldStore.getTile(tx, ty));
+        }
+      } else {
+        this.player.x = spawnTx * TILE_SIZE + 16;
+        this.player.y = spawnTy * TILE_SIZE + 16;
+        this.ensureNotStuck(this.player, 10, (tx, ty) => this.worldStore.getTile(tx, ty));
+      }
+    }
+
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
-    this.lastChunkKey = `${Math.floor(spawnTx / CHUNK_SIZE)},${Math.floor(spawnTy / CHUNK_SIZE)}`;
+    const camTx = Math.floor(this.player.x / TILE_SIZE);
+    const camTy = Math.floor(this.player.y / TILE_SIZE);
+    this.lastChunkKey = `${Math.floor(camTx / CHUNK_SIZE)},${Math.floor(camTy / CHUNK_SIZE)}`;
 
     this.colonists = (isInitialLoad ? this.worldSave.colonists : this.colonists).map((c, idx) => {
       const copy = { ...c };
@@ -1497,20 +1692,31 @@ export class GameSimulation {
       q === 'masterwork' ? 4 : q === 'excellent' ? 3 : q === 'good' ? 2 : q === 'poor' ? 0 : 1;
     const existing = this.character.inventory.find((i) => i.id === itemId && i.count > 0);
     if (existing) {
+      let nextFreshness = existing.freshness;
+      let nextPerishDays = existing.perishDays;
       if (def.perishDays) {
         const curFresh = existing.freshness ?? 100;
         const addFresh = incomingFreshness ?? 100;
         const total = existing.count + count;
-        existing.perishDays = def.perishDays;
-        existing.freshness = Math.min(100, Math.round((curFresh * existing.count + addFresh * count) / total));
+        nextPerishDays = def.perishDays;
+        nextFreshness = Math.min(100, Math.round((curFresh * existing.count + addFresh * count) / total));
       }
-      if (quality && rankQuality(quality) >= rankQuality(existing.quality)) {
-        existing.quality = quality;
-      }
-      if (craftHistory) {
-        existing.craftHistory = craftHistory;
-      }
-      existing.count += count;
+      const nextQuality =
+        quality && rankQuality(quality) >= rankQuality(existing.quality)
+          ? quality
+          : existing.quality;
+      const nextCraftHistory = craftHistory ?? existing.craftHistory;
+      this.character.inventory = this.character.inventory.map((i) =>
+        i === existing
+          ? {
+              ...i,
+              count: i.count + count,
+              ...(nextPerishDays !== undefined ? { perishDays: nextPerishDays, freshness: nextFreshness } : {}),
+              ...(nextQuality !== undefined ? { quality: nextQuality } : {}),
+              ...(nextCraftHistory !== undefined ? { craftHistory: nextCraftHistory } : {}),
+            }
+          : i
+      );
       this.advanceQuestProgress('gather', itemId, count);
       return true;
     }
@@ -1528,13 +1734,16 @@ export class GameSimulation {
       }
       return false;
     }
-    this.character.inventory.push({
-      ...def,
-      count,
-      ...(def.perishDays ? { freshness: incomingFreshness ?? 100 } : {}),
-      ...(quality ? { quality } : {}),
-      ...(craftHistory ? { craftHistory } : {}),
-    });
+    this.character.inventory = [
+      ...this.character.inventory,
+      {
+        ...def,
+        count,
+        ...(def.perishDays ? { freshness: incomingFreshness ?? 100 } : {}),
+        ...(quality ? { quality } : {}),
+        ...(craftHistory ? { craftHistory } : {}),
+      },
+    ];
     this.advanceQuestProgress('gather', itemId, count);
     return true;
   }
@@ -1615,11 +1824,18 @@ export class GameSimulation {
   }
 
   public consumeItem(itemId: string, count: number): boolean {
-    const existing = this.character.inventory.find((i) => i.id === itemId);
+    if (count <= 0) return true;
+    const idx = this.character.inventory.findIndex((i) => i.id === itemId);
+    if (idx < 0) return false;
+    const existing = this.character.inventory[idx];
     if (!existing || existing.count < count) return false;
-    existing.count -= count;
-    if (existing.count <= 0) {
-      this.character.inventory = this.character.inventory.filter((i) => i.id !== itemId);
+    const remaining = existing.count - count;
+    if (remaining <= 0) {
+      this.character.inventory = this.character.inventory.filter((_, i) => i !== idx);
+    } else {
+      this.character.inventory = this.character.inventory.map((it, i) =>
+        i === idx ? { ...it, count: remaining } : it
+      );
     }
     return true;
   }
@@ -1780,10 +1996,11 @@ export class GameSimulation {
       const newIds = unlockIds.filter((rid) => !this.character.discoveredRecipes!.includes(rid));
       if (newIds.length === 0) return;
       if (!this.consumeItem(itemId, 1)) return;
-      this.character.discoveredRecipes.push(...newIds);
+      this.character.discoveredRecipes = [...this.character.discoveredRecipes, ...newIds];
       sfx.levelUp();
       this.spawnFloatingText(this.player.x, this.player.y - 22, `Studied ${item.name} (+${newIds.length} Recipes!)`, '#f7d66d', 1.15);
       this.callbacks.onChronicle('Codex Studied', `Read ${item.name} and unlocked ${newIds.length} medieval recipes.`, 'system');
+      this.callbacks.onSaveProgress?.();
       this.emitHud();
       return;
     }
@@ -1861,10 +2078,14 @@ export class GameSimulation {
       );
       sfx.catchFish();
     }
+    this.callbacks.onSaveProgress?.();
     this.emitHud();
   }
 
   public useConsumableItem(itemId: string): boolean {
+    if (isBoatInventoryItemId(itemId)) {
+      return this.deployBoatItem(itemId);
+    }
     if (this.timedAction) {
       this.spawnFloatingText(this.player.x, this.player.y - 22, 'Finish current action first', '#f7d66d', 0.9);
       return false;
@@ -2183,8 +2404,12 @@ export class GameSimulation {
       const idx = this.character.inventory.findIndex((i) => i.id === id);
       if (idx < 0) return false;
       const item = this.character.inventory[idx];
-      this.character.inventory.splice(idx, 1);
-      if (this.character.backpackGrid) delete this.character.backpackGrid[`item:${id}`];
+      this.character.inventory = this.character.inventory.filter((_, i) => i !== idx);
+      if (this.character.backpackGrid) {
+        const nextGrid = { ...this.character.backpackGrid };
+        delete nextGrid[`item:${id}`];
+        this.character.backpackGrid = nextGrid;
+      }
       this.spawnDrop(this.player.x + dx, this.player.y + dy, id, item.count);
       this.spawnFloatingText(this.player.x, this.player.y - 20, `Dropped ${item.name}`, '#b8b3a8', 0.9);
       this.emitHud();
@@ -2382,7 +2607,26 @@ export class GameSimulation {
       }
       for (const sh of this.strongholds) {
         if (inRange(sh.tx, sh.ty)) {
-          markers.push({ tx: sh.tx, ty: sh.ty, kind: 'stronghold', label: sh.name });
+          markers.push({
+            tx: sh.tx,
+            ty: sh.ty,
+            kind: 'stronghold',
+            label: sh.factionName ? `${sh.name} (${sh.factionName})` : sh.name,
+            accentColor: sh.crest?.primaryColor ?? this.worldSave.playerFaction?.crest.primaryColor,
+          });
+        }
+      }
+      for (const boat of this.boats) {
+        const btx = Math.floor(boat.x / TILE_SIZE);
+        const bty = Math.floor(boat.y / TILE_SIZE);
+        if (inRange(btx, bty)) {
+          markers.push({
+            tx: btx,
+            ty: bty,
+            kind: 'boat',
+            label: boat.name,
+            accentColor: boat.hullColor,
+          });
         }
       }
       for (const col of this.colonists) {
@@ -2480,6 +2724,23 @@ export class GameSimulation {
             : getBiomeLabel(this.getBiome(ptx, pty))
         : this.currentZone.name;
 
+    const claimZones: MinimapClaimZone[] =
+      this.currentZone.kind === 'overworld'
+        ? this.strongholds
+            .filter((sh) => sh.claimBounds)
+            .map((sh) => ({
+              minTx: sh.claimBounds!.minTx,
+              minTy: sh.claimBounds!.minTy,
+              maxTx: sh.claimBounds!.maxTx,
+              maxTy: sh.claimBounds!.maxTy,
+              primaryColor:
+                sh.crest?.primaryColor ?? this.worldSave.playerFaction?.crest.primaryColor ?? '#c84b36',
+              secondaryColor:
+                sh.crest?.secondaryColor ?? this.worldSave.playerFaction?.crest.secondaryColor ?? '#f0cf7b',
+              label: sh.factionName ?? sh.name,
+            }))
+        : [];
+
     return {
       zoneKind: this.currentZone.kind,
       zoneName,
@@ -2490,6 +2751,7 @@ export class GameSimulation {
       colors,
       markers,
       bearings,
+      claimZones,
       playerFacingAngle: this.player.aimAngle,
     };
   }
@@ -2567,8 +2829,227 @@ export class GameSimulation {
     return true;
   }
 
+  public isBoatWaterTile(t: TileType): boolean {
+    return t === 'water' || t === 'deep_ocean';
+  }
+
+  public getNearestBoat(maxDist = 108): WorldBoat | null {
+    if (this.currentZone.kind !== 'overworld') return null;
+    let best: WorldBoat | null = null;
+    let bestDist = maxDist;
+    for (const b of this.boats) {
+      const d = Math.hypot(b.x - this.player.x, b.y - this.player.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  private collidesAtBoat(x: number, y: number, r = 7): boolean {
+    const minTx = Math.floor((x - r) / TILE_SIZE);
+    const maxTx = Math.floor((x + r) / TILE_SIZE);
+    const minTy = Math.floor((y - r) / TILE_SIZE);
+    const maxTy = Math.floor((y + r) / TILE_SIZE);
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        if (!isInsideRegionBounds(tx, ty, this.activeRegionId, 1)) return true;
+        const t = this.getTile(tx, ty);
+        if (!this.isBoatWaterTile(t)) return true;
+      }
+    }
+    return false;
+  }
+
+  private ensureBoatOnWater(boat: WorldBoat) {
+    if (!this.collidesAtBoat(boat.x, boat.y, 7)) return;
+    const baseTx = Math.floor(boat.x / TILE_SIZE);
+    const baseTy = Math.floor(boat.y / TILE_SIZE);
+    for (let r = 0; r <= 6; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          const cx = (baseTx + dx) * TILE_SIZE + 16;
+          const cy = (baseTy + dy) * TILE_SIZE + 16;
+          if (!this.collidesAtBoat(cx, cy, 7)) {
+            boat.x = cx;
+            boat.y = cy;
+            return;
+          }
+        }
+      }
+    }
+  }
+
+  private tryMoveEntityBoat(ent: { x: number; y: number }, mx: number, my: number, radius = 7) {
+    const dist = Math.hypot(mx, my);
+    const steps = Math.max(1, Math.ceil(dist / 6));
+    const sx = mx / steps;
+    const sy = my / steps;
+    for (let i = 0; i < steps; i++) {
+      let moved = false;
+      const nx = ent.x + sx;
+      if (!this.collidesAtBoat(nx, ent.y, radius)) {
+        ent.x = nx;
+        moved = true;
+      }
+      const ny = ent.y + sy;
+      if (!this.collidesAtBoat(ent.x, ny, radius)) {
+        ent.y = ny;
+        moved = true;
+      }
+      if (!moved) break;
+    }
+  }
+
+  public deployBoatItem(itemId: string, targetTx?: number, targetTy?: number): boolean {
+    const spec = BOAT_ITEM_SPECS[itemId];
+    if (!spec) return false;
+    if (this.currentZone.kind !== 'overworld') {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, 'Sail boats only on overworld seas & rivers!', '#e05545', 0.95);
+      return false;
+    }
+    const ptx = Math.floor(this.player.x / TILE_SIZE);
+    const pty = Math.floor(this.player.y / TILE_SIZE);
+    const originTx =
+      targetTx !== undefined && Math.hypot(targetTx - ptx, (targetTy ?? pty) - pty) <= 5 ? targetTx : ptx;
+    const originTy =
+      targetTy !== undefined && Math.hypot(originTx - ptx, targetTy - pty) <= 5 ? targetTy : pty;
+
+    let waterSpot: { tx: number; ty: number } | null = null;
+    for (let r = 0; r <= 4 && !waterSpot; r++) {
+      for (let dy = -r; dy <= r && !waterSpot; dy++) {
+        for (let dx = -r; dx <= r && !waterSpot; dx++) {
+          const cx = originTx + dx;
+          const cy = originTy + dy;
+          if (!isInsideRegionBounds(cx, cy, this.activeRegionId, 2)) continue;
+          const t = this.getTile(cx, cy);
+          if (this.isBoatWaterTile(t)) {
+            waterSpot = { tx: cx, ty: cy };
+          }
+        }
+      }
+    }
+    if (!waterSpot) {
+      this.spawnFloatingText(this.player.x, this.player.y - 22, 'Launch near deep sea, river water, or a wharf!', '#e05545', 1.0);
+      return false;
+    }
+    if (!this.consumeItem(itemId, 1)) return false;
+
+    const boat: WorldBoat = {
+      id: `boat_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      boatKind: spec.kind,
+      name: spec.name,
+      x: waterSpot.tx * TILE_SIZE + 16,
+      y: waterSpot.ty * TILE_SIZE + 16,
+      facing: this.player.facing,
+      hullColor: this.worldSave.playerFaction?.crest.primaryColor ?? spec.hullColor,
+      ownerId: this.character.id,
+      mooredAtDock: true,
+      regionId: this.activeRegionId,
+    };
+    this.ensureBoatOnWater(boat);
+    this.boats.push(boat);
+    sfx.build();
+    this.spawnParticles(boat.x, boat.y, '#a8e1ff', 12, 65);
+    this.spawnFloatingText(boat.x, boat.y - 20, `${boat.name} Launched! ([E]/[V] Board)`, '#8de0ff', 1.1);
+    this.callbacks.onChronicle('Harbourmaster', `Launched ${boat.name} into the water near (${waterSpot.tx}, ${waterSpot.ty}).`, 'system');
+    this.emitHud();
+    return true;
+  }
+
+  public boardOrDisembarkBoat(preferredBoatId?: string): boolean {
+    if (this.paused || this.isDead || this.currentZone.kind !== 'overworld') return false;
+
+    if (this.activeBoatId) {
+      const boat = this.boats.find((b) => b.id === this.activeBoatId);
+      const btx = Math.floor(this.player.x / TILE_SIZE);
+      const bty = Math.floor(this.player.y / TILE_SIZE);
+      let dockLanding: { tx: number; ty: number } | null = null;
+      let shoreLanding: { tx: number; ty: number } | null = null;
+
+      for (let r = 1; r <= 3; r++) {
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            const cx = btx + dx;
+            const cy = bty + dy;
+            if (!isInsideRegionBounds(cx, cy, this.activeRegionId, 2)) continue;
+            const t = this.getTile(cx, cy);
+            if (isTileSolid(t) || t === 'water' || t === 'deep_ocean' || t === 'trench' || t === 'irrigated_trench') {
+              continue;
+            }
+            if (this.worldStore.getElevation(cx, cy) >= 2) continue;
+            if (t === 'dock_plank') {
+              if (!dockLanding) dockLanding = { tx: cx, ty: cy };
+            } else if (!shoreLanding) {
+              shoreLanding = { tx: cx, ty: cy };
+            }
+          }
+        }
+        if (dockLanding) break;
+      }
+
+      const landing = dockLanding ?? shoreLanding;
+      if (!landing) {
+        this.spawnFloatingText(this.player.x, this.player.y - 24, 'Steer beside a wooden dock or shoreline to disembark!', '#f0a856', 1.0);
+        return false;
+      }
+      if (boat) {
+        boat.mooredAtDock = true;
+      }
+      this.activeBoatId = null;
+      this.player.x = landing.tx * TILE_SIZE + 16;
+      this.player.y = landing.ty * TILE_SIZE + 16;
+      this.ensureNotStuck(this.player, 10, (tx, ty) => this.worldStore.getTile(tx, ty));
+      sfx.build();
+      this.spawnFloatingText(this.player.x, this.player.y - 18, dockLanding ? 'Stepped onto Wharf' : 'Stepped Ashore', '#9be3b5', 0.95);
+      this.emitHud();
+      return true;
+    }
+
+    const boat = preferredBoatId
+      ? this.boats.find((b) => b.id === preferredBoatId) ?? this.getNearestBoat(108)
+      : this.getNearestBoat(108);
+    if (!boat) return false;
+
+    if (this.character.activeMount !== 'none') {
+      const mId = this.character.activeMount as Exclude<MountId, 'none'>;
+      const def = MOUNTS[mId] ?? MOUNTS.ashwood_steed;
+      this.mounts.push({
+        id: this.character.activeMountEntityId || `mnt_${Date.now().toString(36)}`,
+        mountId: mId,
+        name: def.name,
+        x: this.player.x,
+        y: this.player.y,
+        facing: this.player.facing,
+        hp: mId === 'warhorse' ? 260 : 170,
+        maxHp: mId === 'warhorse' ? 260 : 170,
+        ownerId: this.character.id,
+        hitched: false,
+      });
+      this.character.activeMount = 'none';
+      this.character.activeMountEntityId = null;
+    }
+
+    this.activeBoatId = boat.id;
+    boat.mooredAtDock = false;
+    this.ensureBoatOnWater(boat);
+    this.player.x = boat.x;
+    this.player.y = boat.y;
+    this.player.stealthing = false;
+    sfx.build();
+    this.spawnFloatingText(boat.x, boat.y - 22, `Aboard ${boat.name} ([E]/[V] Disembark)`, '#8de0ff', 1.0);
+    this.emitHud();
+    return true;
+  }
+
   public toggleMount() {
     if (this.paused || this.isDead) return;
+    if (this.activeBoatId) {
+      this.boardOrDisembarkBoat();
+      return;
+    }
     if (this.character.activeMount !== 'none') {
       const mId = this.character.activeMount as Exclude<MountId, 'none'>;
       const def = MOUNTS[mId] ?? MOUNTS.ashwood_steed;
@@ -2590,22 +3071,31 @@ export class GameSimulation {
       this.character.activeMountEntityId = null;
       this.spawnFloatingText(this.player.x, this.player.y - 18, 'Dismounted (steed waits here)', '#b8b3a8', 0.95);
     } else {
-      const nearby = this.getNearestMount(72, true);
-      if (!nearby) {
+      const nearbyMount = this.getNearestMount(72, true);
+      const nearbyBoat = this.getNearestBoat(108);
+      if (nearbyBoat && (!nearbyMount || Math.hypot(nearbyBoat.x - this.player.x, nearbyBoat.y - this.player.y) < Math.hypot(nearbyMount.x - this.player.x, nearbyMount.y - this.player.y))) {
+        this.boardOrDisembarkBoat(nearbyBoat.id);
+        return;
+      }
+      if (!nearbyMount) {
+        if (nearbyBoat) {
+          this.boardOrDisembarkBoat(nearbyBoat.id);
+          return;
+        }
         this.spawnFloatingText(
           this.player.x,
           this.player.y - 22,
-          'No owned mount nearby — visit Oakhaven Stables!',
+          'No owned mount or boat nearby!',
           '#e05545',
           0.95
         );
         return;
       }
-      this.mounts = this.mounts.filter((m) => m.id !== nearby.id);
-      this.character.activeMount = nearby.mountId;
-      this.character.activeMountEntityId = nearby.id;
+      this.mounts = this.mounts.filter((m) => m.id !== nearbyMount.id);
+      this.character.activeMount = nearbyMount.mountId;
+      this.character.activeMountEntityId = nearbyMount.id;
       this.player.stealthing = false;
-      this.spawnFloatingText(this.player.x, this.player.y - 18, `Mounted ${nearby.name}`, '#f7d66d', 1);
+      this.spawnFloatingText(this.player.x, this.player.y - 18, `Mounted ${nearbyMount.name}`, '#f7d66d', 1);
       sfx.build();
     }
     this.emitHud();
@@ -3029,14 +3519,26 @@ export class GameSimulation {
       const baseName = defaultNames[this.strongholds.length % defaultNames.length];
       const suffix = this.strongholds.length >= defaultNames.length ? ` #${this.strongholds.length + 1}` : '';
       const name = `${baseName}${suffix}`;
-      this.strongholds.push({
-        id: `sh_${tx}_${ty}_${Date.now().toString(36)}`,
-        name,
-        tx,
-        ty,
-      });
-      this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE - 14, `★ ${name} Claimed!`, '#f7d66d', 1.15);
-      this.callbacks.onChronicle('Stronghold Banner', `Raised ${name} at (${tx}, ${ty}). Chests within 18 tiles are now guarded under your banner.`, 'system');
+      const marker = this.ensureStrongholdDefaults(
+        {
+          id: `sh_${tx}_${ty}_${Date.now().toString(36)}`,
+          name,
+          tx,
+          ty,
+          foundedDay: this.worldSave.day,
+        },
+        this.activeRegionId
+      );
+      this.strongholds.push(marker);
+      this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE - 14, `★ ${name} Land Claimed!`, '#f7d66d', 1.15);
+      const cb = marker.claimBounds;
+      this.callbacks.onChronicle(
+        'Stronghold Banner',
+        cb
+          ? `Planted ${name} at (${tx}, ${ty}), claiming territory (${cb.minTx}..${cb.maxTx}, ${cb.minTy}..${cb.maxTy}). Customize its crest and found your faction!`
+          : `Raised ${name} at (${tx}, ${ty}).`,
+        'system'
+      );
     }
     const playerBuilt = opts?.playerBuilt !== undefined ? opts.playerBuilt : prevOv?.playerBuilt;
     const replacedTile =
@@ -3596,6 +4098,19 @@ export class GameSimulation {
       }
     }
 
+    // 2a. Board nearby boat OR disembark active boat (overworld only)
+    if (this.currentZone.kind === 'overworld') {
+      if (this.activeBoatId) {
+        this.boardOrDisembarkBoat();
+        return;
+      }
+      const nearBoat = this.getNearestBoat(108);
+      if (nearBoat) {
+        this.boardOrDisembarkBoat(nearBoat.id);
+        return;
+      }
+    }
+
     // 2b. Check nearest owned WorldMount to mount/dismount (overworld only)
     if (this.currentZone.kind === 'overworld' && this.character.activeMount === 'none' && this.getNearestMount(64, true)) {
       this.toggleMount();
@@ -4007,6 +4522,7 @@ export class GameSimulation {
             sfx.build();
             this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#63e6be', 7, 45);
             this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE, 'Field Mended (+160 HP)', '#63e6be');
+            this.emitHud();
           }
         } else {
           this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE, 'Target Structure Intact', '#b8b3a8', 0.85);
@@ -4028,6 +4544,7 @@ export class GameSimulation {
             sfx.build();
             this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#f7d66d', 6, 45);
             this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE, `Repaired (-1 ${cost.label})`, '#63e6be');
+            this.emitHud();
           } else {
             this.spawnFloatingText(tx * TILE_SIZE + 16, ty * TILE_SIZE, `Need ${cost.count} ${cost.label}`, '#e05545', 0.85);
           }
@@ -4058,8 +4575,15 @@ export class GameSimulation {
             this.crops.set(`${tx},${ty}`, crop);
             this.callbacks.onSyncCrop?.(crop, false);
             sfx.build();
+            this.emitHud();
           }
         }
+        return;
+      }
+
+      // Launch boat into coastal sea, river water, or beside a wharf
+      if (isBoatInventoryItemId(item.id) && distToCursor <= 165) {
+        this.deployBoatItem(item.id, tx, ty);
         return;
       }
 
@@ -4083,13 +4607,17 @@ export class GameSimulation {
             sfx.build();
             this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#cfa16b', 7, 50);
 
+            if (item.tileToPlace === 'stronghold_banner') {
+              this.openStrongholdBannerAt(tx, ty);
+            }
+
             // Settlement Law: Chartered Building Permit check (overworld inside town bounds)
             if (this.currentZone.kind === 'overworld' && this.lawMinorWarnCooldown <= 0) {
               const jur = this.getSettlementJurisdictionAt(tx, ty);
               if (jur && hasLawRule(jur.charter, 'no_unauthorized_building')) {
                 const rep = this.character.factions[jur.charter.factionId] ?? 0;
                 const exempt = LAW_STATUTE_DEFS.no_unauthorized_building.exemptRep ?? 20;
-                const nearPlayerStronghold = this.strongholds.some((s) => Math.hypot(s.tx - tx, s.ty - ty) <= 18);
+                const nearPlayerStronghold = Boolean(this.isTileClaimedByPlayer(tx, ty));
                 if (rep < exempt && !nearPlayerStronghold) {
                   const res = this.recordSettlementCrime(jur.townName, 'unauthorized_building', {
                     requireWitness: true,
@@ -4099,6 +4627,7 @@ export class GameSimulation {
                 }
               }
             }
+            this.emitHud();
           }
         }
         return;
@@ -4265,6 +4794,9 @@ export class GameSimulation {
     if (tileToPlace === 'dirt_path' || tileToPlace === 'cobble_path') {
       if (
         t === 'water' ||
+        t === 'deep_ocean' ||
+        t === 'dock_plank' ||
+        t === 'mooring_post' ||
         t === 'hearth' ||
         t === 'campfire' ||
         t === 'wood_wall' ||
@@ -6084,6 +6616,21 @@ export class GameSimulation {
     else if (currentTile === 'peat_bog' || currentTile === 'frost_marsh') speed *= 0.84;
     else if (currentTile === 'trench' || currentTile === 'irrigated_trench') speed *= 0.68;
 
+    const activeBoat =
+      this.currentZone.kind === 'overworld' && this.activeBoatId
+        ? this.boats.find((b) => b.id === this.activeBoatId) ?? null
+        : null;
+    if (this.activeBoatId && !activeBoat) {
+      this.activeBoatId = null;
+    }
+    this.nearestBoatId =
+      this.currentZone.kind === 'overworld' && !activeBoat ? this.getNearestBoat(108)?.id ?? null : null;
+
+    if (activeBoat) {
+      speed = getBoatSpeedForKind(activeBoat.boatKind) * (enc.overEncumbered ? 0.72 : 1);
+      if (this.timedAction) speed *= 0.5;
+    }
+
     if (dx !== 0 || dy !== 0) {
       p.isMoving = true;
       if (dx < 0) p.facingView = 'left';
@@ -6102,11 +6649,25 @@ export class GameSimulation {
       const stepY = (dy / len) * speed * dt;
       const prevPx = p.x;
       const prevPy = p.y;
-      this.tryMoveEntity(p, stepX, stepY, 10);
+      if (activeBoat) {
+        this.tryMoveEntityBoat(p, stepX, stepY, 7);
+        activeBoat.x = p.x;
+        activeBoat.y = p.y;
+        activeBoat.facing = p.facing;
+        this.boatWakeTimer -= dt;
+        if (this.boatWakeTimer <= 0 && Math.hypot(p.x - prevPx, p.y - prevPy) > 0.25) {
+          this.boatWakeTimer = 0.14;
+          const wakeX = p.x - (dx / len) * 14;
+          const wakeY = p.y - (dy / len) * 10;
+          this.spawnParticles(wakeX, wakeY, '#cfefff', 2, 24);
+        }
+      } else {
+        this.tryMoveEntity(p, stepX, stepY, 10);
+      }
       p.walkPhase += dt * (p.stealthing ? 0.6 : enc.overEncumbered ? 0.65 : 1);
 
       // Briefly point toward the nearest staircase when player bumps against an un-staired cliff
-      if (this.currentZone.kind === 'overworld' && this.showHillStairIndicators) {
+      if (!activeBoat && this.currentZone.kind === 'overworld' && this.showHillStairIndicators) {
         const blockedX =
           Math.abs(stepX) > 0.05 &&
           Math.abs(p.x - prevPx) < Math.abs(stepX) * 0.25 &&
@@ -6228,8 +6789,8 @@ export class GameSimulation {
     p.hunger = Math.max(0, p.hunger - hungerDrain * dt);
 
     const env = this.getEnvironmentSurvivalInfo();
-    const wadingWater = currentTile === 'water';
-    const wadingMarsh = currentTile === 'marsh' || currentTile === 'peat_bog' || currentTile === 'frost_marsh';
+    const wadingWater = currentTile === 'water' && !activeBoat;
+    const wadingMarsh = !activeBoat && (currentTile === 'marsh' || currentTile === 'peat_bog' || currentTile === 'frost_marsh');
     const exposedRain = !env.sheltered && this.currentZone.kind === 'overworld' && this.worldSave.weather === 'rain';
 
     if (wadingWater) {
@@ -10607,11 +11168,13 @@ export class GameSimulation {
       const t = this.getTile(ctx, cty);
       const biomeCheck = this.getBiome(ctx, cty);
       const insideWalledTown = this.worldStore.isTileInsideAnyTown(ctx, cty, 2);
+      const insidePlayerClaim = Boolean(this.isTileClaimedByPlayer(ctx, cty));
       const nearHearth = Math.hypot(ctx - HEARTH_TX, cty - HEARTH_TY) < 22;
-      const onRoad = t === 'cobble_path' || t === 'dirt_path' || t === 'snow_path' || t === 'wood_bridge';
+      const onRoad = t === 'cobble_path' || t === 'dirt_path' || t === 'snow_path' || t === 'wood_bridge' || t === 'dock_plank';
       const wildDangerBiome = biomeCheck === 'blighted_ruins' || biomeCheck === 'shattered_crags' || biomeCheck === 'mire_marsh';
       if (
         !insideWalledTown &&
+        !insidePlayerClaim &&
         (isBloodMoon || (!nearHearth && !onRoad && wildDangerBiome)) &&
         !isTileSolid(t) &&
         t !== 'town_gate' &&
@@ -11913,35 +12476,133 @@ export class GameSimulation {
     }
   }
 
-  public reviveAtHearth() {
-    this.isDead = false;
-    if (this.currentZone.kind !== 'overworld') {
-      this.currentZone = {
-        kind: 'overworld',
-        id: 'overworld',
-        name: 'Ashen Frontier',
-        floor: 0,
-        returnTx: HEARTH_TX,
-        returnTy: HEARTH_TY + 2,
-      };
-      this.enemies = [];
-      this.drops = [];
-      this.projectiles = [];
-      this.skillEffects = [];
-      this.savedOverworldEntities = null;
+  public getRespawnTargets(): RespawnTarget[] {
+    const heartDef = getRegionDef('heartlands');
+    const collected: RespawnTarget[] = [];
+    const seenIds = new Set<string>();
+
+    for (const sh of this.strongholds) {
+      if (seenIds.has(sh.id)) continue;
+      seenIds.add(sh.id);
+      collected.push({
+        kind: 'stronghold',
+        id: sh.id,
+        name: sh.name,
+        regionId: sh.regionId ?? this.activeRegionId,
+        regionName: getRegionDef(sh.regionId ?? this.activeRegionId).name,
+        tx: sh.tx,
+        ty: sh.ty,
+        factionName: sh.factionName ?? this.worldSave.playerFaction?.name,
+        isDefault: Boolean(sh.isRespawnDefault),
+        crest: sh.crest ?? this.worldSave.playerFaction?.crest,
+      });
     }
-    this.player.hp = Math.round(this.character.stats.maxHp * 0.8);
+    if (this.worldSave.regions) {
+      for (const [rKey, rState] of Object.entries(this.worldSave.regions)) {
+        const rId = rKey as RegionId;
+        if (rId === this.activeRegionId || !rState?.strongholds) continue;
+        const rName = getRegionDef(rId).name;
+        for (const sh of rState.strongholds) {
+          if (seenIds.has(sh.id)) continue;
+          seenIds.add(sh.id);
+          collected.push({
+            kind: 'stronghold',
+            id: sh.id,
+            name: sh.name,
+            regionId: sh.regionId ?? rId,
+            regionName: rName,
+            tx: sh.tx,
+            ty: sh.ty,
+            factionName: sh.factionName ?? this.worldSave.playerFaction?.name,
+            isDefault: Boolean(sh.isRespawnDefault),
+            crest: sh.crest ?? this.worldSave.playerFaction?.crest,
+          });
+        }
+      }
+    }
+
+    const hasDefaultBanner = collected.some((t) => t.isDefault);
+    const hearthTarget: RespawnTarget = {
+      kind: 'hearth',
+      id: 'hearth',
+      name: "Aurelion's Hearth",
+      regionId: 'heartlands',
+      regionName: heartDef.name,
+      tx: HEARTH_TX,
+      ty: HEARTH_TY + 2,
+      isDefault: !hasDefaultBanner,
+    };
+
+    return [hearthTarget, ...collected];
+  }
+
+  public reviveAtTarget(targetId?: string): boolean {
+    const targets = this.getRespawnTargets();
+    const chosen =
+      (targetId ? targets.find((t) => t.id === targetId) : targets.find((t) => t.isDefault)) ?? targets[0];
+
+    this.isDead = false;
+    this.activeBoatId = null;
+
+    if (chosen.regionId !== this.activeRegionId) {
+      if (!this.worldSave.regions) this.worldSave.regions = {};
+      this.worldSave.regions[this.activeRegionId] = this.snapshotCurrentRegionState();
+      this.activeRegionId = chosen.regionId;
+      this.worldSave.activeRegionId = chosen.regionId;
+      this.applyRegionSnapshotToSimulation(chosen.regionId, undefined, false);
+    }
+
+    const regionDef = getRegionDef(this.activeRegionId);
+    const destTx = chosen.tx;
+    const destTy = chosen.kind === 'stronghold' ? chosen.ty + 1 : chosen.ty;
+
+    this.currentInteriorBuildingKind = null;
+    this.inTavernMusicZone = false;
+    this.currentZone = {
+      kind: 'overworld',
+      id: 'overworld',
+      name: regionDef.name,
+      floor: 0,
+      returnTx: destTx,
+      returnTy: destTy,
+    };
+    this.enemies = [];
+    this.drops = [];
+    this.projectiles = [];
+    this.skillEffects = [];
+    this.savedOverworldEntities = null;
+
+    const eff = this.getEffectiveStats();
+    this.player.hp = Math.round(eff.maxHp * 0.85);
     this.player.stamina = this.character.stats.maxStamina;
-    this.player.mana = this.character.stats.maxMana;
-    this.player.hunger = 75;
+    this.player.mana = this.isAnimalPlayer() ? 0 : eff.maxMana;
+    this.player.hunger = Math.max(75, this.player.hunger);
     this.player.warmth = 95;
     this.player.wetness = 0;
-    this.player.x = HEARTH_TX * TILE_SIZE + 16;
-    this.player.y = (HEARTH_TY + 2) * TILE_SIZE + 16;
+    this.player.x = destTx * TILE_SIZE + 16;
+    this.player.y = destTy * TILE_SIZE + 16;
+    this.ensureNotStuck(this.player, 10, (tx, ty) => this.worldStore.getTile(tx, ty));
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
-    this.callbacks.onChronicle('Aurelion', 'The Ember God pulls your spirit back to the Hearth.', 'god');
+    this.lastChunkKey = `${Math.floor(this.player.x / TILE_SIZE / CHUNK_SIZE)},${Math.floor(this.player.y / TILE_SIZE / CHUNK_SIZE)}`;
+
+    if (chosen.kind === 'stronghold') {
+      sfx.duskBell();
+      this.spawnParticles(this.player.x, this.player.y, chosen.crest?.secondaryColor ?? '#f7d66d', 16, 85);
+      this.callbacks.onChronicle(
+        'Stronghold Banner',
+        `Your spirit rallied at the ${chosen.name} banner in ${chosen.regionName}.`,
+        'god'
+      );
+    } else {
+      this.callbacks.onChronicle('Aurelion', 'The Ember God pulls your spirit back to the Hearth.', 'god');
+    }
     this.emitHud();
+    return true;
+  }
+
+  public reviveAtHearth(targetId?: string) {
+    this.reviveAtTarget(targetId ?? 'hearth');
   }
 
   public exportWorldState(): WorldSave {
@@ -11963,9 +12624,11 @@ export class GameSimulation {
     this.worldSave.crops = Array.from(this.crops.values());
     this.worldSave.colonists = this.colonists.map((c) => ({ ...c }));
     this.worldSave.mounts = this.mounts.map((m) => ({ ...m }));
+    this.worldSave.boats = this.boats.map((b) => ({ ...b }));
     this.worldSave.animals = this.animals.filter((a) => !a.dead).map((a) => ({ ...a }));
     this.worldSave.buildings = this.buildings.map((b) => ({ ...b }));
     this.worldSave.strongholds = this.strongholds.map((s) => ({ ...s }));
+    this.worldSave.savedPlayerPos = this.captureSavedPlayerPosition();
     this.worldSave.caravans = (this.worldSave.caravans ?? []).map((c) => ({
       ...c,
       cargo: { ...c.cargo },
@@ -13605,21 +14268,186 @@ export class GameSimulation {
     return { ok: true, message: `Took ${taken.name}.` };
   }
 
-  // ---------------- STRONGHOLD BANNERS & VILLAGE REAL ESTATE ----------------
+  // ---------------- STRONGHOLD BANNERS, CRESTS, PLAYER FACTION & LAND CLAIMS ----------------
+
+  private ensureStrongholdDefaults(marker: StrongholdMarker, regionId: RegionId = this.activeRegionId): StrongholdMarker {
+    const rId = marker.regionId ?? regionId;
+    marker.regionId = rId;
+    if (!marker.claimBounds) {
+      marker.claimBounds = computeStrongholdClaimBounds(
+        marker.tx,
+        marker.ty,
+        rId,
+        this.towns,
+        this.worldStore?.monsterSettlements ?? []
+      );
+    }
+    const pf = this.worldSave.playerFaction;
+    if (!marker.crest) {
+      marker.crest = pf?.crest ? { ...pf.crest } : createDefaultBannerCrest();
+    }
+    if (pf) {
+      marker.factionId = pf.id;
+      marker.factionName = pf.name;
+      if (pf.motto) marker.motto = pf.motto;
+    }
+    if (marker.foundedDay === undefined) {
+      marker.foundedDay = this.worldSave.day;
+    }
+    return marker;
+  }
+
+  public isTileClaimedByPlayer(tx: number, ty: number): StrongholdMarker | null {
+    for (const sh of this.strongholds) {
+      if (sh.claimBounds) {
+        if (isTileInClaimBounds(tx, ty, sh.claimBounds)) return sh;
+      } else if (Math.hypot(sh.tx - tx, sh.ty - ty) <= 12) {
+        return sh;
+      }
+    }
+    return null;
+  }
 
   public openStrongholdBannerAt(tx: number, ty: number) {
     let marker = this.strongholds.find((s) => s.tx === tx && s.ty === ty);
     if (!marker) {
-      marker = {
-        id: `sh_${tx}_${ty}_${Date.now().toString(36)}`,
-        name: `Stronghold #${this.strongholds.length + 1}`,
-        tx,
-        ty,
-      };
+      marker = this.ensureStrongholdDefaults(
+        {
+          id: `sh_${tx}_${ty}_${Date.now().toString(36)}`,
+          name: `Stronghold #${this.strongholds.length + 1}`,
+          tx,
+          ty,
+          foundedDay: this.worldSave.day,
+        },
+        this.activeRegionId
+      );
       this.strongholds.push(marker);
+    } else {
+      this.ensureStrongholdDefaults(marker, this.activeRegionId);
     }
     this.paused = true;
-    this.callbacks.onOpenStrongholdBanner?.({ ...marker });
+    this.callbacks.onOpenStrongholdBanner?.({
+      ...marker,
+      crest: marker.crest ? { ...marker.crest } : undefined,
+      claimBounds: marker.claimBounds ? { ...marker.claimBounds } : undefined,
+    });
+  }
+
+  public updateStrongholdConfig(
+    id: string,
+    opts: { name?: string; crest?: BannerCrest; setRespawnDefault?: boolean }
+  ): StrongholdMarker | null {
+    const marker = this.strongholds.find((s) => s.id === id);
+    if (!marker) return null;
+    this.ensureStrongholdDefaults(marker, this.activeRegionId);
+
+    if (opts.name !== undefined) {
+      const clean = opts.name.trim().slice(0, 28);
+      if (clean) {
+        marker.name = clean;
+      }
+    }
+    if (opts.crest) {
+      marker.crest = { ...opts.crest };
+      if (this.worldSave.playerFaction) {
+        this.worldSave.playerFaction.crest = { ...opts.crest };
+        for (const sh of this.strongholds) {
+          sh.crest = { ...opts.crest };
+        }
+        if (this.worldSave.regions) {
+          for (const rs of Object.values(this.worldSave.regions)) {
+            if (!rs?.strongholds) continue;
+            for (const sh of rs.strongholds) {
+              sh.crest = { ...opts.crest };
+            }
+          }
+        }
+        for (const boat of this.boats) {
+          if (boat.ownerId === this.character.id) {
+            boat.hullColor = opts.crest.primaryColor;
+          }
+        }
+      }
+    }
+    if (opts.setRespawnDefault !== undefined) {
+      for (const sh of this.strongholds) {
+        sh.isRespawnDefault = sh.id === id ? opts.setRespawnDefault : false;
+      }
+      if (this.worldSave.regions) {
+        for (const rs of Object.values(this.worldSave.regions)) {
+          if (!rs?.strongholds) continue;
+          for (const sh of rs.strongholds) {
+            sh.isRespawnDefault = sh.id === id ? opts.setRespawnDefault : false;
+          }
+        }
+      }
+    }
+
+    this.spawnFloatingText(marker.tx * TILE_SIZE + 16, marker.ty * TILE_SIZE - 14, `★ ${marker.name} Updated`, '#f7d66d', 1.05);
+    this.emitHud();
+    return { ...marker };
+  }
+
+  public foundOrUpdatePlayerFaction(opts: {
+    name: string;
+    motto?: string;
+    crest: BannerCrest;
+    capitalStrongholdId?: string;
+  }): PlayerFactionProfile | null {
+    const cleanName = opts.name.trim().slice(0, 32);
+    if (!cleanName) return null;
+    const cleanMotto = (opts.motto ?? '').trim().slice(0, 64);
+    const existing = this.worldSave.playerFaction;
+    const isNew = !existing;
+    const profile: PlayerFactionProfile = {
+      id: existing?.id ?? `pf_${Date.now().toString(36)}`,
+      name: cleanName,
+      motto: cleanMotto || undefined,
+      crest: { ...opts.crest },
+      foundedDay: existing?.foundedDay ?? this.worldSave.day,
+      capitalStrongholdId: opts.capitalStrongholdId ?? existing?.capitalStrongholdId ?? this.strongholds[0]?.id,
+    };
+    this.worldSave.playerFaction = profile;
+
+    for (const sh of this.strongholds) {
+      sh.factionId = profile.id;
+      sh.factionName = profile.name;
+      sh.motto = profile.motto;
+      sh.crest = { ...profile.crest };
+      this.ensureStrongholdDefaults(sh, this.activeRegionId);
+    }
+    if (this.worldSave.regions) {
+      for (const rs of Object.values(this.worldSave.regions)) {
+        if (!rs?.strongholds) continue;
+        for (const sh of rs.strongholds) {
+          sh.factionId = profile.id;
+          sh.factionName = profile.name;
+          sh.motto = profile.motto;
+          sh.crest = { ...profile.crest };
+        }
+      }
+    }
+    for (const boat of this.boats) {
+      if (boat.ownerId === this.character.id) {
+        boat.hullColor = profile.crest.primaryColor;
+      }
+    }
+
+    const cap = this.strongholds.find((s) => s.id === profile.capitalStrongholdId) ?? this.strongholds[0];
+    if (cap) {
+      this.spawnParticles(cap.tx * TILE_SIZE + 16, cap.ty * TILE_SIZE + 16, profile.crest.secondaryColor, 16, 95);
+      this.spawnFloatingText(cap.tx * TILE_SIZE + 16, cap.ty * TILE_SIZE - 18, `Banner of ${profile.name}!`, profile.crest.secondaryColor, 1.2);
+    }
+    sfx.levelUp();
+    this.callbacks.onChronicle(
+      'Faction Charter',
+      isNew
+        ? `Founded your own faction: ${profile.name}! All planted Stronghold Banners now fly your crest and guard your claimed frontier plots.`
+        : `Updated faction charter for ${profile.name}.`,
+      'god'
+    );
+    this.emitHud();
+    return { ...profile, crest: { ...profile.crest } };
   }
 
   public renameStronghold(id: string, name: string) {
@@ -14127,8 +14955,17 @@ export class GameSimulation {
 
     const nearStronghold =
       this.currentZone.kind === 'overworld'
-        ? this.strongholds.find((s) => Math.hypot(s.tx - tx, s.ty - ty) <= 18)
+        ? this.isTileClaimedByPlayer(tx, ty) ??
+          this.strongholds.find((s) => Math.hypot(s.tx - tx, s.ty - ty) <= 18)
         : undefined;
+    const activeBoatObj =
+      this.currentZone.kind === 'overworld' && this.activeBoatId
+        ? this.boats.find((b) => b.id === this.activeBoatId) ?? null
+        : null;
+    const nearBoatObj =
+      this.currentZone.kind === 'overworld' && !activeBoatObj && this.nearestBoatId
+        ? this.boats.find((b) => b.id === this.nearestBoatId) ?? null
+        : null;
     const nearWarren =
       this.currentZone.kind === 'overworld'
         ? this.worldStore.monsterSettlements.find((w) => Math.hypot(w.tx - tx, w.ty - ty) <= 11)
@@ -14314,6 +15151,17 @@ export class GameSimulation {
         (sum, r) => sum + (r?.bountyCopper ?? 0),
         0
       ),
+      activeBoat: activeBoatObj
+        ? { id: activeBoatObj.id, name: activeBoatObj.name, kind: activeBoatObj.boatKind }
+        : null,
+      nearestBoatName: nearBoatObj ? nearBoatObj.name : null,
+      playerFaction: this.worldSave.playerFaction
+        ? { ...this.worldSave.playerFaction, crest: { ...this.worldSave.playerFaction.crest } }
+        : null,
+      activeTerritoryName: nearStronghold
+        ? nearStronghold.factionName ?? this.worldSave.playerFaction?.name ?? nearStronghold.name
+        : null,
+      respawnTargets: this.isDead ? this.getRespawnTargets() : undefined,
     });
   }
 
@@ -14444,6 +15292,7 @@ export class GameSimulation {
       floatingTexts: this.floatingTexts,
       remotePlayers: isOverworld ? this.remotePlayers : new Map(),
       strongholds: isOverworld ? this.strongholds : [],
+      playerFaction: this.worldSave.playerFaction ?? null,
       caravans: isOverworld ? this.worldSave.caravans ?? [] : [],
       messengerBirds: isOverworld ? this.messengerBirds : [],
       signLabels: isOverworld ? this.signLabels : new Map(),
@@ -14510,6 +15359,9 @@ export class GameSimulation {
       spouseNpcId: this.worldSave.spouseNpcId ?? null,
       mounts: isOverworld ? this.mounts : [],
       nearestMountId: nearestMount ? nearestMount.id : null,
+      boats: isOverworld ? this.boats : [],
+      activeBoatId: isOverworld ? this.activeBoatId : null,
+      nearestBoatId: isOverworld ? this.nearestBoatId : null,
       nearestAnimalId: nearestAnimal ? nearestAnimal.id : null,
       nearestStation: interactTile ? { label: interactTile.label, x: interactTile.x, y: interactTile.y } : null,
       zoneKind: this.currentZone.kind,
@@ -16016,7 +16868,7 @@ export class GameSimulation {
         Math.hypot(b.anchorTx - tx, b.anchorTy - ty) <= 6
     );
     if (deededAway) return false;
-    const nearStronghold = this.strongholds.some((s) => Math.hypot(s.tx - tx, s.ty - ty) <= 18);
+    const nearStronghold = Boolean(this.isTileClaimedByPlayer(tx, ty)) || this.strongholds.some((s) => Math.hypot(s.tx - tx, s.ty - ty) <= 18);
     if (nearStronghold) return true;
     const nearTown = this.towns.some((t) => Math.hypot(t.tx - tx, t.ty - ty) <= 18);
     return !nearTown;
@@ -18872,13 +19724,20 @@ export class GameSimulation {
     const def = ANIMAL_SKILLS[skillId];
     if (!def || def.species !== this.character.race) return false;
     if (this.character.stats.skillPoints <= 0) return false;
-    if (!this.character.animalSkillLevels) this.character.animalSkillLevels = {};
-    const cur = this.character.animalSkillLevels[skillId] ?? 1;
+    const curLevels = this.character.animalSkillLevels ?? {};
+    const cur = curLevels[skillId] ?? 1;
     if (cur >= 5) return false;
-    this.character.stats.skillPoints -= 1;
-    this.character.animalSkillLevels[skillId] = cur + 1;
+    this.character.stats = {
+      ...this.character.stats,
+      skillPoints: this.character.stats.skillPoints - 1,
+    };
+    this.character.animalSkillLevels = {
+      ...curLevels,
+      [skillId]: cur + 1,
+    };
     sfx.levelUp();
     this.spawnFloatingText(this.player.x, this.player.y - 24, `${def.name} Lv.${cur + 1}!`, '#7be0a5', 1.1);
+    this.callbacks.onSaveProgress?.();
     this.emitHud();
     return true;
   }
@@ -18888,9 +19747,11 @@ export class GameSimulation {
     const status = getTalentLearnStatus(this.character, skillId);
     if (!status.ok) return { ok: false, reason: status.reason };
     const def = CLASS_SKILL_BY_ID[skillId];
-    if (!this.character.classTalents) this.character.classTalents = {};
     const nextRank = status.currentRank + 1;
-    this.character.classTalents[skillId] = nextRank;
+    this.character.classTalents = {
+      ...(this.character.classTalents ?? {}),
+      [skillId]: nextRank,
+    };
 
     // Auto-slot a newly unlocked Active class skill into the first free hotbar socket if convenient
     if (def.kind === 'active' && nextRank === 1) {
@@ -18900,7 +19761,9 @@ export class GameSimulation {
       if (!alreadySlotted) {
         const emptyIdx = this.character.hotbar.findIndex((sl) => sl === null);
         if (emptyIdx >= 0) {
-          this.character.hotbar[emptyIdx] = { kind: 'class_skill', skillId };
+          this.character.hotbar = this.character.hotbar.map((sl, idx) =>
+            idx === emptyIdx ? { kind: 'class_skill', skillId } : sl
+          );
         }
       }
     }
@@ -18919,6 +19782,7 @@ export class GameSimulation {
       CLASS_SKILL_TREES[def.specId].accentColor,
       1.15
     );
+    this.callbacks.onSaveProgress?.();
     this.emitHud();
     return { ok: true, newRank: nextRank };
   }
@@ -18952,6 +19816,7 @@ export class GameSimulation {
       `${this.character.name} unlearned ${spent} talent rank${spent === 1 ? '' : 's'} for re-allocation.`,
       'system'
     );
+    this.callbacks.onSaveProgress?.();
     this.emitHud();
     return { ok: true, cost, refunded: spent };
   }
@@ -20212,7 +21077,10 @@ export class GameSimulation {
       return { ok: false, message: `Could not read ${book.name}.` };
     }
     const learned = cappedGain > 0 ? this.learnLanguage(book.languageId, cappedGain, book.name) : { newFluency: curFluency, gained: 0 };
-    this.character.languageStudyCharges[book.languageId] = nextCharges;
+    this.character.languageStudyCharges = {
+      ...(this.character.languageStudyCharges ?? {}),
+      [book.languageId]: nextCharges,
+    };
     sfx.levelUp();
 
     const prepNote = chargesAdded > 0 ? ` · +${chargesAdded} Prepared Practice (+50% NPC practice)` : '';
@@ -20225,6 +21093,7 @@ export class GameSimulation {
         ? `Studied ${book.name}: ${langMeta.shortName} +${learned.gained}% → ${learned.newFluency}%${capNote}${prepNote}.`
         : `Reviewed ${book.name} for NPC practice prep (+${chargesAdded} Prepared Practice; at ${book.maxFluency}% book cap).`;
     this.callbacks.onChronicle('Language Study', msg, 'system');
+    this.callbacks.onSaveProgress?.();
     this.emitHud();
     return {
       ok: true,

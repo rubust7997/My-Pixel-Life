@@ -1923,6 +1923,32 @@ export const MARKET_ITEM_META: Record<string, MarketItemMeta> = {
       ];
     })
   ),
+  boat_rowboat: {
+    id: 'boat_rowboat',
+    baseValue: 48,
+    targetStock: 2,
+    category: 'tool',
+    producedBy: ['hearth_trade', 'marsh_apothecary'],
+    consumedBy: [],
+  },
+  boat_longship: {
+    id: 'boat_longship',
+    baseValue: 115,
+    targetStock: 1,
+    category: 'tool',
+    producedBy: ['hearth_trade', 'mining_forge'],
+    consumedBy: [],
+    requiredRep: 15,
+  },
+  boat_cog: {
+    id: 'boat_cog',
+    baseValue: 165,
+    targetStock: 1,
+    category: 'tool',
+    producedBy: ['hearth_trade'],
+    consumedBy: [],
+    requiredRep: 25,
+  },
   wild_apple: {
     id: 'wild_apple',
     baseValue: 6,

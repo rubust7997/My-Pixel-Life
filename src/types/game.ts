@@ -102,7 +102,10 @@ export type TileType =
   | 'limestone_ground'
   | 'ash_sand'
   | 'basalt_ground'
-  | 'region_gate';
+  | 'region_gate'
+  | 'deep_ocean'
+  | 'dock_plank'
+  | 'mooring_post';
 
 export type WorkstationKind =
   | 'campfire'
@@ -1325,11 +1328,80 @@ export interface ScriptedEventState {
   isMonsterSettlement?: boolean;
 }
 
+export type BannerShape = 'pennant' | 'heater' | 'swallowtail' | 'gonfalon';
+export type BannerPattern = 'solid' | 'halved' | 'quartered' | 'chevron' | 'cross';
+export type BannerSigil = 'crown' | 'flame' | 'sword' | 'anchor' | 'oak' | 'wolf' | 'sun' | 'star';
+
+export interface BannerCrest {
+  shape: BannerShape;
+  pattern: BannerPattern;
+  primaryColor: string;
+  secondaryColor: string;
+  sigil: BannerSigil;
+  sigilColor: string;
+}
+
+export interface StrongholdClaimBounds {
+  minTx: number;
+  maxTx: number;
+  minTy: number;
+  maxTy: number;
+  chunkSize: number;
+}
+
+export interface PlayerFactionProfile {
+  id: string;
+  name: string;
+  motto?: string;
+  crest: BannerCrest;
+  foundedDay: number;
+  capitalStrongholdId?: string;
+}
+
+export type BoatKind = 'rowboat' | 'longship' | 'cog';
+
+export interface WorldBoat {
+  id: string;
+  boatKind: BoatKind;
+  name: string;
+  x: number;
+  y: number;
+  facing: number;
+  hullColor?: string;
+  ownerId?: string;
+  mooredAtDock?: boolean;
+  regionId?: RegionId;
+}
+
+export interface SavedPlayerPosition {
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  regionId: RegionId;
+  facing: number;
+  facingView?: PaperDollView;
+  zoneKind?: 'overworld' | 'interior' | 'dungeon';
+  zoneId?: string;
+  zoneFloor?: number;
+  returnTx?: number;
+  returnTy?: number;
+  activeBoatId?: string | null;
+}
+
 export interface StrongholdMarker {
   id: string;
   name: string;
   tx: number;
   ty: number;
+  regionId?: RegionId;
+  factionId?: string;
+  factionName?: string;
+  motto?: string;
+  crest?: BannerCrest;
+  claimBounds?: StrongholdClaimBounds;
+  isRespawnDefault?: boolean;
+  foundedDay?: number;
 }
 
 export type TownSpecialization = 'hearth_trade' | 'mining_forge' | 'agrarian_mill' | 'marsh_apothecary';
@@ -1474,6 +1546,14 @@ export interface RegionWorldState {
   snareTrapReadyDay?: Record<string, number>;
   snowPreTiles?: SnowTileBackup[];
   playerSpawn?: { tx: number; ty: number };
+  boats?: WorldBoat[];
+  exactPlayerPos?: {
+    x: number;
+    y: number;
+    facing: number;
+    facingView?: PaperDollView;
+    activeBoatId?: string | null;
+  };
 }
 
 export type NpcRelationStatus =
@@ -1704,6 +1784,9 @@ export interface WorldSave {
   survivalBuffs?: Partial<Record<SurvivalBuffId, SurvivalBuffState>>;
   /** Per-settlement bounty, banishment, and crime history ledger. */
   settlementLawState?: Record<string, SettlementLawRecord>;
+  boats?: WorldBoat[];
+  playerFaction?: PlayerFactionProfile | null;
+  savedPlayerPos?: SavedPlayerPosition | null;
   killsTotal: number;
   updatedAt: number;
 }

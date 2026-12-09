@@ -1,6 +1,13 @@
 import { useMemo, useState } from 'react';
-import { X, Shield, Crown, Scale, MapPin, ScrollText, FilePlus2, Lock, Check, GitBranch } from 'lucide-react';
-import { CharacterSave, FactionId, Quest, WorldConsequences } from '../types/game';
+import { X, Shield, Crown, Scale, MapPin, ScrollText, FilePlus2, Lock, Check, GitBranch, Flag } from 'lucide-react';
+import {
+  CharacterSave,
+  FactionId,
+  PlayerFactionProfile,
+  Quest,
+  StrongholdMarker,
+  WorldConsequences,
+} from '../types/game';
 import {
   getFactionDiscount,
   getFactionStanding,
@@ -24,6 +31,7 @@ import {
   translateCompactSpeech,
 } from '../engine/languages';
 import { CoinAmount } from './CoinAmount';
+import { HeraldicCrestPreview } from './HeraldicCrestPreview';
 import { PixelCornerRivets, PixelFiligreeRule, PixelHudIcon, PixelWaxSeal } from './MedievalChrome';
 
 interface GuildFactionModalProps {
@@ -31,6 +39,8 @@ interface GuildFactionModalProps {
   day?: number;
   activeQuests?: Quest[];
   consequences?: WorldConsequences;
+  playerFaction?: PlayerFactionProfile | null;
+  strongholds?: StrongholdMarker[];
   onPledgeAllegiance: (factionId: FactionId) => void;
   onAcceptFactionQuest?: (factionId: FactionId, preferredTitle?: string) => void;
   onClose: () => void;
@@ -58,6 +68,8 @@ export function GuildFactionModal({
   day = 1,
   activeQuests = [],
   consequences,
+  playerFaction = null,
+  strongholds = [],
   onPledgeAllegiance,
   onAcceptFactionQuest,
   onClose,
@@ -173,6 +185,55 @@ export function GuildFactionModal({
         </div>
 
         <div className="p-4 md:p-5 space-y-5">
+          {/* Player-Founded Faction & Claimed Settlements */}
+          {playerFaction ? (
+            <div className="rpg-inset p-3.5 border border-[#967038] bg-[#1a140d] flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="rpg-slot w-14 h-14 flex items-center justify-center shrink-0">
+                  <HeraldicCrestPreview crest={playerFaction.crest} size={44} />
+                </div>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-[#cfa15a]">
+                    Your Founded Faction · Day {playerFaction.foundedDay}
+                  </div>
+                  <div className="font-display text-base font-bold text-[#f7ead1] truncate">
+                    {playerFaction.name}
+                  </div>
+                  {playerFaction.motto && (
+                    <div className="text-xs italic text-[#cbb692] truncate">
+                      &ldquo;{playerFaction.motto}&rdquo;
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-tabular">
+                <span className="px-2.5 py-1 bg-[#120d09] border border-[#4a3925] text-[#f0cf7b] inline-flex items-center gap-1.5">
+                  <Flag className="w-3.5 h-3.5" />
+                  {strongholds.length} Claimed Stronghold{strongholds.length === 1 ? '' : 's'}
+                </span>
+                {strongholds.slice(0, 3).map((sh) => {
+                  const cb = sh.claimBounds;
+                  const dims = cb ? `${cb.maxTx - cb.minTx + 1}×${cb.maxTy - cb.minTy + 1}` : '24×24';
+                  return (
+                    <span
+                      key={sh.id}
+                      className="px-2 py-1 bg-[#120d09] border border-[#3a2d1e] text-[#dfd3bc]"
+                    >
+                      {sh.name} ({sh.tx},{sh.ty}) · {dims}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="rpg-inset px-3.5 py-2.5 border border-[#4a3925] text-xs text-[#cbb692] flex items-center gap-2.5">
+              <Flag className="w-4 h-4 text-[#cfa15a] shrink-0" />
+              <span>
+                Craft and plant a <strong className="text-[#f5ead4]">Stronghold Banner</strong> on the frontier to design your own heraldic crest, found your own player faction, and claim a 24×24 settlement chunk.
+              </span>
+            </div>
+          )}
+
           {/* Living World Balance Strip */}
           <div className="rpg-inset p-3.5 space-y-2.5 border border-[#5e472c]">
             <div className="flex flex-wrap items-center justify-between gap-2">

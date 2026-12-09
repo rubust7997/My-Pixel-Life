@@ -281,7 +281,11 @@ export function WorldAtlasModal({
                   </div>
                   <p className="text-xs text-[#cbb692] mt-0.5">{selected.subtitle}</p>
                 </div>
-                <div className="flex items-center gap-1.5 text-[11px] font-mono-tabular">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono-tabular">
+                  <span className="px-2 py-0.5 bg-[#201811] border border-[#5a452b] text-[#cbb692]">
+                    {selected.bounds.maxTx - selected.bounds.minTx + 1}×
+                    {selected.bounds.maxTy - selected.bounds.minTy + 1} tiles
+                  </span>
                   <span className="px-2 py-0.5 bg-[#201811] border border-[#5a452b] text-[#e8cf9b]">
                     {climateLabel}
                   </span>
@@ -297,6 +301,14 @@ export function WorldAtlasModal({
               <PixelFiligreeRule tone="iron" />
 
               <p className="text-xs leading-relaxed text-[#dfd3bc]">{selected.lore}</p>
+              {selected.oceanCoast && (
+                <div className="px-2.5 py-1.5 bg-[#101822] border border-[#2d4e6b] text-[11px] text-[#9ecbe8] flex items-center justify-between gap-2 font-mono-tabular">
+                  <span>{selected.oceanCoast.seaName} Quay &amp; Timber Wharf</span>
+                  <span className="text-[#79accf]">
+                    Dock ({selected.oceanCoast.dockTx}, {selected.oceanCoast.dockTy})
+                  </span>
+                </div>
+              )}
 
               {/* Settlements */}
               <div className="space-y-1.5">

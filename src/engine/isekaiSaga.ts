@@ -486,8 +486,8 @@ export const MONSTER_SETTLEMENTS_BY_REGION: Record<RegionId, MonsterSettlementIn
   frostfang_reach: {
     name: 'Bloodtusk Hold',
     regionId: 'frostfang_reach',
-    tx: 162,
-    ty: 162,
+    tx: 300,
+    ty: 300,
     kind: 'orc_hold',
     chiefName: 'Chieftain Grokk Ironjaw',
     subtitle: 'Snow-Peak Orc Warhold & Smelter',
@@ -497,8 +497,8 @@ export const MONSTER_SETTLEMENTS_BY_REGION: Record<RegionId, MonsterSettlementIn
   thornmire_fen: {
     name: 'Slimebrook Den',
     regionId: 'thornmire_fen',
-    tx: 44,
-    ty: 48,
+    tx: 76,
+    ty: 78,
     kind: 'slime_den',
     chiefName: 'Elder Bloop the Azure',
     subtitle: 'Sentient Slime & Bog-Goblin Sanctuary',
@@ -508,8 +508,8 @@ export const MONSTER_SETTLEMENTS_BY_REGION: Record<RegionId, MonsterSettlementIn
   suncrest_highlands: {
     name: 'Scalepeak Roost',
     regionId: 'suncrest_highlands',
-    tx: 34,
-    ty: 42,
+    tx: 62,
+    ty: 68,
     kind: 'kobold_roost',
     chiefName: 'Tinker-Boss Zikkit',
     subtitle: 'Kobold Cliffside Bazaar & Ore Cache',
@@ -519,8 +519,8 @@ export const MONSTER_SETTLEMENTS_BY_REGION: Record<RegionId, MonsterSettlementIn
   ashen_marches: {
     name: 'Cindermaw Kraal',
     regionId: 'ashen_marches',
-    tx: 162,
-    ty: 46,
+    tx: 294,
+    ty: 82,
     kind: 'kraal',
     chiefName: 'Warlord Vrag Ashhorn',
     subtitle: 'Renegade Horde Encampment Defying Malgorth',

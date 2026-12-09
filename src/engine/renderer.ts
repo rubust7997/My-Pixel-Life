@@ -1,6 +1,7 @@
 import {
   ActiveDuelState,
   ArmorDef,
+  BannerCrest,
   CharacterGender,
   Colonist,
   CropPlot,
@@ -10,6 +11,7 @@ import {
   MessengerBirdFlight,
   PaperDollView,
   Particle,
+  PlayerFactionProfile,
   PlayerTimedAction,
   Projectile,
   RaceId,
@@ -24,6 +26,7 @@ import {
   WeaponKind,
   WeatherType,
   WorldAnimal,
+  WorldBoat,
   WorldDrop,
   WorldMount,
   WorldNPC,
@@ -89,6 +92,7 @@ export interface RenderState {
   floatingTexts: FloatingText[];
   remotePlayers: Map<string, RemotePlayer>;
   strongholds?: StrongholdMarker[];
+  playerFaction?: PlayerFactionProfile | null;
   signLabels?: Map<string, { title: string; profession: string }>;
   player: {
     x: number;
@@ -157,6 +161,9 @@ export interface RenderState {
   spouseNpcId?: string | null;
   mounts: WorldMount[];
   nearestMountId: string | null;
+  boats?: WorldBoat[];
+  activeBoatId?: string | null;
+  nearestBoatId?: string | null;
   animals?: WorldAnimal[];
   nearestAnimalId?: string | null;
   caravans?: TradeCaravan[];
@@ -993,6 +1000,62 @@ function getStaticTileCanvas(tile: TileType, tx: number, ty: number): HTMLCanvas
           px(x, 28, '#965c32');
           px(x, 29, '#6e4122');
           px(x, 30, '#361e10');
+        }
+      });
+
+    case 'dock_plank':
+      return getCachedTileVariant(`dock_plank_${v4}`, (px, ctx) => {
+        const rng = makeSeededRng(6217 + v4 * 179);
+        ctx.fillStyle = '#0d2638';
+        ctx.fillRect(0, 0, 32, 32);
+        // Dark timber pilings visible beneath the pier edges
+        ctx.fillStyle = '#332012';
+        ctx.fillRect(2, 0, 5, 32);
+        ctx.fillRect(25, 0, 5, 32);
+        // Horizontal weathered cedar dock planks
+        for (let row = 0; row < 32; row += 4) {
+          for (let y = 0; y < 3; y++) {
+            for (let x = 0; x < 32; x++) {
+              const grain = rng() > 0.78 ? '#7a522e' : y === 0 ? '#a87446' : y === 2 ? '#6b4626' : '#8d5f36';
+              px(x, row + y, grain);
+            }
+          }
+          // Plank seam & iron nail heads
+          for (let x = 0; x < 32; x++) px(x, row + 3, '#2d1b0e');
+          px(3, row + 1, '#262933');
+          px(28, row + 1, '#262933');
+        }
+      });
+
+    case 'mooring_post':
+      return getCachedTileVariant(`mooring_post_${v4}`, (px, ctx) => {
+        ctx.fillStyle = '#7d532e';
+        ctx.fillRect(0, 0, 32, 32);
+        for (let row = 0; row < 32; row += 4) {
+          ctx.fillStyle = row % 8 === 0 ? '#8c5e35' : '#734c29';
+          ctx.fillRect(0, row, 32, 3);
+          ctx.fillStyle = '#2d1b0e';
+          ctx.fillRect(0, row + 3, 32, 1);
+        }
+        // Cast shadow + heavy oak dock bollard wrapped in rope
+        ctx.fillStyle = 'rgba(0,0,0,0.36)';
+        ctx.fillRect(8, 22, 16, 6);
+        ctx.fillStyle = '#2b190d';
+        ctx.fillRect(10, 8, 12, 18);
+        ctx.fillStyle = '#633c1f';
+        ctx.fillRect(11, 9, 10, 16);
+        ctx.fillStyle = '#966135';
+        ctx.fillRect(12, 9, 4, 15);
+        // Top cap & iron ring
+        ctx.fillStyle = '#b57b47';
+        ctx.fillRect(10, 6, 12, 3);
+        ctx.fillStyle = '#7e8699';
+        ctx.fillRect(14, 11, 4, 2);
+        // Coiled hemp mooring rope
+        for (let ry = 14; ry <= 20; ry += 2) {
+          for (let rx = 10; rx <= 21; rx++) {
+            px(rx, ry, rx % 2 === 0 ? '#d4b47a' : '#a8874f');
+          }
         }
       });
 
@@ -2413,7 +2476,27 @@ function drawTile(
   }
 
   // Dynamic / Neighbor-Aware / Animated 1px Detail Tiles
-  if (tile === 'water') {
+  if (tile === 'deep_ocean') {
+    const base = getCachedTileVariant('deep_ocean_base', (p, cctx) => {
+      cctx.fillStyle = '#091f34';
+      cctx.fillRect(0, 0, 32, 32);
+      for (let y = 0; y < 32; y += 2) {
+        for (let x = 0; x < 32; x += 4) {
+          if ((x + y) % 6 === 0) p(x, y, '#0c2944');
+        }
+      }
+    });
+    ctx.drawImage(base, px, py);
+    const swell = Math.sin(time * 1.9 + tx * 0.55 + ty * 0.4);
+    const sShift = Math.round(swell * 2.5);
+    ctx.fillStyle = swell > 0.1 ? '#184b70' : '#0f3452';
+    ctx.fillRect(px + 3, py + 8 + sShift, 11, 2);
+    ctx.fillRect(px + 16, py + 22 - sShift, 11, 2);
+    if (swell > 0.58) {
+      ctx.fillStyle = '#6fb2d9';
+      ctx.fillRect(px + 7 + (sShift > 0 ? 2 : 0), py + 8 + sShift, 4, 1);
+    }
+  } else if (tile === 'water') {
     const base = getCachedTileVariant('water_base', (p, cctx) => {
       cctx.fillStyle = '#132738';
       cctx.fillRect(0, 0, 32, 32);
@@ -3006,6 +3089,8 @@ const STRUCTURE_DAMAGE_EXEMPT = new Set<TileType>([
   'ruin_floor',
   'marsh',
   'water',
+  'deep_ocean',
+  'dock_plank',
   'dirt_path',
   'cobble_path',
   'snow_ground',
@@ -4044,18 +4129,19 @@ export function renderGameWorld(
               continue;
             }
             const tile = fastGetTile(tx, ty);
-            if (tile === 'water') {
+            if (tile === 'water' || tile === 'deep_ocean') {
               const nT = fastGetTile(tx, ty - 1);
               const sT = fastGetTile(tx, ty + 1);
               const wT = fastGetTile(tx - 1, ty);
               const eT = fastGetTile(tx + 1, ty);
+              const isSeaWater = (t: TileType) => t === 'water' || t === 'deep_ocean' || t === 'wood_bridge' || t === 'dock_plank' || t === 'mooring_post';
               block.animatedWater.push({
                 tx,
                 ty,
-                nLand: nT !== 'water' && nT !== 'wood_bridge',
-                sLand: sT !== 'water' && sT !== 'wood_bridge',
-                wLand: wT !== 'water' && wT !== 'wood_bridge',
-                eLand: eT !== 'water' && eT !== 'wood_bridge',
+                nLand: !isSeaWater(nT),
+                sLand: !isSeaWater(sT),
+                wLand: !isSeaWater(wT),
+                eLand: !isSeaWater(eT),
               });
             } else if (ANIMATED_NON_WATER_TILES.has(tile)) {
               block.animatedTiles.push({ tx, ty, tile });
@@ -4070,8 +4156,8 @@ export function renderGameWorld(
                   const hasE = fastGetElev(tx + 1, ty) < e;
                   const stairS = fastHasCliffStair(tx, ty, 'S');
                   const southTile = fastGetTile(tx, ty + 1);
-                  const isWaterfall = !stairS && southTile === 'water' && !hasW && !hasE;
-                  const isMagma = !stairS && regionId === 'ashen_marches' && southTile !== 'water';
+                  const isWaterfall = !stairS && (southTile === 'water' || southTile === 'deep_ocean') && !hasW && !hasE;
+                  const isMagma = !stairS && regionId === 'ashen_marches' && southTile !== 'water' && southTile !== 'deep_ocean';
                   if (isWaterfall || isMagma) {
                     const leftTrim = hasW ? 2 : 0;
                     const rightTrim = hasE ? 2 : 0;
@@ -4912,6 +4998,172 @@ export function renderGameWorld(
     });
   }
 
+  // Medieval Boats & Waterborne Vessels
+  if (!state.zoneKind || state.zoneKind === 'overworld') {
+    const factionCrest = state.playerFaction?.crest;
+    for (const boat of state.boats ?? []) {
+      if (!isInViewport(boat.x, boat.y, 72)) continue;
+      const isPlayerAboard = state.activeBoatId === boat.id;
+      actors.push({
+        y: boat.y + (isPlayerAboard ? 2 : 0),
+        draw: () => {
+          const moving = isPlayerAboard && Boolean(state.player.isMoving);
+          const bob = Math.sin(state.time * 2.6 + boat.x * 0.03 + boat.y * 0.02) * 1.4;
+          const dir = boat.facing >= 0 ? 1 : -1;
+          const bx = Math.round(boat.x);
+          const by = Math.round(boat.y + bob);
+
+          // Water wake rings & ripple streaks
+          ctx.strokeStyle = moving ? 'rgba(190, 232, 255, 0.52)' : 'rgba(130, 198, 236, 0.32)';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.ellipse(bx, Math.round(boat.y + 8), boat.boatKind === 'rowboat' ? 18 : 26, 7.5, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          if (moving) {
+            for (let wi = 0; wi < 3; wi++) {
+              const age = (state.time * 3.5 + wi * 0.33) % 1;
+              ctx.fillStyle = `rgba(212, 244, 255, ${(1 - age) * 0.55})`;
+              ctx.fillRect(Math.round(bx - dir * (14 + age * 18)), Math.round(by + 4 + Math.sin(age * 6) * 2), 4, 2);
+            }
+          }
+
+          ctx.save();
+          ctx.translate(bx, by);
+          ctx.scale(dir, 1);
+
+          const isPlayerOwned = Boolean(boat.ownerId);
+          const sailPrimary = isPlayerOwned && factionCrest ? factionCrest.primaryColor : '#b8322f';
+          const sailSecondary = isPlayerOwned && factionCrest ? factionCrest.secondaryColor : '#f2c96d';
+
+          if (boat.boatKind === 'rowboat') {
+            // Oak clinker hull
+            ctx.fillStyle = '#2e1b0d';
+            ctx.beginPath();
+            ctx.moveTo(-16, 2);
+            ctx.lineTo(17, 2);
+            ctx.lineTo(12, 10);
+            ctx.lineTo(-12, 10);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = '#8b5a2f';
+            ctx.fillRect(-13, 1, 26, 6);
+            ctx.fillStyle = '#b47d49';
+            ctx.fillRect(-12, 1, 24, 2);
+            ctx.fillStyle = '#5c381b';
+            ctx.fillRect(-6, 3, 4, 3);
+            ctx.fillRect(3, 3, 4, 3);
+            // Sweeping ash oars
+            const oarSweep = moving ? Math.sin(state.time * 9) * 4 : 0;
+            ctx.strokeStyle = '#dfcaa7';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(-3, 4);
+            ctx.lineTo(-8 + oarSweep, 14);
+            ctx.moveTo(4, 4);
+            ctx.lineTo(9 - oarSweep, -6);
+            ctx.stroke();
+          } else {
+            const isCog = boat.boatKind === 'cog';
+            // Longship / Merchant Cog keel & timber hull
+            ctx.fillStyle = '#24140a';
+            ctx.beginPath();
+            ctx.moveTo(-24, 2);
+            ctx.lineTo(25, 2);
+            ctx.lineTo(18, 12);
+            ctx.lineTo(-18, 12);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = isCog ? '#7c4c27' : '#694022';
+            ctx.fillRect(-20, 1, 40, 8);
+            ctx.fillStyle = '#a66d3d';
+            ctx.fillRect(-19, 1, 38, 2);
+            // Carved prow figurehead & sternpost
+            ctx.fillStyle = '#c99357';
+            ctx.fillRect(20, -6, 4, 9);
+            ctx.fillRect(-23, isCog ? -4 : -2, 4, 6);
+            if (!isCog) {
+              // Longship gilded dragon head & hull shields
+              ctx.fillStyle = '#e8bd58';
+              ctx.fillRect(21, -9, 5, 4);
+              for (let sx = -12; sx <= 12; sx += 6) {
+                ctx.fillStyle = sx % 12 === 0 ? sailPrimary : sailSecondary;
+                ctx.fillRect(sx, 4, 4, 4);
+              }
+            } else {
+              // Cog stern castle & crow's nest
+              ctx.fillStyle = '#593418';
+              ctx.fillRect(-22, -6, 9, 8);
+              ctx.fillStyle = '#a8713f';
+              ctx.fillRect(-21, -7, 7, 2);
+            }
+            // Mast & billowing square sail
+            ctx.fillStyle = '#472a15';
+            ctx.fillRect(-1, -28, 3, 30);
+            ctx.fillStyle = '#85532c';
+            ctx.fillRect(-12, -23, 25, 2);
+            ctx.fillStyle = '#f2e8d4';
+            ctx.fillRect(-11, -21, 23, 14);
+            ctx.fillStyle = sailPrimary;
+            ctx.fillRect(-5, -21, 11, 14);
+            ctx.fillStyle = sailSecondary;
+            ctx.fillRect(-2, -17, 5, 6);
+            // Masthead pennant
+            const flWave = Math.round(Math.sin(state.time * 6) * 1.5);
+            ctx.fillStyle = sailPrimary;
+            ctx.fillRect(2, -29, 7, 3 + Math.abs(flWave % 2));
+          }
+          ctx.restore();
+
+          // Render Player seated inside boat when piloting
+          if (isPlayerAboard) {
+            const p = state.player;
+            const baseGrid = isValidSpriteGrid(p.sprite) ? p.sprite : NAMED_SPRITES.hero;
+            const spec = getLocalHeroPaperDollSpec({
+              heroGrid: baseGrid,
+              race: p.race,
+              gender: p.gender,
+              armorSprites: p.armorSprites,
+              armorDefs: p.armorDefs,
+            });
+            const view: PaperDollView = p.facingView ?? (p.facing < 0 ? 'left' : 'right');
+            ctx.save();
+            ctx.translate(bx, by - 5);
+            drawPaperDoll(ctx, spec, {
+              view,
+              baseViewGrids: p.paperDollViews,
+              armorSprites: p.armorSprites,
+              armorDefs: p.armorDefs,
+              mounted: true,
+              weaponSprite: p.weaponSprite,
+              weaponKind: p.weaponKind,
+              offhandWeaponSprite: p.offhandWeaponSprite,
+              offhandWeaponKind: p.offhandWeaponKind,
+              shieldSprite: !p.blocking ? p.shieldSprite : null,
+              blocking: p.blocking,
+              swingTimer: p.swingTimer,
+              swingDuration: p.swingDuration,
+              time: state.time,
+            });
+            ctx.restore();
+          } else if (state.nearestBoatId === boat.id && !state.activeBoatId) {
+            const prompt = `[E] / [V] Board ${boat.name}`;
+            ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
+            const pw = Math.max(96, ctx.measureText(prompt).width + 14);
+            ctx.fillStyle = '#0d0f14';
+            ctx.fillRect(Math.round(bx - pw / 2), Math.round(by - 36), Math.round(pw), 14);
+            ctx.strokeStyle = '#6ec3f0';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(Math.round(bx - pw / 2), Math.round(by - 36), Math.round(pw), 14);
+            ctx.fillStyle = '#bae6fd';
+            ctx.textAlign = 'center';
+            ctx.fillText(prompt, bx, by - 26);
+          }
+        },
+      });
+    }
+  }
+
   for (const an of state.animals ?? []) {
     if (an.dead) continue;
     if (!isInViewport(an.x, an.y, 40)) continue;
@@ -5357,7 +5609,8 @@ export function renderGameWorld(
     });
   }
 
-  // Local Player
+  // Local Player (rendered inside boat above if sailing, otherwise normal/mounted)
+  if (!state.activeBoatId) {
   actors.push({
     y: state.player.y,
     draw: () => {
@@ -5637,6 +5890,7 @@ export function renderGameWorld(
       }
     },
   });
+  }
 
   for (const child of state.children ?? []) {
     if (!isInViewport(child.x, child.y)) continue;
@@ -6353,23 +6607,102 @@ export function renderGameWorld(
       );
     }
   }
-  // 8b. Stronghold Banner Nameplates (Overworld)
+  // 8b. Claimed Stronghold Territory Borders, Custom Heraldic Banners & Nameplates (Overworld)
   if ((!state.zoneKind || state.zoneKind === 'overworld') && state.strongholds) {
     for (const sh of state.strongholds) {
+      const crest: BannerCrest | undefined = sh.crest ?? state.playerFaction?.crest;
+      const primary = crest?.primaryColor ?? '#c92a2a';
+      const secondary = crest?.secondaryColor ?? '#f7d66d';
+
+      // Draw predetermined claimed chunk perimeter when overlapping viewport
+      if (sh.claimBounds) {
+        const cb = sh.claimBounds;
+        if (cb.maxTx >= startTx - 2 && cb.minTx <= endTx + 2 && cb.maxTy >= startTy - 2 && cb.minTy <= endTy + 2) {
+          const rx = cb.minTx * TILE_SIZE;
+          const ry = cb.minTy * TILE_SIZE;
+          const rw = (cb.maxTx - cb.minTx + 1) * TILE_SIZE;
+          const rh = (cb.maxTy - cb.minTy + 1) * TILE_SIZE;
+          ctx.save();
+          ctx.strokeStyle = secondary;
+          ctx.globalAlpha = 0.42;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([8, 6]);
+          ctx.strokeRect(rx + 1, ry + 1, rw - 2, rh - 2);
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 0.78;
+          // Heraldic boundary marker stones at all 4 chunk corners
+          const corners: Array<[number, number]> = [
+            [rx + 4, ry + 4],
+            [rx + rw - 10, ry + 4],
+            [rx + 4, ry + rh - 10],
+            [rx + rw - 10, ry + rh - 10],
+          ];
+          for (const [cx0, cy0] of corners) {
+            ctx.fillStyle = '#181410';
+            ctx.fillRect(cx0 - 1, cy0 - 1, 8, 8);
+            ctx.fillStyle = primary;
+            ctx.fillRect(cx0, cy0, 6, 6);
+            ctx.fillStyle = secondary;
+            ctx.fillRect(cx0 + 2, cy0 + 2, 2, 2);
+          }
+          ctx.restore();
+        }
+      }
+
       if (sh.tx < startTx - 3 || sh.tx > endTx + 3 || sh.ty < startTy - 3 || sh.ty > endTy + 3) continue;
-      const sx = sh.tx * TILE_SIZE + 16;
-      const sy = sh.ty * TILE_SIZE - 8;
-      const label = `★ ${sh.name}`;
+
+      // Paint custom heraldic banner cloth right over the planted banner pole
+      const bx = sh.tx * TILE_SIZE;
+      const by = sh.ty * TILE_SIZE;
+      const sway = Math.round(Math.sin(state.time * 4.2 + sh.tx * 0.9 + sh.ty * 0.5) * 0.6);
+      ctx.save();
+      ctx.fillStyle = '#18100a';
+      ctx.fillRect(bx + 17, by + 5 + sway, 11, 13);
+      ctx.fillStyle = primary;
+      ctx.fillRect(bx + 17, by + 5 + sway, 10, 11);
+      // Pattern overlay
+      if (crest?.pattern === 'halved') {
+        ctx.fillStyle = secondary;
+        ctx.fillRect(bx + 22, by + 5 + sway, 5, 11);
+      } else if (crest?.pattern === 'quartered') {
+        ctx.fillStyle = secondary;
+        ctx.fillRect(bx + 17, by + 5 + sway, 5, 5);
+        ctx.fillRect(bx + 22, by + 10 + sway, 5, 6);
+      } else if (crest?.pattern === 'cross') {
+        ctx.fillStyle = secondary;
+        ctx.fillRect(bx + 21, by + 5 + sway, 2, 11);
+        ctx.fillRect(bx + 17, by + 9 + sway, 10, 2);
+      } else if (crest?.pattern === 'chevron') {
+        ctx.fillStyle = secondary;
+        ctx.fillRect(bx + 18, by + 11 + sway, 8, 2);
+        ctx.fillRect(bx + 20, by + 9 + sway, 4, 2);
+      }
+      // Center sigil pip + swallowtail notched hem
+      ctx.fillStyle = secondary;
+      ctx.fillRect(bx + 20, by + 8 + sway, 4, 4);
+      if (crest?.shape === 'swallowtail') {
+        ctx.fillStyle = primary;
+        ctx.fillRect(bx + 17, by + 16 + sway, 4, 3);
+        ctx.fillRect(bx + 23, by + 16 + sway, 4, 3);
+      } else if (crest?.shape === 'pennant') {
+        ctx.clearRect(bx + 24, by + 12 + sway, 3, 4);
+      }
+      ctx.restore();
+
+      const sx = bx + 16;
+      const sy = by - 8;
+      const factionTag = sh.factionName ? `[${sh.factionName}] ` : '';
+      const label = `★ ${factionTag}${sh.name}`;
       ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
-      const tw = Math.max(68, ctx.measureText(label).width + 14);
-      ctx.fillStyle = 'rgba(13, 15, 20, 0.88)';
-      ctx.fillRect(Math.round(sx - tw / 2), Math.round(sy - 12), Math.round(tw), 15);
-      ctx.strokeStyle = '#cfa16b';
+      const tw = Math.max(76, ctx.measureText(label).width + 16);
+      ctx.fillStyle = 'rgba(13, 15, 20, 0.9)';
+      ctx.fillRect(Math.round(sx - tw / 2), Math.round(sy - 13), Math.round(tw), 16);
+      ctx.strokeStyle = secondary;
       ctx.lineWidth = 1;
-      ctx.strokeRect(Math.round(sx - tw / 2), Math.round(sy - 12), Math.round(tw), 15);
+      ctx.strokeRect(Math.round(sx - tw / 2), Math.round(sy - 13), Math.round(tw), 16);
       ctx.fillStyle = '#f7d66d';
       ctx.textAlign = 'center';
-      ctx.fillText(label, sx, sy - 1);
+      ctx.fillText(label, sx, sy - 2);
     }
   }
 

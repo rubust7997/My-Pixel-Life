@@ -122,7 +122,7 @@ export function ClassSkillTreePanel({
 
   const spentPoints = useMemo(
     () => (isOwnTree ? getSpentTalentPoints(character, viewedSpecId) : 0),
-    [character, isOwnTree, viewedSpecId]
+    [character.classTalents, isOwnTree, viewedSpecId]
   );
   const earnedPoints = useMemo(
     () => getTotalEarnedTalentPoints(character.stats.level, Boolean(playerSpecId)),
@@ -130,14 +130,14 @@ export function ClassSkillTreePanel({
   );
   const availablePoints = useMemo(
     () => getAvailableTalentPoints(character),
-    [character]
+    [character.stats.level, character.specializedClass, character.classTalents]
   );
   const respecCost = getTalentRespecCost(character.talentRespecCount ?? 0);
   const nextMilestone = getNextTalentMilestone(character.stats.level);
 
   const playerBonuses = useMemo(
     () => aggregateClassTalentBonuses(character),
-    [character]
+    [character.specializedClass, character.classTalents]
   );
   const passiveSummaryLines = useMemo(
     () => (isOwnTree ? summarizePassiveBonuses(playerBonuses) : []),
@@ -147,7 +147,7 @@ export function ClassSkillTreePanel({
   const selectedRank = isOwnTree ? getTalentRank(character, selectedNode.id) : 0;
   const learnStatus = useMemo(
     () => getTalentLearnStatus(character, selectedNode.id),
-    [character, selectedNode.id]
+    [character.stats.level, character.specializedClass, character.classTalents, selectedNode.id]
   );
 
   const selectedCooldown =

@@ -137,6 +137,7 @@ const WALKABLE_SURFACE_TILES = new Set<TileType>([
   'gate_open',
   'stairs_up',
   'stairs_down',
+  'dock_plank',
 ]);
 
 const ROAD_TILES = new Set<TileType>(['dirt_path', 'cobble_path', 'snow_path']);
@@ -148,11 +149,14 @@ const ROAD_TILES = new Set<TileType>(['dirt_path', 'cobble_path', 'snow_path']);
  */
 const LOWLAND_FORCED_TILES = new Set<TileType>([
   'water',
+  'deep_ocean',
   'ice_sheet',
   'marsh',
   'frost_marsh',
   'peat_bog',
   'wood_bridge',
+  'dock_plank',
+  'mooring_post',
   'trench',
   'irrigated_trench',
   'region_gate',
@@ -337,7 +341,7 @@ export function buildSmoothedChunkElevation(
 }
 
 function isWaterOrIce(tile: TileType): boolean {
-  return tile === 'water' || tile === 'ice_sheet';
+  return tile === 'water' || tile === 'deep_ocean' || tile === 'ice_sheet';
 }
 
 function getDirOffset(dir: CliffDir): [number, number] {

@@ -14,12 +14,24 @@ export type MinimapMarkerKind =
   | 'npc'
   | 'enemy'
   | 'stair'
-  | 'gate';
+  | 'gate'
+  | 'boat';
 
 export interface MinimapMarker {
   tx: number;
   ty: number;
   kind: MinimapMarkerKind;
+  label?: string;
+  accentColor?: string;
+}
+
+export interface MinimapClaimZone {
+  minTx: number;
+  minTy: number;
+  maxTx: number;
+  maxTy: number;
+  primaryColor: string;
+  secondaryColor: string;
   label?: string;
 }
 
@@ -41,6 +53,7 @@ export interface MinimapSnapshot {
   colors: string[];
   markers: MinimapMarker[];
   bearings: MinimapBearing[];
+  claimZones?: MinimapClaimZone[];
   playerFacingAngle: number;
 }
 
@@ -75,8 +88,14 @@ function getBaseMinimapTileColor(
   zoneKind: 'overworld' | 'interior' | 'dungeon'
 ): string {
   switch (tile) {
+    case 'deep_ocean':
+      return '#113754';
     case 'water':
       return '#225878';
+    case 'dock_plank':
+      return '#9c6b3d';
+    case 'mooring_post':
+      return '#5c3c22';
     case 'trench':
       return '#335261';
     case 'irrigated_trench':
@@ -229,6 +248,7 @@ const MARKER_STYLE: Record<MinimapMarkerKind, { color: string; size: number; str
   crypt: { color: '#c484f5', size: 4, stroke: '#170c22' },
   stair: { color: '#c484f5', size: 4, stroke: '#170c22' },
   gate: { color: '#5ce1f5', size: 5, stroke: '#0c1c24' },
+  boat: { color: '#f3d9a4', size: 4, stroke: '#1b1106' },
   chest: { color: '#f5d97e', size: 3, stroke: '#181105' },
   caravan: { color: '#e6b15c', size: 4, stroke: '#181006' },
   colonist: { color: '#6fd6a8', size: 3 },
@@ -241,7 +261,7 @@ export function drawMinimapCanvas(
   snapshot: MinimapSnapshot,
   pixelSize: number
 ) {
-  const { gridSize, radius, centerTx, centerTy, colors, markers, bearings, playerFacingAngle } = snapshot;
+  const { gridSize, radius, centerTx, centerTy, colors, markers, bearings, claimZones, playerFacingAngle } = snapshot;
   const cell = pixelSize / Math.max(1, gridSize);
 
   ctx.imageSmoothingEnabled = false;
@@ -258,6 +278,26 @@ export function drawMinimapCanvas(
       const cw = Math.max(1, nextPx - px);
       ctx.fillStyle = colors[row * gridSize + col] ?? '#221c15';
       ctx.fillRect(px, py, cw, ch);
+    }
+  }
+
+  // Draw claimed player-faction territory polygons
+  if (claimZones && claimZones.length > 0 && snapshot.zoneKind === 'overworld') {
+    for (const cz of claimZones) {
+      const x0 = (cz.minTx - centerTx + radius) * cell;
+      const y0 = (cz.minTy - centerTy + radius) * cell;
+      const w = (cz.maxTx - cz.minTx + 1) * cell;
+      const h = (cz.maxTy - cz.minTy + 1) * cell;
+      ctx.save();
+      ctx.globalAlpha = 0.16;
+      ctx.fillStyle = cz.primaryColor || '#b8322f';
+      ctx.fillRect(x0, y0, w, h);
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = cz.secondaryColor || '#f2c96d';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 2]);
+      ctx.strokeRect(x0, y0, w, h);
+      ctx.restore();
     }
   }
 
@@ -279,7 +319,7 @@ export function drawMinimapCanvas(
       ctx.fillStyle = style.stroke;
       ctx.fillRect(cx - half - 1, cy - half - 1, style.size + 2, style.size + 2);
     }
-    ctx.fillStyle = style.color;
+    ctx.fillStyle = m.accentColor || style.color;
     ctx.fillRect(cx - half, cy - half, style.size, style.size);
   }
 

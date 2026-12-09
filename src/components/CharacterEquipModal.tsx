@@ -180,7 +180,7 @@ export function CharacterEquipModal({
   const isAnimal = isAnimalRace(character.race);
   const availableTalentPoints = useMemo(
     () => (isAnimal ? 0 : getAvailableTalentPoints(character)),
-    [isAnimal, character]
+    [isAnimal, character.stats.level, character.specializedClass, character.classTalents]
   );
   const animalSkills = useMemo(
     () => (isAnimal ? getAnimalSkillsForRace(character.race) : []),
@@ -247,7 +247,10 @@ export function CharacterEquipModal({
       ? character.ownedBackpacks
       : (['satchel'] as BackpackId[]);
 
-  const totalWeight = useMemo(() => getTotalCarriedWeight(character), [character]);
+  const totalWeight = useMemo(
+    () => getTotalCarriedWeight(character),
+    [character.inventory, character.weapons, character.shields, character.armors]
+  );
   const effMight = effectiveStats.might ?? character.stats.might;
   const effAgility = effectiveStats.agility ?? character.stats.agility;
   const carryCapacity = getCarryCapacity(

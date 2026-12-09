@@ -1,4 +1,5 @@
 import { isLanguageStudyItem } from '../engine/languages';
+import { isBoatInventoryItemId } from '../engine/strongholdFactions';
 import { useEffect, useMemo, useState } from 'react';
 import {
   X,
@@ -295,6 +296,7 @@ function renderEntryIcon(entry: WowBagEntry, size = 28) {
 
 function isUsableItem(item?: InventoryItem, race: RaceId = 'human'): boolean {
   if (!item) return false;
+  if (isBoatInventoryItemId(item.id)) return true;
   if (item.unlocksRecipeIds && item.unlocksRecipeIds.length > 0) return true;
   if (isLanguageStudyItem(item.id)) return true;
   const dietEval = evaluateFoodForRace(race, item.id);
@@ -311,6 +313,7 @@ function isUsableItem(item?: InventoryItem, race: RaceId = 'human'): boolean {
 
 function getUseVerbForItem(item?: InventoryItem, race: RaceId = 'human'): string {
   if (!item) return 'Use';
+  if (isBoatInventoryItemId(item.id)) return 'Launch';
   if (item.unlocksRecipeIds?.length || isLanguageStudyItem(item.id)) return 'Study';
   if (race === 'skeleton' && (item.id === 'bone_shard' || item.id === 'shadow_herb' || item.id === 'phoenix_ash')) {
     return 'Mend';
@@ -339,8 +342,23 @@ export function WowBagBar({
   onToggleAllBags,
   onToggleBag,
 }: WowBagBarProps) {
-  const entries = useMemo(() => collectUnequippedBagEntries(character), [character]);
-  const bags = useMemo(() => buildBagDescriptors(character, entries.length), [character, entries.length]);
+  const entries = useMemo(
+    () => collectUnequippedBagEntries(character),
+    [
+      character.inventory,
+      character.weapons,
+      character.shields,
+      character.armors,
+      character.equippedWeaponId,
+      character.equippedOffhandWeaponId,
+      character.equippedShieldId,
+      character.equippedArmor,
+    ]
+  );
+  const bags = useMemo(
+    () => buildBagDescriptors(character, entries.length),
+    [character.ownedBackpacks, character.equippedBackpackId, entries.length]
+  );
 
   const totalSlots = bags.reduce((s, b) => s + b.slotCount, 0);
   const freeSlots = Math.max(0, totalSlots - entries.length);
@@ -502,8 +520,23 @@ export function WowBagWindows({
     }
   };
 
-  const rawEntries = useMemo(() => collectUnequippedBagEntries(character), [character]);
-  const bags = useMemo(() => buildBagDescriptors(character, rawEntries.length), [character, rawEntries.length]);
+  const rawEntries = useMemo(
+    () => collectUnequippedBagEntries(character),
+    [
+      character.inventory,
+      character.weapons,
+      character.shields,
+      character.armors,
+      character.equippedWeaponId,
+      character.equippedOffhandWeaponId,
+      character.equippedShieldId,
+      character.equippedArmor,
+    ]
+  );
+  const bags = useMemo(
+    () => buildBagDescriptors(character, rawEntries.length),
+    [character.ownedBackpacks, character.equippedBackpackId, rawEntries.length]
+  );
   const ownedBags = useMemo(() => bags.filter((b) => b.id !== null), [bags]);
 
   // Apply custom slot ordering
@@ -530,11 +563,21 @@ export function WowBagWindows({
     [selectedKey, orderedEntries]
   );
 
+  useEffect(() => {
+    if (!selectedEntry) {
+      setConfirmDropKey(null);
+      setShowBindBar(false);
+    }
+  }, [selectedEntry]);
+
   const mainWeapon = character.weapons.find((w) => w.id === character.equippedWeaponId) ?? null;
   const mainIsTwoHanded = isTwoHandedWeapon(mainWeapon);
 
   const totalSlots = ownedBags.reduce((s, b) => s + b.slotCount, 0);
-  const totalWeight = useMemo(() => getTotalCarriedWeight(character), [character]);
+  const totalWeight = useMemo(
+    () => getTotalCarriedWeight(character),
+    [character.inventory, character.weapons, character.shields, character.armors]
+  );
   const carryCapacity = getCarryCapacity(might, character.equippedBackpackId, carryBonus);
   const overEncumbered = totalWeight > carryCapacity;
 
@@ -722,7 +765,10 @@ export function WowBagWindows({
     return map;
   }, [ownedBags, orderedEntries]);
 
-  const tooltipEntry = hoveredEntry;
+  const tooltipEntry = useMemo(
+    () => (hoveredEntry ? orderedEntries.find((e) => e.key === hoveredEntry.key) ?? null : null),
+    [hoveredEntry, orderedEntries]
+  );
 
   return (
     <div

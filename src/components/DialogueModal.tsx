@@ -393,9 +393,12 @@ export function DialogueModal({
   const [practiceUses, setPracticeUses] = useState(0);
 
   useEffect(() => {
-    setLocalLanguages(normalizeLanguageMap(character.race, character.languages));
     setPracticeUses(0);
   }, [character.id, npc.id]);
+
+  useEffect(() => {
+    setLocalLanguages(normalizeLanguageMap(character.race, character.languages));
+  }, [character.id, character.race, character.languages]);
 
   const spokenLangId = getNpcSpokenLanguage(npc);
   const spokenLangMeta = LANGUAGE_META[spokenLangId];
