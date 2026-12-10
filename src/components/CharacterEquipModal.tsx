@@ -76,6 +76,7 @@ import {
 import { LayeredHeroIcon, PixelCanvasIcon } from './PixelCanvasIcon';
 import { PixelCornerRivets, PixelFiligreeRule } from './MedievalChrome';
 import { ClassSkillTreePanel } from './ClassSkillTreePanel';
+import { AnimeArmorShowcase } from './AnimeArmorShowcase';
 import { getAvailableTalentPoints } from '../engine/classSkillTrees';
 
 type InspectedTarget =
@@ -646,6 +647,17 @@ export function CharacterEquipModal({
                   ) : (
                     /* Armored Paper-Doll Silhouette */
                     <div className="bg-[#0c0907] border border-[#3a2c1d] p-3.5 flex flex-col items-center gap-3">
+                      <AnimeArmorShowcase
+                        character={character}
+                        armorClass={armorProfile.overallClass}
+                        equippedChest={equippedChest}
+                        equippedHelm={equippedHelm}
+                        equippedWeapon={equippedWeapon}
+                        equippedOffhandWeapon={equippedOffhandWeapon}
+                        equippedShield={equippedShield}
+                        totalDefense={effectiveStats.defense}
+                        classLabel={character.specializedClass ?? detectedClass}
+                      />
                       <div className="flex items-center justify-center gap-3">
                         {renderPaperSlot(
                           'Helm',
@@ -656,10 +668,10 @@ export function CharacterEquipModal({
                           'w-14 h-14'
                         )}
                         <div
-                          title="Live Equipped Paper-Doll Preview"
-                          className="w-16 h-16 bg-[#140f0b] border border-[#5e472d] flex items-center justify-center"
+                          title="Live Equipped Sprite Preview"
+                          className="w-14 h-14 bg-[#140f0b] border border-[#5e472d] flex items-center justify-center"
                         >
-                          <LayeredHeroIcon character={character} size={52} />
+                          <LayeredHeroIcon character={character} size={44} />
                         </div>
                       </div>
 

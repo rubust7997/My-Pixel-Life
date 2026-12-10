@@ -1,13 +1,15 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CharacterGender, RaceId, WeatherType, WorldNPC } from '../types/game';
 import {
-  drawHdNpcPortrait,
   drawHdSceneBackdrop,
   parsePortraitMood,
   PortraitMood,
   resolveSceneBackdropKind,
   SceneBackdropKind,
 } from '../engine/hdPortraits';
+import { resolveAnimePortraitSpec } from '../engine/animePortraitSpecs';
+import { loadAnimePortraitImage, preloadAllAnimePortraits } from './animePortraitAssets';
+import { buildCutoutCanvas, CachedAnimeCutout, renderAnimePortraitFrame } from './animePortraitRenderer';
 
 interface CelestialEmblemProps {
   phase: string;
@@ -145,6 +147,9 @@ export function HdPortraitStage({
 }: HdPortraitStageProps) {
   const backdropRef = useRef<HTMLCanvasElement | null>(null);
   const portraitRef = useRef<HTMLCanvasElement | null>(null);
+  const cutoutRef = useRef<CachedAnimeCutout | null>(null);
+  const [portraitReady, setPortraitReady] = useState(false);
+
   const mood: PortraitMood = parsePortraitMood(moodText);
   const scene: SceneBackdropKind =
     sceneOverride ??
@@ -157,10 +162,65 @@ export function HdPortraitStage({
       biome,
     });
 
+  const animeSpec = useMemo(
+    () =>
+      resolveAnimePortraitSpec({
+        id: npc.id,
+        name: npc.name,
+        spriteKey: npc.spriteKey,
+        occupation: npc.occupation,
+        faction: npc.faction,
+        race: npc.race,
+        gender: npc.gender,
+        guardKind: npc.guardKind,
+        isElder: npc.isElder,
+      }),
+    [
+      npc.id,
+      npc.name,
+      npc.spriteKey,
+      npc.occupation,
+      npc.faction,
+      npc.race,
+      npc.gender,
+      npc.guardKind,
+      npc.isElder,
+    ]
+  );
+
+  useEffect(() => {
+    preloadAllAnimePortraits();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setPortraitReady(false);
+    loadAnimePortraitImage(animeSpec.baseId)
+      .then((img) => {
+        if (!active) return;
+        cutoutRef.current = buildCutoutCanvas(img, animeSpec);
+        setPortraitReady(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        cutoutRef.current = null;
+      });
+    return () => {
+      active = false;
+    };
+  }, [animeSpec]);
+
+  const startMsRef = useRef<number | null>(null);
+  const latestRef = useRef({ mood, speaking, scene, phase, weather, animeSpec, crimsonTint });
+  latestRef.current = { mood, speaking, scene, phase, weather, animeSpec, crimsonTint };
+
   useEffect(() => {
     let rafId = 0;
     let mounted = true;
-    const startMs = performance.now();
+    if (startMsRef.current === null) {
+      startMsRef.current = performance.now();
+    }
+    let lastDrawMs = -1000;
 
     const prefersReduced =
       typeof window !== 'undefined' &&
@@ -168,34 +228,50 @@ export function HdPortraitStage({
 
     const renderFrame = (nowMs: number) => {
       if (!mounted) return;
-      const t = prefersReduced ? 0 : (nowMs - startMs) / 1000;
+      if (prefersReduced || nowMs - lastDrawMs >= 42) {
+        lastDrawMs = nowMs;
+        const t = prefersReduced ? 0 : (nowMs - (startMsRef.current ?? nowMs)) / 1000;
+        const cur = latestRef.current;
 
-      // Natural blinking cycle (~every 3.8s)
-      const blinkMod = t % 3.8;
-      let blinkAmount = 0;
-      if (!prefersReduced && blinkMod > 3.62) {
-        const p = (blinkMod - 3.62) / 0.18;
-        blinkAmount = p < 0.5 ? p * 2 : (1 - p) * 2;
-      }
-
-      const bgCanvas = backdropRef.current;
-      if (bgCanvas) {
-        const bgCtx = bgCanvas.getContext('2d');
-        if (bgCtx) {
-          drawHdSceneBackdrop(bgCtx, bgCanvas.width, bgCanvas.height, {
-            scene,
-            phase,
-            weather,
-            timeSec: t,
-          });
+        // Natural blinking cycle (~every 3.6s)
+        const blinkMod = t % 3.6;
+        let blinkAmount = 0;
+        if (!prefersReduced && blinkMod > 3.42) {
+          const p = (blinkMod - 3.42) / 0.18;
+          blinkAmount = p < 0.5 ? p * 2 : (1 - p) * 2;
         }
-      }
 
-      const pCanvas = portraitRef.current;
-      if (pCanvas) {
-        const pCtx = pCanvas.getContext('2d');
-        if (pCtx) {
-          drawHdNpcPortrait(pCtx, pCanvas.width, pCanvas.height, npc, mood, blinkAmount, t, speaking);
+        const bgCanvas = backdropRef.current;
+        if (bgCanvas) {
+          const bgCtx = bgCanvas.getContext('2d');
+          if (bgCtx) {
+            bgCtx.imageSmoothingEnabled = false;
+            drawHdSceneBackdrop(bgCtx, bgCanvas.width, bgCanvas.height, {
+              scene: cur.scene,
+              phase: cur.phase,
+              weather: cur.weather,
+              timeSec: t,
+            });
+          }
+        }
+
+        const pCanvas = portraitRef.current;
+        const cutout = cutoutRef.current;
+        if (pCanvas && cutout) {
+          const pCtx = pCanvas.getContext('2d');
+          if (pCtx) {
+            pCtx.imageSmoothingEnabled = true;
+            pCtx.imageSmoothingQuality = 'high';
+            renderAnimePortraitFrame(pCtx, pCanvas.width, pCanvas.height, {
+              cutout,
+              spec: cur.animeSpec,
+              mood: cur.mood,
+              blinkAmount,
+              timeSec: t,
+              speaking: cur.speaking,
+              crimsonTint: cur.crimsonTint,
+            });
+          }
         }
       }
 
@@ -209,19 +285,28 @@ export function HdPortraitStage({
       mounted = false;
       cancelAnimationFrame(rafId);
     };
-  }, [npc, mood, speaking, scene, phase, weather]);
+  }, [portraitReady]);
 
   const dayCode = `DAY ${day}`;
   const weatherTooltip = `${season ? `${season} · ` : ''}${phase} · ${weather.replace(/_/g, ' ')}`;
 
   return (
     <div className={`relative w-full overflow-hidden bg-[#080d17] select-none shrink-0 ${heightClassName}`}>
-      {/* Supersampled Anime/RPG Scene Backdrop */}
+      {/* Atmospheric Animated Scene Backdrop */}
       <canvas
         ref={backdropRef}
-        width={960}
-        height={420}
-        className="absolute inset-0 w-full h-full object-cover"
+        width={576}
+        height={270}
+        className="absolute inset-0 w-full h-full object-cover pixelated opacity-80"
+      />
+
+      {/* Subtle central focus vignette so crisp anime character illustration pops off the background */}
+      <div
+        className="absolute inset-0 z-[3] pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(ellipse at 50% 48%, rgba(8, 12, 24, 0.14) 0%, rgba(7, 10, 20, 0.56) 85%)',
+        }}
       />
 
       {crimsonTint && (
@@ -234,13 +319,15 @@ export function HdPortraitStage({
         />
       )}
 
-      {/* Unobstructed High-Resolution Bust Portrait rising right out of the dialogue frame */}
-      <div className="relative z-10 w-full h-full flex items-end justify-center pointer-events-none pt-5">
+      {/* High-Resolution Cel-Shaded Anime Bust + Live Expression Rig */}
+      <div className="relative z-10 w-full h-full flex items-end justify-center pointer-events-none">
         <canvas
           ref={portraitRef}
-          width={640}
-          height={600}
-          className="h-[96%] w-auto max-w-[420px] object-contain drop-shadow-[0_6px_18px_rgba(0,0,0,0.88)]"
+          width={540}
+          height={540}
+          className={`h-full w-auto max-w-full object-contain transition-opacity duration-150 ${
+            portraitReady ? 'opacity-100' : 'opacity-0'
+          }`}
         />
       </div>
 
