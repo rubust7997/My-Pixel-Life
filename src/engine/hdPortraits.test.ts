@@ -46,8 +46,16 @@ function createMockCanvasCtx() {
 test('parsePortraitMood and resolveSceneBackdropKind map NPCs and mood cues accurately', () => {
   assert.equal(parsePortraitMood('fierce challenge'), 'fierce');
   assert.equal(parsePortraitMood('warm welcome'), 'warm');
+  assert.equal(parsePortraitMood('Gentle, Hopeful'), 'warm');
+  assert.equal(parsePortraitMood('Flattered'), 'flirty');
+  assert.equal(parsePortraitMood('Romantic'), 'flirty');
   assert.equal(parsePortraitMood('wary glance'), 'wary');
   assert.equal(parsePortraitMood('shy blush'), 'shy');
+  assert.equal(parsePortraitMood('Flustered'), 'shy');
+  assert.equal(parsePortraitMood('Overjoyed'), 'awestruck');
+  assert.equal(parsePortraitMood('Heartbroken'), 'sad');
+  assert.equal(parsePortraitMood('Hurt, Solemn'), 'sad');
+  assert.equal(parsePortraitMood('Curious, Eager'), 'happy');
   assert.equal(parsePortraitMood(''), 'neutral');
 
   assert.equal(resolveSceneBackdropKind({ faction: 'patron' }), 'sanctum');
@@ -501,7 +509,7 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     race: 'human',
     gender: 'male',
   });
-  assert.equal(aldous.baseId, 'merchant_innkeep');
+  assert.equal(aldous.baseId, 'woodwright_male');
 
   const maren = resolveAnimePortraitSpec({
     id: 'npc_grim_farmer',
@@ -511,7 +519,7 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     race: 'human',
     gender: 'female',
   });
-  assert.equal(maren.baseId, 'maiden_artisan');
+  assert.equal(maren.baseId, 'harvest_maiden');
 
   const lysandra = resolveAnimePortraitSpec({
     id: 'npc_grim_doctor',
@@ -521,7 +529,7 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     race: 'human',
     gender: 'female',
   });
-  assert.equal(lysandra.baseId, 'mystic_female');
+  assert.equal(lysandra.baseId, 'apothecary_female');
 
   const ashMale = resolveAnimePortraitSpec({
     id: 'npc_ash_m',
@@ -532,6 +540,26 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     gender: 'male',
   });
   assert.equal(ashMale.baseId, 'ashborn_male');
+
+  const ashRogue = resolveAnimePortraitSpec({
+    id: 'npc_ash_rogue_f',
+    name: 'Seraphina',
+    spriteKey: 'merchant',
+    occupation: 'tanner',
+    race: 'ashborn',
+    gender: 'female',
+  });
+  assert.equal(ashRogue.baseId, 'ashborn_rogue_female');
+
+  const dwarfFemale = resolveAnimePortraitSpec({
+    id: 'npc_oak_merchant',
+    name: 'Quartermaster Bera',
+    spriteKey: 'merchant',
+    occupation: 'merchant',
+    race: 'dwarf',
+    gender: 'female',
+  });
+  assert.equal(dwarfFemale.baseId, 'dwarf_female');
 
   const elfMale = resolveAnimePortraitSpec({
     id: 'npc_elf_m',
@@ -574,6 +602,17 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
   assert.equal(orcWarrior.baseId, 'orc_warrior');
   assert.equal(orcWarrior.isTusked, true);
 
+  const orcFemale = resolveAnimePortraitSpec({
+    id: 'npc_orc_f',
+    name: 'Urzoga',
+    spriteKey: 'guard',
+    occupation: 'guard',
+    race: 'orc',
+    gender: 'female',
+  });
+  assert.equal(orcFemale.baseId, 'orc_female');
+  assert.equal(orcFemale.isTusked, true);
+
   // Every town NPC gets a unique combined visual signature (base, hues, hair, eyes, eyewear, headgear, props)
   const sampleRoster: Array<Parameters<typeof resolveAnimePortraitSpec>[0]> = [
     { id: 'npc_aurelion', name: 'Aurelion, Ember Patron', spriteKey: 'aurelion', faction: 'patron', occupation: 'elder', race: 'human' },
@@ -583,6 +622,7 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     { id: 'npc_oak_farmer', name: 'Farmer Corin', spriteKey: 'farmer', occupation: 'farmer', race: 'elf' },
     { id: 'npc_oak_carpenter', name: 'Sawyer Fenn', spriteKey: 'artisan', occupation: 'carpenter', race: 'elf' },
     { id: 'npc_oak_tanner', name: 'Tanner Vaelen', spriteKey: 'artisan', occupation: 'tanner', race: 'ashborn' },
+    { id: 'npc_oak_merchant', name: 'Quartermaster Bera', spriteKey: 'merchant', occupation: 'merchant', race: 'dwarf' },
     { id: 'npc_oak_doctor', name: 'Chirurgeon Aldric', spriteKey: 'acolyte', occupation: 'doctor', race: 'human' },
     { id: 'npc_oak_butcher', name: 'Butcher Torvin', spriteKey: 'butcher', occupation: 'butcher', race: 'dwarf' },
     { id: 'npc_oak_hunter', name: 'Ranger Corwin', spriteKey: 'hunter', occupation: 'hunter', race: 'elf' },
@@ -598,22 +638,35 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     { id: 'npc_oak_vill_2', name: 'Sera Weaver', spriteKey: 'merchant', occupation: 'villager', race: 'elf' },
     { id: 'npc_grim_vill_1', name: 'Tomas Wainwright', spriteKey: 'artisan', occupation: 'villager', race: 'human' },
     { id: 'npc_oak_tavernkeeper', name: 'Barkeep Rowan', spriteKey: 'merchant', occupation: 'tavernkeeper', race: 'human' },
-    { id: 'npc_grim_tavernkeeper', name: 'Hostess Maeve', spriteKey: 'merchant', occupation: 'tavernkeeper', race: 'human' },
+    { id: 'npc_grim_tavernkeeper', name: 'Hostess Maeve', spriteKey: 'merchant', occupation: 'tavernkeeper', race: 'human', gender: 'female' },
+    { id: 'npc_oak_brewer', name: 'Brewer Dorin', spriteKey: 'artisan', occupation: 'brewer', race: 'dwarf' },
+    { id: 'npc_grim_beekeeper', name: 'Apiarist Mira', spriteKey: 'farmer', occupation: 'beekeeper', race: 'human', gender: 'female' },
+    { id: 'npc_grim_butcher', name: 'Butcher Harkon', spriteKey: 'butcher', occupation: 'butcher', race: 'human', gender: 'male' },
+    { id: 'npc_human_tracker', name: 'Tracker Corvus', spriteKey: 'hunter', occupation: 'hunter', race: 'human', gender: 'male' },
   ];
   const signatures = new Set<string>();
   for (const n of sampleRoster) {
     const s = resolveAnimePortraitSpec(n);
-    const sig = `${s.variantKey}|${s.eyewear}|${s.faceMark}|${s.headgearOverlay}|${s.propKind}`;
+    assert.ok(s.voiceArchetype, `${n.name} should expose personality voiceArchetype`);
+    const sig = `${s.variantKey}|${s.eyewear}|${s.faceMark}|${s.headgearOverlay}|${s.propKind}|${s.badge}`;
     assert.ok(!signatures.has(sig), `Duplicate portrait signature found for ${n.name}: ${sig}`);
     signatures.add(sig);
   }
 
-  assert.equal(Object.keys(ANIME_BASE_LANDMARKS).length, 18);
+  assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_grim_tavernkeeper')!).baseId, 'tavern_barmaid');
+  assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_grim_beekeeper')!).baseId, 'harvest_maiden');
+  assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_grim_butcher')!).baseId, 'butcher_artisan_male');
+  assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_human_tracker')!).baseId, 'ranger_male');
+
+  assert.equal(Object.keys(ANIME_BASE_LANDMARKS).length, 27);
   for (const [key, lm] of Object.entries(ANIME_BASE_LANDMARKS)) {
     assert.ok(lm.leftEye.x > 0.3 && lm.leftEye.x < 0.5, `${key} leftEye.x out of range`);
     assert.ok(lm.rightEye.x > 0.52 && lm.rightEye.x < 0.7, `${key} rightEye.x out of range`);
-    assert.ok(lm.leftEye.y > 0.2 && lm.leftEye.y < 0.45, `${key} leftEye.y out of range`);
-    assert.ok(lm.mouth.y > lm.leftEye.y && lm.mouth.y < 0.55, `${key} mouth.y out of range`);
+    assert.ok(lm.leftEye.y > 0.2 && lm.leftEye.y < 0.46, `${key} leftEye.y out of range`);
+    assert.ok(lm.leftEye.rx >= 0.024 && lm.leftEye.rx <= 0.052, `${key} leftEye.rx proportional bound`);
+    assert.ok(lm.leftEye.ry >= 0.009 && lm.leftEye.ry <= 0.026, `${key} leftEye.ry proportional bound`);
+    assert.ok(lm.mouth.y > lm.leftEye.y && lm.mouth.y < 0.56, `${key} mouth.y out of range`);
+    assert.ok(lm.mouth.w >= 0.036 && lm.mouth.w <= 0.072, `${key} mouth.w proportional bound`);
     assert.ok(
       lm.outfitShiftMinY >= 0.44 && lm.outfitShiftMinY > lm.mouth.y,
       `${key} outfitShiftMinY (${lm.outfitShiftMinY}) must stay strictly below face/eyes`
@@ -623,6 +676,23 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
       assert.ok(box.xMin >= 0 && box.xMax <= 1 && box.xMin < box.xMax, `${key} invalid protected X bounds`);
       assert.ok(box.yMin >= 0 && box.yMax <= 1 && box.yMin < box.yMax, `${key} invalid protected Y bounds`);
     }
+    if (lm.enclosedBgSeeds) {
+      for (const seed of lm.enclosedBgSeeds) {
+        assert.ok(seed.x > 0 && seed.x < 1 && seed.y > 0 && seed.y < 1, `${key} invalid enclosedBgSeed`);
+      }
+    }
   }
+  // Tiefling overhaul uses cohesive crimson skin tones across all 3 Ashborn bases
+  for (const tieflingKey of ['ashborn_female', 'ashborn_male', 'ashborn_rogue_female'] as const) {
+    const [r, g, b] = ANIME_BASE_LANDMARKS[tieflingKey].skinRgb;
+    assert.ok(r > 170 && r > g + 55 && r > b + 55, `${tieflingKey} should have crimson Tiefling skinRgb`);
+  }
+  assert.equal(ANIME_BASE_LANDMARKS.merchant_innkeep.hasOpenTeethSmile, false);
+  assert.equal(ANIME_BASE_LANDMARKS.craftsman_male.hasBeard, true);
+  assert.equal(ANIME_BASE_LANDMARKS.elder_sage.hasBeard, true);
+  assert.ok(Boolean(ANIME_BASE_LANDMARKS.elf_female.hairGrayBand));
+  assert.ok(Boolean(ANIME_BASE_LANDMARKS.ashborn_female.hairHueRange));
+  assert.ok((ANIME_BASE_LANDMARKS.guild_female.enclosedBgSeeds?.length ?? 0) >= 4);
+  assert.ok((ANIME_BASE_LANDMARKS.maiden_artisan.enclosedBgSeeds?.length ?? 0) >= 2);
 });
 

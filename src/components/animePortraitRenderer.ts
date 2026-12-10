@@ -1,5 +1,5 @@
 import type { AnimePortraitVariantSpec } from '../engine/animePortraitSpecs';
-import type { PortraitMood } from '../engine/hdPortraits';
+import type { PortraitMood, SceneBackdropKind } from '../engine/hdPortraits';
 import type { ArmorClassTier, ArmorDef, ShieldDef, WeaponDef, WeaponMaterial } from '../types/game';
 
 export interface CachedAnimeCutout {
@@ -7,6 +7,18 @@ export interface CachedAnimeCutout {
   sampledLidRgb: readonly [number, number, number];
   sampledChinRgb: readonly [number, number, number];
 }
+
+export type PortraitPoseHint =
+  | 'idle'
+  | 'flirty'
+  | 'romantic'
+  | 'intimate'
+  | 'shy'
+  | 'duel'
+  | 'greeting'
+  | 'proud'
+  | 'wares'
+  | 'wary';
 
 const cutoutVariantCache = new Map<string, CachedAnimeCutout>();
 const MAX_CACHED_VARIANTS = 64;
@@ -58,44 +70,62 @@ function isHueInRange(h: number, range: readonly [number, number]): boolean {
   return h >= minD || h <= maxD;
 }
 
-function sampleRegionRgb(
+/**
+ * Samples true local skin pixels across safe cheek/forehead anchor points,
+ * filtering out dark hair bangs, ink outlines, collars, and bright sclera/highlights
+ * by staying within Euclidean color distance of the calibrated base skinRgb.
+ */
+function sampleSkinTone(
   data: Uint8ClampedArray,
   w: number,
   h: number,
-  nx: number,
-  ny: number,
-  fallback: readonly [number, number, number]
+  points: ReadonlyArray<{ x: number; y: number }>,
+  targetSkinRgb: readonly [number, number, number],
+  maxDist = 72
 ): readonly [number, number, number] {
-  const cx = Math.round(nx * w);
-  const cy = Math.round(ny * h);
   let rSum = 0;
   let gSum = 0;
   let bSum = 0;
   let count = 0;
-  for (let dy = -4; dy <= 4; dy++) {
-    for (let dx = -4; dx <= 4; dx++) {
-      const px = cx + dx;
-      const py = cy + dy;
-      if (px < 0 || px >= w || py < 0 || py >= h) continue;
-      const p = (py * w + px) * 4;
-      if (data[p + 3] < 200) continue;
-      const luma = (data[p] + data[p + 1] + data[p + 2]) / 3;
-      // Exclude dark ink lines and pure white highlights
-      if (luma < 75 || luma > 246) continue;
-      rSum += data[p];
-      gSum += data[p + 1];
-      bSum += data[p + 2];
-      count++;
+  const maxDistSq = maxDist * maxDist;
+  const targetIsWarm = targetSkinRgb[0] - targetSkinRgb[2] >= 18;
+
+  for (const pt of points) {
+    const cx = Math.round(pt.x * w);
+    const cy = Math.round(pt.y * h);
+    for (let dy = -5; dy <= 5; dy++) {
+      for (let dx = -5; dx <= 5; dx++) {
+        const px = cx + dx;
+        const py = cy + dy;
+        if (px < 0 || px >= w || py < 0 || py >= h) continue;
+        const p = (py * w + px) * 4;
+        if (data[p + 3] < 200) continue;
+        const r = data[p];
+        const g = data[p + 1];
+        const b = data[p + 2];
+        const luma = (r + g + b) / 3;
+        if (luma < 65 || luma > 246) continue;
+        if (targetIsWarm && r - b < 10) continue;
+        const dr = r - targetSkinRgb[0];
+        const dg = g - targetSkinRgb[1];
+        const db = b - targetSkinRgb[2];
+        if (dr * dr + dg * dg + db * db > maxDistSq) continue;
+        rSum += r;
+        gSum += g;
+        bSum += b;
+        count++;
+      }
     }
   }
-  if (count === 0) return fallback;
+
+  if (count === 0) return targetSkinRgb;
   return [Math.round(rSum / count), Math.round(gSum / count), Math.round(bSum / count)];
 }
 
 /**
- * Flood-fills both perimeter studio #FFFFFF AND enclosed exterior pure-white background pockets
- * (e.g. inside curved horns, ahoge loops, and hair-to-arm gaps) while protecting interior white
- * clothing, eye whites, scars, and tusks via calibrated normalized masks.
+ * Flood-fills perimeter studio #FFFFFF AND exact calibrated enclosed background pockets
+ * (e.g. hair/horn gaps listed in `spec.landmarks.enclosedBgSeeds`) while never eating
+ * interior white blouses, puffed sleeves, plate speculars, or open-mouth smiles.
  */
 export function buildCutoutCanvas(
   img: HTMLImageElement,
@@ -119,23 +149,34 @@ export function buildCutoutCanvas(
   const imgData = ctx.getImageData(0, 0, targetW, targetH);
   const data = imgData.data;
   const total = targetW * targetH;
+  const lm = spec.landmarks;
 
-  // Sample exact local skin colors before any outfit processing
-  const sampledLidRgb = sampleRegionRgb(
+  // Sample true upper-eyelid & local lip/chin skin colors directly adjacent to calibrated eye/mouth landmarks
+  const sampledLidRgb = sampleSkinTone(
     data,
     targetW,
     targetH,
-    (spec.landmarks.leftEye.x + spec.landmarks.rightEye.x) * 0.5,
-    spec.landmarks.leftEye.y - spec.landmarks.leftEye.ry * 0.3,
-    spec.landmarks.skinRgb
+    [
+      { x: lm.leftEye.x, y: lm.leftEye.y - lm.leftEye.ry * 1.9 },
+      { x: lm.rightEye.x, y: lm.rightEye.y - lm.rightEye.ry * 1.9 },
+      { x: lm.leftCheek.x, y: lm.leftCheek.y - 0.012 },
+      { x: lm.rightCheek.x, y: lm.rightCheek.y - 0.012 },
+    ],
+    lm.skinRgb,
+    58
   );
-  const sampledChinRgb = sampleRegionRgb(
+  const sampledChinRgb = sampleSkinTone(
     data,
     targetW,
     targetH,
-    spec.landmarks.mouth.x,
-    spec.landmarks.mouth.y + 0.02,
-    spec.landmarks.skinRgb
+    [
+      { x: lm.mouth.x - lm.mouth.w * 0.56, y: lm.mouth.y - 0.008 },
+      { x: lm.mouth.x + lm.mouth.w * 0.56, y: lm.mouth.y - 0.008 },
+      { x: lm.mouth.x, y: lm.mouth.y + 0.016 },
+      { x: lm.leftCheek.x + 0.02, y: lm.mouth.y - 0.01 },
+    ],
+    lm.skinRgb,
+    lm.hasBeard ? 105 : 64
   );
 
   // 1. Exterior BFS Flood-Fill from perimeter pixels matching flat studio white
@@ -144,18 +185,19 @@ export function buildCutoutCanvas(
   let head = 0;
   let tail = 0;
 
-  const isBgWhite = (idx: number): boolean => {
+  const isBgWhite = (idx: number, minThresh = 224, maxSpread = 28): boolean => {
     const p = idx * 4;
+    if (data[p + 3] === 0) return false;
     const r = data[p];
     const g = data[p + 1];
     const b = data[p + 2];
     const min = r < g ? (r < b ? r : b) : g < b ? g : b;
     const max = r > g ? (r > b ? r : b) : g > b ? g : b;
-    return min >= 224 && max - min <= 28;
+    return min >= minThresh && max - min <= maxSpread;
   };
 
   const tryEnqueue = (idx: number) => {
-    if (!visited[idx] && isBgWhite(idx)) {
+    if (!visited[idx] && isBgWhite(idx, 224, 28)) {
       visited[idx] = 1;
       queue[tail++] = idx;
     }
@@ -181,50 +223,45 @@ export function buildCutoutCanvas(
     if (y + 1 < targetH) tryEnqueue(idx + targetW);
   }
 
-  // 2. Clean enclosed flat-white exterior pockets (e.g., horn loops, hair-arm gaps) outside protected garment/eye masks
-  const isProtected = (nx: number, ny: number): boolean => {
-    for (const box of spec.landmarks.protectedWhiteBoxes) {
-      if (nx >= box.xMin && nx <= box.xMax && ny >= box.yMin && ny <= box.yMax) {
-        return true;
+  // 2. Targeted BFS strictly from calibrated enclosedBgSeeds (e.g. hair-arm gaps & horn loops)
+  if (lm.enclosedBgSeeds && lm.enclosedBgSeeds.length > 0) {
+    const pocketVisited = new Uint8Array(total);
+    const compQueue = new Int32Array(total);
+    const maxPocketPixels = Math.round(total * 0.08);
+
+    for (const seed of lm.enclosedBgSeeds) {
+      const sx = Math.round(seed.x * targetW);
+      const sy = Math.round(seed.y * targetH);
+      let startIdx = -1;
+      let bestDistSq = 9999;
+
+      for (let dy = -12; dy <= 12; dy++) {
+        for (let dx = -12; dx <= 12; dx++) {
+          const px = sx + dx;
+          const py = sy + dy;
+          if (px < 1 || px >= targetW - 1 || py < 1 || py >= targetH - 1) continue;
+          const idx = py * targetW + px;
+          if (!pocketVisited[idx] && isBgWhite(idx, 232, 20)) {
+            const d2 = dx * dx + dy * dy;
+            if (d2 < bestDistSq) {
+              bestDistSq = d2;
+              startIdx = idx;
+            }
+          }
+        }
       }
-    }
-    return false;
-  };
 
-  const isPureFlatWhite = (idx: number): boolean => {
-    const p = idx * 4;
-    if (data[p + 3] === 0) return false;
-    const r = data[p];
-    const g = data[p + 1];
-    const b = data[p + 2];
-    const min = r < g ? (r < b ? r : b) : g < b ? g : b;
-    const max = r > g ? (r > b ? r : b) : g > b ? g : b;
-    return min >= 242 && max - min <= 14;
-  };
-
-  const pocketVisited = new Uint8Array(total);
-  const compQueue = new Int32Array(total);
-  for (let y = 1; y < targetH - 1; y++) {
-    const ny = y / targetH;
-    for (let x = 1; x < targetW - 1; x++) {
-      const idx = y * targetW + x;
-      if (pocketVisited[idx] || !isPureFlatWhite(idx)) continue;
-      const nx = x / targetW;
-      if (isProtected(nx, ny)) continue;
+      if (startIdx < 0) continue;
 
       let cHead = 0;
       let cTail = 0;
-      let touchesProtected = false;
-      pocketVisited[idx] = 1;
-      compQueue[cTail++] = idx;
+      pocketVisited[startIdx] = 1;
+      compQueue[cTail++] = startIdx;
 
-      while (cHead < cTail) {
+      while (cHead < cTail && cTail < maxPocketPixels) {
         const cur = compQueue[cHead++];
         const cx = cur % targetW;
         const cy = (cur - cx) / targetW;
-        if (isProtected(cx / targetW, cy / targetH)) {
-          touchesProtected = true;
-        }
         const neighbors = [
           cx > 0 ? cur - 1 : -1,
           cx + 1 < targetW ? cur + 1 : -1,
@@ -232,14 +269,16 @@ export function buildCutoutCanvas(
           cy + 1 < targetH ? cur + targetW : -1,
         ];
         for (const nIdx of neighbors) {
-          if (nIdx >= 0 && !pocketVisited[nIdx] && isPureFlatWhite(nIdx)) {
+          if (nIdx >= 0 && !pocketVisited[nIdx] && isBgWhite(nIdx, 230, 22)) {
             pocketVisited[nIdx] = 1;
             compQueue[cTail++] = nIdx;
+            if (cTail >= maxPocketPixels) break;
           }
         }
       }
 
-      if (!touchesProtected && cTail >= 22) {
+      // Apply only if component stayed cleanly bounded (did not leak into garments)
+      if (cTail < maxPocketPixels) {
         for (let i = 0; i < cTail; i++) {
           data[compQueue[i] * 4 + 3] = 0;
         }
@@ -247,10 +286,11 @@ export function buildCutoutCanvas(
     }
   }
 
-  // 3. Soft 1px anti-halo edge feathering + dark lineart fringe decontamination
+  // 3. 2-Pass Halo Decontamination & Smooth Anti-Aliased Edge Feathering
   const origAlpha = new Uint8Array(total);
   for (let i = 0; i < total; i++) origAlpha[i] = data[i * 4 + 3];
 
+  const isEdgeRing = new Uint8Array(total);
   for (let y = 1; y < targetH - 1; y++) {
     for (let x = 1; x < targetW - 1; x++) {
       const idx = y * targetW + x;
@@ -259,8 +299,43 @@ export function buildCutoutCanvas(
         origAlpha[idx - 1] === 0 ||
         origAlpha[idx + 1] === 0 ||
         origAlpha[idx - targetW] === 0 ||
-        origAlpha[idx + targetW] === 0;
-      if (!borderTouched) continue;
+        origAlpha[idx + targetW] === 0 ||
+        origAlpha[idx - targetW - 1] === 0 ||
+        origAlpha[idx - targetW + 1] === 0 ||
+        origAlpha[idx + targetW - 1] === 0 ||
+        origAlpha[idx + targetW + 1] === 0;
+      if (borderTouched) isEdgeRing[idx] = 1;
+    }
+  }
+
+  for (let y = 1; y < targetH - 1; y++) {
+    for (let x = 1; x < targetW - 1; x++) {
+      const idx = y * targetW + x;
+      if (!isEdgeRing[idx]) continue;
+
+      // Sample solid interior neighbors to pull grey JPEG fringe toward the real ink/hair color
+      let ir = 0;
+      let ig = 0;
+      let ib = 0;
+      let ic = 0;
+      for (const nIdx of [
+        idx - 1,
+        idx + 1,
+        idx - targetW,
+        idx + targetW,
+        idx - targetW - 1,
+        idx - targetW + 1,
+        idx + targetW - 1,
+        idx + targetW + 1,
+      ]) {
+        if (origAlpha[nIdx] > 0 && !isEdgeRing[nIdx]) {
+          const np = nIdx * 4;
+          ir += data[np];
+          ig += data[np + 1];
+          ib += data[np + 2];
+          ic++;
+        }
+      }
 
       const p = idx * 4;
       const r = data[p];
@@ -268,23 +343,64 @@ export function buildCutoutCanvas(
       const b = data[p + 2];
       const luma = (r + g + b) / 3;
       const spread = Math.max(r, g, b) - Math.min(r, g, b);
-      if (luma > 165 && spread < 36) {
-        const keep = Math.max(0.06, (238 - luma) / 76);
+
+      if (luma > 142 && spread < 42) {
+        const keep = Math.max(0.06, Math.min(0.92, (236 - luma) / 96));
         data[p + 3] = Math.round(255 * keep);
-        data[p] = Math.round(r * 0.62);
-        data[p + 1] = Math.round(g * 0.62);
-        data[p + 2] = Math.round(b * 0.62);
+        if (ic > 0) {
+          const avgR = ir / ic;
+          const avgG = ig / ic;
+          const avgB = ib / ic;
+          data[p] = Math.round(r * 0.34 + avgR * 0.66);
+          data[p + 1] = Math.round(g * 0.34 + avgG * 0.66);
+          data[p + 2] = Math.round(b * 0.34 + avgB * 0.66);
+        } else {
+          data[p] = Math.round(r * 0.56);
+          data[p + 1] = Math.round(g * 0.56);
+          data[p + 2] = Math.round(b * 0.56);
+        }
       } else if (luma > 120) {
-        data[p + 3] = 215;
+        data[p + 3] = 220;
+        if (ic > 0) {
+          data[p] = Math.round(r * 0.72 + (ir / ic) * 0.28);
+          data[p + 1] = Math.round(g * 0.72 + (ig / ic) * 0.28);
+          data[p + 2] = Math.round(b * 0.72 + (ib / ic) * 0.28);
+        }
+      }
+    }
+  }
+
+  // Pass 2: soft outer 2nd-pixel de-fringe on flat pale JPEG bleed
+  for (let y = 2; y < targetH - 2; y++) {
+    for (let x = 2; x < targetW - 2; x++) {
+      const idx = y * targetW + x;
+      if (origAlpha[idx] === 0 || isEdgeRing[idx]) continue;
+      const nearEdge =
+        isEdgeRing[idx - 1] ||
+        isEdgeRing[idx + 1] ||
+        isEdgeRing[idx - targetW] ||
+        isEdgeRing[idx + targetW];
+      if (!nearEdge) continue;
+      const p = idx * 4;
+      const r = data[p];
+      const g = data[p + 1];
+      const b = data[p + 2];
+      const luma = (r + g + b) / 3;
+      const spread = Math.max(r, g, b) - Math.min(r, g, b);
+      if (luma > 208 && spread < 24) {
+        data[p + 3] = 205;
+        data[p] = Math.round(r * 0.84);
+        data[p + 1] = Math.round(g * 0.84);
+        data[p + 2] = Math.round(b * 0.84);
       }
     }
   }
 
   // 4. Selective outfit color tinting strictly below head/eyes (never shifts eye color or face)
-  const hueRange = spec.landmarks.outfitHueRange;
+  const hueRange = lm.outfitHueRange;
   if (spec.outfitHueShiftDeg !== 0 && hueRange) {
-    const minSat = spec.landmarks.outfitMinSat;
-    const minY = Math.round(spec.landmarks.outfitShiftMinY * targetH);
+    const minSat = lm.outfitMinSat;
+    const minY = Math.round(lm.outfitShiftMinY * targetH);
     const shift = spec.outfitHueShiftDeg;
     for (let y = minY; y < targetH; y++) {
       for (let x = 0; x < targetW; x++) {
@@ -302,14 +418,14 @@ export function buildCutoutCanvas(
   }
 
   // 5. Per-NPC Hair Color Variation (strictly outside central face/eye oval)
-  const faceCenterX = (spec.landmarks.leftEye.x + spec.landmarks.rightEye.x) * 0.5;
-  const faceMidY = (spec.landmarks.leftEye.y + spec.landmarks.mouth.y) * 0.5;
-  const hairHueRange = spec.landmarks.hairHueRange;
-  const hairGrayBand = spec.landmarks.hairGrayBand;
+  const faceCenterX = (lm.leftEye.x + lm.rightEye.x) * 0.5;
+  const faceMidY = (lm.leftEye.y + lm.mouth.y) * 0.5;
+  const hairHueRange = lm.hairHueRange;
+  const hairGrayBand = lm.hairGrayBand;
 
   if (spec.hairHueShiftDeg !== 0 && hairHueRange) {
-    const maxY = Math.round((spec.landmarks.hairMaxY ?? 0.52) * targetH);
-    const minSat = spec.landmarks.hairMinSat ?? 0.36;
+    const maxY = Math.round((lm.hairMaxY ?? 0.52) * targetH);
+    const minSat = lm.hairMinSat ?? 0.36;
     const shift = spec.hairHueShiftDeg;
     for (let y = 0; y < maxY; y++) {
       const ny = y / targetH;
@@ -319,7 +435,7 @@ export function buildCutoutCanvas(
         const nx = x / targetW;
         const dx = (nx - faceCenterX) / 0.125;
         const dy = (ny - faceMidY) / 0.11;
-        if (dx * dx + dy * dy < 1 && ny > spec.landmarks.foreheadTopY + 0.02) continue;
+        if (dx * dx + dy * dy < 1 && ny > lm.foreheadTopY + 0.02) continue;
         const [h, s, l] = rgbToHsl(data[p], data[p + 1], data[p + 2]);
         if (s >= minSat && l > 0.12 && l < 0.88 && isHueInRange(h, hairHueRange)) {
           const [nr, ng, nb] = hslToRgb(h + shift, Math.min(0.86, s * 0.96), l);
@@ -339,7 +455,7 @@ export function buildCutoutCanvas(
         const nx = x / targetW;
         const dx = (nx - faceCenterX) / 0.145;
         const dy = (ny - faceMidY) / 0.12;
-        if (dx * dx + dy * dy < 1 && ny > spec.landmarks.foreheadTopY + 0.01) continue;
+        if (dx * dx + dy * dy < 1 && ny > lm.foreheadTopY + 0.01) continue;
         const luma = (data[p] + data[p + 1] + data[p + 2]) / 3;
         if (luma < hairGrayBand.lMin || luma > hairGrayBand.lMax) continue;
         const [, s, l] = rgbToHsl(data[p], data[p + 1], data[p + 2]);
@@ -355,7 +471,7 @@ export function buildCutoutCanvas(
 
   // 6. Per-NPC Iris Color Tinting strictly inside calibrated left/right eye bounds (never touches sclera or ink)
   if (spec.eyeIrisHueDeg >= 0) {
-    for (const eye of [spec.landmarks.leftEye, spec.landmarks.rightEye]) {
+    for (const eye of [lm.leftEye, lm.rightEye]) {
       const cx = eye.x * targetW;
       const cy = eye.y * targetH;
       const rx = eye.rx * targetW * 0.78;
@@ -372,10 +488,9 @@ export function buildCutoutCanvas(
           const p = (y * targetW + x) * 4;
           if (data[p + 3] < 120) continue;
           const [, s, l] = rgbToHsl(data[p], data[p + 1], data[p + 2]);
-          // Skip crisp black pupil/lash lines and white sclera highlights
-          if (l < 0.16 || l > 0.78) continue;
+          if (l < 0.16 || l > 0.76) continue;
           if (s < 0.16 && l > 0.62) continue;
-          const [nr, ng, nb] = hslToRgb(spec.eyeIrisHueDeg, Math.max(0.48, Math.min(0.85, s + 0.25)), l);
+          const [nr, ng, nb] = hslToRgb(spec.eyeIrisHueDeg, Math.max(0.48, Math.min(0.85, s + 0.24)), l);
           data[p] = nr;
           data[p + 1] = ng;
           data[p + 2] = nb;
@@ -425,6 +540,26 @@ function drawFourPointStar(
   ctx.restore();
 }
 
+function drawAnimeHeart(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, fill: string, stroke?: string) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.moveTo(0, size * 0.38);
+  ctx.bezierCurveTo(-size * 0.55, -size * 0.1, -size * 0.95, -size * 0.58, -size * 0.48, -size * 0.88);
+  ctx.bezierCurveTo(-size * 0.16, -size * 1.06, 0, -size * 0.72, 0, -size * 0.58);
+  ctx.bezierCurveTo(0, -size * 0.72, size * 0.16, -size * 1.06, size * 0.48, -size * 0.88);
+  ctx.bezierCurveTo(size * 0.95, -size * 0.58, size * 0.55, -size * 0.1, 0, size * 0.38);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = Math.max(1, size * 0.12);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawAnimeAngerVein(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, pulse: number) {
   ctx.save();
   ctx.translate(x, y);
@@ -435,11 +570,11 @@ function drawAnimeAngerVein(ctx: CanvasRenderingContext2D, x: number, y: number,
     ctx.beginPath();
     ctx.moveTo(-7, -14);
     ctx.quadraticCurveTo(-3, -3, -14, -7);
-    ctx.lineWidth = 4.5;
+    ctx.lineWidth = 4.2;
     ctx.lineCap = 'round';
     ctx.strokeStyle = '#24121a';
     ctx.stroke();
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 2.4;
     ctx.strokeStyle = '#ff4b5c';
     ctx.stroke();
     ctx.restore();
@@ -465,7 +600,7 @@ function drawAnimeSweatdrop(ctx: CanvasRenderingContext2D, x: number, y: number,
   grad.addColorStop(1, '#318ce7');
   ctx.fillStyle = grad;
   ctx.fill();
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.5;
   ctx.strokeStyle = '#1b2b4a';
   ctx.stroke();
   ctx.beginPath();
@@ -483,6 +618,37 @@ export interface RenderAnimePortraitOptions {
   timeSec: number;
   speaking: boolean;
   crimsonTint: boolean;
+  poseHint?: PortraitPoseHint;
+  relationship?: {
+    status?: string;
+    affinity?: number;
+    romance?: number;
+    married?: boolean;
+  };
+  npcState?: {
+    introduced?: boolean;
+    fluencyPct?: number;
+    hpPct?: number;
+  };
+  scene?: SceneBackdropKind;
+  phase?: string;
+  weather?: string;
+}
+
+function getSceneRimRgb(
+  scene?: SceneBackdropKind,
+  phase?: string,
+  weather?: string,
+  crimsonTint?: boolean
+): [number, number, number] {
+  if (crimsonTint || weather === 'blood_moon') return [232, 62, 68];
+  const p = (phase ?? '').toLowerCase();
+  if (scene === 'tavern' || scene === 'smithy') return [255, 168, 86];
+  if (scene === 'sanctum') return [255, 206, 98];
+  if (scene === 'apothecary') return [164, 128, 255];
+  if (p.includes('night') || p.includes('midnight')) return [132, 174, 245];
+  if (p.includes('dusk') || p.includes('evening')) return [245, 148, 92];
+  return [226, 232, 245];
 }
 
 export function renderAnimePortraitFrame(
@@ -491,7 +657,21 @@ export function renderAnimePortraitFrame(
   canvasH: number,
   opts: RenderAnimePortraitOptions
 ) {
-  const { cutout, spec, mood, blinkAmount, timeSec, speaking, crimsonTint } = opts;
+  const {
+    cutout,
+    spec,
+    mood,
+    blinkAmount,
+    timeSec,
+    speaking,
+    crimsonTint,
+    poseHint = 'idle',
+    relationship,
+    npcState,
+    scene,
+    phase,
+    weather,
+  } = opts;
   const lm = spec.landmarks;
   ctx.clearRect(0, 0, canvasW, canvasH);
 
@@ -499,26 +679,98 @@ export function renderAnimePortraitFrame(
   const imgH = cutout.canvas.height;
   if (imgW === 0 || imgH === 0) return;
 
+  const romanceLevel = relationship?.romance ?? 0;
+  const affinityLevel = relationship?.affinity ?? 0;
+  const isMarried = Boolean(relationship?.married);
+  const isFlirtyPose =
+    poseHint === 'flirty' ||
+    poseHint === 'romantic' ||
+    poseHint === 'intimate' ||
+    mood === 'flirty' ||
+    ((mood === 'warm' || mood === 'shy') && (romanceLevel >= 25 || isMarried));
+  const isGuarded =
+    poseHint === 'wary' ||
+    mood === 'wary' ||
+    (npcState?.introduced === false && affinityLevel < 10 && !spec.isPatron);
+  const isDuelPose = poseHint === 'duel' || mood === 'fierce' || crimsonTint;
+  const isHurtOrWounded = (npcState?.hpPct !== undefined && npcState.hpPct < 45) || mood === 'sad';
+
   const scale = (canvasH * lm.frameScale) / imgH;
   const drawW = imgW * scale;
   const drawH = imgH * scale;
   const drawX = (canvasW - drawW) * 0.5;
   const drawY = canvasH * lm.headMarginTop;
 
-  const breath = Math.sin(timeSec * 2.15) * 2.2;
-  const swayX = Math.sin(timeSec * 1.05) * 1.3;
+  // Expressive pose body-language & idle breathing
+  const breath = Math.sin(timeSec * 2.1) * 2.0;
+  const swayX = Math.sin(timeSec * 1.05) * (isFlirtyPose ? 1.8 : 1.15);
   const angryShakeX =
-    mood === 'angry' || mood === 'fierce' ? Math.sin(timeSec * 28) * 1.1 : 0;
-  const speakBounceY = speaking ? Math.abs(Math.sin(timeSec * 11)) * -1.4 : 0;
+    mood === 'angry' || isDuelPose ? Math.sin(timeSec * 28) * 1.05 : 0;
+  const speakBounceY = speaking ? Math.abs(Math.sin(timeSec * 10.5)) * -1.3 : 0;
   const startledBounceY = mood === 'startled' ? Math.sin(timeSec * 14) * -2.2 : 0;
-  const scalePulse = speaking ? 1.012 : 1 + Math.sin(timeSec * 2.15) * 0.004;
 
-  // Ambient aura behind character cutout
+  let poseScale = 1 + Math.sin(timeSec * 2.1) * 0.004;
+  let tiltRad = 0;
+  let shiftX = 0;
+
+  // Personality-driven resting stance nuance
+  if (poseHint === 'idle' && mood === 'neutral') {
+    if (spec.voiceArchetype === 'witty_rogue') {
+      tiltRad = 0.014;
+      shiftX = 1.2;
+    } else if (spec.voiceArchetype === 'shy_dreamer') {
+      tiltRad = -0.016;
+      poseScale -= 0.008;
+      shiftX = -1.5;
+    } else if (spec.voiceArchetype === 'gruff_veteran' || spec.voiceArchetype === 'stoic_warden') {
+      poseScale += 0.014;
+    } else if (spec.voiceArchetype === 'warm_hearth' || spec.voiceArchetype === 'boisterous_merry') {
+      poseScale += 0.006;
+      tiltRad = 0.008 * Math.sin(timeSec * 1.1);
+    }
+  }
+
+  if (poseHint === 'intimate') {
+    poseScale = 1.058;
+    tiltRad = 0.056 + Math.sin(timeSec * 1.4) * 0.012;
+  } else if (isFlirtyPose) {
+    poseScale = 1.044;
+    tiltRad = 0.046 + Math.sin(timeSec * 1.55) * 0.014;
+    shiftX = 2.5;
+  } else if (poseHint === 'shy' || mood === 'shy') {
+    poseScale = 0.986;
+    tiltRad = -0.042 + Math.sin(timeSec * 2.1) * 0.009;
+    shiftX = -3;
+  } else if (isDuelPose) {
+    poseScale = 1.056;
+    tiltRad = -0.026;
+  } else if (poseHint === 'proud') {
+    poseScale = 1.024;
+    tiltRad = 0.016 * Math.sin(timeSec * 1.2);
+  } else if (poseHint === 'wares') {
+    poseScale = 1.015;
+    tiltRad = -0.016;
+  } else if (isGuarded) {
+    poseScale = 0.976;
+    tiltRad = -0.03;
+    shiftX = -4;
+  }
+  if (speaking) poseScale += 0.008;
+
+  // Ambient aura & scene-matched rim backdrop behind character
+  const [rimR, rimG, rimB] = getSceneRimRgb(scene, phase, weather, crimsonTint);
   ctx.save();
   const auraCenterX = canvasW * 0.5;
   const auraCenterY = canvasH * 0.44;
   if (spec.auraKind === 'patron_solar') {
-    const haloGrad = ctx.createRadialGradient(auraCenterX, auraCenterY * 0.72, 16, auraCenterX, auraCenterY * 0.72, canvasH * 0.48);
+    const haloGrad = ctx.createRadialGradient(
+      auraCenterX,
+      auraCenterY * 0.72,
+      16,
+      auraCenterX,
+      auraCenterY * 0.72,
+      canvasH * 0.48
+    );
     haloGrad.addColorStop(0, 'rgba(255, 224, 120, 0.54)');
     haloGrad.addColorStop(0.5, 'rgba(255, 145, 45, 0.24)');
     haloGrad.addColorStop(1, 'rgba(255, 110, 20, 0)');
@@ -528,8 +780,8 @@ export function renderAnimePortraitFrame(
     ctx.save();
     ctx.translate(auraCenterX, canvasH * 0.34);
     ctx.rotate(timeSec * 0.18);
-    ctx.strokeStyle = 'rgba(255, 214, 102, 0.58)';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(255, 214, 102, 0.56)';
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.arc(0, 0, canvasH * 0.28, 0, Math.PI * 2);
     ctx.stroke();
@@ -538,39 +790,42 @@ export function renderAnimePortraitFrame(
     ctx.arc(0, 0, canvasH * 0.32, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
-  } else if (spec.auraKind !== 'none' || crimsonTint) {
-    const tintCol =
-      crimsonTint || mood === 'angry' || mood === 'fierce'
-        ? 'rgba(220, 48, 56, 0.22)'
+  } else {
+    const auraColor = isFlirtyPose
+      ? 'rgba(255, 122, 168, 0.24)'
+      : isDuelPose || mood === 'angry'
+        ? 'rgba(220, 48, 56, 0.24)'
         : spec.auraKind === 'arcane_rune'
           ? 'rgba(154, 108, 255, 0.2)'
           : spec.auraKind === 'sylvan_petals'
-            ? 'rgba(128, 224, 152, 0.16)'
-            : 'rgba(255, 178, 92, 0.18)';
-    const g = ctx.createRadialGradient(auraCenterX, auraCenterY, 20, auraCenterX, auraCenterY, canvasH * 0.52);
-    g.addColorStop(0, tintCol);
+            ? 'rgba(128, 224, 152, 0.17)'
+            : `rgba(${rimR}, ${rimG}, ${rimB}, 0.18)`;
+    const g = ctx.createRadialGradient(auraCenterX, auraCenterY, 22, auraCenterX, auraCenterY, canvasH * 0.52);
+    g.addColorStop(0, auraColor);
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, canvasW, canvasH);
   }
   ctx.restore();
 
-  // Unified transform matrix matching cutout + facial expression rig 1:1
+  // Unified transform matrix matching cutout + facial expression rig 1:1 around bust lower pivot
   ctx.save();
   ctx.translate(
-    canvasW * 0.5 + swayX + angryShakeX,
+    canvasW * 0.5 + swayX + angryShakeX + shiftX,
     canvasH + breath + speakBounceY + startledBounceY
   );
-  ctx.scale(scalePulse, scalePulse);
+  ctx.rotate(tiltRad);
+  ctx.scale(poseScale, poseScale);
   ctx.translate(-canvasW * 0.5, -canvasH);
 
   ctx.save();
-  ctx.shadowColor =
-    mood === 'angry' || mood === 'fierce' || crimsonTint
+  ctx.shadowColor = isFlirtyPose
+    ? 'rgba(225, 86, 134, 0.42)'
+    : isDuelPose || mood === 'angry'
       ? 'rgba(210, 40, 50, 0.65)'
-      : 'rgba(0, 0, 0, 0.68)';
-  ctx.shadowBlur = 18;
-  ctx.shadowOffsetY = 4;
+      : `rgba(${Math.round(rimR * 0.3)}, ${Math.round(rimG * 0.3)}, ${Math.round(rimB * 0.3)}, 0.72)`;
+  ctx.shadowBlur = isFlirtyPose ? 22 : 16;
+  ctx.shadowOffsetY = 3;
   ctx.drawImage(cutout.canvas, drawX, drawY, drawW, drawH);
   ctx.restore();
 
@@ -579,20 +834,43 @@ export function renderAnimePortraitFrame(
   const [lr, lg, lb] = cutout.sampledLidRgb;
   const [cr, cg, cb] = cutout.sampledChinRgb;
   const skinLid = `rgb(${lr}, ${lg}, ${lb})`;
-  const skinLidShade = `rgb(${Math.round(lr * 0.86)}, ${Math.round(lg * 0.8)}, ${Math.round(lb * 0.78)})`;
-  const skinChin = `rgb(${cr}, ${cg}, ${cb})`;
+  const skinLidShade = `rgb(${Math.round(lr * 0.87)}, ${Math.round(lg * 0.81)}, ${Math.round(lb * 0.79)})`;
 
-  /* ---------- 1. CHEEK BLUSH ---------- */
-  if ((mood === 'shy' || mood === 'warm' || mood === 'happy' || mood === 'awestruck') && !spec.isTusked) {
-    const intensity = mood === 'shy' ? 0.5 : mood === 'happy' ? 0.34 : 0.22;
+  /* ---------- 1. NATURAL ANIME CHEEK BLUSH ---------- */
+  const isShyDreamer = spec.voiceArchetype === 'shy_dreamer';
+  const showBlush =
+    (isFlirtyPose ||
+      mood === 'shy' ||
+      mood === 'warm' ||
+      mood === 'happy' ||
+      mood === 'awestruck' ||
+      (mood === 'neutral' && isShyDreamer && spec.gender === 'female') ||
+      romanceLevel >= 25 ||
+      isMarried) &&
+    !spec.isTusked &&
+    !spec.isGoblinMasked;
+
+  if (showBlush) {
+    const blushIntensity = isFlirtyPose
+      ? 0.52
+      : mood === 'shy'
+        ? 0.48
+        : mood === 'happy'
+          ? 0.3
+          : isMarried || romanceLevel >= 40
+            ? 0.36
+            : mood === 'neutral' && isShyDreamer
+              ? 0.18
+              : 0.22;
     for (const cheek of [lm.leftCheek, lm.rightCheek]) {
       const cx = lx(cheek.x);
       const cy = ly(cheek.y);
-      const rx = drawW * 0.045;
-      const ry = drawH * 0.017;
+      const rx = drawW * 0.044;
+      const ry = drawH * 0.016;
       const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, rx);
-      grad.addColorStop(0, `rgba(246, 98, 128, ${intensity})`);
-      grad.addColorStop(1, 'rgba(246, 98, 128, 0)');
+      grad.addColorStop(0, `rgba(246, 96, 132, ${blushIntensity})`);
+      grad.addColorStop(0.65, `rgba(246, 96, 132, ${blushIntensity * 0.42})`);
+      grad.addColorStop(1, 'rgba(246, 96, 132, 0)');
       ctx.save();
       ctx.translate(cx, cy);
       ctx.scale(1, ry / rx);
@@ -602,16 +880,16 @@ export function renderAnimePortraitFrame(
       ctx.fill();
       ctx.restore();
 
-      if (mood === 'shy' || mood === 'happy') {
+      if (mood === 'shy' || isFlirtyPose) {
         ctx.save();
-        ctx.strokeStyle = `rgba(232, 72, 108, ${mood === 'shy' ? 0.72 : 0.44})`;
-        ctx.lineWidth = Math.max(1.2, drawW * 0.004);
+        ctx.strokeStyle = 'rgba(232, 72, 112, 0.44)';
+        ctx.lineWidth = Math.max(1.0, drawW * 0.0028);
         ctx.lineCap = 'round';
-        for (const ox of [-0.013, 0, 0.013]) {
+        for (const ox of [-0.011, 0, 0.011]) {
           const hx = cx + ox * drawW;
           ctx.beginPath();
-          ctx.moveTo(hx - drawW * 0.0055, cy + drawH * 0.0075);
-          ctx.lineTo(hx + drawW * 0.0055, cy - drawH * 0.0075);
+          ctx.moveTo(hx - drawW * 0.004, cy + drawH * 0.005);
+          ctx.lineTo(hx + drawW * 0.004, cy - drawH * 0.005);
           ctx.stroke();
         }
         ctx.restore();
@@ -619,46 +897,44 @@ export function renderAnimePortraitFrame(
     }
   }
 
-  /* ---------- 2. FOREHEAD GLOOM / FIERCE SHADOW ---------- */
+  /* ---------- 2. FOREHEAD GLOOM / FIERCE LIGHTING ---------- */
   const faceW = drawW * 0.24;
   const faceX = lx((lm.leftEye.x + lm.rightEye.x) * 0.5);
   const topY = ly(lm.foreheadTopY);
-  if (mood === 'sad' || mood === 'wary') {
-    const gloomGrad = ctx.createLinearGradient(0, topY - drawH * 0.04, 0, ly(lm.leftEye.y + 0.025));
-    gloomGrad.addColorStop(0, 'rgba(18, 28, 62, 0.52)');
-    gloomGrad.addColorStop(0.65, 'rgba(24, 38, 80, 0.24)');
+  if (mood === 'sad' || isGuarded) {
+    const gloomGrad = ctx.createLinearGradient(0, topY - drawH * 0.03, 0, ly(lm.leftEye.y + 0.02));
+    gloomGrad.addColorStop(0, 'rgba(18, 28, 62, 0.38)');
+    gloomGrad.addColorStop(0.65, 'rgba(24, 38, 80, 0.16)');
     gloomGrad.addColorStop(1, 'rgba(24, 38, 80, 0)');
     ctx.save();
     ctx.beginPath();
-    ctx.ellipse(faceX, topY + drawH * 0.03, faceW * 0.52, drawH * 0.075, 0, 0, Math.PI * 2);
+    ctx.ellipse(faceX, topY + drawH * 0.025, faceW * 0.48, drawH * 0.068, 0, 0, Math.PI * 2);
     ctx.clip();
     ctx.fillStyle = gloomGrad;
-    ctx.fillRect(faceX - faceW, topY - drawH * 0.06, faceW * 2, drawH * 0.16);
-    ctx.strokeStyle = 'rgba(22, 34, 72, 0.4)';
-    ctx.lineWidth = Math.max(1.1, drawW * 0.0032);
-    for (let i = -3; i <= 3; i++) {
-      const gx = faceX + i * drawW * 0.025;
-      ctx.beginPath();
-      ctx.moveTo(gx, topY - drawH * 0.03);
-      ctx.lineTo(gx, topY + drawH * 0.052);
-      ctx.stroke();
-    }
+    ctx.fillRect(faceX - faceW, topY - drawH * 0.05, faceW * 2, drawH * 0.14);
     ctx.restore();
-  } else if (mood === 'angry' || mood === 'fierce') {
-    const furyGrad = ctx.createLinearGradient(0, topY, 0, ly(lm.leftEye.y + 0.015));
-    furyGrad.addColorStop(0, 'rgba(62, 12, 20, 0.34)');
+  } else if (mood === 'angry' || isDuelPose) {
+    const furyGrad = ctx.createLinearGradient(0, topY, 0, ly(lm.leftEye.y + 0.012));
+    furyGrad.addColorStop(0, 'rgba(62, 12, 20, 0.28)');
     furyGrad.addColorStop(1, 'rgba(62, 12, 20, 0)');
     ctx.save();
     ctx.beginPath();
-    ctx.ellipse(faceX, topY + drawH * 0.03, faceW * 0.5, drawH * 0.068, 0, 0, Math.PI * 2);
+    ctx.ellipse(faceX, topY + drawH * 0.026, faceW * 0.48, drawH * 0.062, 0, 0, Math.PI * 2);
     ctx.fillStyle = furyGrad;
     ctx.fill();
     ctx.restore();
   }
 
-  /* ---------- 3. BLINKING & EYE EXPRESSIONS ---------- */
-  const joyBlink = mood === 'happy' && !spec.isTusked && Math.sin(timeSec * 1.9) > 0.72;
-  const closeAmt = joyBlink ? 1 : blinkAmount;
+  /* ---------- 3. PROGRESSIVE ANIME BLINKING, WINKS & EYE EXPRESSIONS ---------- */
+  const joyBlink = (mood === 'happy' || poseHint === 'greeting') && !spec.isTusked && Math.sin(timeSec * 1.9) > 0.78;
+  const playWinkRight = isFlirtyPose && !spec.isTusked && !spec.isGoblinMasked && Math.sin(timeSec * 1.15) > 0.86;
+  const isPersonalityFocused =
+    mood === 'neutral' && (spec.voiceArchetype === 'gruff_veteran' || spec.voiceArchetype === 'stoic_warden');
+  const isPersonalityWarm =
+    mood === 'neutral' &&
+    (spec.voiceArchetype === 'warm_hearth' ||
+      spec.voiceArchetype === 'boisterous_merry' ||
+      spec.voiceArchetype === 'witty_rogue');
 
   for (const [eye, side] of [
     [lm.leftEye, -1],
@@ -668,226 +944,367 @@ export function renderAnimePortraitFrame(
     const ey = ly(eye.y);
     const erx = drawW * eye.rx;
     const ery = drawH * eye.ry;
+    const lashWidth = Math.max(1.4, Math.min(erx * 0.17, ery * 0.44 + drawW * 0.0024));
+    const isRightWink = side === 1 && playWinkRight;
+    const closeAmt = joyBlink || isRightWink ? 1 : blinkAmount;
 
-    if (closeAmt > 0.22) {
+    if (closeAmt > 0.16) {
+      // Opaque upper-to-lower progressive anime eyelid curtain matched to exact eye scale
       ctx.save();
       ctx.beginPath();
-      ctx.ellipse(ex, ey, erx * 0.98, ery * 1.05, 0, 0, Math.PI * 2);
-      const lidGrad = ctx.createLinearGradient(ex, ey - ery, ex, ey + ery);
+      ctx.ellipse(ex, ey, erx * 1.09, ery * 1.24, 0, 0, Math.PI * 2);
+      ctx.clip();
+
+      const clipTop = ey - ery * 1.26;
+      const curtainBottom = clipTop + closeAmt * (ery * 2.52);
+      const lidGrad = ctx.createLinearGradient(ex, clipTop, ex, curtainBottom + 1.5);
       lidGrad.addColorStop(0, skinLidShade);
       lidGrad.addColorStop(0.55, skinLid);
       lidGrad.addColorStop(1, skinLid);
-      ctx.fillStyle = lidGrad;
-      ctx.fill();
 
-      ctx.strokeStyle = '#1b141e';
-      ctx.lineWidth = Math.max(2, drawW * 0.0075);
+      ctx.globalAlpha = closeAmt >= 0.72 ? 1 : Math.min(1, 0.8 + closeAmt * 0.25);
+      ctx.fillStyle = lidGrad;
+      ctx.fillRect(ex - erx * 1.18, clipTop - 1, erx * 2.36, curtainBottom - clipTop + 2);
+
+      // Subtle upper eyelid fold line near socket crest
+      if (closeAmt > 0.55) {
+        ctx.globalAlpha = 0.28;
+        ctx.strokeStyle = skinLidShade;
+        ctx.lineWidth = Math.max(1, lashWidth * 0.55);
+        ctx.beginPath();
+        ctx.moveTo(ex - erx * 0.68, ey - ery * 0.44);
+        ctx.quadraticCurveTo(ex, ey - ery * 0.66, ex + erx * 0.68, ey - ery * 0.44);
+        ctx.stroke();
+      }
+
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#18111c';
+      ctx.lineWidth = lashWidth;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      if (joyBlink) {
-        ctx.moveTo(ex - erx * 0.88, ey + ery * 0.14);
-        ctx.quadraticCurveTo(ex, ey - ery * 0.7, ex + erx * 0.88, ey + ery * 0.14);
+      if (joyBlink || isRightWink) {
+        const arcY = ey + ery * 0.08;
+        ctx.moveTo(ex - erx * 0.86, arcY + ery * 0.08);
+        ctx.quadraticCurveTo(ex, arcY - ery * 0.64, ex + erx * 0.86, arcY + ery * 0.08);
       } else {
-        const drop = closeAmt * ery * 0.42;
-        ctx.moveTo(ex - erx * 0.9, ey);
-        ctx.quadraticCurveTo(ex, ey + drop, ex + erx * 0.9, ey);
+        const lineY = Math.min(ey + ery * 0.5, curtainBottom - 1.2);
+        const curveDip = closeAmt * ery * 0.3;
+        ctx.moveTo(ex - erx * 0.88, lineY - curveDip * 0.42);
+        ctx.quadraticCurveTo(ex, lineY + curveDip * 0.52, ex + erx * 0.88, lineY - curveDip * 0.42);
       }
       ctx.stroke();
       ctx.restore();
-    } else if (mood === 'angry' || mood === 'fierce') {
+    } else if (isFlirtyPose) {
+      // Soft dreamy upper-lid warmth + delicate upper-corner sparkle inside iris (never cuts mid-iris)
       ctx.save();
-      ctx.strokeStyle = '#1d131a';
-      ctx.lineWidth = Math.max(2.1, drawW * 0.0075);
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, erx * 1.04, ery * 1.12, 0, 0, Math.PI * 2);
+      ctx.clip();
+      const halfLidGrad = ctx.createLinearGradient(ex, ey - ery * 1.14, ex, ey - ery * 0.26);
+      halfLidGrad.addColorStop(0, `rgba(${lr}, ${lg}, ${lb}, 0.72)`);
+      halfLidGrad.addColorStop(1, `rgba(${lr}, ${lg}, ${lb}, 0)`);
+      ctx.fillStyle = halfLidGrad;
+      ctx.fillRect(ex - erx * 1.08, ey - ery * 1.16, erx * 2.16, ery * 0.92);
+      ctx.strokeStyle = 'rgba(24, 15, 28, 0.82)';
+      ctx.lineWidth = lashWidth * 0.86;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(ex - side * erx * 0.98, ey - ery * 1.65);
-      ctx.lineTo(ex + side * erx * 0.9, ey - ery * 1.1);
+      ctx.moveTo(ex - erx * 0.84, ey - ery * 0.78);
+      ctx.quadraticCurveTo(ex, ey - ery * 0.96, ex + erx * 0.84, ey - ery * 0.74);
       ctx.stroke();
       ctx.restore();
-    } else if (mood === 'sad' || mood === 'wary') {
+
+      drawFourPointStar(ctx, ex - erx * 0.26, ey - ery * 0.16, erx * 0.14, 'rgba(255, 246, 250, 0.9)');
+    } else if (mood === 'angry' || isDuelPose) {
+      // Angled upper-lid brow shadow scaled proportionally to eye size
       ctx.save();
-      ctx.strokeStyle = '#1d1624';
-      ctx.lineWidth = Math.max(1.8, drawW * 0.006);
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, erx * 1.06, ery * 1.16, 0, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillStyle = `rgba(${Math.round(lr * 0.86)}, ${Math.round(lg * 0.78)}, ${Math.round(lb * 0.76)}, 0.82)`;
+      ctx.beginPath();
+      ctx.moveTo(ex - side * erx * 1.08, ey - ery * 1.24);
+      ctx.lineTo(ex + side * erx * 1.08, ey - ery * 0.28);
+      ctx.lineTo(ex + side * erx * 1.08, ey - ery * 1.32);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#1b1118';
+      ctx.lineWidth = lashWidth;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(ex - side * erx * 0.85, ey - ery * 1.25);
-      ctx.lineTo(ex + side * erx * 0.85, ey - ery * 1.68);
+      ctx.moveTo(ex - side * erx * 0.88, ey - ery * 0.94);
+      ctx.lineTo(ex + side * erx * 0.88, ey - ery * 0.36);
       ctx.stroke();
+      ctx.restore();
+    } else if (mood === 'sad' || isGuarded) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(29, 22, 36, 0.74)';
+      ctx.lineWidth = lashWidth * 0.88;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ex - side * erx * 0.82, ey - ery * 0.78);
+      ctx.lineTo(ex + side * erx * 0.82, ey - ery * 1.04);
+      ctx.stroke();
+      if (mood === 'sad') {
+        ctx.strokeStyle = 'rgba(218, 242, 255, 0.52)';
+        ctx.lineWidth = Math.max(1.1, lashWidth * 0.7);
+        ctx.beginPath();
+        ctx.arc(ex, ey + ery * 0.72, erx * 0.54, 0.25, Math.PI - 0.25);
+        ctx.stroke();
+      }
       ctx.restore();
     } else if (mood === 'awestruck' || mood === 'startled') {
-      drawFourPointStar(ctx, ex - erx * 0.34, ey - ery * 0.34, drawW * 0.014, '#ffffff');
+      drawFourPointStar(ctx, ex - erx * 0.26, ey - ery * 0.18, erx * 0.16, 'rgba(255, 255, 255, 0.92)');
+    } else if (isPersonalityFocused) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, erx * 1.02, ery * 1.06, 0, 0, Math.PI * 2);
+      ctx.clip();
+      const focusGrad = ctx.createLinearGradient(ex, ey - ery * 1.08, ex, ey - ery * 0.26);
+      focusGrad.addColorStop(0, `rgba(${Math.round(lr * 0.78)}, ${Math.round(lg * 0.72)}, ${Math.round(lb * 0.7)}, 0.44)`);
+      focusGrad.addColorStop(1, `rgba(${lr}, ${lg}, ${lb}, 0)`);
+      ctx.fillStyle = focusGrad;
+      ctx.fillRect(ex - erx * 1.04, ey - ery * 1.1, erx * 2.08, ery * 0.78);
+      ctx.restore();
+    } else if (isPersonalityWarm) {
+      drawFourPointStar(ctx, ex - erx * 0.25, ey - ery * 0.16, erx * 0.12, 'rgba(255, 252, 242, 0.76)');
     }
   }
 
-  /* ---------- 4. SPEAKING LIP-SYNC & MOOD MOUTH ---------- */
+  /* ---------- 4. PROPORTIONALLY SCALED LIP-SYNC & MOOD MOUTH ---------- */
   if (!spec.isGoblinMasked && !spec.isTusked) {
     const mx = lx(lm.mouth.x);
     const my = ly(lm.mouth.y);
     const mw = drawW * lm.mouth.w;
-    const lipOsc = speaking ? Math.max(0, Math.sin(timeSec * 22)) : 0;
+    const strokeW = Math.max(1.0, mw * 0.048);
+    const maxOpenH = Math.min(mw * 0.29, drawH * 0.0155);
 
-    if (speaking && lipOsc > 0.25) {
-      const mh = Math.max(3, drawH * 0.02 * lipOsc);
+    const coverMouthSoftly = (rx: number, ry: number, offsetY = 0, alphaCore = 0.92) => {
       ctx.save();
-      ctx.fillStyle = skinChin;
+      ctx.translate(mx, my + offsetY);
+      ctx.scale(1, Math.max(0.22, ry / Math.max(1, rx)));
+      const maskGrad = ctx.createRadialGradient(0, 0, rx * 0.16, 0, 0, rx);
+      const mr = lm.hasBeard ? Math.round(cr * 0.86) : cr;
+      const mg = lm.hasBeard ? Math.round(cg * 0.84) : cg;
+      const mb = lm.hasBeard ? Math.round(cb * 0.84) : cb;
+      maskGrad.addColorStop(0, `rgba(${mr}, ${mg}, ${mb}, ${alphaCore})`);
+      maskGrad.addColorStop(0.68, `rgba(${mr}, ${mg}, ${mb}, ${alphaCore * 0.72})`);
+      maskGrad.addColorStop(1, `rgba(${mr}, ${mg}, ${mb}, 0)`);
+      ctx.fillStyle = maskGrad;
       ctx.beginPath();
-      ctx.ellipse(mx, my, mw * 0.56, mh * 0.82, 0, 0, Math.PI * 2);
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
       ctx.fill();
-
-      ctx.beginPath();
-      ctx.moveTo(mx - mw * 0.45, my - mh * 0.2);
-      ctx.quadraticCurveTo(mx, my - mh * 0.52, mx + mw * 0.45, my - mh * 0.2);
-      ctx.quadraticCurveTo(mx, my + mh * 1.1, mx - mw * 0.45, my - mh * 0.2);
-      ctx.closePath();
-      ctx.fillStyle = '#5a1724';
-      ctx.fill();
-
-      ctx.save();
-      ctx.clip();
-      ctx.fillStyle = '#e06d7c';
-      ctx.beginPath();
-      ctx.ellipse(mx, my + mh * 0.62, mw * 0.32, mh * 0.48, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#fff9f5';
-      ctx.fillRect(mx - mw * 0.32, my - mh * 0.52, mw * 0.64, mh * 0.34);
       ctx.restore();
+    };
 
-      ctx.strokeStyle = '#24141c';
-      ctx.lineWidth = Math.max(1.3, drawW * 0.004);
-      ctx.stroke();
-      ctx.restore();
-    } else if (mood === 'angry' || mood === 'fierce' || mood === 'sad') {
+    if (speaking) {
+      // Natural organic anime syllable cadence scaled strictly to this portrait's native mouth width (mw)
+      const speechWave = Math.max(
+        0,
+        0.48 + 0.36 * Math.sin(timeSec * 19.5) + 0.2 * Math.sin(timeSec * 31.3)
+      );
+      const openAmt = Math.min(1, speechWave);
+
+      if (openAmt > 0.24) {
+        const mh = Math.max(mw * 0.09, maxOpenH * openAmt);
+        coverMouthSoftly(
+          mw * (lm.hasBeard ? 0.48 : 0.54),
+          Math.max(mh * 1.08, mw * 0.20),
+          mh * 0.12,
+          lm.hasOpenTeethSmile ? 0.72 : 0.92
+        );
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(mx - mw * 0.38, my - mh * 0.08);
+        ctx.quadraticCurveTo(mx, my - mh * 0.30, mx + mw * 0.38, my - mh * 0.08);
+        ctx.quadraticCurveTo(mx, my + mh * 0.92, mx - mw * 0.38, my - mh * 0.08);
+        ctx.closePath();
+        ctx.fillStyle = spec.race === 'ashborn' ? '#4b0f21' : '#5e1727';
+        ctx.fill();
+
+        if (openAmt > 0.48) {
+          ctx.save();
+          ctx.clip();
+          ctx.fillStyle = spec.race === 'ashborn' ? '#cf5b72' : '#e26c7c';
+          ctx.beginPath();
+          ctx.ellipse(mx, my + mh * 0.56, mw * 0.24, mh * 0.38, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255, 248, 244, 0.90)';
+          ctx.beginPath();
+          ctx.ellipse(mx, my - mh * 0.16, mw * 0.26, mh * 0.22, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        ctx.strokeStyle = 'rgba(34, 16, 24, 0.88)';
+        ctx.lineWidth = strokeW;
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        // Brief parted relaxed mouth frame between syllables
+        coverMouthSoftly(mw * 0.48, mw * 0.18, 0, 0.55);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(40, 18, 26, 0.84)';
+        ctx.lineWidth = strokeW;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(mx - mw * 0.34, my);
+        ctx.quadraticCurveTo(mx, my + mw * 0.055, mx + mw * 0.34, my);
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else if (mood === 'angry' || mood === 'fierce' || mood === 'sad' || isGuarded) {
+      if (!lm.hasOpenTeethSmile) {
+        coverMouthSoftly(mw * 0.50, mw * 0.19, 0, 0.85);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(36, 20, 28, 0.88)';
+        ctx.lineWidth = strokeW * 1.05;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(mx - mw * 0.36, my + mw * 0.055);
+        ctx.quadraticCurveTo(mx, my - mw * 0.085, mx + mw * 0.36, my + mw * 0.055);
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else if (isFlirtyPose && spec.gender === 'female') {
+      // Subtle glossy lower-lip shimmer scaled to native mouth size
       ctx.save();
-      ctx.fillStyle = skinChin;
+      ctx.fillStyle = 'rgba(255, 226, 236, 0.46)';
       ctx.beginPath();
-      ctx.ellipse(mx, my, mw * 0.6, drawH * 0.01, 0, 0, Math.PI * 2);
+      ctx.ellipse(mx + mw * 0.06, my + mw * 0.07, mw * 0.13, mw * 0.045, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#24141c';
-      ctx.lineWidth = Math.max(1.5, drawW * 0.0046);
+      ctx.restore();
+    } else if (mood === 'neutral' && spec.voiceArchetype === 'witty_rogue' && !lm.hasOpenTeethSmile) {
+      // Confident micro-smirk corner accent
+      ctx.save();
+      ctx.strokeStyle = 'rgba(42, 22, 30, 0.72)';
+      ctx.lineWidth = Math.max(0.9, strokeW * 0.75);
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(mx - mw * 0.4, my + drawH * 0.004);
-      ctx.quadraticCurveTo(mx, my - drawH * 0.006, mx + mw * 0.4, my + drawH * 0.004);
+      ctx.moveTo(mx + mw * 0.22, my + mw * 0.01);
+      ctx.quadraticCurveTo(mx + mw * 0.36, my - mw * 0.02, mx + mw * 0.44, my - mw * 0.06);
       ctx.stroke();
       ctx.restore();
     }
   }
 
-  /* ---------- 5. BESPOKE ANIME FACE MARKS, EYEWEAR, HEADGEAR & EXPRESSION OVERLAYS ---------- */
+  /* ---------- 5. BESPOKE ANIME FACE MARKS, EYEWEAR & EXPRESSION ACCENTS ---------- */
   const headCenterX = lx((lm.leftEye.x + lm.rightEye.x) * 0.5);
   const browY = ly(lm.foreheadTopY);
 
-  // Face marks (scars, soot, rune, freckles)
+  // Subtle painted face marks (scars, soot, rune, freckles)
   if (spec.faceMark === 'cheek_scar' || spec.faceMark === 'brow_scar') {
     const sx = spec.faceMark === 'cheek_scar' ? lx(lm.rightCheek.x) : lx(lm.leftEye.x - lm.leftEye.rx * 0.3);
     const sy = spec.faceMark === 'cheek_scar' ? ly(lm.rightCheek.y) : ly(lm.leftEye.y - lm.leftEye.ry * 1.4);
     ctx.save();
+    ctx.globalAlpha = 0.78;
     ctx.strokeStyle = '#993a47';
-    ctx.lineWidth = Math.max(1.8, drawW * 0.0052);
+    ctx.lineWidth = Math.max(1.6, drawW * 0.0046);
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(sx - drawW * 0.022, sy - drawH * 0.015);
-    ctx.lineTo(sx + drawW * 0.02, sy + drawH * 0.018);
+    ctx.moveTo(sx - drawW * 0.02, sy - drawH * 0.013);
+    ctx.lineTo(sx + drawW * 0.018, sy + drawH * 0.016);
     ctx.stroke();
     ctx.strokeStyle = '#ffd5d8';
-    ctx.lineWidth = Math.max(0.8, drawW * 0.002);
+    ctx.lineWidth = Math.max(0.7, drawW * 0.0018);
     ctx.beginPath();
-    ctx.moveTo(sx - drawW * 0.02, sy - drawH * 0.012);
-    ctx.lineTo(sx + drawW * 0.018, sy + drawH * 0.016);
+    ctx.moveTo(sx - drawW * 0.018, sy - drawH * 0.011);
+    ctx.lineTo(sx + drawW * 0.016, sy + drawH * 0.014);
     ctx.stroke();
     ctx.restore();
   } else if (spec.faceMark === 'soot_smudge' || spec.faceMark === 'flour_dust') {
     const fx = lx(lm.leftCheek.x);
     const fy = ly(lm.leftCheek.y);
     ctx.save();
-    ctx.fillStyle = spec.faceMark === 'soot_smudge' ? 'rgba(34, 30, 32, 0.36)' : 'rgba(255, 248, 232, 0.45)';
+    const grad = ctx.createRadialGradient(fx, fy, 1, fx, fy, drawW * 0.032);
+    grad.addColorStop(0, spec.faceMark === 'soot_smudge' ? 'rgba(34, 30, 32, 0.32)' : 'rgba(255, 248, 232, 0.36)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.ellipse(fx, fy, drawW * 0.032, drawH * 0.01, -0.25, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(fx + drawW * 0.018, fy + drawH * 0.008, drawW * 0.018, drawH * 0.006, 0.2, 0, Math.PI * 2);
+    ctx.ellipse(fx, fy, drawW * 0.032, drawH * 0.012, -0.22, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   } else if (spec.faceMark === 'rune_mark') {
     const rx = headCenterX;
-    const ry = browY + drawH * 0.015;
+    const ry = browY + drawH * 0.014;
     ctx.save();
+    ctx.globalAlpha = 0.85;
     ctx.fillStyle = spec.race === 'ashborn' ? '#ff644a' : '#85e6ff';
     ctx.strokeStyle = '#24121c';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(rx, ry - drawH * 0.014);
-    ctx.lineTo(rx + drawW * 0.012, ry);
-    ctx.lineTo(rx, ry + drawH * 0.014);
-    ctx.lineTo(rx - drawW * 0.012, ry);
+    ctx.moveTo(rx, ry - drawH * 0.012);
+    ctx.lineTo(rx + drawW * 0.01, ry);
+    ctx.lineTo(rx, ry + drawH * 0.012);
+    ctx.lineTo(rx - drawW * 0.01, ry);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
     ctx.restore();
   } else if (spec.faceMark === 'freckles') {
     ctx.save();
-    ctx.fillStyle = 'rgba(176, 98, 72, 0.55)';
+    ctx.fillStyle = 'rgba(176, 98, 72, 0.45)';
     for (const ck of [lm.leftCheek, lm.rightCheek]) {
       const fx = lx(ck.x);
       const fy = ly(ck.y);
       for (const [ox, oy] of [[-0.014, -0.003], [0, 0.003], [0.014, -0.002]]) {
         ctx.beginPath();
-        ctx.arc(fx + ox * drawW, fy + oy * drawH, Math.max(1.2, drawW * 0.0032), 0, Math.PI * 2);
+        ctx.arc(fx + ox * drawW, fy + oy * drawH, Math.max(1.1, drawW * 0.0028), 0, Math.PI * 2);
         ctx.fill();
       }
     }
     ctx.restore();
   }
 
-  // Eyewear (brass spectacles, monocle, eyepatch)
+  // Sleek anti-aliased eyewear (antique brass half-rim spectacles, monocle, eyepatch)
   if (spec.eyewear === 'brass_spectacles') {
     const lex = lx(lm.leftEye.x);
     const ley = ly(lm.leftEye.y);
     const rex = lx(lm.rightEye.x);
     const rey = ly(lm.rightEye.y);
-    const grx = drawW * lm.leftEye.rx * 1.18;
-    const gry = drawH * lm.leftEye.ry * 1.48;
+    const grx = drawW * lm.leftEye.rx * 1.14;
+    const gry = drawH * lm.leftEye.ry * 1.44;
     ctx.save();
-    ctx.strokeStyle = '#d9ae52';
-    ctx.lineWidth = Math.max(1.7, drawW * 0.0048);
-    ctx.fillStyle = 'rgba(210, 236, 255, 0.14)';
+    ctx.strokeStyle = '#9c7834';
+    ctx.lineWidth = Math.max(1.15, drawW * 0.0032);
+    ctx.fillStyle = 'rgba(210, 236, 255, 0.09)';
     for (const [ex, ey] of [[lex, ley], [rex, rey]]) {
       ctx.beginPath();
       ctx.ellipse(ex, ey, grx, gry, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-      ctx.lineWidth = Math.max(1.1, drawW * 0.0028);
+      ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+      ctx.lineWidth = Math.max(0.85, drawW * 0.002);
       ctx.beginPath();
-      ctx.moveTo(ex - grx * 0.55, ey - gry * 0.35);
-      ctx.lineTo(ex - grx * 0.1, ey - gry * 0.65);
+      ctx.moveTo(ex - grx * 0.5, ey - gry * 0.35);
+      ctx.lineTo(ex - grx * 0.1, ey - gry * 0.62);
       ctx.stroke();
-      ctx.strokeStyle = '#d9ae52';
-      ctx.lineWidth = Math.max(1.7, drawW * 0.0048);
+      ctx.strokeStyle = '#9c7834';
+      ctx.lineWidth = Math.max(1.15, drawW * 0.0032);
     }
-    // Bridge
     ctx.beginPath();
-    ctx.moveTo(lex + grx, ley);
-    ctx.quadraticCurveTo(headCenterX, ley - gry * 0.25, rex - grx, rey);
+    ctx.moveTo(lex + grx, ley - gry * 0.1);
+    ctx.quadraticCurveTo(headCenterX, ley - gry * 0.28, rex - grx, rey - gry * 0.1);
     ctx.stroke();
     ctx.restore();
   } else if (spec.eyewear === 'monocle') {
     const rex = lx(lm.rightEye.x);
     const rey = ly(lm.rightEye.y);
-    const grx = drawW * lm.rightEye.rx * 1.2;
-    const gry = drawH * lm.rightEye.ry * 1.5;
+    const grx = drawW * lm.rightEye.rx * 1.16;
+    const gry = drawH * lm.rightEye.ry * 1.46;
     ctx.save();
-    ctx.strokeStyle = '#e4ba59';
-    ctx.lineWidth = Math.max(1.9, drawW * 0.0052);
-    ctx.fillStyle = 'rgba(220, 244, 255, 0.16)';
+    ctx.strokeStyle = '#a8823c';
+    ctx.lineWidth = Math.max(1.25, drawW * 0.0034);
+    ctx.fillStyle = 'rgba(220, 244, 255, 0.1)';
     ctx.beginPath();
     ctx.ellipse(rex, rey, grx, gry, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(rex + grx * 0.9, rey + gry * 0.4);
-    ctx.quadraticCurveTo(rex + grx * 1.25, rey + drawH * 0.09, rex + grx * 0.6, rey + drawH * 0.15);
-    ctx.lineWidth = Math.max(1.2, drawW * 0.003);
+    ctx.quadraticCurveTo(rex + grx * 1.22, rey + drawH * 0.09, rex + grx * 0.6, rey + drawH * 0.15);
+    ctx.lineWidth = Math.max(0.9, drawW * 0.0022);
     ctx.stroke();
     ctx.restore();
   } else if (spec.eyewear === 'eyepatch') {
@@ -895,7 +1312,7 @@ export function renderAnimePortraitFrame(
     const ley = ly(lm.leftEye.y);
     ctx.save();
     ctx.strokeStyle = '#241a18';
-    ctx.lineWidth = Math.max(2.6, drawW * 0.007);
+    ctx.lineWidth = Math.max(2.4, drawW * 0.0064);
     ctx.beginPath();
     ctx.moveTo(lex - drawW * 0.09, ley - drawH * 0.04);
     ctx.lineTo(lx(lm.rightEye.x) + drawW * 0.08, ley - drawH * 0.07);
@@ -905,124 +1322,120 @@ export function renderAnimePortraitFrame(
     ctx.ellipse(lex, ley, drawW * lm.leftEye.rx * 1.15, drawH * lm.leftEye.ry * 1.4, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#73573d';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
     ctx.restore();
   }
 
-  // Headgear accents calibrated above foreheadTopY
-  if (spec.headgearOverlay === 'elder_crown') {
-    const cy = browY - drawH * 0.05;
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(headCenterX - drawW * 0.11, cy + 8);
-    ctx.lineTo(headCenterX - drawW * 0.08, cy - 10);
-    ctx.lineTo(headCenterX - drawW * 0.03, cy + 1);
-    ctx.lineTo(headCenterX, cy - 15);
-    ctx.lineTo(headCenterX + drawW * 0.03, cy + 1);
-    ctx.lineTo(headCenterX + drawW * 0.08, cy - 10);
-    ctx.lineTo(headCenterX + drawW * 0.11, cy + 8);
-    ctx.closePath();
-    ctx.fillStyle = '#ecc258';
-    ctx.fill();
-    ctx.strokeStyle = '#241911';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(headCenterX, cy - 2, 3.6, 0, Math.PI * 2);
-    ctx.fillStyle = '#d93d4a';
-    ctx.fill();
-    ctx.restore();
-  } else if (spec.headgearOverlay === 'elf_circlet') {
-    const cy = browY + drawH * 0.005;
+  // Only delicate metallic filigree circlet on Elves (never boxy hats/goggles pasted over anime hair)
+  if (spec.headgearOverlay === 'elf_circlet') {
+    const cy = browY + drawH * 0.004;
     ctx.save();
     ctx.strokeStyle = '#dfe7f5';
-    ctx.lineWidth = Math.max(2.2, drawW * 0.006);
+    ctx.lineWidth = Math.max(1.8, drawW * 0.0048);
     ctx.beginPath();
-    ctx.moveTo(headCenterX - drawW * 0.14, cy - drawH * 0.012);
-    ctx.quadraticCurveTo(headCenterX, cy + drawH * 0.012, headCenterX + drawW * 0.14, cy - drawH * 0.012);
+    ctx.moveTo(headCenterX - drawW * 0.13, cy - drawH * 0.01);
+    ctx.quadraticCurveTo(headCenterX, cy + drawH * 0.01, headCenterX + drawW * 0.13, cy - drawH * 0.01);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(headCenterX, cy - 5);
-    ctx.lineTo(headCenterX + 5, cy + 1);
-    ctx.lineTo(headCenterX, cy + 8);
-    ctx.lineTo(headCenterX - 5, cy + 1);
+    ctx.moveTo(headCenterX, cy - 4.5);
+    ctx.lineTo(headCenterX + 4.5, cy + 1);
+    ctx.lineTo(headCenterX, cy + 7.5);
+    ctx.lineTo(headCenterX - 4.5, cy + 1);
     ctx.closePath();
     ctx.fillStyle = '#6fe6c1';
     ctx.fill();
     ctx.strokeStyle = '#1b222c';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.restore();
-  } else if (spec.headgearOverlay === 'merchant_beret') {
-    const cy = browY - drawH * 0.08;
+  }
+
+  // Crisp metallic occupation collar insignia / brooch so job & role show cleanly without boxy hats
+  if (!spec.isPatron && spec.occupation && spec.occupation !== 'villager') {
+    const bx = lx(headCenterX - 0.155);
+    const by = ly(Math.min(0.73, lm.mouth.y + 0.185));
+    const br = Math.max(5.5, drawW * 0.0145);
     ctx.save();
-    ctx.translate(headCenterX + drawW * 0.03, cy);
-    ctx.rotate(-0.18);
+    ctx.translate(bx, by);
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 4;
+
+    const badgeFill =
+      spec.badge === 'anvil_badge'
+        ? '#8f99aa'
+        : spec.badge === 'herb_brooch'
+          ? '#52b886'
+          : spec.badge === 'coven_sigil'
+            ? '#b45ce8'
+            : spec.badge === 'guild_crest'
+              ? '#5a8cd8'
+              : '#dfaf4c';
+
     ctx.beginPath();
-    ctx.ellipse(0, 0, drawW * 0.155, drawH * 0.048, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#8f273c';
+    ctx.arc(0, 0, br, 0, Math.PI * 2);
+    ctx.fillStyle = '#231a24';
     ctx.fill();
-    ctx.strokeStyle = '#1d1218';
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = Math.max(1.4, br * 0.24);
+    ctx.strokeStyle = '#e5be66';
     ctx.stroke();
+
     ctx.beginPath();
-    ctx.ellipse(-drawW * 0.04, -drawH * 0.014, drawW * 0.07, drawH * 0.015, -0.1, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,215,220,0.25)';
+    ctx.arc(0, 0, br * 0.72, 0, Math.PI * 2);
+    ctx.fillStyle = badgeFill;
     ctx.fill();
-    ctx.beginPath();
-    ctx.arc(drawW * 0.07, drawH * 0.012, 4.2, 0, Math.PI * 2);
-    ctx.fillStyle = '#ecc25a';
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  } else if (spec.headgearOverlay === 'smith_goggles' || spec.headgearOverlay === 'miner_lantern') {
-    const cy = browY - drawH * 0.035;
-    ctx.save();
-    ctx.fillStyle = '#473024';
-    ctx.strokeStyle = '#191210';
-    ctx.lineWidth = 2;
-    ctx.fillRect(headCenterX - drawW * 0.14, cy - 6, drawW * 0.28, 12);
-    ctx.strokeRect(headCenterX - drawW * 0.14, cy - 6, drawW * 0.28, 12);
-    if (spec.headgearOverlay === 'smith_goggles') {
-      for (const ox of [-0.055, 0.055]) {
-        ctx.beginPath();
-        ctx.arc(headCenterX + drawW * ox, cy, 8, 0, Math.PI * 2);
-        ctx.fillStyle = '#75b5cc';
-        ctx.fill();
-        ctx.strokeStyle = '#d4a348';
-        ctx.lineWidth = 2.4;
-        ctx.stroke();
-      }
+
+    // Inner minimalist occupation glyph
+    ctx.strokeStyle = '#181119';
+    ctx.fillStyle = '#f8f2e4';
+    ctx.lineWidth = Math.max(1.0, br * 0.16);
+    ctx.lineCap = 'round';
+    if (spec.occupation === 'blacksmith' || spec.occupation === 'miner') {
+      ctx.fillRect(-br * 0.42, -br * 0.22, br * 0.84, br * 0.24);
+      ctx.fillRect(-br * 0.12, 0, br * 0.24, br * 0.4);
+    } else if (spec.occupation === 'doctor' || spec.occupation === 'scholar') {
+      ctx.beginPath();
+      ctx.moveTo(0, -br * 0.44);
+      ctx.lineTo(br * 0.34, 0);
+      ctx.lineTo(0, br * 0.44);
+      ctx.lineTo(-br * 0.34, 0);
+      ctx.closePath();
+      ctx.fill();
+    } else if (spec.occupation === 'hunter' || spec.occupation === 'guard') {
+      ctx.beginPath();
+      ctx.moveTo(-br * 0.32, br * 0.32);
+      ctx.lineTo(br * 0.34, -br * 0.34);
+      ctx.moveTo(br * 0.08, -br * 0.34);
+      ctx.lineTo(br * 0.34, -br * 0.34);
+      ctx.lineTo(br * 0.34, -br * 0.08);
+      ctx.strokeStyle = '#fff5dc';
+      ctx.stroke();
     } else {
       ctx.beginPath();
-      ctx.arc(headCenterX, cy, 8.5, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffe580';
+      ctx.arc(0, 0, br * 0.26, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#c48f35';
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
     }
     ctx.restore();
   }
 
+  // Expressive anime temple marks
   const tx = lx(lm.templeMark.x);
   const ty = ly(lm.templeMark.y);
   if (mood === 'angry' || mood === 'fierce') {
-    drawAnimeAngerVein(ctx, tx, ty, drawW * 0.0022, Math.sin(timeSec * 12));
-  } else if (mood === 'wary' || mood === 'sad') {
-    const dropSlide = Math.sin(timeSec * 2.6) * drawH * 0.012;
-    drawAnimeSweatdrop(ctx, tx, ty + dropSlide, drawW * 0.022);
+    drawAnimeAngerVein(ctx, tx, ty, drawW * 0.0021, Math.sin(timeSec * 12));
+  } else if (mood === 'shy') {
+    const dropSlide = Math.sin(timeSec * 2.6) * drawH * 0.01;
+    drawAnimeSweatdrop(ctx, tx, ty + dropSlide, drawW * 0.018);
   } else if (mood === 'startled') {
     ctx.save();
     ctx.strokeStyle = '#fff7c2';
-    ctx.lineWidth = Math.max(2, drawW * 0.006);
+    ctx.lineWidth = Math.max(1.8, drawW * 0.0055);
     ctx.lineCap = 'round';
     for (let i = 0; i < 4; i++) {
       const a = -0.8 + i * 0.45;
       ctx.beginPath();
-      ctx.moveTo(tx + Math.cos(a) * drawW * 0.03, ty + Math.sin(a) * drawW * 0.03);
-      ctx.lineTo(tx + Math.cos(a) * drawW * 0.075, ty + Math.sin(a) * drawW * 0.075);
+      ctx.moveTo(tx + Math.cos(a) * drawW * 0.028, ty + Math.sin(a) * drawW * 0.028);
+      ctx.lineTo(tx + Math.cos(a) * drawW * 0.068, ty + Math.sin(a) * drawW * 0.068);
       ctx.stroke();
     }
     ctx.restore();
@@ -1030,127 +1443,27 @@ export function renderAnimePortraitFrame(
 
   ctx.restore(); // end unified character transform
 
-  /* ---------- 5B. BESPOKE OCCUPATION PROP BADGE (LOWER RIGHT FOREGROUND) ---------- */
-  if (spec.propKind && spec.propKind !== 'none') {
-    const px = canvasW * 0.81;
-    const py = canvasH * 0.83 + Math.sin(timeSec * 2.15) * 2;
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.shadowColor = 'rgba(0,0,0,0.72)';
-    ctx.shadowBlur = 10;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    if (spec.propKind === 'potion_flask') {
-      ctx.fillStyle = '#5ed6ff';
-      ctx.strokeStyle = '#181420';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.arc(0, 10, 18, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#dbe8f6';
-      ctx.fillRect(-5, -18, 10, 14);
-      ctx.strokeRect(-5, -18, 10, 14);
-      ctx.fillStyle = '#9e6b3f';
-      ctx.fillRect(-6, -24, 12, 7);
-      ctx.strokeRect(-6, -24, 12, 7);
-    } else if (spec.propKind === 'tankard') {
-      ctx.fillStyle = '#8a552c';
-      ctx.strokeStyle = '#1b1210';
-      ctx.lineWidth = 2.4;
-      ctx.fillRect(-15, -12, 28, 36);
-      ctx.strokeRect(-15, -12, 28, 36);
-      ctx.fillStyle = '#d8ae52';
-      ctx.fillRect(-16, -2, 30, 5);
-      ctx.fillRect(-16, 14, 30, 5);
-      ctx.beginPath();
-      ctx.arc(-1, -14, 14, Math.PI, 0);
-      ctx.fillStyle = '#fff9e6';
-      ctx.fill();
-      ctx.stroke();
-    } else if (spec.propKind === 'smith_hammer' || spec.propKind === 'mallet') {
-      ctx.rotate(-0.35);
-      ctx.fillStyle = '#754829';
-      ctx.strokeStyle = '#181316';
-      ctx.lineWidth = 2.3;
-      ctx.fillRect(-4, -12, 8, 46);
-      ctx.strokeRect(-4, -12, 8, 46);
-      ctx.fillStyle = spec.propKind === 'mallet' ? '#9e683b' : '#aeb9c9';
-      ctx.fillRect(-18, -26, 36, 18);
-      ctx.strokeRect(-18, -26, 36, 18);
-    } else if (spec.propKind === 'cleaver') {
-      ctx.rotate(-0.28);
-      ctx.fillStyle = '#6c4228';
-      ctx.strokeStyle = '#18141a';
-      ctx.lineWidth = 2.2;
-      ctx.fillRect(-4, 12, 8, 22);
-      ctx.strokeRect(-4, 12, 8, 22);
-      ctx.fillStyle = '#d4dde8';
-      ctx.fillRect(-12, -26, 26, 40);
-      ctx.strokeRect(-12, -26, 26, 40);
-    } else if (spec.propKind === 'pickaxe' || spec.propKind === 'axe') {
-      ctx.rotate(-0.3);
-      ctx.fillStyle = '#6e4526';
-      ctx.strokeStyle = '#18141a';
-      ctx.lineWidth = 2.2;
-      ctx.fillRect(-3, -14, 7, 48);
-      ctx.strokeRect(-3, -14, 7, 48);
-      ctx.fillStyle = '#9aa8b8';
-      ctx.beginPath();
-      ctx.moveTo(-22, -16);
-      ctx.quadraticCurveTo(0, -28, 22, -14);
-      ctx.quadraticCurveTo(0, -14, -22, -16);
-      ctx.fill();
-      ctx.stroke();
-    } else if (spec.propKind === 'grimoire' || spec.propKind === 'coin_ledger') {
-      ctx.rotate(-0.12);
-      ctx.fillStyle = spec.propKind === 'grimoire' ? '#582c6e' : '#7a4526';
-      ctx.strokeStyle = '#181318';
-      ctx.lineWidth = 2.4;
-      ctx.fillRect(-16, -20, 32, 42);
-      ctx.strokeRect(-16, -20, 32, 42);
-      ctx.strokeStyle = '#e5bd5a';
-      ctx.strokeRect(-11, -14, 22, 30);
-    } else if (spec.propKind === 'guild_staff' || spec.propKind === 'halberd') {
-      ctx.rotate(0.2);
-      ctx.fillStyle = '#6b4426';
-      ctx.strokeStyle = '#181318';
-      ctx.lineWidth = 2.2;
-      ctx.fillRect(-3.5, -20, 7, 64);
-      ctx.strokeRect(-3.5, -20, 7, 64);
-      ctx.beginPath();
-      ctx.arc(0, -24, 11, 0, Math.PI * 2);
-      ctx.fillStyle = spec.propKind === 'guild_staff' ? '#ffd566' : '#c9d6e6';
-      ctx.fill();
-      ctx.stroke();
-    } else if (spec.propKind === 'bow_quiver') {
-      ctx.rotate(-0.2);
-      ctx.strokeStyle = '#734a26';
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.arc(6, 0, 26, -1.2, 1.2);
-      ctx.stroke();
-      ctx.strokeStyle = '#e8dfc4';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(6 + Math.cos(-1.2) * 26, Math.sin(-1.2) * 26);
-      ctx.lineTo(6 + Math.cos(1.2) * 26, Math.sin(1.2) * 26);
-      ctx.stroke();
-    } else if (spec.propKind === 'honeycomb' || spec.propKind === 'wheat_sheaf' || spec.propKind === 'hearth_loaf') {
-      ctx.fillStyle = '#ebb446';
-      ctx.strokeStyle = '#291a0d';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.ellipse(0, 2, 18, 13, -0.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+  /* ---------- 6. FLOATING MOOD, ROMANCE & ATMOSPHERE PARTICLES ---------- */
+  if (isFlirtyPose) {
+    const heartCount = poseHint === 'intimate' ? 5 : 4;
+    for (let i = 0; i < heartCount; i++) {
+      const p = (timeSec * 0.38 + i * 0.22) % 1;
+      const hx = canvasW * (0.24 + ((i * 21) % 52) / 100) + Math.sin(timeSec * 2.4 + i) * 10;
+      const hy = canvasH * (0.76 - p * 0.62);
+      const alpha = Math.sin(p * Math.PI) * 0.88;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      drawAnimeHeart(
+        ctx,
+        hx,
+        hy,
+        7 + (i % 2) * 3,
+        i % 2 === 0 ? '#ff7aa8' : '#ffb8d2',
+        '#8c244b'
+      );
+      ctx.restore();
     }
-    ctx.restore();
-  }
-
-  /* ---------- 6. FLOATING MOOD SPARKLES & AMBIENT ROLE PARTICLES ---------- */
-  if (mood === 'happy' || mood === 'awestruck' || mood === 'warm') {
+  } else if (mood === 'happy' || mood === 'awestruck' || mood === 'warm' || poseHint === 'proud') {
     const count = mood === 'warm' ? 3 : 5;
     for (let i = 0; i < count; i++) {
       const p = (timeSec * 0.45 + i * 0.23) % 1;
@@ -1163,7 +1476,7 @@ export function renderAnimePortraitFrame(
         ctx,
         sx,
         sy,
-        5 + (i % 3) * 2.5,
+        5 + (i % 3) * 2.4,
         mood === 'warm' ? '#ffe08a' : '#fff7b2',
         '#e89838'
       );
@@ -1171,14 +1484,14 @@ export function renderAnimePortraitFrame(
     }
   }
 
-  if (spec.auraKind === 'patron_solar' || spec.auraKind === 'forge_ember') {
-    const col = spec.auraKind === 'patron_solar' ? '#ffd970' : '#ff8a3d';
+  if (spec.auraKind === 'patron_solar' || spec.auraKind === 'forge_ember' || isDuelPose) {
+    const col = isDuelPose ? '#ff594f' : spec.auraKind === 'patron_solar' ? '#ffd970' : '#ff8a3d';
     for (let i = 0; i < 6; i++) {
       const p = (timeSec * 0.42 + i * 0.17) % 1;
       const ex = canvasW * (0.18 + ((i * 23) % 64) / 100) + Math.sin(timeSec * 3 + i) * 8;
       const ey = canvasH * (0.94 - p * 0.84);
       ctx.save();
-      ctx.globalAlpha = Math.sin(p * Math.PI) * 0.8;
+      ctx.globalAlpha = Math.sin(p * Math.PI) * 0.78;
       ctx.fillStyle = col;
       ctx.beginPath();
       ctx.arc(ex, ey, 1.8 + (i % 2), 0, Math.PI * 2);
@@ -1224,6 +1537,7 @@ export interface HeroArmorShowcaseDrawOptions {
   equippedOffhandWeapon?: WeaponDef | null;
   equippedShield: ShieldDef | null;
   timeSec: number;
+  blinkAmount?: number;
 }
 
 function getMaterialHueColor(material: WeaponMaterial | undefined, fallback = '#aeb8c9'): string {
@@ -1254,6 +1568,9 @@ function drawAnimeBackWeapon(
   ctx.save();
   ctx.translate(anchorX, anchorY);
   ctx.rotate(angle);
+  ctx.shadowColor = 'rgba(0,0,0,0.6)';
+  ctx.shadowBlur = 8;
+
   if (wKind === 'bow' || wKind === 'crossbow') {
     ctx.strokeStyle = '#1b1414';
     ctx.lineWidth = 7;
@@ -1276,12 +1593,21 @@ function drawAnimeBackWeapon(
     ctx.fillRect(-4, -drawH * 0.34, 8, drawH * 0.58);
     ctx.strokeRect(-4, -drawH * 0.34, 8, drawH * 0.58);
     ctx.beginPath();
-    ctx.arc(0, -drawH * 0.36, 13, 0, Math.PI * 2);
-    ctx.fillStyle = weapon.material === 'blightbone' ? '#e88cff' : '#6fe3ff';
+    ctx.arc(0, -drawH * 0.36, 12, 0, Math.PI * 2);
+    const orbGrad = ctx.createRadialGradient(-3, -drawH * 0.37, 2, 0, -drawH * 0.36, 12);
+    orbGrad.addColorStop(0, '#ffffff');
+    orbGrad.addColorStop(0.5, weapon.material === 'blightbone' ? '#e88cff' : '#6fe3ff');
+    orbGrad.addColorStop(1, weapon.material === 'blightbone' ? '#70208c' : '#1b5f9e');
+    ctx.fillStyle = orbGrad;
     ctx.fill();
     ctx.stroke();
   } else if (wKind === 'dagger' || wKind === 'knuckles') {
     const bh = drawH * 0.24;
+    const g = ctx.createLinearGradient(-7, 0, 7, 0);
+    g.addColorStop(0, '#4d586b');
+    g.addColorStop(0.45, bladeCol);
+    g.addColorStop(0.8, '#ffffff');
+    g.addColorStop(1, '#586478');
     ctx.beginPath();
     ctx.moveTo(0, -bh - 10);
     ctx.lineTo(7, -bh + 10);
@@ -1289,18 +1615,23 @@ function drawAnimeBackWeapon(
     ctx.lineTo(-6, 0);
     ctx.lineTo(-7, -bh + 10);
     ctx.closePath();
-    ctx.fillStyle = bladeCol;
+    ctx.fillStyle = g;
     ctx.fill();
     ctx.strokeStyle = '#17141d';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.1;
     ctx.stroke();
-    ctx.fillStyle = '#c89b44';
+    ctx.fillStyle = '#d4a64e';
     ctx.fillRect(-11, -3, 22, 6);
     ctx.strokeRect(-11, -3, 22, 6);
   } else {
     const isHeavyWeapon = weapon.twoHanded || wKind === 'axe' || wKind === 'mace' || wKind === 'spear';
-    const bw = isHeavyWeapon ? 13 : 9;
+    const bw = isHeavyWeapon ? 12 : 8.5;
     const bh = drawH * (weapon.twoHanded || wKind === 'spear' ? 0.42 : 0.35);
+    const g = ctx.createLinearGradient(-bw, 0, bw, 0);
+    g.addColorStop(0, '#505b6d');
+    g.addColorStop(0.45, bladeCol);
+    g.addColorStop(0.65, '#f6faff');
+    g.addColorStop(1, '#4b5668');
     ctx.beginPath();
     ctx.moveTo(0, -bh - 16);
     ctx.lineTo(bw, -bh + 12);
@@ -1308,23 +1639,30 @@ function drawAnimeBackWeapon(
     ctx.lineTo(-bw, 0);
     ctx.lineTo(-bw, -bh + 12);
     ctx.closePath();
-    ctx.fillStyle = bladeCol;
+    ctx.fillStyle = g;
     ctx.fill();
     ctx.strokeStyle = '#17141d';
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.2;
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
-    ctx.fillRect(-bw + 2, -bh + 14, bw - 2, bh - 16);
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -bh - 8);
+    ctx.lineTo(0, -4);
+    ctx.stroke();
     ctx.fillStyle = '#d4a64e';
-    ctx.fillRect(-bw - 8, -4, (bw + 8) * 2, 8);
-    ctx.strokeRect(-bw - 8, -4, (bw + 8) * 2, 8);
+    ctx.strokeStyle = '#17141d';
+    ctx.lineWidth = 2;
+    ctx.fillRect(-bw - 7, -4, (bw + 7) * 2, 7);
+    ctx.strokeRect(-bw - 7, -4, (bw + 7) * 2, 7);
   }
   ctx.restore();
 }
 
 /**
- * Renders the player hero's anime character showcase WITH cel-shaded anime overlays of their
- * currently equipped Weapon, Offhand/Shield, Helm/Circlet, and Chest Pauldrons/Crest!
+ * Renders the player hero's anime character showcase with clean cel-shaded
+ * back weapons, heraldic shield, class armor aura, filigree crown/circlet,
+ * collar clasp, and live natural blinking.
  */
 export function renderAnimeHeroArmorShowcase(
   ctx: CanvasRenderingContext2D,
@@ -1342,18 +1680,19 @@ export function renderAnimeHeroArmorShowcase(
     equippedOffhandWeapon,
     equippedShield,
     timeSec,
+    blinkAmount = 0,
   } = opts;
   ctx.clearRect(0, 0, canvasW, canvasH);
 
   // Studio fantasy backdrop aura colored by equipped armor class
   const auraCol =
     armorClass === 'plate' || armorClass === 'heavy'
-      ? 'rgba(130, 175, 235, 0.26)'
+      ? 'rgba(130, 175, 235, 0.28)'
       : armorClass === 'cloth'
-        ? 'rgba(164, 108, 255, 0.28)'
+        ? 'rgba(164, 108, 255, 0.30)'
         : armorClass === 'medium' || armorClass === 'light'
-          ? 'rgba(232, 168, 86, 0.24)'
-          : 'rgba(110, 210, 148, 0.2)';
+          ? 'rgba(232, 168, 86, 0.26)'
+          : 'rgba(110, 210, 148, 0.22)';
   const bgGrad = ctx.createRadialGradient(
     canvasW * 0.5,
     canvasH * 0.42,
@@ -1379,7 +1718,7 @@ export function renderAnimeHeroArmorShowcase(
   const drawY = canvasH * lm.headMarginTop;
   const headCenterX = (lm.leftEye.x + lm.rightEye.x) * 0.5;
   const shoulderY = drawY + drawH * Math.min(0.68, lm.mouth.y + 0.19);
-  const crownY = drawY + drawH * Math.max(0.14, lm.foreheadTopY - 0.045);
+  const crownY = drawY + drawH * Math.max(0.14, lm.foreheadTopY - 0.035);
   const breath = Math.sin(timeSec * 2.1) * 1.8;
 
   ctx.save();
@@ -1389,7 +1728,7 @@ export function renderAnimeHeroArmorShowcase(
   if (equippedWeapon) {
     drawAnimeBackWeapon(
       ctx,
-      drawX + drawW * (headCenterX + 0.22),
+      drawX + drawW * (headCenterX + 0.21),
       drawY + drawH * (lm.mouth.y + 0.08),
       drawH,
       0.46,
@@ -1399,7 +1738,7 @@ export function renderAnimeHeroArmorShowcase(
   if (equippedOffhandWeapon && !equippedShield) {
     drawAnimeBackWeapon(
       ctx,
-      drawX + drawW * (headCenterX - 0.22),
+      drawX + drawW * (headCenterX - 0.21),
       drawY + drawH * (lm.mouth.y + 0.08),
       drawH,
       -0.46,
@@ -1409,139 +1748,134 @@ export function renderAnimeHeroArmorShowcase(
 
   // Hero Base Cutout
   ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.68)';
+  ctx.shadowColor =
+    armorClass === 'plate' || armorClass === 'heavy'
+      ? 'rgba(110, 165, 240, 0.45)'
+      : armorClass === 'cloth'
+        ? 'rgba(164, 108, 255, 0.42)'
+        : 'rgba(0,0,0,0.68)';
   ctx.shadowBlur = 16;
   ctx.drawImage(cutout.canvas, drawX, drawY, drawW, drawH);
   ctx.restore();
 
-  // Equipped Chest Armor Accent Trim / Pauldrons / Enchanted Breastplate Emblem
+  // Live hero blinking synchronized to exact calibrated eye landmarks and scale
+  if (blinkAmount > 0.16) {
+    const [lr, lg, lb] = cutout.sampledLidRgb;
+    const skinLid = `rgb(${lr}, ${lg}, ${lb})`;
+    const skinLidShade = `rgb(${Math.round(lr * 0.87)}, ${Math.round(lg * 0.81)}, ${Math.round(lb * 0.79)})`;
+    for (const eye of [lm.leftEye, lm.rightEye]) {
+      const ex = drawX + eye.x * drawW;
+      const ey = drawY + eye.y * drawH;
+      const erx = drawW * eye.rx;
+      const ery = drawH * eye.ry;
+      const lashWidth = Math.max(1.4, Math.min(erx * 0.17, ery * 0.44 + drawW * 0.0024));
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, erx * 1.09, ery * 1.24, 0, 0, Math.PI * 2);
+      ctx.clip();
+      const clipTop = ey - ery * 1.26;
+      const curtainBottom = clipTop + blinkAmount * (ery * 2.52);
+      const lidGrad = ctx.createLinearGradient(ex, clipTop, ex, curtainBottom + 1.5);
+      lidGrad.addColorStop(0, skinLidShade);
+      lidGrad.addColorStop(1, skinLid);
+      ctx.globalAlpha = blinkAmount >= 0.72 ? 1 : Math.min(1, 0.8 + blinkAmount * 0.25);
+      ctx.fillStyle = lidGrad;
+      ctx.fillRect(ex - erx * 1.18, clipTop - 1, erx * 2.36, curtainBottom - clipTop + 2);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#18111c';
+      ctx.lineWidth = lashWidth;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      const lineY = Math.min(ey + ery * 0.5, curtainBottom - 1.2);
+      const dip = blinkAmount * ery * 0.3;
+      ctx.moveTo(ex - erx * 0.88, lineY - dip * 0.42);
+      ctx.quadraticCurveTo(ex, lineY + dip * 0.52, ex + erx * 0.88, lineY - dip * 0.42);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Subtle metallic collar clasp / armor brooch showing equipped chest tier
   if (equippedChest) {
     const chestCol = getMaterialHueColor(equippedChest.material, '#8c99ad');
-    const isNativePlate = spec.baseId === 'knight_male' || spec.baseId === 'valkyrie_female';
-
-    if (!isNativePlate) {
-      for (const side of [-1, 1] as const) {
-        const sx = drawX + drawW * (headCenterX + side * 0.26);
-        ctx.save();
-        ctx.translate(sx, shoulderY);
-        ctx.rotate(side * 0.3);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, drawW * 0.125, drawH * 0.062, 0, 0, Math.PI * 2);
-        ctx.fillStyle = chestCol;
-        ctx.fill();
-        ctx.strokeStyle = '#18141e';
-        ctx.lineWidth = 2.4;
-        ctx.stroke();
-
-        // Gold/steel edge trim
-        ctx.beginPath();
-        ctx.ellipse(0, drawH * 0.014, drawW * 0.1, drawH * 0.044, 0, 0.2, Math.PI - 0.2);
-        ctx.strokeStyle = armorClass === 'cloth' ? '#e7c56b' : '#dce6f5';
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.ellipse(0, -drawH * 0.015, drawW * 0.085, drawH * 0.022, 0, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255,255,255,0.34)';
-        ctx.fill();
-        ctx.restore();
-      }
-    }
-
-    // Center collar brooch / armor crest showing equipped chest material hue across all tiers
     const broochX = drawX + drawW * headCenterX;
-    const broochY = shoulderY + drawH * 0.02;
+    const broochY = shoulderY + drawH * 0.015;
     ctx.save();
     ctx.translate(broochX, broochY);
     ctx.beginPath();
-    ctx.moveTo(0, -10);
-    ctx.lineTo(10, 0);
-    ctx.lineTo(0, 12);
-    ctx.lineTo(-10, 0);
+    ctx.moveTo(0, -8);
+    ctx.lineTo(8, 0);
+    ctx.lineTo(0, 9.5);
+    ctx.lineTo(-8, 0);
     ctx.closePath();
     ctx.fillStyle = chestCol;
     ctx.fill();
     ctx.strokeStyle = '#f1cf77';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.7;
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
+    ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
     ctx.fillStyle = '#ffffff';
-    ctx.globalAlpha = 0.72;
+    ctx.globalAlpha = 0.78;
     ctx.fill();
     ctx.restore();
   }
 
-  // Equipped Helm / Circlet / Hood Accent anchored to character's exact forehead hairline
+  // Delicate royal circlet / diadem only for crown/circlet/diadem items (no visor blocks over anime face)
   if (equippedHelm) {
-    const helmCol = getMaterialHueColor(equippedHelm.material, '#aeb8c9');
-    const crownX = drawX + drawW * headCenterX;
     const hName = equippedHelm.name.toLowerCase();
-    ctx.save();
-    if (hName.includes('crown') || hName.includes('circlet') || hName.includes('diadem')) {
+    if (hName.includes('crown') || hName.includes('circlet') || hName.includes('diadem') || hName.includes('tiara')) {
+      const crownX = drawX + drawW * headCenterX;
+      ctx.save();
+      ctx.strokeStyle = '#ecc86c';
+      ctx.lineWidth = Math.max(2, drawW * 0.0055);
       ctx.beginPath();
-      ctx.moveTo(crownX - drawW * 0.14, crownY + 8);
-      ctx.lineTo(crownX - drawW * 0.1, crownY - 12);
-      ctx.lineTo(crownX - drawW * 0.04, crownY);
-      ctx.lineTo(crownX, crownY - 16);
-      ctx.lineTo(crownX + drawW * 0.04, crownY);
-      ctx.lineTo(crownX + drawW * 0.1, crownY - 12);
-      ctx.lineTo(crownX + drawW * 0.14, crownY + 8);
-      ctx.closePath();
-      ctx.fillStyle = '#e7bd57';
-      ctx.fill();
-      ctx.strokeStyle = '#201812';
-      ctx.lineWidth = 2;
+      ctx.moveTo(crownX - drawW * 0.13, crownY + 4);
+      ctx.quadraticCurveTo(crownX, crownY - 4, crownX + drawW * 0.13, crownY + 4);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(crownX, crownY - 2, 4, 0, Math.PI * 2);
+      ctx.moveTo(crownX, crownY - 9);
+      ctx.lineTo(crownX + 5, crownY - 1);
+      ctx.lineTo(crownX, crownY + 6);
+      ctx.lineTo(crownX - 5, crownY - 1);
+      ctx.closePath();
       ctx.fillStyle = '#5ee8ff';
       ctx.fill();
-    } else {
-      // Sleek anime brow-visor helm rim so hero's anime eyes & face remain proudly visible
-      ctx.beginPath();
-      ctx.moveTo(crownX - drawW * 0.18, crownY + 14);
-      ctx.quadraticCurveTo(crownX, crownY - 24, crownX + drawW * 0.18, crownY + 14);
-      ctx.quadraticCurveTo(crownX, crownY + 2, crownX - drawW * 0.18, crownY + 14);
-      ctx.closePath();
-      ctx.fillStyle = helmCol;
-      ctx.fill();
-      ctx.strokeStyle = '#18141d';
-      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#1b222c';
+      ctx.lineWidth = 1.3;
       ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(crownX, crownY - 3, 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = '#e8b954';
-      ctx.fill();
+      ctx.restore();
     }
-    ctx.restore();
   }
 
-  // Equipped Shield peeking cleanly at offhand left edge
+  // Equipped Heraldic Shield peeking cleanly at offhand left edge
   if (equippedShield) {
     const shCol = getMaterialHueColor(equippedShield.material, '#4a6b94');
-    const shX = drawX + drawW * Math.max(0.14, headCenterX - 0.31);
-    const shY = shoulderY + drawH * 0.14;
+    const shX = drawX + drawW * Math.max(0.15, headCenterX - 0.30);
+    const shY = shoulderY + drawH * 0.13;
     ctx.save();
     ctx.translate(shX, shY);
     ctx.rotate(-0.14);
+    const shGrad = ctx.createLinearGradient(-24, -30, 24, 34);
+    shGrad.addColorStop(0, shCol);
+    shGrad.addColorStop(1, '#263245');
     ctx.beginPath();
-    ctx.moveTo(-26, -34);
-    ctx.lineTo(26, -34);
-    ctx.lineTo(24, 12);
-    ctx.quadraticCurveTo(0, 44, 0, 44);
-    ctx.quadraticCurveTo(0, 44, -24, 12);
+    ctx.moveTo(-24, -32);
+    ctx.lineTo(24, -32);
+    ctx.lineTo(22, 11);
+    ctx.quadraticCurveTo(0, 42, 0, 42);
+    ctx.quadraticCurveTo(0, 42, -22, 11);
     ctx.closePath();
-    ctx.fillStyle = shCol;
+    ctx.fillStyle = shGrad;
     ctx.fill();
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.6;
     ctx.strokeStyle = '#d8b35e';
     ctx.stroke();
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.4;
     ctx.strokeStyle = '#18141e';
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(0, -6, 9, 0, Math.PI * 2);
+    ctx.arc(0, -6, 8, 0, Math.PI * 2);
     ctx.fillStyle = '#e8c468';
     ctx.fill();
     ctx.restore();

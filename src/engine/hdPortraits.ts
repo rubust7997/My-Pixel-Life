@@ -6,6 +6,7 @@ export type PortraitMood =
   | 'neutral'
   | 'happy'
   | 'warm'
+  | 'flirty'
   | 'angry'
   | 'wary'
   | 'fierce'
@@ -112,31 +113,100 @@ export interface NpcPortraitParams {
 export function parsePortraitMood(moodText?: string | null): PortraitMood {
   const m = (moodText ?? '').toLowerCase();
   if (!m) return 'neutral';
-  if (m.includes('fierce') || m.includes('battle') || m.includes('duel') || m.includes('hostile') || m.includes('challeng')) {
+  if (
+    m.includes('fierce') ||
+    m.includes('battle') ||
+    m.includes('duel') ||
+    m.includes('hostile') ||
+    m.includes('challeng') ||
+    m.includes('defian')
+  ) {
     return 'fierce';
   }
-  if (m.includes('angry') || m.includes('furious') || m.includes('scowl') || m.includes('bitter') || m.includes('grumbl')) {
+  if (
+    m.includes('angry') ||
+    m.includes('furious') ||
+    m.includes('scowl') ||
+    m.includes('bitter') ||
+    m.includes('grumbl') ||
+    m.includes('outrag') ||
+    m.includes('offend')
+  ) {
     return 'angry';
   }
-  if (m.includes('awestruck') || m.includes('reverent') || m.includes('amazed') || m.includes('proud')) {
+  if (
+    m.includes('flirt') ||
+    m.includes('flatter') ||
+    m.includes('enchant') ||
+    m.includes('romantic') ||
+    m.includes('smitten') ||
+    m.includes('intimate') ||
+    m.includes('coquet')
+  ) {
+    return 'flirty';
+  }
+  if (
+    m.includes('awestruck') ||
+    m.includes('reverent') ||
+    m.includes('amazed') ||
+    m.includes('proud') ||
+    m.includes('impress') ||
+    m.includes('overjoy')
+  ) {
     return 'awestruck';
   }
-  if (m.includes('shy') || m.includes('fluster') || m.includes('blush') || m.includes('bashful')) {
+  if (m.includes('shy') || m.includes('fluster') || m.includes('blush') || m.includes('bashful') || m.includes('embarrass')) {
     return 'shy';
   }
   if (m.includes('startl') || m.includes('shock') || m.includes('surpris')) {
     return 'startled';
   }
-  if (m.includes('sad') || m.includes('sorrow') || m.includes('gloom') || m.includes('melanch')) {
+  if (
+    m.includes('sad') ||
+    m.includes('sorrow') ||
+    m.includes('gloom') ||
+    m.includes('melanch') ||
+    m.includes('hurt') ||
+    m.includes('heartbroken') ||
+    m.includes('solemn') ||
+    m.includes('mourn')
+  ) {
     return 'sad';
   }
-  if (m.includes('wary') || m.includes('guard') || m.includes('suspici') || m.includes('cautiou') || m.includes('skeptic')) {
+  if (
+    m.includes('wary') ||
+    m.includes('guard') ||
+    m.includes('suspici') ||
+    m.includes('cautiou') ||
+    m.includes('skeptic') ||
+    m.includes('terrif') ||
+    m.includes('fear')
+  ) {
     return 'wary';
   }
-  if (m.includes('warm') || m.includes('affection') || m.includes('devot') || m.includes('fond') || m.includes('touch')) {
+  if (
+    m.includes('warm') ||
+    m.includes('affection') ||
+    m.includes('devot') ||
+    m.includes('fond') ||
+    m.includes('touch') ||
+    m.includes('gentle') ||
+    m.includes('hopeful') ||
+    m.includes('tender')
+  ) {
     return 'warm';
   }
-  if (m.includes('happy') || m.includes('pleas') || m.includes('welcom') || m.includes('grin') || m.includes('cheer') || m.includes('delight')) {
+  if (
+    m.includes('happy') ||
+    m.includes('pleas') ||
+    m.includes('welcom') ||
+    m.includes('grin') ||
+    m.includes('cheer') ||
+    m.includes('delight') ||
+    m.includes('eager') ||
+    m.includes('curious') ||
+    m.includes('amus')
+  ) {
     return 'happy';
   }
   return 'neutral';
@@ -1946,8 +2016,8 @@ export function drawHdNpcPortrait(
   );
 
   // Subtle Anime Cheek Blush & Face Marks
-  if ((isFemale || mood === 'shy' || mood === 'warm' || arch.voiceArchetype === 'shy_dreamer') && race !== 'skeleton') {
-    const blAlpha = mood === 'shy' ? 125 : 70;
+  if ((isFemale || mood === 'shy' || mood === 'warm' || mood === 'flirty' || arch.voiceArchetype === 'shy_dreamer') && race !== 'skeleton') {
+    const blAlpha = mood === 'shy' || mood === 'flirty' ? 125 : 70;
     headLayer.fillEllipse(cx - 20, headY + 13, 6.5, 2.8, [242, 112, 134], blAlpha);
     headLayer.fillEllipse(cx + 18, headY + 13, 7.5, 2.8, [242, 112, 134], blAlpha);
   }
@@ -2135,7 +2205,7 @@ export function drawHdNpcPortrait(
   } else if (talkPhase > 0) {
     headLayer.fillPoly([[cx - 7, mouthY - 1], [cx + 5, mouthY - 1], [cx + 3.5, mouthY + 3.2 + talkPhase * 1.2], [cx - 4.5, mouthY + 3.2 + talkPhase * 1.2]], [118, 32, 42]);
     headLayer.fillRect(cx - 4.5, mouthY - 1, 8, 2, [248, 243, 235]);
-  } else if (mood === 'happy' || mood === 'warm' || mood === 'awestruck') {
+  } else if (mood === 'happy' || mood === 'warm' || mood === 'flirty' || mood === 'awestruck') {
     headLayer.curveStroke([[cx - 7, mouthY], [cx - 1, mouthY + 2.2], [cx + 6, mouthY - 1.5]], lipInk, 1.3);
   } else if (mood === 'sad' || mood === 'wary') {
     headLayer.curveStroke([[cx - 6, mouthY + 1.8], [cx - 1, mouthY - 0.5], [cx + 5, mouthY + 1.8]], lipInk, 1.3);

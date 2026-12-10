@@ -185,10 +185,14 @@ export function MarketStallModal({
     return firstStock ? firstStock[0] : 'bread';
   });
   const [qty, setQty] = useState<number>(1);
+  const [counterSpeaking, setCounterSpeaking] = useState(false);
 
   useEffect(() => {
     sfx.voiceBlip(voicePitch);
-  }, [voicePitch]);
+    setCounterSpeaking(true);
+    const id = window.setTimeout(() => setCounterSpeaking(false), 1150);
+    return () => window.clearTimeout(id);
+  }, [voicePitch, counterLine]);
 
   const sellableItems = useMemo(() => {
     return character.inventory.filter((it) => {
@@ -395,6 +399,9 @@ export function MarketStallModal({
           season={seasonLabel}
           locationName={isRemoteStall ? `Outpost Counter · ${town.name}` : `${town.name} · Market Stall`}
           moodText={stallMood}
+          speaking={counterSpeaking}
+          poseHint={unfriendly ? 'wary' : 'wares'}
+          npcState={{ fluencyPct: stallFluency, introduced: true }}
           sceneOverride="market"
           phase={phase}
           weather={weather}

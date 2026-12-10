@@ -109,6 +109,13 @@ export function AnimeArmorShowcase({
       if (!mounted) return;
       if (prefersReduced || nowMs - lastDraw >= 45) {
         lastDraw = nowMs;
+        const t = prefersReduced ? 0 : (nowMs - startMs) / 1000;
+        const blinkMod = t % 3.8;
+        let blinkAmount = 0;
+        if (!prefersReduced && blinkMod > 3.62) {
+          const p = (blinkMod - 3.62) / 0.18;
+          blinkAmount = p < 0.5 ? p * 2 : (1 - p) * 2;
+        }
         const c = canvasRef.current;
         const cutout = cutoutRef.current;
         if (c && cutout) {
@@ -126,7 +133,8 @@ export function AnimeArmorShowcase({
               equippedWeapon: cur.equippedWeapon,
               equippedOffhandWeapon: cur.equippedOffhandWeapon,
               equippedShield: cur.equippedShield,
-              timeSec: prefersReduced ? 0 : (nowMs - startMs) / 1000,
+              timeSec: t,
+              blinkAmount,
             });
           }
         }

@@ -121,6 +121,7 @@ import { TILE_SIZE } from '../engine/worldGen';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
 import { HdPortraitStage } from './HdPortraitStage';
+import type { PortraitPoseHint } from './animePortraitRenderer';
 
 const SPEC_LABELS: Record<TownSpecialization, string> = {
   hearth_trade: 'Frontier Trade Post',
@@ -623,6 +624,7 @@ export function DialogueModal({
   const [shopMode, setShopMode] = useState<'buy' | 'sell'>('buy');
   const [pendingQuest, setPendingQuest] = useState<DMDialogueResponse['questOffer']>(null);
   const [pendingTrade, setPendingTrade] = useState<DMDialogueResponse['tradeOffer']>(null);
+  const [poseHintOverride, setPoseHintOverride] = useState<PortraitPoseHint | null>(null);
   const [canJoinNow, setCanJoinNow] = useState(npc.canRecruit && !npc.recruited);
   const logRef = useRef<HTMLDivElement | null>(null);
 
@@ -735,6 +737,7 @@ export function DialogueModal({
       { speaker: playerName, text: askLine },
       { speaker: displayNpcName, text: replyText, mood: discount.hostile ? 'angry' : 'welcoming' },
     ]);
+    setPoseHintOverride('wares');
     setOverlay('wares');
   };
 
@@ -758,6 +761,7 @@ export function DialogueModal({
       { speaker: playerName, text: playerChallenge },
       { speaker: displayNpcName, text: replyText, mood: 'fierce' },
     ]);
+    setPoseHintOverride('duel');
     setOverlay('duel_declare');
   };
 
@@ -809,6 +813,9 @@ export function DialogueModal({
     }
     setTurnCount((c) => c + 1);
     if (dm.relationshipDelta && (dm.relationshipDelta.affinity !== 0 || dm.relationshipDelta.romance !== 0)) {
+      if (dm.relationshipDelta.romance > 0) setPoseHintOverride('flirty');
+      else if (dm.relationshipDelta.affinity < 0) setPoseHintOverride('wary');
+      else if (dm.relationshipDelta.affinity > 0) setPoseHintOverride('greeting');
       onDialogueDelta?.(npc, dm.relationshipDelta.affinity, dm.relationshipDelta.romance);
       setRelState((prev) => {
         const nextAff = clampAffinity(prev.affinity + dm.relationshipDelta!.affinity);
@@ -820,6 +827,8 @@ export function DialogueModal({
           status: computeRelationStatus(nextAff, nextRom, prev.married),
         };
       });
+    } else {
+      setPoseHintOverride(dm.mood === 'flustered' || dm.mood === 'shy' ? 'shy' : null);
     }
     if (dm.questOffer) setPendingQuest(dm.questOffer);
     if (dm.tradeOffer && !discount.hostile) setPendingTrade(dm.tradeOffer);
@@ -839,6 +848,23 @@ export function DialogueModal({
     if (!onSocialAction) return;
     const res = onSocialAction(npc.id, action);
     if (!res) return;
+    const nextPose: PortraitPoseHint | null =
+      action === 'flirt' || action === 'sweet_words'
+        ? 'flirty'
+        : action === 'embrace' || action === 'propose'
+          ? 'romantic'
+          : action === 'marry' || action === 'try_for_child'
+            ? 'intimate'
+            : action === 'challenge_duel'
+              ? 'duel'
+              : action === 'insult' || action === 'break_up'
+                ? 'wary'
+                : action === 'apologize'
+                  ? 'shy'
+                  : action === 'compliment' || action === 'chat_warm' || action === 'toast_drink'
+                    ? 'greeting'
+                    : null;
+    setPoseHintOverride(nextPose);
     sfx.voiceBlip(voicePitch);
     setTurns((prev) => [
       ...prev,
@@ -880,6 +906,7 @@ export function DialogueModal({
       { speaker: displayNpcName, text: res.reply, mood: res.mood },
     ]);
     if (res.ok) {
+      setPoseHintOverride(res.romanceDelta > 0 ? 'flirty' : 'greeting');
       setRelState((prev) => {
         const nextAff = clampAffinity(prev.affinity + res.affinityDelta);
         const nextRom = clampRomance(prev.romance + res.romanceDelta);
@@ -893,6 +920,7 @@ export function DialogueModal({
       });
       setGiftPickerOpen(false);
     } else {
+      setPoseHintOverride('wary');
       setTradeFeedback(res.reply);
     }
   };
@@ -970,6 +998,19 @@ export function DialogueModal({
   const ownedMounts = worldMounts.filter((m) => m.ownerId === character.id);
   const isCrimsonDuel = overlay === 'duel_declare';
   const stageMood = isCrimsonDuel ? 'fierce' : activeStageTurn?.mood;
+  const effectivePoseHint: PortraitPoseHint = isCrimsonDuel
+    ? 'duel'
+    : poseHintOverride
+      ? poseHintOverride
+      : overlay === 'wares'
+        ? 'wares'
+        : !introduced && !isPatron && currentFluency < 25
+          ? 'wary'
+          : relState.married || relState.romance >= 60
+            ? 'romantic'
+            : recognition.recognizedOnSight && recognition.isFamous
+              ? 'proud'
+              : 'idle';
   const isDeepDrawer = overlay === 'wares' || overlay === 'bonds' || overlay === 'services';
 
   return (
@@ -997,6 +1038,17 @@ export function DialogueModal({
             locationName={locationHeading}
             moodText={stageMood}
             speaking={isTyping}
+            poseHint={effectivePoseHint}
+            relationship={{
+              status: relState.status,
+              affinity: relState.affinity,
+              romance: relState.romance,
+              married: relState.married,
+            }}
+            npcState={{
+              introduced,
+              fluencyPct: currentFluency,
+            }}
             phase={worldContext.phase}
             weather={worldContext.weather}
             biome={worldContext.biome}
@@ -1255,6 +1307,7 @@ export function DialogueModal({
                             return;
                           }
                           sfx.waxStamp();
+                          setPoseHintOverride(opt.style === 'guarded' ? 'wary' : 'greeting');
                           setRelState(res.relationship);
                           const affTag = `${res.affinityDelta >= 0 ? `+${res.affinityDelta}` : res.affinityDelta} Affinity`;
                           const balPart = res.balanceTags.length > 0 ? ` · ${res.balanceTags.join(', ')}` : '';

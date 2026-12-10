@@ -9,7 +9,12 @@ import {
 } from '../engine/hdPortraits';
 import { resolveAnimePortraitSpec } from '../engine/animePortraitSpecs';
 import { loadAnimePortraitImage, preloadAllAnimePortraits } from './animePortraitAssets';
-import { buildCutoutCanvas, CachedAnimeCutout, renderAnimePortraitFrame } from './animePortraitRenderer';
+import {
+  buildCutoutCanvas,
+  CachedAnimeCutout,
+  PortraitPoseHint,
+  renderAnimePortraitFrame,
+} from './animePortraitRenderer';
 
 interface CelestialEmblemProps {
   phase: string;
@@ -126,6 +131,18 @@ interface HdPortraitStageProps {
   weather: WeatherType | string;
   biome?: string;
   crimsonTint?: boolean;
+  poseHint?: PortraitPoseHint;
+  relationship?: {
+    status?: string;
+    affinity?: number;
+    romance?: number;
+    married?: boolean;
+  };
+  npcState?: {
+    introduced?: boolean;
+    fluencyPct?: number;
+    hpPct?: number;
+  };
   heightClassName?: string;
   children?: React.ReactNode;
 }
@@ -142,6 +159,9 @@ export function HdPortraitStage({
   weather,
   biome,
   crimsonTint = false,
+  poseHint = 'idle',
+  relationship,
+  npcState,
   heightClassName = 'h-[280px] sm:h-[345px]',
   children,
 }: HdPortraitStageProps) {
@@ -170,10 +190,12 @@ export function HdPortraitStage({
         spriteKey: npc.spriteKey,
         occupation: npc.occupation,
         faction: npc.faction,
+        factionId: npc.factionId,
         race: npc.race,
         gender: npc.gender,
         guardKind: npc.guardKind,
         isElder: npc.isElder,
+        roleTitle: npc.roleTitle,
       }),
     [
       npc.id,
@@ -181,10 +203,12 @@ export function HdPortraitStage({
       npc.spriteKey,
       npc.occupation,
       npc.faction,
+      npc.factionId,
       npc.race,
       npc.gender,
       npc.guardKind,
       npc.isElder,
+      npc.roleTitle,
     ]
   );
 
@@ -211,8 +235,30 @@ export function HdPortraitStage({
   }, [animeSpec]);
 
   const startMsRef = useRef<number | null>(null);
-  const latestRef = useRef({ mood, speaking, scene, phase, weather, animeSpec, crimsonTint });
-  latestRef.current = { mood, speaking, scene, phase, weather, animeSpec, crimsonTint };
+  const latestRef = useRef({
+    mood,
+    speaking,
+    scene,
+    phase,
+    weather,
+    animeSpec,
+    crimsonTint,
+    poseHint,
+    relationship,
+    npcState,
+  });
+  latestRef.current = {
+    mood,
+    speaking,
+    scene,
+    phase,
+    weather,
+    animeSpec,
+    crimsonTint,
+    poseHint,
+    relationship,
+    npcState,
+  };
 
   useEffect(() => {
     let rafId = 0;
@@ -270,6 +316,12 @@ export function HdPortraitStage({
               timeSec: t,
               speaking: cur.speaking,
               crimsonTint: cur.crimsonTint,
+              poseHint: cur.poseHint,
+              relationship: cur.relationship,
+              npcState: cur.npcState,
+              scene: cur.scene,
+              phase: cur.phase,
+              weather: cur.weather,
             });
           }
         }
