@@ -404,8 +404,86 @@ textarea:focus-visible {
 
 .rpg-continue-tri {
   display: inline-block;
-  color: #f0cf7b;
+  color: #f7e6b7;
+  filter: drop-shadow(0 2px 0 rgba(7, 10, 16, 0.9));
   animation: rpg-continue-bounce 0.9s ease-in-out infinite;
+}
+
+/* ==========================================================================
+   Visual Novel GX-DS Encounter Stage & Framed Grid Dialogue Box
+   ========================================================================== */
+
+.ds-location-title {
+  color: #fff8ea;
+  text-shadow:
+    -2px -2px 0 #070a10,
+     2px -2px 0 #070a10,
+    -2px  2px 0 #070a10,
+     2px  2px 0 #070a10,
+     0px -2px 0 #070a10,
+     0px  2px 0 #070a10,
+    -2px  0px 0 #070a10,
+     2px  0px 0 #070a10,
+     0px  4px 10px rgba(0, 0, 0, 0.92);
+}
+
+.ds-corner-plaque {
+  background-color: #16263f;
+  background-image:
+    linear-gradient(rgba(154, 186, 228, 0.1) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(154, 186, 228, 0.1) 1px, transparent 1px),
+    linear-gradient(180deg, rgba(64, 98, 148, 0.35) 0%, rgba(14, 24, 42, 0.95) 100%);
+  background-size: 6px 6px, 6px 6px, 100% 100%;
+  border: 2px solid #9ab2d4;
+  box-shadow:
+    0 0 0 2px #090d14,
+    0 4px 12px rgba(0, 0, 0, 0.7),
+    inset 0 0 0 1px #2f476b,
+    inset 0 1px 0 rgba(218, 232, 255, 0.38);
+}
+
+.ds-speech-box {
+  position: relative;
+  background-color: #16263f;
+  background-image:
+    linear-gradient(rgba(164, 198, 242, 0.11) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(164, 198, 242, 0.11) 1px, transparent 1px),
+    linear-gradient(180deg, rgba(46, 76, 120, 0.42) 0%, rgba(16, 28, 48, 0.96) 100%);
+  background-size: 10px 10px, 10px 10px, 100% 100%;
+  border-top: 3px solid #9ab2d4;
+  border-bottom: 3px solid #8098ba;
+  border-left: 3px solid #9ab2d4;
+  border-right: 3px solid #8098ba;
+  box-shadow:
+    inset 0 0 0 2px #101b2e,
+    inset 0 0 0 3px #57739c,
+    0 -2px 12px rgba(0, 0, 0, 0.65);
+}
+
+.ds-speech-box-crimson {
+  position: relative;
+  background-color: #291318;
+  background-image:
+    linear-gradient(rgba(232, 132, 128, 0.1) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(232, 132, 128, 0.1) 1px, transparent 1px),
+    linear-gradient(180deg, rgba(112, 34, 34, 0.42) 0%, rgba(28, 12, 16, 0.97) 100%);
+  background-size: 10px 10px, 10px 10px, 100% 100%;
+  border-top: 3px solid #d47b74;
+  border-bottom: 3px solid #a8544e;
+  border-left: 3px solid #d47b74;
+  border-right: 3px solid #a8544e;
+  box-shadow:
+    inset 0 0 0 2px #1c0b0e,
+    inset 0 0 0 3px #853c38,
+    0 -2px 14px rgba(140, 24, 24, 0.45);
+}
+
+.ds-speaker-tab {
+  background: linear-gradient(180deg, #253d63 0%, #162640 60%, #101c30 100%);
+  border: 2px solid #a5bce0;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(226, 238, 255, 0.45);
 }
 
 @media (prefers-reduced-motion: reduce) {

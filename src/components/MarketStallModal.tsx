@@ -50,8 +50,7 @@ import {
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { CoinAmount } from './CoinAmount';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
-import { PixelCornerRivets } from './MedievalChrome';
-import { HdPortraitStage, SceneTopBar } from './HdPortraitStage';
+import { HdPortraitStage } from './HdPortraitStage';
 
 const SPEC_LABELS: Record<TownSpecialization, string> = {
   hearth_trade: 'Frontier Trade Post',
@@ -379,19 +378,9 @@ export function MarketStallModal({
         : 'neutral';
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/84 flex items-center justify-center p-2 sm:p-4">
-      <div className="rpg-panel relative max-w-4xl w-full max-h-[94vh] flex flex-col overflow-hidden">
-        <PixelCornerRivets size={10} tone="gold" />
-
-        <SceneTopBar
-          day={day}
-          season={seasonLabel}
-          locationName={isRemoteStall ? `Outpost Counter · ${town.name}` : `${town.name} · Market Stall`}
-          phase={phase}
-          weather={weather}
-        />
-
-        {/* HD Merchant Portrait + Atmospheric Market Awning Stage */}
+    <div className="fixed inset-0 z-50 bg-black/86 flex items-center justify-center p-2 sm:p-4">
+      <div className="relative max-w-[820px] w-full max-h-[95vh] flex flex-col overflow-hidden bg-[#0a1220] border-2 border-[#8ca4c8] shadow-[0_0_0_2px_#070a10,0_24px_64px_rgba(0,0,0,0.92)]">
+        {/* Unobstructed HD Merchant Stage with DS Corner Plaques */}
         <HdPortraitStage
           npc={{
             id: merchantNpc?.id ?? `stall_${town.name}`,
@@ -402,54 +391,58 @@ export function MarketStallModal({
             gender: merchantPersona.gender,
             roleTitle: `${merchantPersona.title} · ${SPEC_LABELS[settlement.specialization]}`,
           }}
+          day={day}
+          season={seasonLabel}
+          locationName={isRemoteStall ? `Outpost Counter · ${town.name}` : `${town.name} · Market Stall`}
           moodText={stallMood}
           sceneOverride="market"
           phase={phase}
           weather={weather}
-          heightClassName="h-[185px] sm:h-[210px]"
-          nameplateRight={
-            <div className="text-right font-mono-tabular text-[11px] space-y-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-              <div className="flex items-center justify-end gap-2">
-                <span className={unfriendly ? 'text-[#ea867e] font-semibold' : 'text-[#86d496] font-semibold'}>
-                  {factionMeta.shortName}: {standing}
-                </span>
-                <span className="text-[#6b5334]" aria-hidden="true">|</span>
-                <span style={{ color: stallCompTier.color }} className="font-semibold">
-                  {stallLangMeta.shortName} {stallFluency}%
-                </span>
-              </div>
-              <div className="text-[#d8c8ad]">
-                Stall <CoinAmount copper={settlement.treasuryGold} />
-                <span className="text-[#6b5334] mx-1.5" aria-hidden="true">·</span>
-                Purse <CoinAmount copper={character.gold} />
-              </div>
-            </div>
-          }
-        >
-          <button
-            type="button"
-            onClick={onClose}
-            className="rpg-btn absolute top-2.5 right-3 z-20 p-1.5 text-[#f0e4cd] cursor-pointer"
-            aria-label="Close market stall"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </HdPortraitStage>
+          heightClassName="h-[205px] sm:h-[240px]"
+        />
 
-        {/* DS-Style Framed Counter Speech Box */}
-        <div
-          className="px-4 sm:px-5 py-3 border-b-2 border-[#6b502d] shrink-0 flex items-center justify-between gap-3"
-          style={{
-            backgroundColor: '#120f0d',
-            backgroundImage:
-              'radial-gradient(rgba(235, 198, 122, 0.055) 1px, transparent 1px), linear-gradient(180deg, rgba(34, 26, 18, 0.85) 0%, rgba(14, 11, 9, 0.98) 100%)',
-            backgroundSize: '8px 8px, 100% 100%',
-          }}
-        >
-          <p className="text-xs sm:text-sm text-[#f5ecd9] leading-relaxed">{counterLine}</p>
-          <span className="rpg-continue-tri text-xs leading-none select-none shrink-0" aria-hidden="true">
-            ▼
-          </span>
+        {/* DS-Style Framed Counter Grid Speech Box */}
+        <div className="ds-speech-box relative px-5 sm:px-6 pt-4 pb-3 shrink-0">
+          <div className="absolute -top-4 left-4 right-4 z-30 flex items-center justify-between gap-2">
+            <div className="ds-speaker-tab px-3.5 py-0.5 text-xs sm:text-sm font-display font-bold tracking-wide text-[#f7f1e1] truncate">
+              {merchantPersona.name}
+            </div>
+            <div className="px-2.5 py-0.5 bg-[#0c1424]/95 border border-[#617ea8] text-[10px] font-mono-tabular text-[#dce8fa] flex items-center gap-2 shrink-0">
+              <span className={unfriendly ? 'text-[#ea867e] font-semibold' : 'text-[#86d496] font-semibold'}>
+                {factionMeta.shortName}: {standing}
+              </span>
+              <span className="text-[#516a90]" aria-hidden="true">·</span>
+              <span style={{ color: stallCompTier.color }} className="font-semibold">
+                {stallLangMeta.shortName} {stallFluency}%
+              </span>
+              <span className="text-[#516a90]" aria-hidden="true">·</span>
+              <span className="text-[#d6e2f5]">
+                Stall <CoinAmount copper={settlement.treasuryGold} />
+              </span>
+              <span className="text-[#516a90]" aria-hidden="true">·</span>
+              <span className="text-[#f0cf7b]">
+                Purse <CoinAmount copper={character.gold} />
+              </span>
+              <button
+                type="button"
+                onClick={onClose}
+                className="ml-1 pl-1.5 border-l border-[#47638e] text-[#f4f8ff] hover:text-[#f0cf7b] inline-flex items-center gap-0.5 cursor-pointer"
+                aria-label="Close market stall"
+              >
+                <X className="w-3.5 h-3.5" />
+                Leave
+              </button>
+            </div>
+          </div>
+
+          <div className="relative pr-6">
+            <p className="text-sm sm:text-[15.5px] font-medium text-[#f7f3e8] leading-relaxed drop-shadow-[0_1px_1px_rgba(4,8,16,0.9)]">
+              {counterLine}
+            </p>
+            <span className="rpg-continue-tri absolute right-0 bottom-0 text-sm leading-none select-none" aria-hidden="true">
+              ▼
+            </span>
+          </div>
         </div>
 
         {/* Town Needs & Surpluses Market Ticker */}
