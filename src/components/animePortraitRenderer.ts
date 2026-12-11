@@ -6,6 +6,10 @@ export interface CachedAnimeCutout {
   canvas: HTMLCanvasElement;
   sampledLidRgb: readonly [number, number, number];
   sampledChinRgb: readonly [number, number, number];
+  mouthPatchCanvas: HTMLCanvasElement | null;
+  mouthPatchNormW: number;
+  mouthPatchNormH: number;
+  mouthPatchAnchorY: number;
 }
 
 export type PortraitPoseHint =
@@ -64,10 +68,26 @@ function hslToRgb(hDeg: number, s: number, l: number): [number, number, number] 
   ];
 }
 
-function isHueInRange(h: number, range: readonly [number, number]): boolean {
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-5, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function hueDistanceToRange(h: number, range: readonly [number, number]): number {
+  const hn = ((h % 360) + 360) % 360;
   const [minD, maxD] = range;
-  if (minD <= maxD) return h >= minD && h <= maxD;
-  return h >= minD || h <= maxD;
+  const inRange = minD <= maxD ? hn >= minD && hn <= maxD : hn >= minD || hn <= maxD;
+  if (inRange) return 0;
+  const dMin = Math.min(Math.abs(hn - minD), 360 - Math.abs(hn - minD));
+  const dMax = Math.min(Math.abs(hn - maxD), 360 - Math.abs(hn - maxD));
+  return Math.min(dMin, dMax);
+}
+
+function colorDistSq(r1: number, g1: number, b1: number, r2: number, g2: number, b2: number): number {
+  const dr = r1 - r2;
+  const dg = g1 - g2;
+  const db = b1 - b2;
+  return dr * dr + dg * dg + db * db;
 }
 
 /**
@@ -142,7 +162,15 @@ export function buildCutoutCanvas(
   canvas.height = targetH;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    return { canvas, sampledLidRgb: spec.landmarks.skinRgb, sampledChinRgb: spec.landmarks.skinRgb };
+    return {
+      canvas,
+      sampledLidRgb: spec.landmarks.skinRgb,
+      sampledChinRgb: spec.landmarks.skinRgb,
+      mouthPatchCanvas: null,
+      mouthPatchNormW: 0,
+      mouthPatchNormH: 0,
+      mouthPatchAnchorY: 0.5,
+    };
   }
 
   ctx.drawImage(img, 0, 0, targetW, targetH);
@@ -196,8 +224,9 @@ export function buildCutoutCanvas(
     return min >= minThresh && max - min <= maxSpread;
   };
 
+  const bgFloodMinThresh = lm.bgFloodMinThresh ?? 224;
   const tryEnqueue = (idx: number) => {
-    if (!visited[idx] && isBgWhite(idx, 224, 28)) {
+    if (!visited[idx] && isBgWhite(idx, bgFloodMinThresh, 28)) {
       visited[idx] = 1;
       queue[tail++] = idx;
     }
@@ -313,7 +342,7 @@ export function buildCutoutCanvas(
       const idx = y * targetW + x;
       if (!isEdgeRing[idx]) continue;
 
-      // Sample solid interior neighbors to pull grey JPEG fringe toward the real ink/hair color
+      // Sample solid interior neighbors to decontaminate pale JPEG edge halo cleanly
       let ir = 0;
       let ig = 0;
       let ib = 0;
@@ -344,33 +373,23 @@ export function buildCutoutCanvas(
       const luma = (r + g + b) / 3;
       const spread = Math.max(r, g, b) - Math.min(r, g, b);
 
-      if (luma > 142 && spread < 42) {
-        const keep = Math.max(0.06, Math.min(0.92, (236 - luma) / 96));
+      // Only un-matte pale desaturated background bleed — never muddy crisp dark lineart or vivid fabric
+      if (luma > 168 && spread < 40) {
+        const keep = Math.max(0.08, Math.min(0.95, (238 - luma) / 72));
         data[p + 3] = Math.round(255 * keep);
         if (ic > 0) {
           const avgR = ir / ic;
           const avgG = ig / ic;
           const avgB = ib / ic;
-          data[p] = Math.round(r * 0.34 + avgR * 0.66);
-          data[p + 1] = Math.round(g * 0.34 + avgG * 0.66);
-          data[p + 2] = Math.round(b * 0.34 + avgB * 0.66);
-        } else {
-          data[p] = Math.round(r * 0.56);
-          data[p + 1] = Math.round(g * 0.56);
-          data[p + 2] = Math.round(b * 0.56);
-        }
-      } else if (luma > 120) {
-        data[p + 3] = 220;
-        if (ic > 0) {
-          data[p] = Math.round(r * 0.72 + (ir / ic) * 0.28);
-          data[p + 1] = Math.round(g * 0.72 + (ig / ic) * 0.28);
-          data[p + 2] = Math.round(b * 0.72 + (ib / ic) * 0.28);
+          data[p] = Math.round(r * 0.25 + avgR * 0.75);
+          data[p + 1] = Math.round(g * 0.25 + avgG * 0.75);
+          data[p + 2] = Math.round(b * 0.25 + avgB * 0.75);
         }
       }
     }
   }
 
-  // Pass 2: soft outer 2nd-pixel de-fringe on flat pale JPEG bleed
+  // Pass 2: soft outer 2nd-pixel de-fringe strictly on flat bright white JPEG bleed
   for (let y = 2; y < targetH - 2; y++) {
     for (let x = 2; x < targetW - 2; x++) {
       const idx = y * targetW + x;
@@ -387,16 +406,18 @@ export function buildCutoutCanvas(
       const b = data[p + 2];
       const luma = (r + g + b) / 3;
       const spread = Math.max(r, g, b) - Math.min(r, g, b);
-      if (luma > 208 && spread < 24) {
-        data[p + 3] = 205;
-        data[p] = Math.round(r * 0.84);
-        data[p + 1] = Math.round(g * 0.84);
-        data[p + 2] = Math.round(b * 0.84);
+      if (luma > 224 && spread < 18) {
+        data[p + 3] = 215;
       }
     }
   }
 
-  // 4. Selective outfit color tinting strictly below head/eyes (never shifts eye color or face)
+  // Reference skin tones to strictly guard bare skin, cleavage, and warm shadows from outfit/hair color tinting
+  const [skR, skG, skB] = lm.skinRgb;
+  const [lidR, lidG, lidB] = sampledLidRgb;
+  const isWarmRaceSkin = spec.race !== 'orc' && spec.race !== 'goblin' && spec.race !== 'kobold';
+
+  // 4. Feathered & skin-protected outfit color tinting strictly below head/eyes
   const hueRange = lm.outfitHueRange;
   if (spec.outfitHueShiftDeg !== 0 && hueRange) {
     const minSat = lm.outfitMinSat;
@@ -406,18 +427,35 @@ export function buildCutoutCanvas(
       for (let x = 0; x < targetW; x++) {
         const p = (y * targetW + x) * 4;
         if (data[p + 3] < 40) continue;
-        const [h, s, l] = rgbToHsl(data[p], data[p + 1], data[p + 2]);
-        if (s >= minSat && l > 0.1 && l < 0.88 && isHueInRange(h, hueRange)) {
-          const [nr, ng, nb] = hslToRgb(h + shift, s, l);
-          data[p] = nr;
-          data[p + 1] = ng;
-          data[p + 2] = nb;
+        const r = data[p];
+        const g = data[p + 1];
+        const b = data[p + 2];
+        const [h, s, l] = rgbToHsl(r, g, b);
+        const hDist = hueDistanceToRange(h, hueRange);
+        if (hDist > 14) continue;
+
+        // Protect flesh, cleavage highlights, collarbones, and warm skin shading
+        const dSkin = Math.min(colorDistSq(r, g, b, skR, skG, skB), colorDistSq(r, g, b, lidR, lidG, lidB));
+        if (dSkin < 2900 && l > 0.36) continue;
+        if (isWarmRaceSkin && r > g + 14 && g > b + 4 && s < 0.60 && l > 0.48 && h >= 8 && h <= 36) {
+          continue;
         }
+
+        const hueW = 1 - smoothstep(0, 14, hDist);
+        const satW = smoothstep(Math.max(0.08, minSat - 0.06), minSat + 0.08, s);
+        const lumW = smoothstep(0.08, 0.18, l) * (1 - smoothstep(0.76, 0.89, l));
+        const w = hueW * satW * lumW;
+        if (w <= 0.02) continue;
+
+        const [nr, ng, nb] = hslToRgb(h + shift, s, l);
+        data[p] = Math.round(r + (nr - r) * w);
+        data[p + 1] = Math.round(g + (ng - g) * w);
+        data[p + 2] = Math.round(b + (nb - b) * w);
       }
     }
   }
 
-  // 5. Per-NPC Hair Color Variation (strictly outside central face/eye oval)
+  // 5. Soft-Masked, Artifact-Free Per-NPC Hair Color Variation
   const faceCenterX = (lm.leftEye.x + lm.rightEye.x) * 0.5;
   const faceMidY = (lm.leftEye.y + lm.mouth.y) * 0.5;
   const hairHueRange = lm.hairHueRange;
@@ -432,17 +470,32 @@ export function buildCutoutCanvas(
       for (let x = 0; x < targetW; x++) {
         const p = (y * targetW + x) * 4;
         if (data[p + 3] < 40) continue;
+        const r = data[p];
+        const g = data[p + 1];
+        const b = data[p + 2];
+        const dSkin = Math.min(colorDistSq(r, g, b, skR, skG, skB), colorDistSq(r, g, b, lidR, lidG, lidB));
+        if (dSkin < 2600) continue;
+
         const nx = x / targetW;
-        const dx = (nx - faceCenterX) / 0.125;
-        const dy = (ny - faceMidY) / 0.11;
-        if (dx * dx + dy * dy < 1 && ny > lm.foreheadTopY + 0.02) continue;
-        const [h, s, l] = rgbToHsl(data[p], data[p + 1], data[p + 2]);
-        if (s >= minSat && l > 0.12 && l < 0.88 && isHueInRange(h, hairHueRange)) {
-          const [nr, ng, nb] = hslToRgb(h + shift, Math.min(0.86, s * 0.96), l);
-          data[p] = nr;
-          data[p + 1] = ng;
-          data[p + 2] = nb;
-        }
+        const dx = (nx - faceCenterX) / 0.135;
+        const dy = (ny - faceMidY) / 0.115;
+        const faceDist = Math.sqrt(dx * dx + dy * dy);
+        if (faceDist < 0.92 && ny > lm.foreheadTopY + 0.01) continue;
+        const faceMask = ny <= lm.foreheadTopY + 0.01 ? 1 : smoothstep(0.92, 1.24, faceDist);
+
+        const [h, s, l] = rgbToHsl(r, g, b);
+        const hDist = hueDistanceToRange(h, hairHueRange);
+        if (hDist > 14) continue;
+        const hueW = 1 - smoothstep(0, 14, hDist);
+        const satW = smoothstep(Math.max(0.10, minSat - 0.06), minSat + 0.08, s);
+        const lumW = smoothstep(0.10, 0.20, l) * (1 - smoothstep(0.76, 0.89, l));
+        const w = faceMask * hueW * satW * lumW;
+        if (w <= 0.02) continue;
+
+        const [nr, ng, nb] = hslToRgb(h + shift, Math.min(0.84, s * 0.96), l);
+        data[p] = Math.round(r + (nr - r) * w);
+        data[p + 1] = Math.round(g + (ng - g) * w);
+        data[p + 2] = Math.round(b + (nb - b) * w);
       }
     }
   } else if (spec.hairTintHueDeg >= 0 && hairGrayBand) {
@@ -452,30 +505,42 @@ export function buildCutoutCanvas(
       for (let x = 0; x < targetW; x++) {
         const p = (y * targetW + x) * 4;
         if (data[p + 3] < 40) continue;
+        const r = data[p];
+        const g = data[p + 1];
+        const b = data[p + 2];
+        const dSkin = Math.min(colorDistSq(r, g, b, skR, skG, skB), colorDistSq(r, g, b, lidR, lidG, lidB));
+        if (dSkin < 2600) continue;
+
         const nx = x / targetW;
-        const dx = (nx - faceCenterX) / 0.145;
-        const dy = (ny - faceMidY) / 0.12;
-        if (dx * dx + dy * dy < 1 && ny > lm.foreheadTopY + 0.01) continue;
-        const luma = (data[p] + data[p + 1] + data[p + 2]) / 3;
+        const dx = (nx - faceCenterX) / 0.15;
+        const dy = (ny - faceMidY) / 0.125;
+        const faceDist = Math.sqrt(dx * dx + dy * dy);
+        if (faceDist < 0.96 && ny > lm.foreheadTopY) continue;
+        const faceMask = ny <= lm.foreheadTopY ? 1 : smoothstep(0.96, 1.25, faceDist);
+
+        const luma = (r + g + b) / 3;
         if (luma < hairGrayBand.lMin || luma > hairGrayBand.lMax) continue;
-        const [, s, l] = rgbToHsl(data[p], data[p + 1], data[p + 2]);
-        if (s <= hairGrayBand.satMax) {
-          const [nr, ng, nb] = hslToRgb(spec.hairTintHueDeg, 0.34, Math.min(0.88, l));
-          data[p] = nr;
-          data[p + 1] = ng;
-          data[p + 2] = nb;
-        }
+        const [, s, l] = rgbToHsl(r, g, b);
+        if (s > hairGrayBand.satMax) continue;
+        const satW = 1 - smoothstep(hairGrayBand.satMax * 0.55, hairGrayBand.satMax, s);
+        const w = faceMask * satW * smoothstep(hairGrayBand.lMin, hairGrayBand.lMin + 24, luma) * (1 - smoothstep(hairGrayBand.lMax - 24, hairGrayBand.lMax, luma));
+        if (w <= 0.02) continue;
+
+        const [nr, ng, nb] = hslToRgb(spec.hairTintHueDeg, 0.30, Math.min(0.88, l));
+        data[p] = Math.round(r + (nr - r) * w);
+        data[p + 1] = Math.round(g + (ng - g) * w);
+        data[p + 2] = Math.round(b + (nb - b) * w);
       }
     }
   }
 
-  // 6. Per-NPC Iris Color Tinting strictly inside calibrated left/right eye bounds (never touches sclera or ink)
+  // 6. Feathered Iris-Only Tinting strictly inside iris core (never touches sclera, skin, or lash ink)
   if (spec.eyeIrisHueDeg >= 0) {
     for (const eye of [lm.leftEye, lm.rightEye]) {
       const cx = eye.x * targetW;
       const cy = eye.y * targetH;
-      const rx = eye.rx * targetW * 0.78;
-      const ry = eye.ry * targetH * 0.85;
+      const rx = eye.rx * targetW * 0.72;
+      const ry = eye.ry * targetH * 0.80;
       const x0 = Math.max(0, Math.floor(cx - rx));
       const x1 = Math.min(targetW - 1, Math.ceil(cx + rx));
       const y0 = Math.max(0, Math.floor(cy - ry));
@@ -484,16 +549,27 @@ export function buildCutoutCanvas(
         for (let x = x0; x <= x1; x++) {
           const ex = (x - cx) / rx;
           const ey = (y - cy) / ry;
-          if (ex * ex + ey * ey > 1) continue;
+          const distR = Math.sqrt(ex * ex + ey * ey);
+          if (distR > 1) continue;
           const p = (y * targetW + x) * 4;
           if (data[p + 3] < 120) continue;
-          const [, s, l] = rgbToHsl(data[p], data[p + 1], data[p + 2]);
-          if (l < 0.16 || l > 0.76) continue;
-          if (s < 0.16 && l > 0.62) continue;
-          const [nr, ng, nb] = hslToRgb(spec.eyeIrisHueDeg, Math.max(0.48, Math.min(0.85, s + 0.24)), l);
-          data[p] = nr;
-          data[p + 1] = ng;
-          data[p + 2] = nb;
+          const r = data[p];
+          const g = data[p + 1];
+          const b = data[p + 2];
+          const [, s, l] = rgbToHsl(r, g, b);
+          if (l < 0.16 || l > 0.74) continue;
+          if (s < 0.18 && l > 0.56) continue;
+          if (s < 0.28 && colorDistSq(r, g, b, lidR, lidG, lidB) < 2200) continue;
+
+          const radialW = 1 - smoothstep(0.62, 1.0, distR);
+          const lumW = smoothstep(0.16, 0.24, l) * (1 - smoothstep(0.64, 0.74, l));
+          const w = radialW * lumW;
+          if (w <= 0.02) continue;
+
+          const [nr, ng, nb] = hslToRgb(spec.eyeIrisHueDeg, Math.max(0.46, Math.min(0.84, s + 0.22)), l);
+          data[p] = Math.round(r + (nr - r) * w);
+          data[p + 1] = Math.round(g + (ng - g) * w);
+          data[p + 2] = Math.round(b + (nb - b) * w);
         }
       }
     }
@@ -501,7 +577,139 @@ export function buildCutoutCanvas(
 
   ctx.putImageData(imgData, 0, 0);
 
-  const result: CachedAnimeCutout = { canvas, sampledLidRgb, sampledChinRgb };
+  // 7. Synthesize seamless superellipse Coons-patched clean-skin concealer around exact lm.mouth
+  let mouthPatchCanvas: HTMLCanvasElement | null = null;
+  const rxPx = Math.max(20, Math.round(lm.mouth.w * targetW * (lm.hasBeard ? 0.96 : 1.34)));
+  const ryUp = Math.max(6, Math.round(lm.mouth.w * targetW * (lm.hasBeard ? 0.16 : 0.22)));
+  const ryDn = Math.max(8, Math.round(lm.mouth.w * targetW * (lm.hasBeard ? 0.22 : lm.hasOpenTeethSmile ? 0.34 : 0.32)));
+  const pw = rxPx * 2 + 1;
+  const ph = ryUp + ryDn + 1;
+  const mxPx = Math.round(lm.mouth.x * targetW);
+  const myPx = Math.round(lm.mouth.y * targetH);
+  const xStart = mxPx - rxPx;
+  const yStart = myPx - ryUp;
+
+  // Baseline clean cheek/skin tone sampled right outside both mouth corners
+  const cleanSkinFallback = sampleSkinTone(
+    data,
+    targetW,
+    targetH,
+    [
+      { x: lm.mouth.x - lm.mouth.w * 0.92, y: lm.mouth.y - 0.004 },
+      { x: lm.mouth.x + lm.mouth.w * 0.92, y: lm.mouth.y - 0.004 },
+      { x: lm.leftCheek.x + 0.025, y: lm.mouth.y - 0.012 },
+      { x: lm.rightCheek.x - 0.025, y: lm.mouth.y - 0.012 },
+    ],
+    lm.skinRgb,
+    62
+  );
+  const cleanLumaMin = ((cleanSkinFallback[0] + cleanSkinFallback[1] + cleanSkinFallback[2]) / 3) * 0.78;
+
+  const pCanvas = document.createElement('canvas');
+  pCanvas.width = pw;
+  pCanvas.height = ph;
+  const pCtx = pCanvas.getContext('2d');
+  if (pCtx && xStart >= 2 && xStart + pw < targetW - 2 && yStart >= 2 && yStart + ph < targetH - 2) {
+    const sampleCleanBorderRgb = (px: number, py: number, ox: number, oy: number): [number, number, number] => {
+      let rSum = 0;
+      let gSum = 0;
+      let bSum = 0;
+      let cnt = 0;
+      for (let sy = -2; sy <= 2; sy++) {
+        for (let sx = -2; sx <= 2; sx++) {
+          const ix = Math.max(0, Math.min(targetW - 1, px + ox + sx));
+          const iy = Math.max(0, Math.min(targetH - 1, py + oy + sy));
+          const idx = (iy * targetW + ix) * 4;
+          if (data[idx + 3] < 200) continue;
+          const r = data[idx];
+          const g = data[idx + 1];
+          const b = data[idx + 2];
+          const luma = (r + g + b) / 3;
+          // Exclude dark ink/beard/chin-crease lines and specular white teeth
+          if (luma < cleanLumaMin || luma > 246) continue;
+          if (colorDistSq(r, g, b, cleanSkinFallback[0], cleanSkinFallback[1], cleanSkinFallback[2]) > 56 * 56) {
+            continue;
+          }
+          rSum += r;
+          gSum += g;
+          bSum += b;
+          cnt++;
+        }
+      }
+      if (cnt === 0) return [cleanSkinFallback[0], cleanSkinFallback[1], cleanSkinFallback[2]];
+      return [Math.round(rSum / cnt), Math.round(gSum / cnt), Math.round(bSum / cnt)];
+    };
+
+    const topRow: Array<[number, number, number]> = new Array(pw);
+    const botRow: Array<[number, number, number]> = new Array(pw);
+    const leftCol: Array<[number, number, number]> = new Array(ph);
+    const rightCol: Array<[number, number, number]> = new Array(ph);
+
+    for (let dx = 0; dx < pw; dx++) {
+      topRow[dx] = sampleCleanBorderRgb(xStart + dx, yStart - 1, 0, -1);
+      botRow[dx] = sampleCleanBorderRgb(xStart + dx, yStart + ph, 0, 1);
+    }
+    for (let dy = 0; dy < ph; dy++) {
+      leftCol[dy] = sampleCleanBorderRgb(xStart - 1, yStart + dy, -1, 0);
+      rightCol[dy] = sampleCleanBorderRgb(xStart + pw, yStart + dy, 1, 0);
+    }
+
+    const tl = topRow[0];
+    const tr = topRow[pw - 1];
+    const bl = botRow[0];
+    const br = botRow[pw - 1];
+
+    const patchImg = pCtx.createImageData(pw, ph);
+    const pd = patchImg.data;
+    const midY = ph * 0.5;
+    const rxMid = pw * 0.5;
+
+    for (let dy = 0; dy < ph; dy++) {
+      const v = dy / Math.max(1, ph - 1);
+      const ey = Math.abs(dy - midY) / Math.max(1, midY);
+      const lCol = leftCol[dy];
+      const rCol = rightCol[dy];
+
+      for (let dx = 0; dx < pw; dx++) {
+        const u = dx / Math.max(1, pw - 1);
+        const ex = Math.abs(dx - rxMid) / Math.max(1, rxMid);
+        // Superellipse exponent 3.6 covers tapered upturned smile corners & lower-lip edge completely
+        const dist = Math.pow(Math.pow(ex, 3.6) + Math.pow(ey, 3.6), 1 / 3.6);
+        const p = (dy * pw + dx) * 4;
+        if (dist >= 1) {
+          pd[p + 3] = 0;
+          continue;
+        }
+
+        const tCol = topRow[dx];
+        const bCol = botRow[dx];
+        const alpha = dist <= 0.84 ? 255 : Math.round(255 * (1 - smoothstep(0.84, 1.0, dist)));
+
+        for (let c = 0; c < 3; c++) {
+          const corner =
+            (1 - u) * (1 - v) * tl[c] +
+            u * (1 - v) * tr[c] +
+            (1 - u) * v * bl[c] +
+            u * v * br[c];
+          const val = (1 - v) * tCol[c] + v * bCol[c] + (1 - u) * lCol[c] + u * rCol[c] - corner;
+          pd[p + c] = Math.max(0, Math.min(255, Math.round(val)));
+        }
+        pd[p + 3] = alpha;
+      }
+    }
+    pCtx.putImageData(patchImg, 0, 0);
+    mouthPatchCanvas = pCanvas;
+  }
+
+  const result: CachedAnimeCutout = {
+    canvas,
+    sampledLidRgb,
+    sampledChinRgb,
+    mouthPatchCanvas,
+    mouthPatchNormW: pw / targetW,
+    mouthPatchNormH: ph / targetH,
+    mouthPatchAnchorY: ryUp / Math.max(1, ph),
+  };
   if (cutoutVariantCache.size >= MAX_CACHED_VARIANTS) {
     const oldest = cutoutVariantCache.keys().next().value;
     if (oldest) cutoutVariantCache.delete(oldest);
@@ -1076,348 +1284,156 @@ export function renderAnimePortraitFrame(
     const mx = lx(lm.mouth.x);
     const my = ly(lm.mouth.y);
     const mw = drawW * lm.mouth.w;
-    const strokeW = Math.max(1.0, mw * 0.048);
-    const maxOpenH = Math.min(mw * 0.29, drawH * 0.0155);
+    const strokeW = Math.max(1.0, mw * 0.044);
 
-    const coverMouthSoftly = (rx: number, ry: number, offsetY = 0, alphaCore = 0.92) => {
+    const stampMouthConcealer = () => {
+      if (cutout.mouthPatchCanvas && cutout.mouthPatchNormW > 0 && cutout.mouthPatchNormH > 0) {
+        const pw = drawW * cutout.mouthPatchNormW;
+        const ph = drawH * cutout.mouthPatchNormH;
+        ctx.save();
+        ctx.globalAlpha = 1;
+        ctx.drawImage(
+          cutout.mouthPatchCanvas,
+          mx - pw * 0.5,
+          my - ph * cutout.mouthPatchAnchorY,
+          pw,
+          ph
+        );
+        ctx.restore();
+      } else {
+        const rx = mw * 0.56;
+        const ry = mw * 0.24;
+        ctx.save();
+        ctx.translate(mx, my);
+        ctx.scale(1, Math.max(0.24, ry / Math.max(1, rx)));
+        const maskGrad = ctx.createRadialGradient(0, 0, rx * 0.25, 0, 0, rx);
+        maskGrad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 1)`);
+        maskGrad.addColorStop(0.72, `rgba(${cr}, ${cg}, ${cb}, 0.9)`);
+        maskGrad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
+        ctx.fillStyle = maskGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    };
+
+    const drawUnderLipTick = (offsetY: number, alpha = 0.34) => {
       ctx.save();
-      ctx.translate(mx, my + offsetY);
-      ctx.scale(1, Math.max(0.22, ry / Math.max(1, rx)));
-      const maskGrad = ctx.createRadialGradient(0, 0, rx * 0.16, 0, 0, rx);
-      const mr = lm.hasBeard ? Math.round(cr * 0.86) : cr;
-      const mg = lm.hasBeard ? Math.round(cg * 0.84) : cg;
-      const mb = lm.hasBeard ? Math.round(cb * 0.84) : cb;
-      maskGrad.addColorStop(0, `rgba(${mr}, ${mg}, ${mb}, ${alphaCore})`);
-      maskGrad.addColorStop(0.68, `rgba(${mr}, ${mg}, ${mb}, ${alphaCore * 0.72})`);
-      maskGrad.addColorStop(1, `rgba(${mr}, ${mg}, ${mb}, 0)`);
-      ctx.fillStyle = maskGrad;
+      ctx.strokeStyle = `rgba(54, 22, 28, ${alpha})`;
+      ctx.lineWidth = Math.max(0.8, strokeW * 0.65);
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(0, 0, rx, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(mx - mw * 0.14, offsetY);
+      ctx.quadraticCurveTo(mx, offsetY + mw * 0.032, mx + mw * 0.14, offsetY);
+      ctx.stroke();
       ctx.restore();
     };
 
     if (speaking) {
-      // Natural organic anime syllable cadence scaled strictly to this portrait's native mouth width (mw)
-      const speechWave = Math.max(
-        0,
-        0.48 + 0.36 * Math.sin(timeSec * 19.5) + 0.2 * Math.sin(timeSec * 31.3)
-      );
-      const openAmt = Math.min(1, speechWave);
+      // Stamp opaque gradient-matched local concealer so resting smiles/teeth never ghost behind lip-sync
+      stampMouthConcealer();
 
-      if (openAmt > 0.24) {
-        const mh = Math.max(mw * 0.09, maxOpenH * openAmt);
-        coverMouthSoftly(
-          mw * (lm.hasBeard ? 0.48 : 0.54),
-          Math.max(mh * 1.08, mw * 0.20),
-          mh * 0.12,
-          lm.hasOpenTeethSmile ? 0.72 : 0.92
-        );
+      const rawWave =
+        0.5 +
+        0.32 * Math.sin(timeSec * 18.2) +
+        0.22 * Math.sin(timeSec * 29.7 + 1.1) +
+        0.12 * Math.cos(timeSec * 41.3);
+      const openAmt = Math.max(0, Math.min(1, rawWave));
+      const roundMod = 0.5 + 0.5 * Math.sin(timeSec * 8.7 + 0.6);
+
+      if (openAmt > 0.22) {
+        // Anchor upper lip near native lip crease and drop lower jaw proportionally
+        const halfW = mw * (0.40 + (1 - roundMod * 0.34) * 0.13);
+        const dropH = Math.min(mw * 0.33, drawH * 0.0175) * (0.28 + openAmt * 0.72);
+        const topY = my - mw * 0.032;
+        const cornerY = my + mw * 0.012;
+        const botY = topY + dropH * 0.94;
 
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(mx - mw * 0.38, my - mh * 0.08);
-        ctx.quadraticCurveTo(mx, my - mh * 0.30, mx + mw * 0.38, my - mh * 0.08);
-        ctx.quadraticCurveTo(mx, my + mh * 0.92, mx - mw * 0.38, my - mh * 0.08);
+        ctx.moveTo(mx - halfW, cornerY);
+        ctx.quadraticCurveTo(mx, topY - dropH * 0.08, mx + halfW, cornerY);
+        ctx.bezierCurveTo(
+          mx + halfW * 0.82,
+          botY,
+          mx - halfW * 0.82,
+          botY,
+          mx - halfW,
+          cornerY
+        );
         ctx.closePath();
-        ctx.fillStyle = spec.race === 'ashborn' ? '#4b0f21' : '#5e1727';
+
+        ctx.fillStyle = spec.race === 'ashborn' ? '#3e0e1c' : '#4a1220';
         ctx.fill();
 
-        if (openAmt > 0.48) {
-          ctx.save();
-          ctx.clip();
-          ctx.fillStyle = spec.race === 'ashborn' ? '#cf5b72' : '#e26c7c';
-          ctx.beginPath();
-          ctx.ellipse(mx, my + mh * 0.56, mw * 0.24, mh * 0.38, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = 'rgba(255, 248, 244, 0.90)';
-          ctx.beginPath();
-          ctx.ellipse(mx, my - mh * 0.16, mw * 0.26, mh * 0.22, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
+        // Clipped upper-teeth band flush to upper lip + warm curved tongue inside jaw
+        ctx.save();
+        ctx.clip();
+        ctx.fillStyle = 'rgba(250, 242, 238, 0.94)';
+        ctx.fillRect(mx - halfW - 1, topY - dropH * 0.18, halfW * 2 + 2, dropH * 0.42);
+        ctx.fillStyle = 'rgba(218, 198, 198, 0.55)';
+        ctx.fillRect(mx - halfW - 1, topY + dropH * 0.20, halfW * 2 + 2, Math.max(0.8, dropH * 0.06));
 
-        ctx.strokeStyle = 'rgba(34, 16, 24, 0.88)';
-        ctx.lineWidth = strokeW;
-        ctx.stroke();
+        if (openAmt > 0.44) {
+          ctx.fillStyle = spec.race === 'ashborn' ? '#bd4c62' : '#d25e72';
+          ctx.beginPath();
+          ctx.ellipse(mx, topY + dropH * 0.76, halfW * 0.62, dropH * 0.32, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.restore();
-      } else {
-        // Brief parted relaxed mouth frame between syllables
-        coverMouthSoftly(mw * 0.48, mw * 0.18, 0, 0.55);
-        ctx.save();
-        ctx.strokeStyle = 'rgba(40, 18, 26, 0.84)';
+
+        // Crisp dark anime lip ink contour
+        ctx.strokeStyle = 'rgba(30, 14, 22, 0.92)';
         ctx.lineWidth = strokeW;
+        ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(mx - mw * 0.34, my);
-        ctx.quadraticCurveTo(mx, my + mw * 0.055, mx + mw * 0.34, my);
         ctx.stroke();
         ctx.restore();
-      }
-    } else if (mood === 'angry' || mood === 'fierce' || mood === 'sad' || isGuarded) {
-      if (!lm.hasOpenTeethSmile) {
-        coverMouthSoftly(mw * 0.50, mw * 0.19, 0, 0.85);
+
+        drawUnderLipTick(botY + mw * 0.045, lm.hasBeard ? 0.20 : 0.34);
+      } else {
+        // Brief closed/parted syllable frame between vowels
         ctx.save();
-        ctx.strokeStyle = 'rgba(36, 20, 28, 0.88)';
+        ctx.strokeStyle = 'rgba(32, 16, 24, 0.90)';
         ctx.lineWidth = strokeW * 1.05;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(mx - mw * 0.36, my + mw * 0.055);
-        ctx.quadraticCurveTo(mx, my - mw * 0.085, mx + mw * 0.36, my + mw * 0.055);
+        ctx.moveTo(mx - mw * 0.44, my);
+        ctx.quadraticCurveTo(mx, my + mw * 0.04, mx + mw * 0.44, my);
         ctx.stroke();
         ctx.restore();
+        drawUnderLipTick(my + mw * 0.10, lm.hasBeard ? 0.18 : 0.28);
       }
-    } else if (isFlirtyPose && spec.gender === 'female') {
-      // Subtle glossy lower-lip shimmer scaled to native mouth size
+    } else if (mood === 'angry' || mood === 'fierce' || mood === 'sad' || isGuarded) {
+      stampMouthConcealer();
       ctx.save();
-      ctx.fillStyle = 'rgba(255, 226, 236, 0.46)';
-      ctx.beginPath();
-      ctx.ellipse(mx + mw * 0.06, my + mw * 0.07, mw * 0.13, mw * 0.045, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    } else if (mood === 'neutral' && spec.voiceArchetype === 'witty_rogue' && !lm.hasOpenTeethSmile) {
-      // Confident micro-smirk corner accent
-      ctx.save();
-      ctx.strokeStyle = 'rgba(42, 22, 30, 0.72)';
-      ctx.lineWidth = Math.max(0.9, strokeW * 0.75);
+      ctx.strokeStyle = 'rgba(32, 16, 24, 0.92)';
+      ctx.lineWidth = strokeW * 1.08;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(mx + mw * 0.22, my + mw * 0.01);
-      ctx.quadraticCurveTo(mx + mw * 0.36, my - mw * 0.02, mx + mw * 0.44, my - mw * 0.06);
+      if (mood === 'angry' || mood === 'fierce') {
+        ctx.moveTo(mx - mw * 0.44, my + mw * 0.048);
+        ctx.quadraticCurveTo(mx - mw * 0.04, my - mw * 0.048, mx + mw * 0.44, my + mw * 0.028);
+      } else {
+        ctx.moveTo(mx - mw * 0.40, my + mw * 0.045);
+        ctx.quadraticCurveTo(mx, my - mw * 0.045, mx + mw * 0.40, my + mw * 0.045);
+      }
       ctx.stroke();
+      ctx.restore();
+      drawUnderLipTick(my + mw * 0.11, lm.hasBeard ? 0.18 : 0.30);
+    } else if (isFlirtyPose && spec.gender === 'female') {
+      // Subtle glossy lower-lip shimmer preserving painted lips cleanly
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 226, 236, 0.44)';
+      ctx.beginPath();
+      ctx.ellipse(mx + mw * 0.05, my + mw * 0.072, mw * 0.11, mw * 0.036, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
   }
 
-  /* ---------- 5. BESPOKE ANIME FACE MARKS, EYEWEAR & EXPRESSION ACCENTS ---------- */
-  const headCenterX = lx((lm.leftEye.x + lm.rightEye.x) * 0.5);
-  const browY = ly(lm.foreheadTopY);
-
-  // Subtle painted face marks (scars, soot, rune, freckles)
-  if (spec.faceMark === 'cheek_scar' || spec.faceMark === 'brow_scar') {
-    const sx = spec.faceMark === 'cheek_scar' ? lx(lm.rightCheek.x) : lx(lm.leftEye.x - lm.leftEye.rx * 0.3);
-    const sy = spec.faceMark === 'cheek_scar' ? ly(lm.rightCheek.y) : ly(lm.leftEye.y - lm.leftEye.ry * 1.4);
-    ctx.save();
-    ctx.globalAlpha = 0.78;
-    ctx.strokeStyle = '#993a47';
-    ctx.lineWidth = Math.max(1.6, drawW * 0.0046);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(sx - drawW * 0.02, sy - drawH * 0.013);
-    ctx.lineTo(sx + drawW * 0.018, sy + drawH * 0.016);
-    ctx.stroke();
-    ctx.strokeStyle = '#ffd5d8';
-    ctx.lineWidth = Math.max(0.7, drawW * 0.0018);
-    ctx.beginPath();
-    ctx.moveTo(sx - drawW * 0.018, sy - drawH * 0.011);
-    ctx.lineTo(sx + drawW * 0.016, sy + drawH * 0.014);
-    ctx.stroke();
-    ctx.restore();
-  } else if (spec.faceMark === 'soot_smudge' || spec.faceMark === 'flour_dust') {
-    const fx = lx(lm.leftCheek.x);
-    const fy = ly(lm.leftCheek.y);
-    ctx.save();
-    const grad = ctx.createRadialGradient(fx, fy, 1, fx, fy, drawW * 0.032);
-    grad.addColorStop(0, spec.faceMark === 'soot_smudge' ? 'rgba(34, 30, 32, 0.32)' : 'rgba(255, 248, 232, 0.36)');
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.ellipse(fx, fy, drawW * 0.032, drawH * 0.012, -0.22, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  } else if (spec.faceMark === 'rune_mark') {
-    const rx = headCenterX;
-    const ry = browY + drawH * 0.014;
-    ctx.save();
-    ctx.globalAlpha = 0.85;
-    ctx.fillStyle = spec.race === 'ashborn' ? '#ff644a' : '#85e6ff';
-    ctx.strokeStyle = '#24121c';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(rx, ry - drawH * 0.012);
-    ctx.lineTo(rx + drawW * 0.01, ry);
-    ctx.lineTo(rx, ry + drawH * 0.012);
-    ctx.lineTo(rx - drawW * 0.01, ry);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  } else if (spec.faceMark === 'freckles') {
-    ctx.save();
-    ctx.fillStyle = 'rgba(176, 98, 72, 0.45)';
-    for (const ck of [lm.leftCheek, lm.rightCheek]) {
-      const fx = lx(ck.x);
-      const fy = ly(ck.y);
-      for (const [ox, oy] of [[-0.014, -0.003], [0, 0.003], [0.014, -0.002]]) {
-        ctx.beginPath();
-        ctx.arc(fx + ox * drawW, fy + oy * drawH, Math.max(1.1, drawW * 0.0028), 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
-  }
-
-  // Sleek anti-aliased eyewear (antique brass half-rim spectacles, monocle, eyepatch)
-  if (spec.eyewear === 'brass_spectacles') {
-    const lex = lx(lm.leftEye.x);
-    const ley = ly(lm.leftEye.y);
-    const rex = lx(lm.rightEye.x);
-    const rey = ly(lm.rightEye.y);
-    const grx = drawW * lm.leftEye.rx * 1.14;
-    const gry = drawH * lm.leftEye.ry * 1.44;
-    ctx.save();
-    ctx.strokeStyle = '#9c7834';
-    ctx.lineWidth = Math.max(1.15, drawW * 0.0032);
-    ctx.fillStyle = 'rgba(210, 236, 255, 0.09)';
-    for (const [ex, ey] of [[lex, ley], [rex, rey]]) {
-      ctx.beginPath();
-      ctx.ellipse(ex, ey, grx, gry, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.34)';
-      ctx.lineWidth = Math.max(0.85, drawW * 0.002);
-      ctx.beginPath();
-      ctx.moveTo(ex - grx * 0.5, ey - gry * 0.35);
-      ctx.lineTo(ex - grx * 0.1, ey - gry * 0.62);
-      ctx.stroke();
-      ctx.strokeStyle = '#9c7834';
-      ctx.lineWidth = Math.max(1.15, drawW * 0.0032);
-    }
-    ctx.beginPath();
-    ctx.moveTo(lex + grx, ley - gry * 0.1);
-    ctx.quadraticCurveTo(headCenterX, ley - gry * 0.28, rex - grx, rey - gry * 0.1);
-    ctx.stroke();
-    ctx.restore();
-  } else if (spec.eyewear === 'monocle') {
-    const rex = lx(lm.rightEye.x);
-    const rey = ly(lm.rightEye.y);
-    const grx = drawW * lm.rightEye.rx * 1.16;
-    const gry = drawH * lm.rightEye.ry * 1.46;
-    ctx.save();
-    ctx.strokeStyle = '#a8823c';
-    ctx.lineWidth = Math.max(1.25, drawW * 0.0034);
-    ctx.fillStyle = 'rgba(220, 244, 255, 0.1)';
-    ctx.beginPath();
-    ctx.ellipse(rex, rey, grx, gry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(rex + grx * 0.9, rey + gry * 0.4);
-    ctx.quadraticCurveTo(rex + grx * 1.22, rey + drawH * 0.09, rex + grx * 0.6, rey + drawH * 0.15);
-    ctx.lineWidth = Math.max(0.9, drawW * 0.0022);
-    ctx.stroke();
-    ctx.restore();
-  } else if (spec.eyewear === 'eyepatch') {
-    const lex = lx(lm.leftEye.x);
-    const ley = ly(lm.leftEye.y);
-    ctx.save();
-    ctx.strokeStyle = '#241a18';
-    ctx.lineWidth = Math.max(2.4, drawW * 0.0064);
-    ctx.beginPath();
-    ctx.moveTo(lex - drawW * 0.09, ley - drawH * 0.04);
-    ctx.lineTo(lx(lm.rightEye.x) + drawW * 0.08, ley - drawH * 0.07);
-    ctx.stroke();
-    ctx.fillStyle = '#261c1d';
-    ctx.beginPath();
-    ctx.ellipse(lex, ley, drawW * lm.leftEye.rx * 1.15, drawH * lm.leftEye.ry * 1.4, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#73573d';
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // Only delicate metallic filigree circlet on Elves (never boxy hats/goggles pasted over anime hair)
-  if (spec.headgearOverlay === 'elf_circlet') {
-    const cy = browY + drawH * 0.004;
-    ctx.save();
-    ctx.strokeStyle = '#dfe7f5';
-    ctx.lineWidth = Math.max(1.8, drawW * 0.0048);
-    ctx.beginPath();
-    ctx.moveTo(headCenterX - drawW * 0.13, cy - drawH * 0.01);
-    ctx.quadraticCurveTo(headCenterX, cy + drawH * 0.01, headCenterX + drawW * 0.13, cy - drawH * 0.01);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(headCenterX, cy - 4.5);
-    ctx.lineTo(headCenterX + 4.5, cy + 1);
-    ctx.lineTo(headCenterX, cy + 7.5);
-    ctx.lineTo(headCenterX - 4.5, cy + 1);
-    ctx.closePath();
-    ctx.fillStyle = '#6fe6c1';
-    ctx.fill();
-    ctx.strokeStyle = '#1b222c';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // Crisp metallic occupation collar insignia / brooch so job & role show cleanly without boxy hats
-  if (!spec.isPatron && spec.occupation && spec.occupation !== 'villager') {
-    const bx = lx(headCenterX - 0.155);
-    const by = ly(Math.min(0.73, lm.mouth.y + 0.185));
-    const br = Math.max(5.5, drawW * 0.0145);
-    ctx.save();
-    ctx.translate(bx, by);
-    ctx.shadowColor = 'rgba(0,0,0,0.55)';
-    ctx.shadowBlur = 4;
-
-    const badgeFill =
-      spec.badge === 'anvil_badge'
-        ? '#8f99aa'
-        : spec.badge === 'herb_brooch'
-          ? '#52b886'
-          : spec.badge === 'coven_sigil'
-            ? '#b45ce8'
-            : spec.badge === 'guild_crest'
-              ? '#5a8cd8'
-              : '#dfaf4c';
-
-    ctx.beginPath();
-    ctx.arc(0, 0, br, 0, Math.PI * 2);
-    ctx.fillStyle = '#231a24';
-    ctx.fill();
-    ctx.lineWidth = Math.max(1.4, br * 0.24);
-    ctx.strokeStyle = '#e5be66';
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(0, 0, br * 0.72, 0, Math.PI * 2);
-    ctx.fillStyle = badgeFill;
-    ctx.fill();
-
-    // Inner minimalist occupation glyph
-    ctx.strokeStyle = '#181119';
-    ctx.fillStyle = '#f8f2e4';
-    ctx.lineWidth = Math.max(1.0, br * 0.16);
-    ctx.lineCap = 'round';
-    if (spec.occupation === 'blacksmith' || spec.occupation === 'miner') {
-      ctx.fillRect(-br * 0.42, -br * 0.22, br * 0.84, br * 0.24);
-      ctx.fillRect(-br * 0.12, 0, br * 0.24, br * 0.4);
-    } else if (spec.occupation === 'doctor' || spec.occupation === 'scholar') {
-      ctx.beginPath();
-      ctx.moveTo(0, -br * 0.44);
-      ctx.lineTo(br * 0.34, 0);
-      ctx.lineTo(0, br * 0.44);
-      ctx.lineTo(-br * 0.34, 0);
-      ctx.closePath();
-      ctx.fill();
-    } else if (spec.occupation === 'hunter' || spec.occupation === 'guard') {
-      ctx.beginPath();
-      ctx.moveTo(-br * 0.32, br * 0.32);
-      ctx.lineTo(br * 0.34, -br * 0.34);
-      ctx.moveTo(br * 0.08, -br * 0.34);
-      ctx.lineTo(br * 0.34, -br * 0.34);
-      ctx.lineTo(br * 0.34, -br * 0.08);
-      ctx.strokeStyle = '#fff5dc';
-      ctx.stroke();
-    } else {
-      ctx.beginPath();
-      ctx.arc(0, 0, br * 0.26, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
+  /* ---------- 5. EXPRESSIVE ANIME TEMPLE MOOD FX (NO CANVAS ADDON PROPS) ---------- */
   // Expressive anime temple marks
   const tx = lx(lm.templeMark.x);
   const ty = ly(lm.templeMark.y);
@@ -1795,58 +1811,7 @@ export function renderAnimeHeroArmorShowcase(
     }
   }
 
-  // Subtle metallic collar clasp / armor brooch showing equipped chest tier
-  if (equippedChest) {
-    const chestCol = getMaterialHueColor(equippedChest.material, '#8c99ad');
-    const broochX = drawX + drawW * headCenterX;
-    const broochY = shoulderY + drawH * 0.015;
-    ctx.save();
-    ctx.translate(broochX, broochY);
-    ctx.beginPath();
-    ctx.moveTo(0, -8);
-    ctx.lineTo(8, 0);
-    ctx.lineTo(0, 9.5);
-    ctx.lineTo(-8, 0);
-    ctx.closePath();
-    ctx.fillStyle = chestCol;
-    ctx.fill();
-    ctx.strokeStyle = '#f1cf77';
-    ctx.lineWidth = 1.7;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff';
-    ctx.globalAlpha = 0.78;
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Delicate royal circlet / diadem only for crown/circlet/diadem items (no visor blocks over anime face)
-  if (equippedHelm) {
-    const hName = equippedHelm.name.toLowerCase();
-    if (hName.includes('crown') || hName.includes('circlet') || hName.includes('diadem') || hName.includes('tiara')) {
-      const crownX = drawX + drawW * headCenterX;
-      ctx.save();
-      ctx.strokeStyle = '#ecc86c';
-      ctx.lineWidth = Math.max(2, drawW * 0.0055);
-      ctx.beginPath();
-      ctx.moveTo(crownX - drawW * 0.13, crownY + 4);
-      ctx.quadraticCurveTo(crownX, crownY - 4, crownX + drawW * 0.13, crownY + 4);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(crownX, crownY - 9);
-      ctx.lineTo(crownX + 5, crownY - 1);
-      ctx.lineTo(crownX, crownY + 6);
-      ctx.lineTo(crownX - 5, crownY - 1);
-      ctx.closePath();
-      ctx.fillStyle = '#5ee8ff';
-      ctx.fill();
-      ctx.strokeStyle = '#1b222c';
-      ctx.lineWidth = 1.3;
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
+  // Keep equipped back weapons and offhand shield in showcase without chest/brow wireframe pins
 
   // Equipped Heraldic Shield peeking cleanly at offhand left edge
   if (equippedShield) {

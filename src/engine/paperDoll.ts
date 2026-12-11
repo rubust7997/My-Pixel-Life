@@ -327,6 +327,7 @@ const MALE_TITLE_TOKENS = new Set([
   'baron',
   'duke',
   'abbot',
+  'warchief',
   'guildmaster',
   'quarrymaster',
   'stablemaster',
@@ -375,6 +376,10 @@ const FEMALE_NAME_TOKENS = new Set([
   'rosalind',
   'alice',
   'brenna',
+  'vexi',
+  'miri',
+  'rix',
+  'krez',
 ]);
 
 const MALE_NAME_TOKENS = new Set([
@@ -416,6 +421,8 @@ const MALE_NAME_TOKENS = new Set([
   'leif',
   'rurik',
   'soren',
+  'malakor',
+  'skritch',
 ]);
 
 /**

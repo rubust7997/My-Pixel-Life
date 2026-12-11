@@ -1,4 +1,4 @@
-import { buildNpcPaperDollSpec, PaperDollHeadgear } from './paperDoll';
+import { buildNpcPaperDollSpec } from './paperDoll';
 import type { CharacterGender, RaceId, WorldNPC } from '../types/game';
 import type { NpcVoiceArchetype } from './npcProfiles';
 import {
@@ -37,7 +37,31 @@ export type AnimePortraitBaseId =
   | 'harvest_maiden'
   | 'woodwright_male'
   | 'butcher_artisan_male'
-  | 'ranger_male';
+  | 'ranger_male'
+  | 'stable_ostler_elf'
+  | 'beekeeper_apiarist_elf'
+  | 'brewer_cooper_dwarf'
+  | 'quarry_miner_dwarf'
+  | 'ashborn_scholar_lord'
+  | 'miller_baker_hero'
+  | 'dwarf_quartermaster_male'
+  | 'elf_farmer_male'
+  | 'dwarf_elder_female'
+  | 'ashborn_factor_male'
+  | 'dwarf_smith_rival_male'
+  | 'elf_carpenter_female'
+  | 'human_butcher_male'
+  | 'elf_tracker_female'
+  | 'human_tanner_female'
+  | 'human_brewer_male'
+  | 'human_stablemaster_male'
+  | 'human_villager_wainwright'
+  | 'slime_shaman'
+  | 'kobold_smith'
+  | 'goblin_merchant_female'
+  | 'fisherman_angler'
+  | 'miller_maiden_female'
+  | 'ashen_warlock_male';
 
 export type AnimeAuraKind = 'none' | 'patron_solar' | 'forge_ember' | 'sylvan_petals' | 'arcane_rune' | 'hearth_warm';
 
@@ -65,6 +89,8 @@ export interface AnimeFacialLandmarks {
   frameScale: number;
   /** Exact normalized seed coordinates of known enclosed exterior background pockets (hair/horn gaps only) */
   enclosedBgSeeds?: ReadonlyArray<{ x: number; y: number }>;
+  /** Optional minimum channel threshold (default 224) for exterior studio-white flood fill */
+  bgFloodMinThresh?: number;
   /** Kept for backwards-compatibility checks in tests */
   protectedWhiteBoxes: ReadonlyArray<{ xMin: number; xMax: number; yMin: number; yMax: number }>;
   /** True if character has a full beard covering the chin below the mouth */
@@ -106,7 +132,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.575, y: 0.296, rx: 0.039, ry: 0.017 },
     leftCheek: { x: 0.404, y: 0.344 },
     rightCheek: { x: 0.596, y: 0.344 },
-    mouth: { x: 0.500, y: 0.392, w: 0.044 },
+    mouth: { x: 0.500, y: 0.380, w: 0.046 },
     foreheadTopY: 0.19,
     templeMark: { x: 0.65, y: 0.19 },
     skinRgb: [252, 217, 207],
@@ -133,7 +159,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.578, y: 0.326, rx: 0.041, ry: 0.019 },
     leftCheek: { x: 0.398, y: 0.372 },
     rightCheek: { x: 0.602, y: 0.372 },
-    mouth: { x: 0.500, y: 0.423, w: 0.042 },
+    mouth: { x: 0.500, y: 0.411, w: 0.044 },
     foreheadTopY: 0.24,
     templeMark: { x: 0.66, y: 0.23 },
     skinRgb: [252, 222, 202],
@@ -153,13 +179,14 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.575, y: 0.244, rx: 0.033, ry: 0.011 },
     leftCheek: { x: 0.415, y: 0.296 },
     rightCheek: { x: 0.588, y: 0.296 },
-    mouth: { x: 0.502, y: 0.358, w: 0.056 },
+    mouth: { x: 0.502, y: 0.336, w: 0.058 },
     foreheadTopY: 0.18,
     templeMark: { x: 0.64, y: 0.17 },
     skinRgb: [239, 191, 156],
     headMarginTop: 0.03,
     frameScale: 1.14,
     hasBeard: true,
+    hasOpenTeethSmile: true,
     protectedWhiteBoxes: [{ xMin: 0.36, xMax: 0.65, yMin: 0.23, yMax: 0.30 }],
     outfitShiftMinY: 0.48,
     outfitHueRange: [10, 34],
@@ -173,7 +200,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.587, y: 0.376, rx: 0.042, ry: 0.019 },
     leftCheek: { x: 0.396, y: 0.426 },
     rightCheek: { x: 0.604, y: 0.426 },
-    mouth: { x: 0.500, y: 0.489, w: 0.062 },
+    mouth: { x: 0.500, y: 0.484, w: 0.060 },
     foreheadTopY: 0.28,
     templeMark: { x: 0.65, y: 0.26 },
     skinRgb: [246, 204, 186],
@@ -192,7 +219,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.580, y: 0.415, rx: 0.040, ry: 0.015 },
     leftCheek: { x: 0.398, y: 0.456 },
     rightCheek: { x: 0.602, y: 0.456 },
-    mouth: { x: 0.500, y: 0.517, w: 0.048 },
+    mouth: { x: 0.500, y: 0.511, w: 0.048 },
     foreheadTopY: 0.32,
     templeMark: { x: 0.65, y: 0.31 },
     skinRgb: [204, 102, 106],
@@ -216,7 +243,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.578, y: 0.334, rx: 0.039, ry: 0.015 },
     leftCheek: { x: 0.404, y: 0.386 },
     rightCheek: { x: 0.596, y: 0.386 },
-    mouth: { x: 0.500, y: 0.440, w: 0.048 },
+    mouth: { x: 0.500, y: 0.436, w: 0.048 },
     foreheadTopY: 0.25,
     templeMark: { x: 0.65, y: 0.24 },
     skinRgb: [190, 106, 84],
@@ -254,7 +281,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.574, y: 0.356, rx: 0.036, ry: 0.011 },
     leftCheek: { x: 0.408, y: 0.406 },
     rightCheek: { x: 0.592, y: 0.406 },
-    mouth: { x: 0.500, y: 0.483, w: 0.062 },
+    mouth: { x: 0.500, y: 0.477, w: 0.062 },
     foreheadTopY: 0.27,
     templeMark: { x: 0.66, y: 0.26 },
     skinRgb: [194, 107, 88],
@@ -270,7 +297,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.584, y: 0.304, rx: 0.042, ry: 0.019 },
     leftCheek: { x: 0.392, y: 0.355 },
     rightCheek: { x: 0.606, y: 0.355 },
-    mouth: { x: 0.499, y: 0.422, w: 0.040 },
+    mouth: { x: 0.499, y: 0.400, w: 0.046 },
     foreheadTopY: 0.23,
     templeMark: { x: 0.66, y: 0.22 },
     skinRgb: [252, 218, 192],
@@ -296,7 +323,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.578, y: 0.326, rx: 0.036, ry: 0.012 },
     leftCheek: { x: 0.394, y: 0.376 },
     rightCheek: { x: 0.600, y: 0.376 },
-    mouth: { x: 0.496, y: 0.444, w: 0.048 },
+    mouth: { x: 0.496, y: 0.438, w: 0.048 },
     foreheadTopY: 0.25,
     templeMark: { x: 0.65, y: 0.24 },
     skinRgb: [252, 218, 192],
@@ -314,7 +341,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.582, y: 0.348, rx: 0.038, ry: 0.011 },
     leftCheek: { x: 0.402, y: 0.398 },
     rightCheek: { x: 0.598, y: 0.398 },
-    mouth: { x: 0.500, y: 0.481, w: 0.066 },
+    mouth: { x: 0.500, y: 0.474, w: 0.062 },
     foreheadTopY: 0.25,
     templeMark: { x: 0.65, y: 0.24 },
     skinRgb: [232, 186, 168],
@@ -330,7 +357,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.552, y: 0.284, rx: 0.036, ry: 0.017 },
     leftCheek: { x: 0.396, y: 0.332 },
     rightCheek: { x: 0.576, y: 0.328 },
-    mouth: { x: 0.472, y: 0.390, w: 0.046 },
+    mouth: { x: 0.456, y: 0.383, w: 0.046 },
     foreheadTopY: 0.21,
     templeMark: { x: 0.64, y: 0.20 },
     skinRgb: [252, 220, 192],
@@ -392,7 +419,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.566, y: 0.273, rx: 0.031, ry: 0.010 },
     leftCheek: { x: 0.412, y: 0.318 },
     rightCheek: { x: 0.588, y: 0.318 },
-    mouth: { x: 0.500, y: 0.372, w: 0.052 },
+    mouth: { x: 0.500, y: 0.366, w: 0.054 },
     foreheadTopY: 0.19,
     templeMark: { x: 0.65, y: 0.18 },
     skinRgb: [250, 209, 181],
@@ -413,7 +440,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.581, y: 0.352, rx: 0.037, ry: 0.013 },
     leftCheek: { x: 0.404, y: 0.400 },
     rightCheek: { x: 0.596, y: 0.400 },
-    mouth: { x: 0.500, y: 0.474, w: 0.050 },
+    mouth: { x: 0.500, y: 0.470, w: 0.048 },
     foreheadTopY: 0.25,
     templeMark: { x: 0.65, y: 0.24 },
     skinRgb: [248, 224, 214],
@@ -435,7 +462,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.573, y: 0.304, rx: 0.035, ry: 0.013 },
     leftCheek: { x: 0.406, y: 0.346 },
     rightCheek: { x: 0.594, y: 0.346 },
-    mouth: { x: 0.500, y: 0.395, w: 0.058 },
+    mouth: { x: 0.500, y: 0.390, w: 0.058 },
     foreheadTopY: 0.21,
     templeMark: { x: 0.65, y: 0.20 },
     skinRgb: [232, 182, 150],
@@ -459,7 +486,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.578, y: 0.355, rx: 0.039, ry: 0.018 },
     leftCheek: { x: 0.400, y: 0.404 },
     rightCheek: { x: 0.600, y: 0.404 },
-    mouth: { x: 0.500, y: 0.455, w: 0.048 },
+    mouth: { x: 0.500, y: 0.450, w: 0.048 },
     foreheadTopY: 0.26,
     templeMark: { x: 0.64, y: 0.24 },
     skinRgb: [250, 198, 170],
@@ -485,7 +512,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.574, y: 0.318, rx: 0.038, ry: 0.015 },
     leftCheek: { x: 0.404, y: 0.366 },
     rightCheek: { x: 0.596, y: 0.366 },
-    mouth: { x: 0.500, y: 0.423, w: 0.046 },
+    mouth: { x: 0.500, y: 0.417, w: 0.046 },
     foreheadTopY: 0.23,
     templeMark: { x: 0.65, y: 0.22 },
     skinRgb: [238, 200, 180],
@@ -509,7 +536,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.576, y: 0.285, rx: 0.039, ry: 0.016 },
     leftCheek: { x: 0.396, y: 0.338 },
     rightCheek: { x: 0.604, y: 0.338 },
-    mouth: { x: 0.500, y: 0.391, w: 0.042 },
+    mouth: { x: 0.500, y: 0.380, w: 0.044 },
     foreheadTopY: 0.21,
     templeMark: { x: 0.65, y: 0.20 },
     skinRgb: [248, 212, 194],
@@ -534,7 +561,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.571, y: 0.322, rx: 0.041, ry: 0.017 },
     leftCheek: { x: 0.405, y: 0.356 },
     rightCheek: { x: 0.595, y: 0.356 },
-    mouth: { x: 0.500, y: 0.400, w: 0.046 },
+    mouth: { x: 0.500, y: 0.398, w: 0.048 },
     foreheadTopY: 0.23,
     templeMark: { x: 0.65, y: 0.22 },
     skinRgb: [244, 178, 148],
@@ -556,7 +583,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.574, y: 0.281, rx: 0.040, ry: 0.015 },
     leftCheek: { x: 0.405, y: 0.326 },
     rightCheek: { x: 0.595, y: 0.326 },
-    mouth: { x: 0.500, y: 0.369, w: 0.048 },
+    mouth: { x: 0.500, y: 0.366, w: 0.046 },
     foreheadTopY: 0.19,
     templeMark: { x: 0.65, y: 0.19 },
     skinRgb: [252, 210, 188],
@@ -580,7 +607,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.576, y: 0.281, rx: 0.042, ry: 0.020 },
     leftCheek: { x: 0.402, y: 0.336 },
     rightCheek: { x: 0.598, y: 0.336 },
-    mouth: { x: 0.500, y: 0.362, w: 0.044 },
+    mouth: { x: 0.500, y: 0.358, w: 0.046 },
     foreheadTopY: 0.21,
     templeMark: { x: 0.65, y: 0.21 },
     skinRgb: [253, 219, 198],
@@ -607,7 +634,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.580, y: 0.301, rx: 0.037, ry: 0.014 },
     leftCheek: { x: 0.404, y: 0.342 },
     rightCheek: { x: 0.596, y: 0.342 },
-    mouth: { x: 0.498, y: 0.410, w: 0.060 },
+    mouth: { x: 0.498, y: 0.407, w: 0.058 },
     foreheadTopY: 0.19,
     templeMark: { x: 0.65, y: 0.19 },
     skinRgb: [251, 199, 160],
@@ -626,7 +653,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.573, y: 0.280, rx: 0.035, ry: 0.012 },
     leftCheek: { x: 0.406, y: 0.324 },
     rightCheek: { x: 0.594, y: 0.324 },
-    mouth: { x: 0.500, y: 0.374, w: 0.062 },
+    mouth: { x: 0.500, y: 0.373, w: 0.062 },
     foreheadTopY: 0.19,
     templeMark: { x: 0.64, y: 0.19 },
     skinRgb: [237, 185, 147],
@@ -646,7 +673,7 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     rightEye: { x: 0.573, y: 0.282, rx: 0.036, ry: 0.012 },
     leftCheek: { x: 0.405, y: 0.332 },
     rightCheek: { x: 0.595, y: 0.332 },
-    mouth: { x: 0.500, y: 0.385, w: 0.060 },
+    mouth: { x: 0.500, y: 0.382, w: 0.058 },
     foreheadTopY: 0.20,
     templeMark: { x: 0.65, y: 0.20 },
     skinRgb: [245, 204, 175],
@@ -660,6 +687,518 @@ export const ANIME_BASE_LANDMARKS: Record<AnimePortraitBaseId, AnimeFacialLandma
     outfitShiftMinY: 0.54,
     outfitHueRange: [132, 182],
     outfitMinSat: 0.28,
+  },
+  stable_ostler_elf: {
+    leftEye: { x: 0.386, y: 0.293, rx: 0.036, ry: 0.017 },
+    rightEye: { x: 0.529, y: 0.289, rx: 0.038, ry: 0.018 },
+    leftCheek: { x: 0.376, y: 0.340 },
+    rightCheek: { x: 0.548, y: 0.336 },
+    mouth: { x: 0.450, y: 0.375, w: 0.044 },
+    foreheadTopY: 0.20,
+    templeMark: { x: 0.58, y: 0.19 },
+    skinRgb: [254, 215, 186],
+    headMarginTop: 0.03,
+    frameScale: 1.15,
+    enclosedBgSeeds: [
+      { x: 0.603, y: 0.428 },
+      { x: 0.631, y: 0.459 },
+    ],
+    protectedWhiteBoxes: [{ xMin: 0.34, xMax: 0.60, yMin: 0.25, yMax: 0.33 }],
+    outfitShiftMinY: 0.56,
+    outfitHueRange: [50, 98],
+    outfitMinSat: 0.30,
+    hairHueRange: [32, 54],
+    hairMinSat: 0.42,
+    hairMaxY: 0.52,
+  },
+  beekeeper_apiarist_elf: {
+    leftEye: { x: 0.410, y: 0.270, rx: 0.036, ry: 0.016 },
+    rightEye: { x: 0.548, y: 0.265, rx: 0.038, ry: 0.016 },
+    leftCheek: { x: 0.394, y: 0.315 },
+    rightCheek: { x: 0.566, y: 0.312 },
+    mouth: { x: 0.472, y: 0.352, w: 0.044 },
+    foreheadTopY: 0.18,
+    templeMark: { x: 0.62, y: 0.18 },
+    skinRgb: [253, 218, 193],
+    headMarginTop: 0.03,
+    frameScale: 1.15,
+    protectedWhiteBoxes: [{ xMin: 0.35, xMax: 0.62, yMin: 0.23, yMax: 0.30 }],
+    outfitShiftMinY: 0.66,
+    outfitHueRange: [26, 52],
+    outfitMinSat: 0.42,
+    hairHueRange: [12, 34],
+    hairMinSat: 0.38,
+    hairMaxY: 0.46,
+  },
+  brewer_cooper_dwarf: {
+    leftEye: { x: 0.422, y: 0.279, rx: 0.032, ry: 0.011 },
+    rightEye: { x: 0.573, y: 0.279, rx: 0.032, ry: 0.011 },
+    leftCheek: { x: 0.402, y: 0.324 },
+    rightCheek: { x: 0.594, y: 0.324 },
+    mouth: { x: 0.499, y: 0.375, w: 0.056 },
+    foreheadTopY: 0.19,
+    templeMark: { x: 0.65, y: 0.19 },
+    skinRgb: [241, 193, 155],
+    headMarginTop: 0.03,
+    frameScale: 1.14,
+    hasBeard: true,
+    protectedWhiteBoxes: [{ xMin: 0.36, xMax: 0.64, yMin: 0.25, yMax: 0.31 }],
+    outfitShiftMinY: 0.64,
+    outfitHueRange: [342, 16],
+    outfitMinSat: 0.34,
+    hairHueRange: [8, 30],
+    hairMinSat: 0.40,
+    hairMaxY: 0.38,
+  },
+  quarry_miner_dwarf: {
+    leftEye: { x: 0.424, y: 0.282, rx: 0.029, ry: 0.010 },
+    rightEye: { x: 0.575, y: 0.282, rx: 0.029, ry: 0.010 },
+    leftCheek: { x: 0.404, y: 0.326 },
+    rightCheek: { x: 0.596, y: 0.326 },
+    mouth: { x: 0.499, y: 0.390, w: 0.056 },
+    foreheadTopY: 0.19,
+    templeMark: { x: 0.65, y: 0.19 },
+    skinRgb: [223, 179, 151],
+    headMarginTop: 0.03,
+    frameScale: 1.14,
+    hasBeard: true,
+    protectedWhiteBoxes: [{ xMin: 0.36, xMax: 0.64, yMin: 0.25, yMax: 0.31 }],
+    outfitShiftMinY: 0.58,
+    outfitHueRange: null,
+    outfitMinSat: 0.30,
+    hairGrayBand: { yMax: 0.42, lMin: 110, lMax: 225, satMax: 0.16 },
+  },
+  ashborn_scholar_lord: {
+    leftEye: { x: 0.420, y: 0.338, rx: 0.033, ry: 0.010 },
+    rightEye: { x: 0.576, y: 0.335, rx: 0.033, ry: 0.010 },
+    leftCheek: { x: 0.400, y: 0.384 },
+    rightCheek: { x: 0.596, y: 0.384 },
+    mouth: { x: 0.499, y: 0.443, w: 0.052 },
+    foreheadTopY: 0.24,
+    templeMark: { x: 0.65, y: 0.24 },
+    skinRgb: [176, 56, 70],
+    headMarginTop: 0.03,
+    frameScale: 1.14,
+    enclosedBgSeeds: [
+      { x: 0.265, y: 0.196 },
+      { x: 0.749, y: 0.196 },
+      { x: 0.752, y: 0.270 },
+    ],
+    protectedWhiteBoxes: [{ xMin: 0.35, xMax: 0.65, yMin: 0.31, yMax: 0.37 }],
+    outfitShiftMinY: 0.58,
+    outfitHueRange: [270, 338],
+    outfitMinSat: 0.28,
+  },
+  miller_baker_hero: {
+    leftEye: { x: 0.436, y: 0.254, rx: 0.032, ry: 0.011 },
+    rightEye: { x: 0.574, y: 0.255, rx: 0.032, ry: 0.011 },
+    leftCheek: { x: 0.415, y: 0.300 },
+    rightCheek: { x: 0.592, y: 0.300 },
+    mouth: { x: 0.506, y: 0.338, w: 0.062 },
+    foreheadTopY: 0.16,
+    templeMark: { x: 0.65, y: 0.17 },
+    skinRgb: [244, 190, 152],
+    headMarginTop: 0.03,
+    frameScale: 1.14,
+    hasOpenTeethSmile: true,
+    protectedWhiteBoxes: [{ xMin: 0.36, xMax: 0.64, yMin: 0.23, yMax: 0.28 }],
+    outfitShiftMinY: 0.56,
+    outfitHueRange: [24, 46],
+    outfitMinSat: 0.28,
+    hairHueRange: [20, 44],
+    hairMinSat: 0.28,
+    hairMaxY: 0.34,
+  },
+  dwarf_quartermaster_male: {
+    leftEye: { x: 0.434, y: 0.214, rx: 0.030, ry: 0.010 },
+    rightEye: { x: 0.564, y: 0.214, rx: 0.030, ry: 0.010 },
+    leftCheek: { x: 0.412, y: 0.252 },
+    rightCheek: { x: 0.586, y: 0.252 },
+    mouth: { x: 0.499, y: 0.295, w: 0.060 },
+    foreheadTopY: 0.14,
+    templeMark: { x: 0.64, y: 0.14 },
+    skinRgb: [234, 184, 149],
+    headMarginTop: 0.03,
+    frameScale: 1.14,
+    hasBeard: true,
+    hasOpenTeethSmile: true,
+    enclosedBgSeeds: [
+      { x: 0.145, y: 0.791 },
+      { x: 0.855, y: 0.782 },
+    ],
+    protectedWhiteBoxes: [{ xMin: 0.37, xMax: 0.63, yMin: 0.19, yMax: 0.24 }],
+    outfitShiftMinY: 0.46,
+    outfitHueRange: [342, 18],
+    outfitMinSat: 0.34,
+    hairHueRange: [12, 34],
+    hairMinSat: 0.38,
+    hairMaxY: 0.30,
+  },
+  elf_farmer_male: {
+    leftEye: { x: 0.445, y: 0.231, rx: 0.030, ry: 0.011 },
+    rightEye: { x: 0.563, y: 0.231, rx: 0.030, ry: 0.011 },
+    leftCheek: { x: 0.422, y: 0.278 },
+    rightCheek: { x: 0.584, y: 0.278 },
+    mouth: { x: 0.502, y: 0.307, w: 0.052 },
+    foreheadTopY: 0.15,
+    templeMark: { x: 0.63, y: 0.15 },
+    skinRgb: [250, 209, 179],
+    headMarginTop: 0.03,
+    frameScale: 1.14,
+    enclosedBgSeeds: [
+      { x: 0.341, y: 0.132 },
+      { x: 0.700, y: 0.270 },
+      { x: 0.347, y: 0.407 },
+    ],
+    protectedWhiteBoxes: [{ xMin: 0.38, xMax: 0.62, yMin: 0.20, yMax: 0.26 }],
+    outfitShiftMinY: 0.45,
+    outfitHueRange: [110, 165],
+    outfitMinSat: 0.26,
+    hairHueRange: [32, 54],
+    hairMinSat: 0.42,
+    hairMaxY: 0.38,
+  },
+  dwarf_elder_female: {
+    leftEye: { x: 0.402, y: 0.352, rx: 0.037, ry: 0.015 },
+    rightEye: { x: 0.598, y: 0.352, rx: 0.037, ry: 0.015 },
+    leftCheek: { x: 0.386, y: 0.402 },
+    rightCheek: { x: 0.614, y: 0.402 },
+    mouth: { x: 0.500, y: 0.491, w: 0.056 },
+    foreheadTopY: 0.25,
+    templeMark: { x: 0.66, y: 0.24 },
+    skinRgb: [245, 202, 183],
+    headMarginTop: 0.03,
+    frameScale: 1.14,
+    protectedWhiteBoxes: [{ xMin: 0.34, xMax: 0.66, yMin: 0.32, yMax: 0.39 }],
+    outfitShiftMinY: 0.56,
+    outfitHueRange: [336, 16],
+    outfitMinSat: 0.38,
+    hairGrayBand: { yMax: 0.52, lMin: 140, lMax: 238, satMax: 0.16 },
+  },
+  ashborn_factor_male: {
+    leftEye: { x: 0.409, y: 0.347, rx: 0.036, ry: 0.012 },
+    rightEye: { x: 0.592, y: 0.347, rx: 0.036, ry: 0.012 },
+    leftCheek: { x: 0.390, y: 0.396 },
+    rightCheek: { x: 0.610, y: 0.396 },
+    mouth: { x: 0.500, y: 0.474, w: 0.068 },
+    foreheadTopY: 0.24,
+    templeMark: { x: 0.65, y: 0.24 },
+    skinRgb: [180, 59, 66],
+    headMarginTop: 0.03,
+    frameScale: 1.14,
+    hasOpenTeethSmile: true,
+    protectedWhiteBoxes: [{ xMin: 0.35, xMax: 0.65, yMin: 0.31, yMax: 0.38 }],
+    outfitShiftMinY: 0.56,
+    outfitHueRange: [200, 248],
+    outfitMinSat: 0.32,
+  },
+  dwarf_smith_rival_male: {
+    leftEye: { x: 0.442, y: 0.223, rx: 0.030, ry: 0.010 },
+    rightEye: { x: 0.567, y: 0.223, rx: 0.030, ry: 0.010 },
+    leftCheek: { x: 0.422, y: 0.264 },
+    rightCheek: { x: 0.586, y: 0.264 },
+    mouth: { x: 0.501, y: 0.296, w: 0.072 },
+    foreheadTopY: 0.14,
+    templeMark: { x: 0.64, y: 0.14 },
+    skinRgb: [231, 184, 154],
+    headMarginTop: 0.03,
+    frameScale: 1.14,
+    hasBeard: true,
+    hasOpenTeethSmile: true,
+    protectedWhiteBoxes: [{ xMin: 0.38, xMax: 0.63, yMin: 0.19, yMax: 0.25 }],
+    outfitShiftMinY: 0.46,
+    outfitHueRange: null,
+    outfitMinSat: 0.30,
+    hairGrayBand: { yMax: 0.36, lMin: 110, lMax: 220, satMax: 0.14 },
+  },
+  elf_carpenter_female: {
+    leftEye: { x: 0.417, y: 0.285, rx: 0.036, ry: 0.015 },
+    rightEye: { x: 0.581, y: 0.284, rx: 0.036, ry: 0.015 },
+    leftCheek: { x: 0.398, y: 0.332 },
+    rightCheek: { x: 0.600, y: 0.332 },
+    mouth: { x: 0.499, y: 0.370, w: 0.046 },
+    foreheadTopY: 0.19,
+    templeMark: { x: 0.64, y: 0.19 },
+    skinRgb: [249, 200, 183],
+    headMarginTop: 0.03,
+    frameScale: 1.15,
+    enclosedBgSeeds: [
+      { x: 0.307, y: 0.483 },
+      { x: 0.360, y: 0.467 },
+      { x: 0.391, y: 0.459 },
+      { x: 0.719, y: 0.435 },
+    ],
+    protectedWhiteBoxes: [{ xMin: 0.35, xMax: 0.65, yMin: 0.25, yMax: 0.32 }],
+    outfitShiftMinY: 0.56,
+    outfitHueRange: [68, 128],
+    outfitMinSat: 0.28,
+    hairHueRange: [30, 52],
+    hairMinSat: 0.38,
+    hairMaxY: 0.52,
+  },
+  human_butcher_male: {
+    leftEye: { x: 0.425, y: 0.270, rx: 0.041, ry: 0.012 },
+    rightEye: { x: 0.578, y: 0.270, rx: 0.041, ry: 0.011 },
+    leftCheek: { x: 0.402, y: 0.318 },
+    rightCheek: { x: 0.598, y: 0.318 },
+    mouth: { x: 0.502, y: 0.371, w: 0.068 },
+    foreheadTopY: 0.18,
+    templeMark: { x: 0.64, y: 0.18 },
+    skinRgb: [226, 183, 149],
+    headMarginTop: 0.03,
+    frameScale: 1.14,
+    bgFloodMinThresh: 232,
+    enclosedBgSeeds: [
+      { x: 0.356, y: 0.402 },
+      { x: 0.643, y: 0.400 },
+    ],
+    protectedWhiteBoxes: [
+      { xMin: 0.35, xMax: 0.65, yMin: 0.24, yMax: 0.31 },
+      { xMin: 0.04, xMax: 0.96, yMin: 0.45, yMax: 0.99 },
+    ],
+    outfitShiftMinY: 0.48,
+    outfitHueRange: null,
+    outfitMinSat: 0.32,
+  },
+  elf_tracker_female: {
+    leftEye: { x: 0.424, y: 0.272, rx: 0.043, ry: 0.017 },
+    rightEye: { x: 0.585, y: 0.272, rx: 0.043, ry: 0.015 },
+    leftCheek: { x: 0.402, y: 0.320 },
+    rightCheek: { x: 0.600, y: 0.320 },
+    mouth: { x: 0.500, y: 0.361, w: 0.050 },
+    foreheadTopY: 0.19,
+    templeMark: { x: 0.64, y: 0.19 },
+    skinRgb: [248, 212, 188],
+    headMarginTop: 0.03,
+    frameScale: 1.15,
+    protectedWhiteBoxes: [{ xMin: 0.35, xMax: 0.65, yMin: 0.24, yMax: 0.31 }],
+    outfitShiftMinY: 0.48,
+    outfitHueRange: [120, 168],
+    outfitMinSat: 0.24,
+    hairHueRange: [215, 250],
+    hairMinSat: 0.22,
+    hairMaxY: 0.48,
+  },
+  human_tanner_female: {
+    leftEye: { x: 0.431, y: 0.273, rx: 0.039, ry: 0.014 },
+    rightEye: { x: 0.579, y: 0.274, rx: 0.039, ry: 0.013 },
+    leftCheek: { x: 0.406, y: 0.316 },
+    rightCheek: { x: 0.596, y: 0.316 },
+    mouth: { x: 0.500, y: 0.356, w: 0.048 },
+    foreheadTopY: 0.19,
+    templeMark: { x: 0.64, y: 0.19 },
+    skinRgb: [249, 209, 174],
+    headMarginTop: 0.03,
+    frameScale: 1.15,
+    enclosedBgSeeds: [
+      { x: 0.727, y: 0.340 },
+      { x: 0.723, y: 0.419 },
+    ],
+    protectedWhiteBoxes: [
+      { xMin: 0.35, xMax: 0.65, yMin: 0.24, yMax: 0.31 },
+      { xMin: 0.12, xMax: 0.88, yMin: 0.60, yMax: 0.99 },
+    ],
+    outfitShiftMinY: 0.66,
+    outfitHueRange: [4, 42],
+    outfitMinSat: 0.32,
+    hairHueRange: [4, 28],
+    hairMinSat: 0.34,
+    hairMaxY: 0.68,
+  },
+  human_brewer_male: {
+    leftEye: { x: 0.417, y: 0.287, rx: 0.038, ry: 0.013 },
+    rightEye: { x: 0.573, y: 0.286, rx: 0.038, ry: 0.013 },
+    leftCheek: { x: 0.398, y: 0.336 },
+    rightCheek: { x: 0.594, y: 0.336 },
+    mouth: { x: 0.496, y: 0.390, w: 0.062 },
+    foreheadTopY: 0.20,
+    templeMark: { x: 0.64, y: 0.20 },
+    skinRgb: [247, 203, 168],
+    headMarginTop: 0.03,
+    frameScale: 1.14,
+    protectedWhiteBoxes: [{ xMin: 0.35, xMax: 0.65, yMin: 0.25, yMax: 0.32 }],
+    outfitShiftMinY: 0.58,
+    outfitHueRange: [22, 54],
+    outfitMinSat: 0.28,
+    hairHueRange: [12, 42],
+    hairMinSat: 0.38,
+    hairMaxY: 0.40,
+  },
+  human_stablemaster_male: {
+    leftEye: { x: 0.431, y: 0.300, rx: 0.035, ry: 0.010 },
+    rightEye: { x: 0.570, y: 0.300, rx: 0.035, ry: 0.010 },
+    leftCheek: { x: 0.408, y: 0.345 },
+    rightCheek: { x: 0.592, y: 0.345 },
+    mouth: { x: 0.500, y: 0.396, w: 0.064 },
+    foreheadTopY: 0.21,
+    templeMark: { x: 0.64, y: 0.21 },
+    skinRgb: [243, 192, 149],
+    headMarginTop: 0.03,
+    frameScale: 1.14,
+    hasOpenTeethSmile: true,
+    protectedWhiteBoxes: [{ xMin: 0.36, xMax: 0.64, yMin: 0.26, yMax: 0.33 }],
+    outfitShiftMinY: 0.52,
+    outfitHueRange: [8, 36],
+    outfitMinSat: 0.28,
+    hairHueRange: [8, 34],
+    hairMinSat: 0.30,
+    hairMaxY: 0.42,
+  },
+  human_villager_wainwright: {
+    leftEye: { x: 0.417, y: 0.314, rx: 0.041, ry: 0.015 },
+    rightEye: { x: 0.580, y: 0.314, rx: 0.041, ry: 0.015 },
+    leftCheek: { x: 0.396, y: 0.364 },
+    rightCheek: { x: 0.600, y: 0.364 },
+    mouth: { x: 0.500, y: 0.422, w: 0.062 },
+    foreheadTopY: 0.22,
+    templeMark: { x: 0.64, y: 0.22 },
+    skinRgb: [252, 207, 174],
+    headMarginTop: 0.03,
+    frameScale: 1.14,
+    hasOpenTeethSmile: true,
+    protectedWhiteBoxes: [{ xMin: 0.35, xMax: 0.65, yMin: 0.27, yMax: 0.35 }],
+    outfitShiftMinY: 0.56,
+    outfitHueRange: [14, 44],
+    outfitMinSat: 0.30,
+    hairHueRange: [26, 52],
+    hairMinSat: 0.24,
+    hairMaxY: 0.42,
+  },
+  slime_shaman: {
+    leftEye: { x: 0.355, y: 0.292, rx: 0.042, ry: 0.023 },
+    rightEye: { x: 0.502, y: 0.294, rx: 0.048, ry: 0.024 },
+    leftCheek: { x: 0.335, y: 0.352 },
+    rightCheek: { x: 0.518, y: 0.356 },
+    mouth: { x: 0.404, y: 0.365, w: 0.064 },
+    foreheadTopY: 0.21,
+    templeMark: { x: 0.58, y: 0.23 },
+    skinRgb: [131, 199, 200],
+    headMarginTop: 0.03,
+    frameScale: 1.15,
+    enclosedBgSeeds: [
+      { x: 0.803, y: 0.457 },
+      { x: 0.321, y: 0.496 },
+      { x: 0.717, y: 0.823 },
+      { x: 0.288, y: 0.856 },
+    ],
+    bgFloodMinThresh: 226,
+    protectedWhiteBoxes: [{ xMin: 0.29, xMax: 0.58, yMin: 0.25, yMax: 0.34 }],
+    outfitShiftMinY: 0.56,
+    outfitHueRange: [145, 210],
+    outfitMinSat: 0.24,
+    hairHueRange: [135, 195],
+    hairMinSat: 0.28,
+    hairMaxY: 0.46,
+  },
+  kobold_smith: {
+    leftEye: { x: 0.402, y: 0.342, rx: 0.046, ry: 0.024 },
+    rightEye: { x: 0.562, y: 0.342, rx: 0.050, ry: 0.024 },
+    leftCheek: { x: 0.395, y: 0.398 },
+    rightCheek: { x: 0.578, y: 0.398 },
+    mouth: { x: 0.474, y: 0.400, w: 0.068 },
+    foreheadTopY: 0.22,
+    templeMark: { x: 0.65, y: 0.25 },
+    skinRgb: [232, 149, 114],
+    headMarginTop: 0.02,
+    frameScale: 1.12,
+    enclosedBgSeeds: [{ x: 0.289, y: 0.878 }],
+    bgFloodMinThresh: 224,
+    protectedWhiteBoxes: [{ xMin: 0.33, xMax: 0.64, yMin: 0.29, yMax: 0.38 }],
+    outfitShiftMinY: 0.56,
+    outfitHueRange: [12, 42],
+    outfitMinSat: 0.28,
+    hairGrayBand: { yMax: 0.46, lMin: 0.42, lMax: 0.88, satMax: 0.24 },
+  },
+  goblin_merchant_female: {
+    leftEye: { x: 0.388, y: 0.392, rx: 0.045, ry: 0.024 },
+    rightEye: { x: 0.548, y: 0.384, rx: 0.045, ry: 0.024 },
+    leftCheek: { x: 0.382, y: 0.436 },
+    rightCheek: { x: 0.564, y: 0.428 },
+    mouth: { x: 0.468, y: 0.448, w: 0.068 },
+    foreheadTopY: 0.28,
+    templeMark: { x: 0.64, y: 0.29 },
+    skinRgb: [148, 152, 94],
+    headMarginTop: 0.04,
+    frameScale: 1.16,
+    enclosedBgSeeds: [
+      { x: 0.714, y: 0.835 },
+      { x: 0.301, y: 0.882 },
+    ],
+    bgFloodMinThresh: 224,
+    protectedWhiteBoxes: [{ xMin: 0.32, xMax: 0.62, yMin: 0.34, yMax: 0.43 }],
+    outfitShiftMinY: 0.62,
+    outfitHueRange: [325, 25],
+    outfitMinSat: 0.28,
+    hairHueRange: [305, 355],
+    hairMinSat: 0.16,
+    hairMaxY: 0.52,
+  },
+  fisherman_angler: {
+    leftEye: { x: 0.400, y: 0.350, rx: 0.036, ry: 0.014 },
+    rightEye: { x: 0.556, y: 0.350, rx: 0.036, ry: 0.014 },
+    leftCheek: { x: 0.390, y: 0.395 },
+    rightCheek: { x: 0.566, y: 0.395 },
+    mouth: { x: 0.484, y: 0.437, w: 0.064 },
+    foreheadTopY: 0.23,
+    templeMark: { x: 0.63, y: 0.25 },
+    skinRgb: [227, 175, 131],
+    headMarginTop: 0.04,
+    frameScale: 1.16,
+    bgFloodMinThresh: 228,
+    protectedWhiteBoxes: [{ xMin: 0.34, xMax: 0.62, yMin: 0.31, yMax: 0.39 }],
+    outfitShiftMinY: 0.56,
+    outfitHueRange: [195, 242],
+    outfitMinSat: 0.16,
+    hairHueRange: [190, 238],
+    hairMinSat: 0.22,
+    hairMaxY: 0.44,
+  },
+  miller_maiden_female: {
+    leftEye: { x: 0.426, y: 0.272, rx: 0.044, ry: 0.024 },
+    rightEye: { x: 0.566, y: 0.272, rx: 0.044, ry: 0.024 },
+    leftCheek: { x: 0.415, y: 0.336 },
+    rightCheek: { x: 0.580, y: 0.336 },
+    mouth: { x: 0.496, y: 0.354, w: 0.056 },
+    foreheadTopY: 0.20,
+    templeMark: { x: 0.65, y: 0.22 },
+    skinRgb: [249, 217, 195],
+    headMarginTop: 0.03,
+    frameScale: 1.15,
+    enclosedBgSeeds: [
+      { x: 0.748, y: 0.357 },
+      { x: 0.306, y: 0.381 },
+      { x: 0.726, y: 0.440 },
+      { x: 0.310, y: 0.444 },
+      { x: 0.697, y: 0.802 },
+    ],
+    bgFloodMinThresh: 236,
+    protectedWhiteBoxes: [{ xMin: 0.36, xMax: 0.63, yMin: 0.22, yMax: 0.32 }],
+    outfitShiftMinY: 0.50,
+    outfitHueRange: [330, 20],
+    outfitMinSat: 0.32,
+    hairHueRange: [24, 48],
+    hairMinSat: 0.26,
+    hairMaxY: 0.48,
+  },
+  ashen_warlock_male: {
+    leftEye: { x: 0.398, y: 0.396, rx: 0.036, ry: 0.013 },
+    rightEye: { x: 0.572, y: 0.396, rx: 0.036, ry: 0.013 },
+    leftCheek: { x: 0.392, y: 0.436 },
+    rightCheek: { x: 0.582, y: 0.436 },
+    mouth: { x: 0.486, y: 0.496, w: 0.068 },
+    foreheadTopY: 0.26,
+    templeMark: { x: 0.65, y: 0.26 },
+    skinRgb: [144, 51, 69],
+    headMarginTop: 0.03,
+    frameScale: 1.13,
+    bgFloodMinThresh: 224,
+    protectedWhiteBoxes: [{ xMin: 0.34, xMax: 0.63, yMin: 0.36, yMax: 0.43 }],
+    outfitShiftMinY: 0.58,
+    outfitHueRange: [325, 25],
+    outfitMinSat: 0.24,
+    hairHueRange: [215, 265],
+    hairMinSat: 0.22,
+    hairMaxY: 0.42,
   },
 };
 
@@ -699,59 +1238,34 @@ function hashId(s: string): number {
   return h >>> 0;
 }
 
+// Harmonious, artifact-free dye rotations (kept compact so cel shading stays lush & crisp)
 const OCCUPATION_OUTFIT_SHIFTS: Partial<Record<NonNullable<WorldNPC['occupation']>, number>> = {
-  guard: 30,
+  guard: 22,
   hunter: 0,
-  blacksmith: -90,
-  miner: 25,
-  merchant: -115,
-  scholar: 105,
-  doctor: 35,
-  tavernkeeper: -100,
-  brewer: -95,
-  baker: -70,
-  farmer: -20,
-  miller: 25,
-  carpenter: -55,
-  tanner: -80,
-  butcher: -115,
-  elder: 95,
-  stablemaster: -45,
+  blacksmith: -20,
+  miner: 18,
+  merchant: -28,
+  scholar: 32,
+  doctor: 24,
+  tavernkeeper: -24,
+  brewer: -18,
+  baker: -16,
+  farmer: -18,
+  miller: 16,
+  carpenter: -24,
+  tanner: -26,
+  butcher: -22,
+  elder: 28,
+  stablemaster: -20,
   villager: 0,
 };
 
 const EYE_HUE_PALETTE = [145, 212, 38, 274, 352, 188];
 const ASHBORN_EYE_HUES = [38, 28, 12, 145];
-const HAIR_SHIFT_STEPS = [0, -24, 24, -148, 175];
+const HAIR_SHIFT_STEPS = [0, -14, 14, -22, 22];
 const SILVER_HAIR_TINTS = [-1, 44, 214, 278, 344];
 
-function mapHeadgearToOverlay(
-  baseId: AnimePortraitBaseId,
-  paperHeadgear: PaperDollHeadgear,
-  occ: WorldNPC['occupation']
-): AnimeHeadgearOverlay {
-  // Never clash headgear over horned Tieflings, masked Goblins, Patron flame crown, hooded Rangers, braided Dwarves, or armored Orcs
-  if (
-    baseId === 'ashborn_male' ||
-    baseId === 'ashborn_female' ||
-    baseId === 'ashborn_rogue_female' ||
-    baseId === 'goblin_rogue' ||
-    baseId === 'aurelion_patron' ||
-    baseId === 'orc_warrior' ||
-    baseId === 'orc_female' ||
-    baseId === 'dwarf_female' ||
-    baseId === 'ranger_female'
-  ) {
-    return 'none';
-  }
-  if (paperHeadgear === 'elder_crown' || occ === 'elder') return 'elder_crown';
-  if (paperHeadgear === 'merchant_beret' || occ === 'merchant') return 'merchant_beret';
-  if (paperHeadgear === 'straw_hat' || occ === 'farmer' || occ === 'miller' || occ === 'beekeeper') {
-    return baseId === 'elf_female' || baseId === 'harvest_maiden' ? 'none' : 'straw_hat';
-  }
-  if (paperHeadgear === 'smith_cap' || occ === 'blacksmith') return 'smith_goggles';
-  if (paperHeadgear === 'miner_helm' || occ === 'miner') return 'miner_lantern';
-  if (baseId === 'elf_female' || baseId === 'elf_male' || paperHeadgear === 'elf_circlet') return 'elf_circlet';
+function mapHeadgearToOverlay(): AnimeHeadgearOverlay {
   return 'none';
 }
 
@@ -781,11 +1295,17 @@ export function resolveAnimePortraitSpec(params: NpcPortraitParams): AnimePortra
 
   if (isPatron) {
     baseId = 'aurelion_patron';
+  } else if (race === 'slime') {
+    baseId = 'slime_shaman';
+  } else if (race === 'kobold') {
+    baseId = 'kobold_smith';
   } else if (race === 'orc') {
     baseId = gender === 'female' ? 'orc_female' : 'orc_warrior';
-  } else if (race === 'goblin' || race === 'kobold') {
-    baseId = 'goblin_rogue';
-  } else if (race === 'ashborn' || race === 'skeleton') {
+  } else if (race === 'goblin') {
+    baseId = gender === 'female' ? 'goblin_merchant_female' : 'goblin_rogue';
+  } else if (race === 'skeleton') {
+    baseId = gender === 'female' ? 'ashborn_female' : 'ashen_warlock_male';
+  } else if (race === 'ashborn') {
     if (gender === 'female') {
       baseId =
         occ === 'scholar' ||
@@ -796,11 +1316,22 @@ export function resolveAnimePortraitSpec(params: NpcPortraitParams): AnimePortra
           (archetype.voiceArchetype === 'mystic_grim' || archetype.voiceArchetype === 'scholarly_sage'))
           ? 'ashborn_female'
           : 'ashborn_rogue_female';
+    } else if (params.id === 'npc_vesper') {
+      baseId = 'ashborn_scholar_lord';
+    } else if (
+      occ === 'scholar' ||
+      occ === 'doctor' ||
+      params.spriteKey === 'acolyte' ||
+      params.id.startsWith('npc_ashen_')
+    ) {
+      baseId = 'ashen_warlock_male';
+    } else if (params.id === 'npc_grim_merchant' || occ === 'merchant') {
+      baseId = 'ashborn_factor_male';
     } else {
       baseId = 'ashborn_male';
     }
   } else if (race === 'dwarf' && gender === 'female') {
-    baseId = 'dwarf_female';
+    baseId = occ === 'elder' || params.isElder || params.id === 'npc_grimford_elder' ? 'dwarf_elder_female' : 'dwarf_female';
   } else if (params.id === 'npc_kael' && gender === 'male') {
     baseId = 'knight_male';
   } else if (params.id === 'npc_lyra' && gender === 'female') {
@@ -808,7 +1339,7 @@ export function resolveAnimePortraitSpec(params: NpcPortraitParams): AnimePortra
   } else if (params.id === 'npc_oak_vill_2' && gender === 'female') {
     baseId = race === 'elf' ? 'elf_female' : 'guild_female';
   } else if (params.id === 'npc_grim_vill_1' && gender === 'male') {
-    baseId = 'hero_male';
+    baseId = 'human_villager_wainwright';
   } else if (gender === 'female') {
     if (occ === 'tavernkeeper' || occ === 'brewer' || occ === 'baker') {
       baseId = 'tavern_barmaid';
@@ -816,14 +1347,24 @@ export function resolveAnimePortraitSpec(params: NpcPortraitParams): AnimePortra
       baseId = 'apothecary_female';
     } else if (occ === 'scholar' || params.spriteKey === 'acolyte') {
       baseId = 'mystic_female';
-    } else if (occ === 'farmer' || occ === 'beekeeper' || occ === 'miller') {
-      baseId = 'harvest_maiden';
-    } else if (occ === 'hunter' || params.spriteKey === 'ranger' || params.guardKind === 'archer') {
-      baseId = 'ranger_female';
-    } else if (occ === 'guard' || params.spriteKey === 'vanguard' || occ === 'blacksmith' || occ === 'miner') {
-      baseId = 'valkyrie_female';
-    } else if (occ === 'tanner' || occ === 'carpenter' || occ === 'stablemaster') {
+    } else if (occ === 'stablemaster') {
+      baseId = race === 'elf' ? 'stable_ostler_elf' : 'maiden_artisan';
+    } else if (occ === 'beekeeper') {
+      baseId = race === 'elf' ? 'beekeeper_apiarist_elf' : 'harvest_maiden';
+    } else if (occ === 'carpenter') {
+      baseId = race === 'elf' ? 'elf_carpenter_female' : 'maiden_artisan';
+    } else if (occ === 'tanner') {
+      baseId = 'human_tanner_female';
+    } else if (occ === 'miller') {
+      baseId = 'miller_maiden_female';
+    } else if (occ === 'fisherman') {
+      baseId = race === 'elf' ? 'elf_tracker_female' : 'harvest_maiden';
+    } else if (occ === 'farmer') {
       baseId = 'maiden_artisan';
+    } else if (occ === 'hunter' || params.spriteKey === 'ranger' || params.guardKind === 'archer') {
+      baseId = race === 'elf' ? 'elf_tracker_female' : 'ranger_female';
+    } else if (occ === 'guard' || params.spriteKey === 'vanguard' || params.spriteKey === 'blacksmith' || occ === 'miner') {
+      baseId = 'valkyrie_female';
     } else if (race === 'elf') {
       baseId = 'elf_female';
     } else if (occ === 'merchant' || occ === 'elder' || occ === 'villager') {
@@ -834,26 +1375,38 @@ export function resolveAnimePortraitSpec(params: NpcPortraitParams): AnimePortra
   } else {
     if (params.isElder || occ === 'elder' || params.spriteKey === 'guildmaster') {
       baseId = 'elder_sage';
+    } else if (race === 'dwarf' && occ === 'merchant') {
+      baseId = 'dwarf_quartermaster_male';
     } else if (occ === 'guard' || params.spriteKey === 'vanguard' || params.spriteKey === 'guard_spearman') {
       baseId = params.guardKind === 'archer' || params.spriteKey === 'guard_archer' ? 'ranger_male' : 'knight_male';
     } else if (occ === 'hunter' || params.spriteKey === 'ranger') {
       baseId = race === 'elf' ? 'elf_male' : 'ranger_male';
+    } else if (occ === 'lumberjack') {
+      baseId = 'ranger_male';
+    } else if (occ === 'miller' || occ === 'baker') {
+      baseId = 'miller_baker_hero';
+    } else if (occ === 'brewer') {
+      baseId = race === 'dwarf' ? 'brewer_cooper_dwarf' : 'human_brewer_male';
+    } else if (occ === 'miner') {
+      baseId = 'quarry_miner_dwarf';
+    } else if (occ === 'blacksmith') {
+      baseId = params.id === 'npc_grim_smith' ? 'dwarf_smith_rival_male' : 'craftsman_male';
+    } else if (occ === 'butcher' || occ === 'tanner') {
+      baseId = race === 'dwarf' ? 'butcher_artisan_male' : 'human_butcher_male';
+    } else if (occ === 'farmer') {
+      baseId = race === 'elf' ? 'elf_farmer_male' : 'woodwright_male';
     } else if (occ === 'fisherman') {
-      baseId = race === 'elf' ? 'elf_male' : 'woodwright_male';
+      baseId = 'fisherman_angler';
+    } else if (occ === 'carpenter') {
+      baseId = 'woodwright_male';
     } else if (occ === 'scholar' || occ === 'doctor' || params.spriteKey === 'acolyte') {
       baseId = 'scholar_mage';
-    } else if (occ === 'carpenter' || occ === 'lumberjack' || occ === 'farmer' || occ === 'miller') {
-      baseId = 'woodwright_male';
-    } else if (occ === 'butcher' || occ === 'brewer' || occ === 'baker' || occ === 'tanner') {
-      baseId = 'butcher_artisan_male';
-    } else if (occ === 'blacksmith' || occ === 'miner') {
-      baseId = 'craftsman_male';
     } else if (occ === 'merchant' || occ === 'tavernkeeper') {
       baseId = 'merchant_innkeep';
+    } else if (occ === 'stablemaster') {
+      baseId = 'human_stablemaster_male';
     } else if (race === 'elf') {
       baseId = 'elf_male';
-    } else if (occ === 'stablemaster' || occ === 'villager') {
-      baseId = (h & 1) === 0 ? 'woodwright_male' : 'hero_male';
     } else {
       baseId = 'hero_male';
     }
@@ -861,7 +1414,7 @@ export function resolveAnimePortraitSpec(params: NpcPortraitParams): AnimePortra
 
   const landmarks = ANIME_BASE_LANDMARKS[baseId];
   const occShift = occ ? OCCUPATION_OUTFIT_SHIFTS[occ] ?? 0 : 0;
-  const idJitter = ((h % 5) - 2) * 18;
+  const idJitter = ((h % 3) - 1) * 14;
   let outfitHueShiftDeg = 0;
 
   if (landmarks.outfitHueRange) {
@@ -869,58 +1422,59 @@ export function resolveAnimePortraitSpec(params: NpcPortraitParams): AnimePortra
       params.id === 'npc_thorne' ||
       params.id === 'npc_kael' ||
       params.id === 'npc_lyra' ||
+      params.id === 'npc_vesper' ||
+      params.id === 'npc_bram' ||
+      params.id === 'npc_oak_farmer' ||
+      params.id === 'npc_grimford_elder' ||
+      params.id === 'npc_grim_merchant' ||
+      params.id === 'npc_grim_carpenter' ||
       params.id === 'npc_oak_tavernkeeper' ||
       params.id === 'npc_grim_tavernkeeper' ||
       params.id === 'npc_grim_doctor' ||
-      params.id === 'npc_oak_hunter'
+      params.id === 'npc_oak_hunter' ||
+      params.id === 'npc_mara_stable' ||
+      params.id === 'npc_oak_beekeeper' ||
+      params.id === 'npc_oak_brewer' ||
+      params.id === 'npc_oak_miller' ||
+      params.id === 'npc_hearth_quarry' ||
+      params.id === 'npc_grim_vill_1' ||
+      params.id === 'npc_bran_stable' ||
+      params.id === 'npc_grim_butcher' ||
+      params.id === 'npc_grim_hunter' ||
+      params.id === 'npc_grim_tanner' ||
+      params.id === 'npc_grim_brewer'
     ) {
       outfitHueShiftDeg = 0;
-    } else if (params.id === 'npc_oak_beekeeper') {
-      outfitHueShiftDeg = -35;
     } else if (params.id === 'npc_grim_beekeeper') {
-      outfitHueShiftDeg = 18;
+      outfitHueShiftDeg = -18;
     } else if (params.id === 'npc_grim_farmer') {
-      outfitHueShiftDeg = 35;
-    } else if (params.id === 'npc_oak_miller') {
-      outfitHueShiftDeg = 42;
-    } else if (params.id === 'npc_oak_farmer') {
-      outfitHueShiftDeg = -28;
+      outfitHueShiftDeg = 0;
     } else if (params.id === 'npc_oak_carpenter') {
-      outfitHueShiftDeg = -55;
-    } else if (params.id === 'npc_grim_carpenter') {
-      outfitHueShiftDeg = 35;
+      outfitHueShiftDeg = 0;
     } else if (params.id === 'npc_hearth_lumberjack') {
-      outfitHueShiftDeg = 15;
-    } else if (params.id === 'npc_grim_tanner') {
-      outfitHueShiftDeg = -95;
-    } else if (params.id === 'npc_mara_stable') {
-      outfitHueShiftDeg = -35;
+      outfitHueShiftDeg = 12;
     } else if (params.id === 'npc_oak_doctor') {
-      outfitHueShiftDeg = -45;
-    } else if (params.id === 'npc_grim_hunter') {
-      outfitHueShiftDeg = 155;
-    } else if (params.id === 'npc_grimford_elder') {
-      outfitHueShiftDeg = 205;
+      outfitHueShiftDeg = -28;
     } else if (baseId === 'goblin_rogue') {
-      outfitHueShiftDeg = gender === 'female' ? -105 : occShift;
+      outfitHueShiftDeg = gender === 'female' ? -42 : occShift;
     } else if (baseId === 'dwarf_female') {
-      outfitHueShiftDeg = occ === 'merchant' ? 25 : occShift + idJitter;
+      outfitHueShiftDeg = occ === 'merchant' ? 20 : -20;
     } else if (baseId === 'knight_male') {
-      outfitHueShiftDeg = ((h % 5) - 2) * 35;
+      outfitHueShiftDeg = ((h % 3) - 1) * 24;
     } else if (baseId === 'valkyrie_female') {
-      outfitHueShiftDeg = occ === 'guard' ? 0 : ((h % 4) - 1) * 40;
+      outfitHueShiftDeg = occ === 'guard' ? 0 : ((h % 3) - 1) * 24;
     } else if (
       baseId === 'ashborn_male' ||
       baseId === 'ashborn_female' ||
       baseId === 'ashborn_rogue_female'
     ) {
-      outfitHueShiftDeg = params.id === 'npc_oak_tanner' ? 26 : params.id === 'npc_grim_merchant' ? 215 : occShift + idJitter;
+      outfitHueShiftDeg = params.id === 'npc_oak_tanner' ? -18 : idJitter;
     } else if (baseId === 'elder_sage') {
-      outfitHueShiftDeg = ((h % 4) + 1) * 38;
+      outfitHueShiftDeg = ((h % 3) + 1) * 20;
     } else if (baseId === 'craftsman_male') {
-      outfitHueShiftDeg = occ === 'blacksmith' ? (params.id === 'npc_oak_smith' ? 0 : 120) : occShift + idJitter;
+      outfitHueShiftDeg = occ === 'blacksmith' ? 0 : occShift;
     } else {
-      outfitHueShiftDeg = params.id === 'npc_grim_vill_1' ? 0 : occShift + idJitter;
+      outfitHueShiftDeg = occShift + idJitter;
     }
   }
 
@@ -930,65 +1484,70 @@ export function resolveAnimePortraitSpec(params: NpcPortraitParams): AnimePortra
     hairHueShiftDeg =
       params.id === 'npc_lyra' ||
       params.id === 'npc_thorne' ||
+      params.id === 'npc_bram' ||
+      params.id === 'npc_oak_farmer' ||
+      params.id === 'npc_grim_carpenter' ||
       params.id === 'npc_oak_tavernkeeper' ||
       params.id === 'npc_grim_tavernkeeper' ||
       params.id === 'npc_oak_smith' ||
       params.id === 'npc_oak_butcher' ||
-      params.id === 'npc_oak_carpenter'
+      params.id === 'npc_oak_carpenter' ||
+      params.id === 'npc_mara_stable' ||
+      params.id === 'npc_oak_beekeeper' ||
+      params.id === 'npc_oak_brewer' ||
+      params.id === 'npc_oak_miller' ||
+      params.id === 'npc_grim_hunter' ||
+      params.id === 'npc_grim_beekeeper' ||
+      params.id === 'npc_grim_tanner' ||
+      params.id === 'npc_grim_brewer' ||
+      params.id === 'npc_bran_stable' ||
+      params.id === 'npc_grim_vill_1'
         ? 0
-        : params.id === 'npc_grim_hunter'
-          ? 180
-          : params.id === 'npc_grim_carpenter'
-            ? -18
-            : params.id === 'npc_hearth_lumberjack'
-              ? 20
-              : params.id === 'npc_oak_farmer'
-                ? 24
-                : params.id === 'npc_oak_miller'
-                  ? 16
-                  : params.id === 'npc_grim_butcher'
-                    ? 18
-                    : params.id === 'npc_oak_brewer'
-                      ? -14
-                      : params.id === 'npc_grim_brewer'
-                        ? 22
-                        : params.id === 'npc_grim_beekeeper'
-                          ? -22
-                          : params.id === 'npc_grim_farmer'
-                            ? 14
-                            : baseId === 'ashborn_female' || baseId === 'ashborn_rogue_female'
-                              ? [0, -18, 22, 260][(h >>> 4) % 4]
-                              : HAIR_SHIFT_STEPS[(h >>> 4) % HAIR_SHIFT_STEPS.length];
+        : params.id === 'npc_hearth_lumberjack'
+          ? 14
+          : params.id === 'npc_grim_farmer'
+            ? 12
+            : HAIR_SHIFT_STEPS[(h >>> 4) % HAIR_SHIFT_STEPS.length];
   } else if (landmarks.hairGrayBand) {
     hairTintHueDeg =
-      params.id === 'npc_thorne' || params.id === 'npc_grim_doctor'
+      params.id === 'npc_thorne' ||
+      params.id === 'npc_grim_doctor' ||
+      params.id === 'npc_hearth_quarry' ||
+      params.id === 'npc_grimford_elder' ||
+      params.id === 'npc_grim_smith'
         ? -1
-        : params.id === 'npc_oak_beekeeper' || params.id === 'npc_mara_stable'
-          ? 44
-          : params.id === 'npc_oak_farmer'
-            ? 145
-            : SILVER_HAIR_TINTS[(h >>> 5) % SILVER_HAIR_TINTS.length];
+        : SILVER_HAIR_TINTS[(h >>> 5) % SILVER_HAIR_TINTS.length];
   }
 
   const eyeIrisHueDeg = isPatron
     ? -1
-    : params.id === 'npc_kael'
-      ? 205
-      : params.id === 'npc_lyra' || params.id === 'npc_grim_doctor'
+    : params.id === 'npc_kael' ||
+        params.id === 'npc_grim_merchant' ||
+        params.id === 'npc_grim_butcher' ||
+        params.id === 'npc_grim_hunter' ||
+        params.id === 'npc_grim_tanner' ||
+        params.id === 'npc_grim_brewer' ||
+        params.id === 'npc_bran_stable' ||
+        params.id === 'npc_grim_vill_1'
+      ? -1
+      : params.id === 'npc_lyra' || params.id === 'npc_grim_doctor' || params.id === 'npc_mara_stable' || params.id === 'npc_oak_farmer'
         ? 145
-        : params.id === 'npc_vesper'
-          ? 34
-          : params.id === 'npc_oak_tanner'
-            ? 145
-            : params.id === 'npc_grim_merchant'
-              ? 188
-              : params.id === 'npc_grim_tavernkeeper'
-                ? 36
-                : race === 'ashborn'
-                  ? ASHBORN_EYE_HUES[(h >>> 7) % ASHBORN_EYE_HUES.length]
-                  : baseId === 'goblin_rogue' && gender === 'female'
-                    ? 352
-                    : EYE_HUE_PALETTE[(h >>> 7) % EYE_HUE_PALETTE.length];
+        : params.id === 'npc_oak_beekeeper' || params.id === 'npc_hearth_quarry' || params.id === 'npc_grim_carpenter'
+          ? 212
+          : params.id === 'npc_vesper' ||
+              params.id === 'npc_oak_brewer' ||
+              params.id === 'npc_grim_tavernkeeper' ||
+              params.id === 'npc_bram' ||
+              params.id === 'npc_grimford_elder' ||
+              params.id === 'npc_grim_smith'
+            ? 36
+            : params.id === 'npc_oak_tanner'
+              ? 145
+              : race === 'ashborn'
+                ? ASHBORN_EYE_HUES[(h >>> 7) % ASHBORN_EYE_HUES.length]
+                : baseId === 'goblin_rogue' && gender === 'female'
+                  ? 352
+                  : EYE_HUE_PALETTE[(h >>> 7) % EYE_HUE_PALETTE.length];
 
   let auraKind: AnimeAuraKind = 'none';
   if (isPatron) auraKind = 'patron_solar';
@@ -1007,83 +1566,124 @@ export function resolveAnimePortraitSpec(params: NpcPortraitParams): AnimePortra
           ? '#a87dff'
           : '#ffe3a8';
 
-  const headgearOverlay = mapHeadgearToOverlay(baseId, dollSpec.headgear, occ);
+  const headgearOverlay = mapHeadgearToOverlay();
 
   const attireLabel =
-    baseId === 'tavern_barmaid'
-      ? 'Crimson-Laced Tavern Corset'
-      : baseId === 'apothecary_female'
-        ? 'Elixir-Bandolier Apothecary Robe'
-        : baseId === 'harvest_maiden'
-          ? occ === 'beekeeper'
-            ? 'Honeycomb Pastoral Corset'
-            : 'Sunlit Harvest Peasant Bodice'
-          : baseId === 'woodwright_male'
-            ? occ === 'miller'
-              ? 'Dusted Miller Work Harness'
-              : occ === 'farmer'
-                ? 'Verdant Fieldman Tunic'
-                : 'Master Woodwright Tool Harness'
-            : baseId === 'butcher_artisan_male'
-              ? occ === 'brewer'
-                ? 'Copper-Vat Cooper Apron'
-                : 'Oiled-Leather Master Butcher Apron'
-              : baseId === 'ranger_male'
-                ? 'Wolf-Fur Sylvan Hunting Jerkin'
-                : baseId === 'knight_male'
-                  ? 'Bastion Runed Plate'
-                  : baseId === 'valkyrie_female'
-                    ? 'Valkyrie Winged Plate'
-                    : baseId === 'elder_sage'
-                      ? 'Guildmaster Lion Mantle'
-                      : baseId === 'scholar_mage'
-                        ? 'Arcane Alchemist Coat'
-                        : baseId === 'merchant_innkeep'
-                          ? occ === 'tavernkeeper'
-                            ? 'Velvet Barkeep Waistcoat'
-                            : 'Velvet Noble Coat'
-                          : baseId === 'maiden_artisan'
-                            ? occ === 'tanner'
-                              ? 'Tanned-Hide Artisan Corset'
-                              : 'Emerald Silk Corset'
-                            : baseId === 'ranger_female'
-                              ? 'Moon-Clasp Ranger Cloak'
-                              : baseId === 'mystic_female'
-                                ? 'Coven Velvet Bodice'
-                                : baseId === 'dwarf_female'
-                                  ? 'Dwarven Rune Harness'
-                                  : baseId === 'craftsman_male'
-                                    ? 'Forgemaster Pauldron'
-                                    : baseId === 'orc_warrior'
-                                      ? 'Iron Fur Harness'
-                                      : baseId === 'orc_female'
-                                        ? 'Wolf-Fur Spiked Plate'
-                                        : baseId === 'ashborn_rogue_female'
-                                          ? 'Tiefling Frontier Brigandine'
-                                          : baseId === 'ashborn_male' || baseId === 'ashborn_female'
-                                            ? occ === 'tanner'
-                                              ? 'Tiefling Cured-Hide Coat'
-                                              : occ === 'merchant'
-                                                ? 'Tiefling Guild Factor Coat'
-                                                : 'Tiefling Ember Vestments'
-                                            : baseId === 'elf_male'
-                                              ? 'Sylvan Leather Guard'
-                                              : baseId === 'elf_female'
-                                                ? 'High-Elf Silk Mantle'
-                                                : baseId === 'aurelion_patron'
-                                                  ? 'Solar Hearth Raiment'
-                                                  : baseId === 'goblin_rogue'
-                                                    ? 'Shadow Scout Brigandine'
-                                                    : baseId === 'guild_female'
-                                                      ? 'Midnight Lace Corset'
-                                                      : 'Obsidian Adventurer Coat';
+    baseId === 'slime_shaman'
+      ? 'Iridescent Bog-Alchemist Vial Corset'
+      : baseId === 'kobold_smith'
+        ? 'Scale-Forged Scrap-Smith Harness'
+        : baseId === 'goblin_merchant_female'
+          ? 'Gilded Coin-Pinned Silk Merchant Corset'
+          : baseId === 'fisherman_angler'
+            ? 'Salt-Weathered Harbor Angler Vest'
+            : baseId === 'miller_maiden_female'
+              ? 'Wheat-Embroidered Crimson Miller Bodice'
+              : baseId === 'ashen_warlock_male'
+                ? 'Crescent-Clasped Obsidian Warlock Vestments'
+                : baseId === 'human_butcher_male'
+      ? 'Oiled-Slate Master Butcher Apron'
+      : baseId === 'elf_tracker_female'
+        ? 'Obsidian-Emerald Sylvan Stalker Corset'
+        : baseId === 'human_tanner_female'
+          ? 'Walnut-Leather Artisan Tanner Bodice'
+          : baseId === 'human_brewer_male'
+            ? 'Barley-Pinned Maltster Canvas Apron'
+            : baseId === 'human_stablemaster_male'
+              ? 'Fur-Trimmed Bridle Riding Coat'
+              : baseId === 'human_villager_wainwright'
+                ? 'Wheel-Clasped Ochre Wright Vest'
+                : baseId === 'dwarf_quartermaster_male'
+      ? 'Fur-Trimmed Oxblood Caravan Mantle'
+      : baseId === 'elf_farmer_male'
+        ? 'Sylvan Flaxen Field-Tender Apron'
+        : baseId === 'dwarf_elder_female'
+          ? 'Gilded Crimson Steward Mantle'
+          : baseId === 'ashborn_factor_male'
+            ? 'Sapphire Velvet Caravan Factor Coat'
+            : baseId === 'dwarf_smith_rival_male'
+              ? 'Ember-Runed Sooted Forge Harness'
+              : baseId === 'elf_carpenter_female'
+                ? 'Moss-Leather Woodwright Bodice'
+                : baseId === 'stable_ostler_elf'
+      ? 'Emerald Velvet Equestrian Vest'
+      : baseId === 'beekeeper_apiarist_elf'
+        ? 'Honeycomb-Laced Apiarist Bodice'
+        : baseId === 'brewer_cooper_dwarf'
+          ? 'Oxblood Cooper Brass-Buckled Apron'
+          : baseId === 'quarry_miner_dwarf'
+            ? 'Hearthstone Studded Miner Harness'
+            : baseId === 'ashborn_scholar_lord'
+              ? 'Plum-Velvet Arcane Covenant Mantle'
+              : baseId === 'miller_baker_hero'
+                ? 'Wheat-Crested Linen Mill Tunic'
+                : baseId === 'tavern_barmaid'
+                  ? 'Crimson-Laced Tavern Corset'
+                  : baseId === 'apothecary_female'
+                    ? 'Elixir-Bandolier Apothecary Robe'
+                    : baseId === 'harvest_maiden'
+                      ? occ === 'beekeeper'
+                        ? 'Honeycomb Pastoral Corset'
+                        : 'Sunlit Harvest Peasant Bodice'
+                      : baseId === 'woodwright_male'
+                        ? occ === 'farmer'
+                          ? 'Verdant Fieldman Tunic'
+                          : 'Master Woodwright Tool Harness'
+                        : baseId === 'butcher_artisan_male'
+                          ? 'Oiled-Leather Master Butcher Apron'
+                          : baseId === 'ranger_male'
+                            ? occ === 'lumberjack'
+                              ? 'Fur-Lined Timberwright Coat'
+                              : 'Wolf-Fur Sylvan Hunting Jerkin'
+                            : baseId === 'knight_male'
+                              ? 'Bastion Runed Plate'
+                              : baseId === 'valkyrie_female'
+                                ? 'Valkyrie Winged Plate'
+                                : baseId === 'elder_sage'
+                                  ? 'Guildmaster Lion Mantle'
+                                  : baseId === 'scholar_mage'
+                                    ? 'Arcane Alchemist Coat'
+                                    : baseId === 'merchant_innkeep'
+                                      ? occ === 'tavernkeeper'
+                                        ? 'Velvet Barkeep Waistcoat'
+                                        : 'Velvet Noble Coat'
+                                      : baseId === 'maiden_artisan'
+                                        ? occ === 'tanner'
+                                          ? 'Tanned-Hide Artisan Corset'
+                                          : 'Sunlit Orchard Pastoral Bodice'
+                                        : baseId === 'ranger_female'
+                                          ? 'Moon-Clasp Ranger Cloak'
+                                          : baseId === 'mystic_female'
+                                            ? 'Coven Velvet Bodice'
+                                            : baseId === 'dwarf_female'
+                                              ? 'Dwarven Rune Harness'
+                                              : baseId === 'craftsman_male'
+                                                ? 'Forgemaster Pauldron'
+                                                : baseId === 'orc_warrior'
+                                                  ? 'Iron Fur Harness'
+                                                  : baseId === 'orc_female'
+                                                    ? 'Wolf-Fur Spiked Plate'
+                                                    : baseId === 'ashborn_rogue_female'
+                                                      ? 'Tiefling Frontier Brigandine'
+                                                      : baseId === 'ashborn_male' || baseId === 'ashborn_female'
+                                                        ? occ === 'tanner'
+                                                          ? 'Tiefling Cured-Hide Coat'
+                                                          : occ === 'merchant'
+                                                            ? 'Tiefling Guild Factor Coat'
+                                                            : 'Tiefling Ember Vestments'
+                                                        : baseId === 'elf_male'
+                                                          ? 'Sylvan Leather Guard'
+                                                          : baseId === 'elf_female'
+                                                            ? 'High-Elf Silk Mantle'
+                                                            : baseId === 'aurelion_patron'
+                                                              ? 'Solar Hearth Raiment'
+                                                              : baseId === 'goblin_rogue'
+                                                                ? 'Shadow Scout Brigandine'
+                                                                : baseId === 'guild_female'
+                                                                  ? 'Midnight Lace Corset'
+                                                                  : 'Obsidian Adventurer Coat';
 
   const quantizedShift = landmarks.outfitHueRange ? Math.round(outfitHueShiftDeg / 5) * 5 : 0;
-  // Kael already features an engraved cheek scar in art; avoid painting duplicate scar over it
-  const resolvedFaceMark =
-    isPatron || (baseId === 'knight_male' && archetype.faceMark === 'cheek_scar') || baseId === 'dwarf_female' && archetype.faceMark === 'freckles'
-      ? 'none'
-      : archetype.faceMark;
 
   return {
     baseId,
@@ -1099,10 +1699,10 @@ export function resolveAnimePortraitSpec(params: NpcPortraitParams): AnimePortra
     eyeIrisHueDeg,
     rimColor,
     auraKind,
-    eyewear: isPatron ? 'none' : archetype.eyewear,
-    faceMark: resolvedFaceMark,
+    eyewear: 'none',
+    faceMark: 'none',
     headgearOverlay,
-    propKind: isPatron ? 'none' : archetype.propKind,
+    propKind: 'none',
     variantKey: `${baseId}:${quantizedShift}:${hairHueShiftDeg}:${hairTintHueDeg}:${eyeIrisHueDeg}`,
     isGoblinMasked: baseId === 'goblin_rogue',
     isTusked: baseId === 'orc_warrior' || baseId === 'orc_female',

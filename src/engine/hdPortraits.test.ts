@@ -409,7 +409,7 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     race: 'human',
     gender: 'male',
   });
-  assert.ok(tomas.baseId === 'hero_male' || tomas.baseId === 'merchant_innkeep');
+  assert.equal(tomas.baseId, 'human_villager_wainwright');
 
   const sera = resolveAnimePortraitSpec({
     id: 'npc_grim_sera',
@@ -487,8 +487,8 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     isElder: true,
   });
   assert.equal(thorne.baseId, 'elder_sage');
-  assert.equal(thorne.eyewear, 'brass_spectacles');
-  assert.equal(thorne.headgearOverlay, 'elder_crown');
+  assert.equal(thorne.eyewear, 'none');
+  assert.equal(thorne.headgearOverlay, 'none');
 
   const aldric = resolveAnimePortraitSpec({
     id: 'npc_oak_doctor',
@@ -499,7 +499,8 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     gender: 'male',
   });
   assert.equal(aldric.baseId, 'scholar_mage');
-  assert.equal(aldric.propKind, 'potion_flask');
+  assert.equal(aldric.propKind, 'none');
+  assert.equal(aldric.faceMark, 'none');
 
   const aldous = resolveAnimePortraitSpec({
     id: 'npc_oak_miller',
@@ -509,7 +510,57 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     race: 'human',
     gender: 'male',
   });
-  assert.equal(aldous.baseId, 'woodwright_male');
+  assert.equal(aldous.baseId, 'miller_baker_hero');
+
+  const vesper = resolveAnimePortraitSpec({
+    id: 'npc_vesper',
+    name: 'Brother Vesper',
+    spriteKey: 'acolyte',
+    occupation: 'scholar',
+    race: 'ashborn',
+    gender: 'male',
+  });
+  assert.equal(vesper.baseId, 'ashborn_scholar_lord');
+
+  const mara = resolveAnimePortraitSpec({
+    id: 'npc_mara_stable',
+    name: 'Ostler Mara',
+    spriteKey: 'artisan',
+    occupation: 'stablemaster',
+    race: 'elf',
+    gender: 'female',
+  });
+  assert.equal(mara.baseId, 'stable_ostler_elf');
+
+  const brigid = resolveAnimePortraitSpec({
+    id: 'npc_oak_beekeeper',
+    name: 'Apiarist Brigid',
+    spriteKey: 'farmer',
+    occupation: 'beekeeper',
+    race: 'elf',
+    gender: 'female',
+  });
+  assert.equal(brigid.baseId, 'beekeeper_apiarist_elf');
+
+  const ansel = resolveAnimePortraitSpec({
+    id: 'npc_oak_brewer',
+    name: 'Cooper Ansel',
+    spriteKey: 'artisan',
+    occupation: 'brewer',
+    race: 'dwarf',
+    gender: 'male',
+  });
+  assert.equal(ansel.baseId, 'brewer_cooper_dwarf');
+
+  const durnan = resolveAnimePortraitSpec({
+    id: 'npc_hearth_quarry',
+    name: 'Quarrymaster Durnan',
+    spriteKey: 'artisan',
+    occupation: 'miner',
+    race: 'dwarf',
+    gender: 'male',
+  });
+  assert.equal(durnan.baseId, 'quarry_miner_dwarf');
 
   const maren = resolveAnimePortraitSpec({
     id: 'npc_grim_farmer',
@@ -519,7 +570,68 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     race: 'human',
     gender: 'female',
   });
-  assert.equal(maren.baseId, 'harvest_maiden');
+  assert.equal(maren.baseId, 'maiden_artisan');
+
+  const corin = resolveAnimePortraitSpec({
+    id: 'npc_oak_farmer',
+    name: 'Farmer Corin',
+    spriteKey: 'farmer',
+    occupation: 'farmer',
+    race: 'elf',
+    gender: 'male',
+  });
+  assert.equal(corin.baseId, 'elf_farmer_male');
+
+  const bramMerchant = resolveAnimePortraitSpec({
+    id: 'npc_bram',
+    name: 'Bram Ironpack',
+    spriteKey: 'merchant',
+    occupation: 'merchant',
+    race: 'dwarf',
+    gender: 'male',
+  });
+  assert.equal(bramMerchant.baseId, 'dwarf_quartermaster_male');
+
+  const elderRowan = resolveAnimePortraitSpec({
+    id: 'npc_grimford_elder',
+    name: 'Elder Rowan',
+    spriteKey: 'merchant',
+    occupation: 'elder',
+    race: 'dwarf',
+    gender: 'female',
+    isElder: true,
+  });
+  assert.equal(elderRowan.baseId, 'dwarf_elder_female');
+
+  const factorKaelen = resolveAnimePortraitSpec({
+    id: 'npc_grim_merchant',
+    name: 'Factor Kaelen',
+    spriteKey: 'merchant',
+    occupation: 'merchant',
+    race: 'ashborn',
+    gender: 'male',
+  });
+  assert.equal(factorKaelen.baseId, 'ashborn_factor_male');
+
+  const smithOrin = resolveAnimePortraitSpec({
+    id: 'npc_grim_smith',
+    name: 'Smith Orin',
+    spriteKey: 'artisan',
+    occupation: 'blacksmith',
+    race: 'dwarf',
+    gender: 'male',
+  });
+  assert.equal(smithOrin.baseId, 'dwarf_smith_rival_male');
+
+  const joinerBryn = resolveAnimePortraitSpec({
+    id: 'npc_grim_carpenter',
+    name: 'Joiner Bryn',
+    spriteKey: 'artisan',
+    occupation: 'carpenter',
+    race: 'elf',
+    gender: 'female',
+  });
+  assert.equal(joinerBryn.baseId, 'elf_carpenter_female');
 
   const lysandra = resolveAnimePortraitSpec({
     id: 'npc_grim_doctor',
@@ -535,7 +647,7 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     id: 'npc_ash_m',
     name: 'Malakor',
     spriteKey: 'villager',
-    occupation: 'merchant',
+    occupation: 'tanner',
     race: 'ashborn',
     gender: 'male',
   });
@@ -613,9 +725,10 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
   assert.equal(orcFemale.baseId, 'orc_female');
   assert.equal(orcFemale.isTusked, true);
 
-  // Every town NPC gets a unique combined visual signature (base, hues, hair, eyes, eyewear, headgear, props)
+  // Every world NPC gets a unique combined visual signature (base, hues, hair, eyes, eyewear, headgear, props)
   const sampleRoster: Array<Parameters<typeof resolveAnimePortraitSpec>[0]> = [
     { id: 'npc_aurelion', name: 'Aurelion, Ember Patron', spriteKey: 'aurelion', faction: 'patron', occupation: 'elder', race: 'human' },
+    { id: 'npc_bram', name: 'Bram Ironpack', spriteKey: 'merchant', occupation: 'merchant', race: 'dwarf', gender: 'male' },
     { id: 'npc_thorne', name: 'Guildmaster Thorne', spriteKey: 'guildmaster', occupation: 'elder', race: 'human', isElder: true },
     { id: 'npc_oak_smith', name: 'Master Smith Halvar', spriteKey: 'artisan', occupation: 'blacksmith', race: 'dwarf' },
     { id: 'npc_oak_miller', name: 'Aldous Millhand', spriteKey: 'artisan', occupation: 'miller', race: 'human' },
@@ -629,9 +742,12 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     { id: 'npc_kael', name: 'Kael the Shieldbearer', spriteKey: 'vanguard', occupation: 'guard', race: 'human' },
     { id: 'npc_lyra', name: 'Lyra Briarbow', spriteKey: 'ranger', occupation: 'guard', race: 'elf' },
     { id: 'npc_vesper', name: 'Brother Vesper', spriteKey: 'acolyte', occupation: 'scholar', race: 'ashborn' },
-    { id: 'npc_grimford_elder', name: 'Elder Rowan', spriteKey: 'merchant', occupation: 'elder', race: 'dwarf', isElder: true },
+    { id: 'npc_bran_stable', name: 'Stablemaster Bran', spriteKey: 'artisan', occupation: 'stablemaster', race: 'human', gender: 'male' },
+    { id: 'npc_grimford_elder', name: 'Elder Rowan', spriteKey: 'merchant', occupation: 'elder', race: 'dwarf', gender: 'female', isElder: true },
     { id: 'npc_grim_smith', name: 'Smith Orin', spriteKey: 'artisan', occupation: 'blacksmith', race: 'dwarf' },
     { id: 'npc_grim_farmer', name: 'Farmer Maren', spriteKey: 'farmer', occupation: 'farmer', race: 'human' },
+    { id: 'npc_grim_carpenter', name: 'Joiner Bryn', spriteKey: 'artisan', occupation: 'carpenter', race: 'elf', gender: 'female' },
+    { id: 'npc_grim_tanner', name: 'Tanner Hilda', spriteKey: 'artisan', occupation: 'tanner', race: 'human', gender: 'female' },
     { id: 'npc_grim_merchant', name: 'Factor Kaelen', spriteKey: 'merchant', occupation: 'merchant', race: 'ashborn' },
     { id: 'npc_grim_doctor', name: 'Apothecary Lysandra', spriteKey: 'acolyte', occupation: 'doctor', race: 'elf' },
     { id: 'npc_grim_hunter', name: 'Tracker Sylvi', spriteKey: 'hunter', occupation: 'hunter', race: 'elf' },
@@ -639,8 +755,13 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     { id: 'npc_grim_vill_1', name: 'Tomas Wainwright', spriteKey: 'artisan', occupation: 'villager', race: 'human' },
     { id: 'npc_oak_tavernkeeper', name: 'Barkeep Rowan', spriteKey: 'merchant', occupation: 'tavernkeeper', race: 'human' },
     { id: 'npc_grim_tavernkeeper', name: 'Hostess Maeve', spriteKey: 'merchant', occupation: 'tavernkeeper', race: 'human', gender: 'female' },
-    { id: 'npc_oak_brewer', name: 'Brewer Dorin', spriteKey: 'artisan', occupation: 'brewer', race: 'dwarf' },
+    { id: 'npc_oak_brewer', name: 'Cooper Ansel', spriteKey: 'artisan', occupation: 'brewer', race: 'dwarf' },
+    { id: 'npc_grim_brewer', name: 'Maltster Edric', spriteKey: 'artisan', occupation: 'brewer', race: 'human', gender: 'male' },
     { id: 'npc_grim_beekeeper', name: 'Apiarist Mira', spriteKey: 'farmer', occupation: 'beekeeper', race: 'human', gender: 'female' },
+    { id: 'npc_oak_beekeeper', name: 'Apiarist Brigid', spriteKey: 'farmer', occupation: 'beekeeper', race: 'elf', gender: 'female' },
+    { id: 'npc_mara_stable', name: 'Ostler Mara', spriteKey: 'artisan', occupation: 'stablemaster', race: 'elf', gender: 'female' },
+    { id: 'npc_hearth_lumberjack', name: 'Garret Timberwright', spriteKey: 'artisan', occupation: 'lumberjack', race: 'elf', gender: 'male' },
+    { id: 'npc_hearth_quarry', name: 'Quarrymaster Durnan', spriteKey: 'artisan', occupation: 'miner', race: 'dwarf', gender: 'male' },
     { id: 'npc_grim_butcher', name: 'Butcher Harkon', spriteKey: 'butcher', occupation: 'butcher', race: 'human', gender: 'male' },
     { id: 'npc_human_tracker', name: 'Tracker Corvus', spriteKey: 'hunter', occupation: 'hunter', race: 'human', gender: 'male' },
   ];
@@ -648,6 +769,10 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
   for (const n of sampleRoster) {
     const s = resolveAnimePortraitSpec(n);
     assert.ok(s.voiceArchetype, `${n.name} should expose personality voiceArchetype`);
+    assert.ok(
+      Math.abs(s.hairHueShiftDeg) <= 30 && Math.abs(s.outfitHueShiftDeg) <= 45,
+      `${n.name} hue shifts must stay compact to preserve clean cel-shading`
+    );
     const sig = `${s.variantKey}|${s.eyewear}|${s.faceMark}|${s.headgearOverlay}|${s.propKind}|${s.badge}`;
     assert.ok(!signatures.has(sig), `Duplicate portrait signature found for ${n.name}: ${sig}`);
     signatures.add(sig);
@@ -655,13 +780,86 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
 
   assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_grim_tavernkeeper')!).baseId, 'tavern_barmaid');
   assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_grim_beekeeper')!).baseId, 'harvest_maiden');
-  assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_grim_butcher')!).baseId, 'butcher_artisan_male');
+  assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_grim_butcher')!).baseId, 'human_butcher_male');
+  assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_grim_hunter')!).baseId, 'elf_tracker_female');
+  assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_grim_tanner')!).baseId, 'human_tanner_female');
+  assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_grim_brewer')!).baseId, 'human_brewer_male');
+  assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_bran_stable')!).baseId, 'human_stablemaster_male');
+  assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_grim_vill_1')!).baseId, 'human_villager_wainwright');
   assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_human_tracker')!).baseId, 'ranger_male');
 
-  assert.equal(Object.keys(ANIME_BASE_LANDMARKS).length, 27);
+  // Minor, regional, waterfront, warren, and Ashen Order roles map to their own tailored anime bases
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_horde_heartlands_shaman',
+      name: 'Moss-Brew Vexi',
+      spriteKey: 'acolyte',
+      occupation: 'doctor',
+      race: 'slime',
+    }).baseId,
+    'slime_shaman'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_horde_heartlands_smith',
+      name: 'Clink-Spark Krez',
+      spriteKey: 'artisan',
+      occupation: 'blacksmith',
+      race: 'kobold',
+    }).baseId,
+    'kobold_smith'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_horde_heartlands_peddler',
+      name: 'Snaggletooth Rix',
+      spriteKey: 'merchant',
+      occupation: 'merchant',
+      race: 'goblin',
+    }).baseId,
+    'goblin_merchant_female'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_v_fisher_12_20',
+      name: 'Fisher Ivo',
+      spriteKey: 'artisan',
+      occupation: 'fisherman',
+      race: 'elf',
+    }).baseId,
+    'fisherman_angler'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_reg_miller_heartlands_2',
+      name: 'Miller Hilda',
+      spriteKey: 'artisan',
+      occupation: 'miller',
+      race: 'human',
+    }).baseId,
+    'miller_maiden_female'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_ashen_acolyte_cinderbarrow',
+      name: 'Initiate Garrick',
+      spriteKey: 'acolyte',
+      occupation: 'scholar',
+      race: 'ashborn',
+    }).baseId,
+    'ashen_warlock_male'
+  );
+
+  // Every named town/world NPC in worldGen.ts uses a completely distinct portrait base (no shared bases or hero_male overlap)
+  const worldTownRoster = sampleRoster.filter((n) => n.id !== 'npc_human_tracker');
+  const rosterBases = new Set(worldTownRoster.map((n) => resolveAnimePortraitSpec(n).baseId));
+  assert.equal(rosterBases.size, worldTownRoster.length);
+  assert.ok(!rosterBases.has('hero_male'), 'Named town NPCs must never reuse player hero_male portrait');
+
+  assert.equal(Object.keys(ANIME_BASE_LANDMARKS).length, 51);
   for (const [key, lm] of Object.entries(ANIME_BASE_LANDMARKS)) {
     assert.ok(lm.leftEye.x > 0.3 && lm.leftEye.x < 0.5, `${key} leftEye.x out of range`);
-    assert.ok(lm.rightEye.x > 0.52 && lm.rightEye.x < 0.7, `${key} rightEye.x out of range`);
+    assert.ok(lm.rightEye.x >= 0.48 && lm.rightEye.x < 0.7 && lm.rightEye.x > lm.leftEye.x + 0.08, `${key} rightEye.x out of range`);
     assert.ok(lm.leftEye.y > 0.2 && lm.leftEye.y < 0.46, `${key} leftEye.y out of range`);
     assert.ok(lm.leftEye.rx >= 0.024 && lm.leftEye.rx <= 0.052, `${key} leftEye.rx proportional bound`);
     assert.ok(lm.leftEye.ry >= 0.009 && lm.leftEye.ry <= 0.026, `${key} leftEye.ry proportional bound`);
@@ -682,17 +880,36 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
       }
     }
   }
-  // Tiefling overhaul uses cohesive crimson skin tones across all 3 Ashborn bases
-  for (const tieflingKey of ['ashborn_female', 'ashborn_male', 'ashborn_rogue_female'] as const) {
+  // Tiefling overhaul uses cohesive crimson skin tones across all 5 Ashborn bases
+  for (const tieflingKey of ['ashborn_female', 'ashborn_male', 'ashborn_rogue_female', 'ashborn_scholar_lord', 'ashborn_factor_male'] as const) {
     const [r, g, b] = ANIME_BASE_LANDMARKS[tieflingKey].skinRgb;
     assert.ok(r > 170 && r > g + 55 && r > b + 55, `${tieflingKey} should have crimson Tiefling skinRgb`);
   }
   assert.equal(ANIME_BASE_LANDMARKS.merchant_innkeep.hasOpenTeethSmile, false);
+  assert.equal(ANIME_BASE_LANDMARKS.miller_baker_hero.hasOpenTeethSmile, true);
+  assert.equal(ANIME_BASE_LANDMARKS.craftsman_male.hasOpenTeethSmile, true);
+  assert.equal(ANIME_BASE_LANDMARKS.dwarf_quartermaster_male.hasOpenTeethSmile, true);
+  assert.equal(ANIME_BASE_LANDMARKS.ashborn_factor_male.hasOpenTeethSmile, true);
+  assert.equal(ANIME_BASE_LANDMARKS.dwarf_smith_rival_male.hasOpenTeethSmile, true);
+  assert.equal(ANIME_BASE_LANDMARKS.human_stablemaster_male.hasOpenTeethSmile, true);
+  assert.equal(ANIME_BASE_LANDMARKS.human_villager_wainwright.hasOpenTeethSmile, true);
   assert.equal(ANIME_BASE_LANDMARKS.craftsman_male.hasBeard, true);
   assert.equal(ANIME_BASE_LANDMARKS.elder_sage.hasBeard, true);
+  assert.equal(ANIME_BASE_LANDMARKS.brewer_cooper_dwarf.hasBeard, true);
+  assert.equal(ANIME_BASE_LANDMARKS.quarry_miner_dwarf.hasBeard, true);
+  assert.equal(ANIME_BASE_LANDMARKS.dwarf_quartermaster_male.hasBeard, true);
+  assert.equal(ANIME_BASE_LANDMARKS.dwarf_smith_rival_male.hasBeard, true);
   assert.ok(Boolean(ANIME_BASE_LANDMARKS.elf_female.hairGrayBand));
+  assert.ok(Boolean(ANIME_BASE_LANDMARKS.quarry_miner_dwarf.hairGrayBand));
   assert.ok(Boolean(ANIME_BASE_LANDMARKS.ashborn_female.hairHueRange));
   assert.ok((ANIME_BASE_LANDMARKS.guild_female.enclosedBgSeeds?.length ?? 0) >= 4);
   assert.ok((ANIME_BASE_LANDMARKS.maiden_artisan.enclosedBgSeeds?.length ?? 0) >= 2);
+  assert.ok((ANIME_BASE_LANDMARKS.stable_ostler_elf.enclosedBgSeeds?.length ?? 0) >= 2);
+  assert.ok((ANIME_BASE_LANDMARKS.ashborn_scholar_lord.enclosedBgSeeds?.length ?? 0) >= 3);
+  assert.ok((ANIME_BASE_LANDMARKS.dwarf_quartermaster_male.enclosedBgSeeds?.length ?? 0) >= 2);
+  assert.ok((ANIME_BASE_LANDMARKS.elf_farmer_male.enclosedBgSeeds?.length ?? 0) >= 3);
+  assert.ok((ANIME_BASE_LANDMARKS.elf_carpenter_female.enclosedBgSeeds?.length ?? 0) >= 4);
+  assert.ok((ANIME_BASE_LANDMARKS.human_butcher_male.enclosedBgSeeds?.length ?? 0) >= 2);
+  assert.ok((ANIME_BASE_LANDMARKS.human_tanner_female.enclosedBgSeeds?.length ?? 0) >= 2);
 });
 

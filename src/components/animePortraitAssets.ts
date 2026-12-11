@@ -25,6 +25,30 @@ import harvestMaidenUrl from '../assets/images/anime_harvest_maiden_179690166823
 import woodwrightMaleUrl from '../assets/images/anime_woodwright_male_1796901670248.jpg';
 import butcherArtisanMaleUrl from '../assets/images/anime_butcher_artisan_1796901667270.jpg';
 import rangerMaleUrl from '../assets/images/anime_hunter_ranger_1796901669460.jpg';
+import stableOstlerElfUrl from '../assets/images/anime_stable_ostler_elf_1796976461262.jpg';
+import beekeeperApiaristElfUrl from '../assets/images/anime_beekeeper_apiarist_elf_1796976461401.jpg';
+import brewerCooperDwarfUrl from '../assets/images/anime_brewer_cooper_dwarf_1796976462775.jpg';
+import quarryMinerDwarfUrl from '../assets/images/anime_quarry_miner_dwarf_1796976462690.jpg';
+import ashbornScholarLordUrl from '../assets/images/anime_ashborn_scholar_lord_1796976464686.jpg';
+import millerBakerHeroUrl from '../assets/images/anime_miller_baker_hero_1796976464146.jpg';
+import dwarfQuartermasterMaleUrl from '../assets/images/anime_dwarf_quartermaster_male_1796977235939.jpg';
+import elfFarmerMaleUrl from '../assets/images/anime_elf_farmer_male_1796977235983.jpg';
+import dwarfElderFemaleUrl from '../assets/images/anime_dwarf_elder_female_1796977235316.jpg';
+import ashbornFactorMaleUrl from '../assets/images/anime_ashborn_factor_male_1796977237558.jpg';
+import dwarfSmithRivalMaleUrl from '../assets/images/anime_dwarf_smith_rival_male_1796977237220.jpg';
+import elfCarpenterFemaleUrl from '../assets/images/anime_elf_carpenter_female_1796977240114.jpg';
+import humanButcherMaleUrl from '../assets/images/anime_human_butcher_male_1796978396858.jpg';
+import elfTrackerFemaleUrl from '../assets/images/anime_elf_tracker_female_1796978395959.jpg';
+import humanTannerFemaleUrl from '../assets/images/anime_human_tanner_female_1796978397786.jpg';
+import humanBrewerMaleUrl from '../assets/images/anime_human_brewer_male_1796978397756.jpg';
+import humanStablemasterMaleUrl from '../assets/images/anime_human_stablemaster_male_1796978398127.jpg';
+import humanVillagerWainwrightUrl from '../assets/images/anime_human_villager_wainwright_1796978398031.jpg';
+import slimeShamanUrl from '../assets/images/anime_slime_shaman_1796979109506.jpg';
+import koboldSmithUrl from '../assets/images/anime_kobold_smith_1796979112509.jpg';
+import goblinMerchantFemaleUrl from '../assets/images/anime_goblin_merchant_female_1796979111844.jpg';
+import fishermanAnglerUrl from '../assets/images/anime_fisherman_male_1796979112715.jpg';
+import millerMaidenFemaleUrl from '../assets/images/anime_ecchi_miller_maid_1796979113914.jpg';
+import ashenWarlockMaleUrl from '../assets/images/anime_ashen_warlock_male_1796979113223.jpg';
 import type { AnimePortraitBaseId } from '../engine/animePortraitSpecs';
 
 export const ANIME_PORTRAIT_URLS: Record<AnimePortraitBaseId, string> = {
@@ -55,6 +79,30 @@ export const ANIME_PORTRAIT_URLS: Record<AnimePortraitBaseId, string> = {
   woodwright_male: woodwrightMaleUrl,
   butcher_artisan_male: butcherArtisanMaleUrl,
   ranger_male: rangerMaleUrl,
+  stable_ostler_elf: stableOstlerElfUrl,
+  beekeeper_apiarist_elf: beekeeperApiaristElfUrl,
+  brewer_cooper_dwarf: brewerCooperDwarfUrl,
+  quarry_miner_dwarf: quarryMinerDwarfUrl,
+  ashborn_scholar_lord: ashbornScholarLordUrl,
+  miller_baker_hero: millerBakerHeroUrl,
+  dwarf_quartermaster_male: dwarfQuartermasterMaleUrl,
+  elf_farmer_male: elfFarmerMaleUrl,
+  dwarf_elder_female: dwarfElderFemaleUrl,
+  ashborn_factor_male: ashbornFactorMaleUrl,
+  dwarf_smith_rival_male: dwarfSmithRivalMaleUrl,
+  elf_carpenter_female: elfCarpenterFemaleUrl,
+  human_butcher_male: humanButcherMaleUrl,
+  elf_tracker_female: elfTrackerFemaleUrl,
+  human_tanner_female: humanTannerFemaleUrl,
+  human_brewer_male: humanBrewerMaleUrl,
+  human_stablemaster_male: humanStablemasterMaleUrl,
+  human_villager_wainwright: humanVillagerWainwrightUrl,
+  slime_shaman: slimeShamanUrl,
+  kobold_smith: koboldSmithUrl,
+  goblin_merchant_female: goblinMerchantFemaleUrl,
+  fisherman_angler: fishermanAnglerUrl,
+  miller_maiden_female: millerMaidenFemaleUrl,
+  ashen_warlock_male: ashenWarlockMaleUrl,
 };
 
 const decodedImageCache = new Map<AnimePortraitBaseId, Promise<HTMLImageElement>>();
