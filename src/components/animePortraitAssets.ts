@@ -49,6 +49,23 @@ import goblinMerchantFemaleUrl from '../assets/images/anime_goblin_merchant_fema
 import fishermanAnglerUrl from '../assets/images/anime_fisherman_male_1796979112715.jpg';
 import millerMaidenFemaleUrl from '../assets/images/anime_ecchi_miller_maid_1796979113914.jpg';
 import ashenWarlockMaleUrl from '../assets/images/anime_ashen_warlock_male_1796979113223.jpg';
+import fisherMaidenFemaleUrl from '../assets/images/anime_fisher_maiden_1796980551606.jpg';
+import dwarfSmithFemaleUrl from '../assets/images/anime_dwarf_smithess_1796980552205.jpg';
+import ostlerRiderFemaleUrl from '../assets/images/anime_ostler_rider_1796980558894.jpg';
+import carpenterMaidenFemaleUrl from '../assets/images/anime_carpenter_maiden_1796980554251.jpg';
+import tannerSeamstressFemaleUrl from '../assets/images/anime_tanner_seamstress_1796980554674.jpg';
+import elfStewardFemaleUrl from '../assets/images/anime_elf_stewardess_1796980557097.jpg';
+import farmerHarvesterMaleUrl from '../assets/images/anime_farmer_harvester_1796986311285.jpg';
+import butcherMaidenFemaleUrl from '../assets/images/anime_butcher_maiden_1796986314814.jpg';
+import brewmasterMaleUrl from '../assets/images/anime_brewmaster_gentleman_1796986312580.jpg';
+import ashbornLadyFemaleUrl from '../assets/images/anime_ashborn_lady_1796986312634.jpg';
+import dwarfArtisanFemaleUrl from '../assets/images/anime_dwarf_maiden_1796986314683.jpg';
+import veteranFarmerManUrl from '../assets/images/veteran_farmer_man_1796987795390.jpg';
+import elegantSmithLadyUrl from '../assets/images/elegant_smith_lady_1796987794578.jpg';
+import intimidatingBrokerMaleUrl from '../assets/images/intimidating_broker_male_1796987794640.jpg';
+import veteranCaptainFemaleUrl from '../assets/images/veteran_captain_female_1796987797360.jpg';
+import eccentricHerbalistFemaleUrl from '../assets/images/eccentric_herbalist_female_1796987798396.jpg';
+import modestNobleLadyUrl from '../assets/images/modest_noble_lady_1796987799908.jpg';
 import type { AnimePortraitBaseId } from '../engine/animePortraitSpecs';
 
 export const ANIME_PORTRAIT_URLS: Record<AnimePortraitBaseId, string> = {
@@ -103,6 +120,23 @@ export const ANIME_PORTRAIT_URLS: Record<AnimePortraitBaseId, string> = {
   fisherman_angler: fishermanAnglerUrl,
   miller_maiden_female: millerMaidenFemaleUrl,
   ashen_warlock_male: ashenWarlockMaleUrl,
+  fisher_maiden_female: fisherMaidenFemaleUrl,
+  dwarf_smith_female: dwarfSmithFemaleUrl,
+  ostler_rider_female: ostlerRiderFemaleUrl,
+  carpenter_maiden_female: carpenterMaidenFemaleUrl,
+  tanner_seamstress_female: tannerSeamstressFemaleUrl,
+  elf_steward_female: elfStewardFemaleUrl,
+  farmer_harvester_male: farmerHarvesterMaleUrl,
+  butcher_maiden_female: butcherMaidenFemaleUrl,
+  brewmaster_male: brewmasterMaleUrl,
+  ashborn_lady_female: ashbornLadyFemaleUrl,
+  dwarf_artisan_female: dwarfArtisanFemaleUrl,
+  veteran_farmer_man: veteranFarmerManUrl,
+  elegant_smith_lady: elegantSmithLadyUrl,
+  intimidating_broker_male: intimidatingBrokerMaleUrl,
+  veteran_captain_female: veteranCaptainFemaleUrl,
+  eccentric_herbalist_female: eccentricHerbalistFemaleUrl,
+  modest_noble_lady: modestNobleLadyUrl,
 };
 
 const decodedImageCache = new Map<AnimePortraitBaseId, Promise<HTMLImageElement>>();

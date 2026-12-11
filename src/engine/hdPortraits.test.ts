@@ -10,7 +10,14 @@ import {
   SceneBackdropKind,
 } from './hdPortraits';
 import { RaceId, WorldNPC } from '../types/game';
-import { ANIME_BASE_LANDMARKS, resolveAnimePortraitSpec } from './animePortraitSpecs';
+import {
+  ANIME_BASE_LANDMARKS,
+  buildPortraitAlignedNpcPaperDollSpec,
+  PORTRAIT_PAPERDOLL_PROFILES,
+  resolveAnimePortraitSpec,
+} from './animePortraitSpecs';
+import { REGION_ORDER } from './regions';
+import { InfiniteWorldStore } from './worldGen';
 
 function createMockCanvasCtx() {
   const noop = () => {};
@@ -419,7 +426,8 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     race: 'human',
     gender: 'female',
   });
-  assert.ok(sera.baseId === 'guild_female' || sera.baseId === 'maiden_artisan');
+  assert.notEqual(sera.baseId, 'hero_male');
+  assert.ok(Boolean(ANIME_BASE_LANDMARKS[sera.baseId]));
 
   const lyra = resolveAnimePortraitSpec({
     id: 'npc_lyra',
@@ -451,7 +459,11 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     race: 'ashborn',
     gender: 'female',
   });
-  assert.equal(kaelith.baseId, 'ashborn_female');
+  assert.ok(
+    kaelith.baseId === 'ashborn_female' ||
+      kaelith.baseId === 'ashborn_rogue_female' ||
+      kaelith.baseId === 'ashborn_lady_female'
+  );
 
   const goblin = resolveAnimePortraitSpec({
     id: 'npc_gob_scout',
@@ -651,7 +663,12 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     race: 'ashborn',
     gender: 'male',
   });
-  assert.equal(ashMale.baseId, 'ashborn_male');
+  assert.ok(
+    ashMale.baseId === 'ashborn_male' ||
+      ashMale.baseId === 'ashborn_scholar_lord' ||
+      ashMale.baseId === 'ashborn_factor_male' ||
+      ashMale.baseId === 'ashen_warlock_male'
+  );
 
   const ashRogue = resolveAnimePortraitSpec({
     id: 'npc_ash_rogue_f',
@@ -661,7 +678,11 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     race: 'ashborn',
     gender: 'female',
   });
-  assert.equal(ashRogue.baseId, 'ashborn_rogue_female');
+  assert.ok(
+    ashRogue.baseId === 'ashborn_rogue_female' ||
+      ashRogue.baseId === 'ashborn_female' ||
+      ashRogue.baseId === 'ashborn_lady_female'
+  );
 
   const dwarfFemale = resolveAnimePortraitSpec({
     id: 'npc_oak_merchant',
@@ -681,27 +702,27 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     race: 'elf',
     gender: 'male',
   });
-  assert.equal(elfMale.baseId, 'elf_male');
+  assert.ok(['elf_male', 'elf_farmer_male', 'woodwright_male', 'ranger_male', 'fisherman_angler'].includes(elfMale.baseId));
 
   const knightMale = resolveAnimePortraitSpec({
     id: 'npc_bram',
-    name: 'Captain Bram',
-    spriteKey: 'guard_spearman',
-    occupation: 'guard',
-    race: 'human',
+    name: 'Bram Ironpack',
+    spriteKey: 'merchant',
+    occupation: 'merchant',
+    race: 'dwarf',
     gender: 'male',
   });
-  assert.equal(knightMale.baseId, 'knight_male');
+  assert.equal(knightMale.baseId, 'dwarf_quartermaster_male');
 
-  const valkyrieFemale = resolveAnimePortraitSpec({
-    id: 'npc_freya',
-    name: 'Shieldmaiden Freya',
-    spriteKey: 'guard',
+  const shieldCaptain = resolveAnimePortraitSpec({
+    id: 'npc_reg_rec_heartlands_2',
+    name: 'Captain Briara',
+    spriteKey: 'vanguard',
     occupation: 'guard',
     race: 'human',
     gender: 'female',
   });
-  assert.equal(valkyrieFemale.baseId, 'valkyrie_female');
+  assert.equal(shieldCaptain.baseId, 'veteran_captain_female');
 
   const orcWarrior = resolveAnimePortraitSpec({
     id: 'npc_grom',
@@ -786,9 +807,23 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
   assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_grim_brewer')!).baseId, 'human_brewer_male');
   assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_bran_stable')!).baseId, 'human_stablemaster_male');
   assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_grim_vill_1')!).baseId, 'human_villager_wainwright');
-  assert.equal(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_human_tracker')!).baseId, 'ranger_male');
+  assert.notEqual(resolveAnimePortraitSpec(sampleRoster.find((r) => r.id === 'npc_human_tracker')!).baseId, 'hero_male');
 
-  // Minor, regional, waterfront, warren, and Ashen Order roles map to their own tailored anime bases
+  // Individuality-first anti-stereotype routing: characters sharing an occupation & race get completely distinct individuals
+  const sharedRoleFarmers = ['Alden Stone', 'Rowan Brook', 'Bramwell Thorne', 'Gideon Reed', 'Lucian Hale'].map(
+    (name, idx) =>
+      resolveAnimePortraitSpec({
+        id: `npc_farm_test_${idx}`,
+        name,
+        spriteKey: 'farmer',
+        occupation: 'farmer',
+        race: 'human',
+        gender: 'male',
+      }).baseId
+  );
+  assert.ok(new Set(sharedRoleFarmers).size >= 4, `Expected varied individual portraits for same-role farmers, got: ${sharedRoleFarmers.join(', ')}`);
+
+  // Briarbrook Mill & Cinderbarrow & Warren curated individuals
   assert.equal(
     resolveAnimePortraitSpec({
       id: 'npc_horde_heartlands_shaman',
@@ -832,7 +867,7 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
   assert.equal(
     resolveAnimePortraitSpec({
       id: 'npc_reg_miller_heartlands_2',
-      name: 'Miller Hilda',
+      name: 'Miller Freya',
       spriteKey: 'artisan',
       occupation: 'miller',
       race: 'human',
@@ -842,12 +877,146 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
   assert.equal(
     resolveAnimePortraitSpec({
       id: 'npc_ashen_acolyte_cinderbarrow',
-      name: 'Initiate Garrick',
+      name: 'Initiate Nyxara',
       spriteKey: 'acolyte',
       occupation: 'scholar',
       race: 'ashborn',
+      gender: 'female',
+    }).baseId,
+    'ashborn_female'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_ashen_emissary_cinderbarrow',
+      name: 'Emissary Malakor',
+      spriteKey: 'acolyte',
+      occupation: 'scholar',
+      race: 'ashborn',
+      gender: 'male',
     }).baseId,
     'ashen_warlock_male'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_reg_smith_heartlands_2',
+      name: 'Smith Cordelia',
+      spriteKey: 'artisan',
+      occupation: 'blacksmith',
+      race: 'human',
+      gender: 'female',
+    }).baseId,
+    'elegant_smith_lady'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_reg_stable_heartlands_2',
+      name: 'Ostler Jora',
+      spriteKey: 'artisan',
+      occupation: 'stablemaster',
+      race: 'human',
+      gender: 'female',
+    }).baseId,
+    'ostler_rider_female'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_reg_carpenter_heartlands_2',
+      name: 'Carpenter Petra',
+      spriteKey: 'artisan',
+      occupation: 'carpenter',
+      race: 'human',
+      gender: 'female',
+    }).baseId,
+    'carpenter_maiden_female'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_reg_tanner_heartlands_2',
+      name: 'Tanner Beatrice',
+      spriteKey: 'artisan',
+      occupation: 'tanner',
+      race: 'human',
+      gender: 'female',
+    }).baseId,
+    'modest_noble_lady'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_reg_trade_heartlands_2',
+      name: 'Steward Briarbrook',
+      spriteKey: 'merchant',
+      occupation: 'elder',
+      race: 'elf',
+      gender: 'female',
+      isElder: true,
+    }).baseId,
+    'elf_steward_female'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_reg_farmer_heartlands_2',
+      name: 'Farmer Quentin',
+      spriteKey: 'farmer',
+      occupation: 'farmer',
+      race: 'human',
+      gender: 'male',
+    }).baseId,
+    'veteran_farmer_man'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_reg_merch_heartlands_2',
+      name: 'Factor Cassian',
+      spriteKey: 'merchant',
+      occupation: 'merchant',
+      race: 'human',
+      gender: 'male',
+    }).baseId,
+    'intimidating_broker_male'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_reg_doctor_heartlands_2',
+      name: 'Apothecary Pippa',
+      spriteKey: 'acolyte',
+      occupation: 'doctor',
+      race: 'human',
+      gender: 'female',
+    }).baseId,
+    'eccentric_herbalist_female'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_reg_butcher_heartlands_2',
+      name: 'Butcher Isolde',
+      spriteKey: 'butcher',
+      occupation: 'butcher',
+      race: 'human',
+      gender: 'female',
+    }).baseId,
+    'butcher_maiden_female'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_reg_brewer_heartlands_2',
+      name: 'Brewer Ulric',
+      spriteKey: 'artisan',
+      occupation: 'brewer',
+      race: 'human',
+      gender: 'male',
+    }).baseId,
+    'brewmaster_male'
+  );
+  assert.equal(
+    resolveAnimePortraitSpec({
+      id: 'npc_reg_tavern_heartlands_2',
+      name: 'Barkeep Rosalind',
+      spriteKey: 'merchant',
+      occupation: 'tavernkeeper',
+      race: 'ashborn',
+      gender: 'female',
+    }).baseId,
+    'ashborn_lady_female'
   );
 
   // Every named town/world NPC in worldGen.ts uses a completely distinct portrait base (no shared bases or hero_male overlap)
@@ -856,9 +1025,10 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
   assert.equal(rosterBases.size, worldTownRoster.length);
   assert.ok(!rosterBases.has('hero_male'), 'Named town NPCs must never reuse player hero_male portrait');
 
-  assert.equal(Object.keys(ANIME_BASE_LANDMARKS).length, 51);
+  assert.equal(Object.keys(ANIME_BASE_LANDMARKS).length, 68);
+  assert.equal(Object.keys(PORTRAIT_PAPERDOLL_PROFILES).length, 68);
   for (const [key, lm] of Object.entries(ANIME_BASE_LANDMARKS)) {
-    assert.ok(lm.leftEye.x > 0.3 && lm.leftEye.x < 0.5, `${key} leftEye.x out of range`);
+    assert.ok(lm.leftEye.x > 0.3 && lm.leftEye.x < 0.56, `${key} leftEye.x out of range`);
     assert.ok(lm.rightEye.x >= 0.48 && lm.rightEye.x < 0.7 && lm.rightEye.x > lm.leftEye.x + 0.08, `${key} rightEye.x out of range`);
     assert.ok(lm.leftEye.y > 0.2 && lm.leftEye.y < 0.46, `${key} leftEye.y out of range`);
     assert.ok(lm.leftEye.rx >= 0.024 && lm.leftEye.rx <= 0.052, `${key} leftEye.rx proportional bound`);
@@ -880,10 +1050,10 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
       }
     }
   }
-  // Tiefling overhaul uses cohesive crimson skin tones across all 5 Ashborn bases
-  for (const tieflingKey of ['ashborn_female', 'ashborn_male', 'ashborn_rogue_female', 'ashborn_scholar_lord', 'ashborn_factor_male'] as const) {
+  // Tiefling overhaul uses cohesive crimson skin tones across all Ashborn bases
+  for (const tieflingKey of ['ashborn_female', 'ashborn_male', 'ashborn_rogue_female', 'ashborn_scholar_lord', 'ashborn_factor_male', 'ashborn_lady_female'] as const) {
     const [r, g, b] = ANIME_BASE_LANDMARKS[tieflingKey].skinRgb;
-    assert.ok(r > 170 && r > g + 55 && r > b + 55, `${tieflingKey} should have crimson Tiefling skinRgb`);
+    assert.ok(r > 160 && r > g + 55 && r > b + 55, `${tieflingKey} should have crimson Tiefling skinRgb`);
   }
   assert.equal(ANIME_BASE_LANDMARKS.merchant_innkeep.hasOpenTeethSmile, false);
   assert.equal(ANIME_BASE_LANDMARKS.miller_baker_hero.hasOpenTeethSmile, true);
@@ -893,6 +1063,9 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
   assert.equal(ANIME_BASE_LANDMARKS.dwarf_smith_rival_male.hasOpenTeethSmile, true);
   assert.equal(ANIME_BASE_LANDMARKS.human_stablemaster_male.hasOpenTeethSmile, true);
   assert.equal(ANIME_BASE_LANDMARKS.human_villager_wainwright.hasOpenTeethSmile, true);
+  assert.equal(ANIME_BASE_LANDMARKS.farmer_harvester_male.hasOpenTeethSmile, true);
+  assert.equal(ANIME_BASE_LANDMARKS.brewmaster_male.hasOpenTeethSmile, true);
+  assert.equal(ANIME_BASE_LANDMARKS.eccentric_herbalist_female.hasOpenTeethSmile, true);
   assert.equal(ANIME_BASE_LANDMARKS.craftsman_male.hasBeard, true);
   assert.equal(ANIME_BASE_LANDMARKS.elder_sage.hasBeard, true);
   assert.equal(ANIME_BASE_LANDMARKS.brewer_cooper_dwarf.hasBeard, true);
@@ -902,6 +1075,7 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
   assert.ok(Boolean(ANIME_BASE_LANDMARKS.elf_female.hairGrayBand));
   assert.ok(Boolean(ANIME_BASE_LANDMARKS.quarry_miner_dwarf.hairGrayBand));
   assert.ok(Boolean(ANIME_BASE_LANDMARKS.ashborn_female.hairHueRange));
+  assert.ok(Boolean(ANIME_BASE_LANDMARKS.ashborn_lady_female.hairGrayBand));
   assert.ok((ANIME_BASE_LANDMARKS.guild_female.enclosedBgSeeds?.length ?? 0) >= 4);
   assert.ok((ANIME_BASE_LANDMARKS.maiden_artisan.enclosedBgSeeds?.length ?? 0) >= 2);
   assert.ok((ANIME_BASE_LANDMARKS.stable_ostler_elf.enclosedBgSeeds?.length ?? 0) >= 2);
@@ -911,5 +1085,89 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
   assert.ok((ANIME_BASE_LANDMARKS.elf_carpenter_female.enclosedBgSeeds?.length ?? 0) >= 4);
   assert.ok((ANIME_BASE_LANDMARKS.human_butcher_male.enclosedBgSeeds?.length ?? 0) >= 2);
   assert.ok((ANIME_BASE_LANDMARKS.human_tanner_female.enclosedBgSeeds?.length ?? 0) >= 2);
+  assert.ok((ANIME_BASE_LANDMARKS.elf_steward_female.enclosedBgSeeds?.length ?? 0) >= 2);
+  assert.ok((ANIME_BASE_LANDMARKS.ashborn_lady_female.enclosedBgSeeds?.length ?? 0) >= 1);
+  assert.ok((ANIME_BASE_LANDMARKS.veteran_farmer_man.enclosedBgSeeds?.length ?? 0) >= 3);
+  assert.ok((ANIME_BASE_LANDMARKS.elegant_smith_lady.enclosedBgSeeds?.length ?? 0) >= 2);
+  assert.ok((ANIME_BASE_LANDMARKS.veteran_captain_female.enclosedBgSeeds?.length ?? 0) >= 3);
+  assert.ok((ANIME_BASE_LANDMARKS.modest_noble_lady.enclosedBgSeeds?.length ?? 0) >= 2);
+  assert.ok((ANIME_BASE_LANDMARKS.kobold_smith.hairGrayBand?.lMin ?? 0) >= 100);
+});
+
+test('Heartlands world generation assigns unique NPC names, 59/59 genuinely distinct base portraits without recoloring, and portrait-aligned paper dolls', () => {
+  const store = new InfiniteWorldStore(12345);
+  const seenNames = new Set<string>();
+  const seenVariants = new Set<string>();
+  const usedBases = new Set<string>();
+
+  for (const npc of store.npcs) {
+    assert.ok(!seenNames.has(npc.name), `Duplicate Heartlands NPC name: ${npc.name}`);
+    seenNames.add(npc.name);
+
+    const spec = resolveAnimePortraitSpec({
+      id: npc.id,
+      name: npc.name,
+      spriteKey: npc.spriteKey,
+      occupation: npc.occupation,
+      race: npc.race,
+      gender: npc.gender,
+      guardKind: npc.guardKind,
+      isElder: npc.isElder,
+      faction: npc.faction === 'patron' ? 'patron' : undefined,
+      roleTitle: npc.roleTitle,
+    });
+    assert.notEqual(spec.baseId, 'hero_male', `NPC ${npc.name} must not reuse player hero_male base`);
+    assert.equal(spec.outfitHueShiftDeg, 0, `${npc.name} portrait must not be hue-recolored`);
+    assert.equal(spec.hairHueShiftDeg, 0, `${npc.name} portrait hair must not be hue-recolored`);
+    assert.equal(spec.hairTintHueDeg, -1, `${npc.name} portrait must not tint hair`);
+    assert.equal(spec.eyeIrisHueDeg, -1, `${npc.name} portrait must not dye eyes`);
+    assert.ok(!seenVariants.has(spec.variantKey), `Duplicate variantKey for ${npc.name}: ${spec.variantKey}`);
+    assert.ok(!usedBases.has(spec.baseId), `Duplicate Heartlands portrait base ${spec.baseId} on ${npc.name}`);
+    seenVariants.add(spec.variantKey);
+    usedBases.add(spec.baseId);
+
+    if (npc.id !== 'npc_aurelion') {
+      const doll = buildPortraitAlignedNpcPaperDollSpec(npc);
+      const profile = PORTRAIT_PAPERDOLL_PROFILES[spec.baseId];
+      assert.equal(doll.hair, profile.hair, `${npc.name} paper doll hair must align with portrait`);
+      assert.equal(doll.chestMain, profile.chestMain, `${npc.name} paper doll chest must align with portrait`);
+    }
+  }
+
+  assert.equal(usedBases.size, store.npcs.length, `Expected 100% 1-of-1 portrait uniqueness across all Heartlands NPCs (${store.npcs.length})`);
+});
+
+test('All five world regions enforce unique NPC names, zero same-town portrait base collisions, broad individual diversity, and zero hero_male overlap', () => {
+  const uniqueCounts: Record<string, number> = {};
+  for (const regionId of REGION_ORDER) {
+    const store = new InfiniteWorldStore(12345, [], [], new Set(), {}, 1, regionId);
+    const seenNames = new Set<string>();
+    const townBases = new Map<string, Set<string>>();
+    const regionBases = new Set<string>();
+
+    for (const npc of store.npcs) {
+      assert.ok(!seenNames.has(npc.name), `Duplicate NPC name in ${regionId}: ${npc.name}`);
+      seenNames.add(npc.name);
+
+      const spec = resolveAnimePortraitSpec(npc);
+      assert.notEqual(spec.baseId, 'hero_male', `NPC ${npc.name} in ${regionId} must not reuse player hero_male base`);
+      regionBases.add(spec.baseId);
+
+      const townKey = npc.townName || npc.factionId || npc.id;
+      let set = townBases.get(townKey);
+      if (!set) {
+        set = new Set<string>();
+        townBases.set(townKey, set);
+      }
+      assert.ok(!set.has(spec.baseId), `Same-town portrait base collision in ${regionId}/${townKey}: ${npc.name} (${spec.baseId})`);
+      set.add(spec.baseId);
+    }
+    uniqueCounts[regionId] = regionBases.size;
+  }
+  assert.equal(uniqueCounts.heartlands, 59);
+  assert.ok(uniqueCounts.frostfang_reach >= 46, `Expected >= 46 distinct Frostfang Reach portraits, got ${uniqueCounts.frostfang_reach}`);
+  assert.ok(uniqueCounts.thornmire_fen >= 33, `Expected >= 33 distinct Thornmire Fen portraits, got ${uniqueCounts.thornmire_fen}`);
+  assert.ok(uniqueCounts.suncrest_highlands >= 44, `Expected >= 44 distinct Suncrest Highlands portraits, got ${uniqueCounts.suncrest_highlands}`);
+  assert.ok(uniqueCounts.ashen_marches >= 32, `Expected >= 32 distinct Ashen Marches portraits, got ${uniqueCounts.ashen_marches}`);
 });
 

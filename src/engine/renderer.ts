@@ -35,13 +35,13 @@ import { getCaravanCargoTotal } from './economy';
 import { getChildPaperDollScale, getChildStageLabel } from './npcRelations';
 import {
   buildHeroPaperDollSpec,
-  buildNpcPaperDollSpec,
   drawAnimalPaperDoll,
   drawBabyCradleSprite,
   drawEnemyPaperDoll,
   drawPaperDoll,
   PaperDollHeldTool,
 } from './paperDoll';
+import { buildPortraitAlignedNpcPaperDollSpec } from './animePortraitSpecs';
 import { getArrowSpriteForVelocity, resolveProjectileArrowVariant } from './arrowSprites';
 import { getSpriteCanvas, isValidSpriteGrid, ITEM_SPRITES, NAMED_SPRITES } from './pixelArt';
 import {
@@ -313,7 +313,7 @@ const tileArtCache = new Map<string, HTMLCanvasElement>();
 const nodeArtCache = new Map<string, HTMLCanvasElement>();
 
 type HeroPaperDollInputs = Parameters<typeof buildHeroPaperDollSpec>[0];
-type NpcPaperDollInputs = Parameters<typeof buildNpcPaperDollSpec>[0];
+type NpcPaperDollInputs = Parameters<typeof buildPortraitAlignedNpcPaperDollSpec>[0];
 let localHeroPaperDollCache: {
   heroGrid: HeroPaperDollInputs['heroGrid'];
   race: HeroPaperDollInputs['race'];
@@ -324,7 +324,7 @@ let localHeroPaperDollCache: {
 } | null = null;
 const npcPaperDollCache = new WeakMap<
   object,
-  NpcPaperDollInputs & { spec: ReturnType<typeof buildNpcPaperDollSpec> }
+  NpcPaperDollInputs & { spec: ReturnType<typeof buildPortraitAlignedNpcPaperDollSpec> }
 >();
 
 function getLocalHeroPaperDollSpec(inputs: HeroPaperDollInputs) {
@@ -378,7 +378,7 @@ function getNpcPaperDollSpec(owner: object, inputs: NpcPaperDollInputs) {
     return cached.spec;
   }
 
-  const spec = buildNpcPaperDollSpec(inputs);
+  const spec = buildPortraitAlignedNpcPaperDollSpec(inputs);
   npcPaperDollCache.set(owner, { ...inputs, spec });
   return spec;
 }

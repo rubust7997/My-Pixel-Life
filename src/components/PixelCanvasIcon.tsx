@@ -11,11 +11,11 @@ import {
 import { isTwoHandedWeapon } from '../engine/catalog';
 import {
   buildHeroPaperDollSpec,
-  buildNpcPaperDollSpec,
   drawAnimalPaperDoll,
   drawEnemyPaperDoll,
   drawPaperDoll,
 } from '../engine/paperDoll';
+import { buildPortraitAlignedNpcPaperDollSpec } from '../engine/animePortraitSpecs';
 
 export type PaperDollPose = 'idle' | 'walk' | 'swing' | 'block';
 
@@ -301,7 +301,7 @@ export function PaperDollPortrait({
     if (!ctx) return;
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, 34, 44);
-    const spec = buildNpcPaperDollSpec({
+    const spec = buildPortraitAlignedNpcPaperDollSpec({
       id,
       name,
       spriteKey,

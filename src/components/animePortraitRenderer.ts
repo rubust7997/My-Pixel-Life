@@ -25,7 +25,7 @@ export type PortraitPoseHint =
   | 'wary';
 
 const cutoutVariantCache = new Map<string, CachedAnimeCutout>();
-const MAX_CACHED_VARIANTS = 64;
+const MAX_CACHED_VARIANTS = 96;
 
 function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   const rn = r / 255;
@@ -412,10 +412,25 @@ export function buildCutoutCanvas(
     }
   }
 
-  // Reference skin tones to strictly guard bare skin, cleavage, and warm shadows from outfit/hair color tinting
+  // Reference skin tones to strictly guard bare skin, cleavage, forehead, and neck shadows from outfit/hair color tinting
   const [skR, skG, skB] = lm.skinRgb;
   const [lidR, lidG, lidB] = sampledLidRgb;
-  const isWarmRaceSkin = spec.race !== 'orc' && spec.race !== 'goblin' && spec.race !== 'kobold';
+  const [chnR, chnG, chnB] = sampledChinRgb;
+  const isWarmRaceSkin = spec.race !== 'orc' && spec.race !== 'goblin' && spec.race !== 'kobold' && spec.race !== 'slime';
+  const isProtectedWarmFlesh = (r: number, g: number, b: number, h: number, l: number): boolean => {
+    const dSkin = Math.min(
+      colorDistSq(r, g, b, skR, skG, skB),
+      colorDistSq(r, g, b, lidR, lidG, lidB),
+      colorDistSq(r, g, b, chnR, chnG, chnB)
+    );
+    if (dSkin < 4800 && l > 0.30) return true;
+    if (!isWarmRaceSkin) return false;
+    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+    const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+    const hsvS = maxC > 0 ? (maxC - minC) / maxC : 0;
+    // Pale-to-medium peach skin & warm forehead/neck shadows have low HSV saturation even when HSL S spikes near L=0.80
+    return r > g + 8 && g >= b - 2 && hsvS < 0.46 && l > 0.34 && h >= 2 && h <= 42;
+  };
 
   // 4. Feathered & skin-protected outfit color tinting strictly below head/eyes
   const hueRange = lm.outfitHueRange;
@@ -434,12 +449,7 @@ export function buildCutoutCanvas(
         const hDist = hueDistanceToRange(h, hueRange);
         if (hDist > 14) continue;
 
-        // Protect flesh, cleavage highlights, collarbones, and warm skin shading
-        const dSkin = Math.min(colorDistSq(r, g, b, skR, skG, skB), colorDistSq(r, g, b, lidR, lidG, lidB));
-        if (dSkin < 2900 && l > 0.36) continue;
-        if (isWarmRaceSkin && r > g + 14 && g > b + 4 && s < 0.60 && l > 0.48 && h >= 8 && h <= 36) {
-          continue;
-        }
+        if (isProtectedWarmFlesh(r, g, b, h, l)) continue;
 
         const hueW = 1 - smoothstep(0, 14, hDist);
         const satW = smoothstep(Math.max(0.08, minSat - 0.06), minSat + 0.08, s);
@@ -473,17 +483,18 @@ export function buildCutoutCanvas(
         const r = data[p];
         const g = data[p + 1];
         const b = data[p + 2];
-        const dSkin = Math.min(colorDistSq(r, g, b, skR, skG, skB), colorDistSq(r, g, b, lidR, lidG, lidB));
-        if (dSkin < 2600) continue;
+        const [h, s, l] = rgbToHsl(r, g, b);
+        if (isProtectedWarmFlesh(r, g, b, h, l)) continue;
 
         const nx = x / targetW;
-        const dx = (nx - faceCenterX) / 0.135;
-        const dy = (ny - faceMidY) / 0.115;
+        const dx = (nx - faceCenterX) / 0.145;
+        const dy = (ny - faceMidY) / 0.125;
         const faceDist = Math.sqrt(dx * dx + dy * dy);
-        if (faceDist < 0.92 && ny > lm.foreheadTopY + 0.01) continue;
-        const faceMask = ny <= lm.foreheadTopY + 0.01 ? 1 : smoothstep(0.92, 1.24, faceDist);
+        if (faceDist < 0.96 && ny > lm.foreheadTopY + 0.01) continue;
+        // Guard center neck column below mouth from hair shifts
+        if (ny > lm.mouth.y + 0.01 && Math.abs(nx - faceCenterX) < 0.085) continue;
+        const faceMask = ny <= lm.foreheadTopY + 0.01 ? 1 : smoothstep(0.96, 1.28, faceDist);
 
-        const [h, s, l] = rgbToHsl(r, g, b);
         const hDist = hueDistanceToRange(h, hairHueRange);
         if (hDist > 14) continue;
         const hueW = 1 - smoothstep(0, 14, hDist);
@@ -508,19 +519,20 @@ export function buildCutoutCanvas(
         const r = data[p];
         const g = data[p + 1];
         const b = data[p + 2];
-        const dSkin = Math.min(colorDistSq(r, g, b, skR, skG, skB), colorDistSq(r, g, b, lidR, lidG, lidB));
-        if (dSkin < 2600) continue;
+        const [h, s, l] = rgbToHsl(r, g, b);
+        if (isProtectedWarmFlesh(r, g, b, h, l)) continue;
+        if (isWarmRaceSkin && r - b > 14) continue;
 
         const nx = x / targetW;
-        const dx = (nx - faceCenterX) / 0.15;
-        const dy = (ny - faceMidY) / 0.125;
+        const dx = (nx - faceCenterX) / 0.155;
+        const dy = (ny - faceMidY) / 0.13;
         const faceDist = Math.sqrt(dx * dx + dy * dy);
-        if (faceDist < 0.96 && ny > lm.foreheadTopY) continue;
-        const faceMask = ny <= lm.foreheadTopY ? 1 : smoothstep(0.96, 1.25, faceDist);
+        if (faceDist < 1.0 && ny > lm.foreheadTopY) continue;
+        if (ny > lm.mouth.y + 0.01 && Math.abs(nx - faceCenterX) < 0.085) continue;
+        const faceMask = ny <= lm.foreheadTopY ? 1 : smoothstep(1.0, 1.28, faceDist);
 
         const luma = (r + g + b) / 3;
         if (luma < hairGrayBand.lMin || luma > hairGrayBand.lMax) continue;
-        const [, s, l] = rgbToHsl(r, g, b);
         if (s > hairGrayBand.satMax) continue;
         const satW = 1 - smoothstep(hairGrayBand.satMax * 0.55, hairGrayBand.satMax, s);
         const w = faceMask * satW * smoothstep(hairGrayBand.lMin, hairGrayBand.lMin + 24, luma) * (1 - smoothstep(hairGrayBand.lMax - 24, hairGrayBand.lMax, luma));

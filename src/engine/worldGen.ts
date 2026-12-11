@@ -22,6 +22,7 @@ import {
   WorldNPC,
 } from '../types/game';
 import { inferNpcGender } from './paperDoll';
+import { resolveAnimePortraitSpec } from './animePortraitSpecs';
 import { getMonsterSettlementForRegion } from './isekaiSaga';
 import {
   getRegionDef,
@@ -466,7 +467,7 @@ export class InfiniteWorldStore {
 
   private pickNpcRace(
     seedKey: string,
-    occupation?: WorldNPC['occupation'],
+    _occupation?: WorldNPC['occupation'],
     factionId?: FactionId
   ): RaceId {
     let h = this.seed ^ 0x9e3779b9;
@@ -475,32 +476,14 @@ export class InfiniteWorldStore {
     }
     const r = ((h ^ (h >>> 15)) >>> 0) / 4294967296;
     if (factionId === 'ashen_order') {
-      if (r < 0.44) return 'ashborn';
-      if (r < 0.68) return 'human';
-      if (r < 0.86) return 'elf';
+      if (r < 0.36) return 'ashborn';
+      if (r < 0.72) return 'human';
+      if (r < 0.88) return 'elf';
       return 'dwarf';
     }
-    if (occupation === 'blacksmith' || occupation === 'miner') {
-      if (r < 0.46) return 'dwarf';
-      if (r < 0.78) return 'human';
-      if (r < 0.90) return 'ashborn';
-      return 'elf';
-    }
-    if (occupation === 'lumberjack' || occupation === 'farmer' || occupation === 'guard') {
-      if (r < 0.36) return 'elf';
-      if (r < 0.68) return 'human';
-      if (r < 0.86) return 'dwarf';
-      return 'ashborn';
-    }
-    if (occupation === 'tanner' || occupation === 'scholar') {
-      if (r < 0.34) return 'ashborn';
-      if (r < 0.66) return 'human';
-      if (r < 0.86) return 'elf';
-      return 'dwarf';
-    }
-    if (r < 0.36) return 'human';
-    if (r < 0.60) return 'elf';
-    if (r < 0.82) return 'dwarf';
+    if (r < 0.50) return 'human';
+    if (r < 0.70) return 'elf';
+    if (r < 0.86) return 'dwarf';
     return 'ashborn';
   }
 
@@ -1711,9 +1694,22 @@ export class InfiniteWorldStore {
     const spawned: WorldNPC[] = [];
     const emId = `npc_ashen_emissary_${idSuffix}`;
     if (!this.npcs.some((n) => n.id === emId)) {
+      const emissaryNames = ['Malakor', 'Vaelor', 'Draven', 'Corvath', 'Kaelus', 'Mordred'];
+      const preferredIdx = idSuffix.startsWith('cinderbarrow')
+        ? 0
+        : (Math.floor(hash2D(kx, ky, this.seed + 733) * (emissaryNames.length - 1)) % (emissaryNames.length - 1)) + 1;
+      let chosenName = `Emissary ${emissaryNames[preferredIdx]}`;
+      for (let step = 0; step < emissaryNames.length; step++) {
+        const candidate = `Emissary ${emissaryNames[(preferredIdx + step) % emissaryNames.length]}`;
+        if (!this.npcs.some((n) => n.name === candidate)) {
+          chosenName = candidate;
+          break;
+        }
+      }
+      const isSecondKeep = this.npcs.some((n) => n.factionId === 'ashen_order' && n.id.startsWith('npc_ashen_emissary_'));
       const emissary: WorldNPC = {
         id: emId,
-        name: `Emissary Malakor`,
+        name: chosenName,
         roleTitle: `${keepTitle} Ashen Emissary`,
         x: kx * TILE_SIZE + 16,
         y: ky * TILE_SIZE + 16,
@@ -1724,8 +1720,9 @@ export class InfiniteWorldStore {
         recruited: false,
         faction: 'hermit',
         factionId: 'ashen_order',
-        occupation: 'scholar',
+        occupation: isSecondKeep ? 'merchant' : 'scholar',
         race: 'ashborn',
+        gender: 'male',
         townName: keepTitle,
         workTx: kx,
         workTy: ky,
@@ -1739,10 +1736,20 @@ export class InfiniteWorldStore {
 
     const acoId = `npc_ashen_acolyte_${idSuffix}`;
     if (!this.npcs.some((n) => n.id === acoId)) {
+      const acolyteNames = ['Nyxara', 'Seraphine', 'Vespera', 'Morgana', 'Lilith', 'Bellatrix'];
+      const acoIdx = Math.floor(hash2D(kx, ky, this.seed + 911) * acolyteNames.length) % acolyteNames.length;
+      let chosenAcoName = `Initiate ${acolyteNames[acoIdx]}`;
+      for (let step = 0; step < acolyteNames.length; step++) {
+        const candidate = `Initiate ${acolyteNames[(acoIdx + step) % acolyteNames.length]}`;
+        if (!this.npcs.some((n) => n.name === candidate)) {
+          chosenAcoName = candidate;
+          break;
+        }
+      }
       const acolyte: WorldNPC = {
         id: acoId,
-        name: `Initiate ${this.generateVillagerName(kx, ky, 4).split(' ')[0]}`,
-        roleTitle: 'Ashen Order Warlock',
+        name: chosenAcoName,
+        roleTitle: 'Ashen Order Warlockess',
         x: (kx - 2) * TILE_SIZE + 16,
         y: (ky + 1) * TILE_SIZE + 16,
         spriteKey: 'acolyte',
@@ -1753,7 +1760,8 @@ export class InfiniteWorldStore {
         faction: 'hermit',
         factionId: 'ashen_order',
         occupation: 'scholar',
-        race: this.pickNpcRace(acoId, 'scholar', 'ashen_order'),
+        race: 'ashborn',
+        gender: 'female',
         townName: keepTitle,
         homeTx: kx - 2,
         homeTy: ky + 1,
@@ -1843,10 +1851,10 @@ export class InfiniteWorldStore {
 
     const raceRoster: Record<MonsterSettlementInfo['kind'], [RaceId, RaceId, RaceId, RaceId, RaceId]> = {
       goblin_warren: ['goblin', 'goblin', 'kobold', 'slime', 'orc'],
-      orc_hold: ['orc', 'goblin', 'orc', 'kobold', 'orc'],
-      slime_den: ['slime', 'goblin', 'kobold', 'slime', 'orc'],
-      kobold_roost: ['kobold', 'kobold', 'goblin', 'slime', 'orc'],
-      kraal: ['orc', 'kobold', 'orc', 'skeleton', 'orc'],
+      orc_hold: ['orc', 'goblin', 'kobold', 'slime', 'orc'],
+      slime_den: ['slime', 'goblin', 'kobold', 'ashborn', 'orc'],
+      kobold_roost: ['kobold', 'goblin', 'ashborn', 'slime', 'orc'],
+      kraal: ['orc', 'goblin', 'kobold', 'skeleton', 'orc'],
     };
     const races = raceRoster[spec.kind] ?? raceRoster.goblin_warren;
     const idPrefix = `npc_horde_${spec.regionId}`;
@@ -1860,6 +1868,7 @@ export class InfiniteWorldStore {
       spriteKey: WorldNPC['spriteKey'];
       occupation: WorldNPC['occupation'];
       race: RaceId;
+      gender?: 'male' | 'female';
       isElder?: boolean;
       canTrade: boolean;
       canRecruit: boolean;
@@ -1875,6 +1884,7 @@ export class InfiniteWorldStore {
         spriteKey: 'guildmaster',
         occupation: 'elder',
         race: races[0],
+        gender: 'male',
         isElder: true,
         canTrade: true,
         canRecruit: false,
@@ -1889,19 +1899,26 @@ export class InfiniteWorldStore {
         spriteKey: 'merchant',
         occupation: 'merchant',
         race: races[1],
+        gender: 'female',
         canTrade: true,
         canRecruit: false,
         persona: `Bartering salvaged rations, arrows, potions, and shiny curios inside ${spec.name}. No questions asked about claws or fangs.`,
       },
       {
         suffix: 'smith',
-        name: spec.kind === 'orc_hold' ? 'Grimjaw Boruk' : 'Clink-Spark Krez',
+        name:
+          spec.kind === 'orc_hold'
+            ? 'Grimjaw Boruk'
+            : spec.kind === 'kobold_roost'
+              ? 'Ember-Smith Dorin'
+              : 'Clink-Spark Krez',
         roleTitle: 'Scrap-Smith',
         dx: -3,
         dy: -3,
         spriteKey: 'artisan',
         occupation: 'blacksmith',
         race: races[2],
+        gender: spec.kind === 'orc_hold' || spec.kind === 'kobold_roost' ? 'male' : 'female',
         canTrade: true,
         canRecruit: false,
         persona: `Hammering jagged blades, salvaged iron ingots, and rugged armor for free warren fighters at ${spec.name}.`,
@@ -1915,19 +1932,26 @@ export class InfiniteWorldStore {
         spriteKey: 'acolyte',
         occupation: 'doctor',
         race: races[3],
+        gender: 'female',
         canTrade: true,
         canRecruit: false,
         persona: `Brewing bog salves, glowcap tonics, and mana poultices to patch up wounded monsters and outcasts.`,
       },
       {
         suffix: 'guard',
-        name: spec.kind === 'orc_hold' ? 'Tusk-Guard Drok' : 'Iron-Fang Krag',
+        name:
+          spec.kind === 'orc_hold'
+            ? 'Tusk-Guard Urzoga'
+            : spec.kind === 'kraal'
+              ? 'Iron-Fang Kraga'
+              : 'Iron-Fang Krag',
         roleTitle: 'Horde Gate-Guard',
         dx: -2,
         dy: 5,
         spriteKey: 'guard',
         occupation: 'guard',
         race: races[4],
+        gender: spec.kind === 'orc_hold' || spec.kind === 'kraal' ? 'female' : 'male',
         canTrade: false,
         canRecruit: true,
         guardKind: 'spearman',
@@ -1955,7 +1979,7 @@ export class InfiniteWorldStore {
         occupation: d.occupation,
         guardKind: d.guardKind,
         race: d.race,
-        gender: inferNpcGender(npcId, d.name),
+        gender: d.gender ?? inferNpcGender(npcId, d.name),
         townName: spec.name,
         isElder: d.isElder,
         workTx: mx + d.dx,
@@ -3947,10 +3971,65 @@ export class InfiniteWorldStore {
 
     const id = `npc_v_fisher_${cx}_${cy}`;
     const factionId = town.kind === 'guild_citadel' ? 'guild' : 'hearthwardens';
+    const isGrimfordFisher = town.name === 'Grimford Crossing';
+    const isOakhavenFisher = town.name === 'Oakhaven Guildhall';
+    const usedTownBases = new Set(
+      this.npcs
+        .filter((n) => n.townName === town.name)
+        .map((n) => resolveAnimePortraitSpec(n).baseId)
+    );
+
+    let fisherRace: RaceId = isGrimfordFisher ? 'human' : this.pickNpcRace(id, 'fisherman', factionId);
+    let fisherGender: 'male' | 'female' | undefined = isGrimfordFisher
+      ? 'female'
+      : isOakhavenFisher
+        ? 'male'
+        : fisherRace === 'ashborn'
+          ? 'female'
+          : undefined;
+    let fisherFirstName = isOakhavenFisher
+      ? 'Ivo'
+      : isGrimfordFisher
+        ? 'Nerissa'
+        : this.generateVillagerName(cx, cy, 16, fisherGender).split(' ')[0];
+    let resolvedGender = fisherGender ?? inferNpcGender(id, `Fisher ${fisherFirstName}`);
+
+    if (!isGrimfordFisher && !isOakhavenFisher) {
+      const probeBase = (r: RaceId, g: 'male' | 'female') =>
+        resolveAnimePortraitSpec({
+          id,
+          name: `Fisher ${fisherFirstName}`,
+          spriteKey: 'fisherman',
+          occupation: 'fisherman',
+          race: r,
+          gender: g,
+        }).baseId;
+      if (usedTownBases.has(probeBase(fisherRace, resolvedGender))) {
+        const candidates: Array<[RaceId, 'male' | 'female']> = [
+          ['human', resolvedGender === 'female' ? 'male' : 'female'],
+          ['human', resolvedGender],
+          ['elf', resolvedGender],
+          ['dwarf', resolvedGender],
+          ['ashborn', resolvedGender],
+          ['elf', resolvedGender === 'female' ? 'male' : 'female'],
+          ['dwarf', resolvedGender === 'female' ? 'male' : 'female'],
+        ];
+        for (const [candRace, candGender] of candidates) {
+          if (!usedTownBases.has(probeBase(candRace, candGender))) {
+            fisherRace = candRace;
+            fisherGender = candGender;
+            resolvedGender = candGender;
+            fisherFirstName = this.generateVillagerName(cx, cy, 16, candGender).split(' ')[0];
+            break;
+          }
+        }
+      }
+    }
+
     const fisherman: WorldNPC = {
       id,
-      name: `Fisher ${this.generateVillagerName(cx, cy, 16).split(' ')[0]}`,
-      roleTitle: `${town.name} Fisherman`,
+      name: `Fisher ${fisherFirstName}`,
+      roleTitle: `${town.name} ${resolvedGender === 'female' ? 'Fisherwoman' : 'Fisherman'}`,
       spriteKey: 'fisherman',
       persona: `Fishes the nearby waters and supplies fresh fish to cooks and taverns in ${town.name}.`,
       canTrade: true,
@@ -3959,7 +4038,8 @@ export class InfiniteWorldStore {
       faction: 'merchant',
       factionId,
       occupation: 'fisherman',
-      race: this.pickNpcRace(id, 'fisherman', factionId),
+      race: fisherRace,
+      gender: resolvedGender,
       townName: town.name,
       workTx: bestSite.workTx,
       workTy: bestSite.workTy,
@@ -4333,11 +4413,29 @@ export class InfiniteWorldStore {
     }
   }
 
-  private generateVillagerName(rx: number, ry: number, index: number): string {
-    const first = ['Aldous', 'Bryn', 'Corin', 'Dahlia', 'Edda', 'Fenn', 'Garrick', 'Hilda', 'Ivo', 'Jora', 'Maren', 'Orin'];
-    const last = ['Cooper', 'Thatcher', 'Miller', 'Ashby', 'Fletcher', 'Tanner', 'Barrow', 'Marsh', 'Stone', 'Ward', 'brook', 'Hollis'];
-    const fIdx = Math.floor(hash2D(rx + index * 7, ry, this.seed + 131) * first.length) % first.length;
-    const lIdx = Math.floor(hash2D(rx, ry + index * 11, this.seed + 257) * last.length) % last.length;
+  private generateVillagerName(rx: number, ry: number, index: number, preferredGender?: 'male' | 'female'): string {
+    // Prime-length pools with prime stride prevent duplicate first names within a settlement
+    const femaleFirst = [
+      'Calista', 'Dahlia', 'Edda', 'Helena', 'Isolde', 'Jora', 'Kiera', 'Marigold', 'Petra',
+      'Rosalind', 'Talia', 'Veronica', 'Wren', 'Yara', 'Astrid', 'Freya', 'Bryn',
+    ];
+    const maleFirst = [
+      'Alaric', 'Cassian', 'Fenn', 'Gideon', 'Lucian', 'Nolan', 'Orin', 'Quentin', 'Soren',
+      'Ulric', 'Xander', 'Zane', 'Garin',
+    ];
+    const mixedFirst = [
+      'Alaric', 'Bryn', 'Calista', 'Dahlia', 'Edda', 'Fenn', 'Gideon', 'Helena', 'Isolde', 'Jora',
+      'Kiera', 'Lucian', 'Marigold', 'Nolan', 'Orin', 'Petra', 'Quentin', 'Rosalind', 'Soren', 'Talia',
+      'Ulric', 'Veronica', 'Wren', 'Xander', 'Yara', 'Zane', 'Astrid', 'Cassian', 'Freya',
+    ];
+    const first = preferredGender === 'female' ? femaleFirst : preferredGender === 'male' ? maleFirst : mixedFirst;
+    const last = [
+      'Cooper', 'Thatcher', 'Miller', 'Ashby', 'Fletcher', 'Tanner', 'Barrow', 'Marsh', 'Stone', 'Ward', 'Brook', 'Hollis',
+      'briar', 'Flint', 'Hollow', 'Mercer', 'Rye',
+    ];
+    const baseOffset = Math.floor(hash2D(rx, ry, this.seed + 131) * first.length);
+    const fIdx = (baseOffset + index * 3) % first.length;
+    const lIdx = (Math.floor(hash2D(rx, ry, this.seed + 257) * last.length) + index * 5) % last.length;
     const surname = last[lIdx][0].toUpperCase() + last[lIdx].slice(1);
     return `${first[fIdx]} ${surname}`;
   }
@@ -4398,14 +4496,109 @@ export class InfiniteWorldStore {
           ? `Archivist ${spec.name.split(' ')[0]}`
           : `Steward ${spec.name.split(' ')[0]}`;
 
+    const usedTownBases = new Set<string>(
+      this.npcs
+        .filter((n) => n.townName === spec.name)
+        .map((n) => resolveAnimePortraitSpec(n).baseId)
+    );
+    const usedRegionBases = new Set<string>(this.npcs.map((n) => resolveAnimePortraitSpec(n).baseId));
+    const usedTownFirstNames = new Set<string>(
+      this.npcs
+        .filter((n) => n.townName === spec.name)
+        .map((n) => (n.name.split(' ')[1] ?? n.name.split(' ')[0]).toLowerCase())
+    );
+    const isBriarbrook = this.regionId === 'heartlands' && idx === 2;
+
+    const hashRole = (key: string) => {
+      let hv = (this.seed ^ 0x811c9dc5) >>> 0;
+      for (let i = 0; i < key.length; i++) {
+        hv = Math.imul(hv ^ key.charCodeAt(i), 16777619) >>> 0;
+      }
+      return hv;
+    };
+    const pickPersona = (key: string, variants: readonly string[]) => variants[hashRole(key) % variants.length];
+    const pickGender = (key: string): 'male' | 'female' => ((hashRole(key) & 1) === 0 ? 'female' : 'male');
+
     const addTownNpc = (npc: WorldNPC) => {
       if (!this.npcs.some((n) => n.id === npc.id)) {
         if (!npc.gender) npc.gender = inferNpcGender(npc.id, npc.name);
+        const titlePrefix = npc.name.split(' ')[0];
+        let baseId = resolveAnimePortraitSpec(npc).baseId;
+
+        if (!isBriarbrook && (usedTownBases.has(baseId) || usedRegionBases.has(baseId))) {
+          const racePool: RaceId[] = ['human', 'elf', 'dwarf', 'ashborn'];
+          const altGender: 'male' | 'female' = npc.gender === 'female' ? 'male' : 'female';
+          const candSpecs: Array<{ r: RaceId; g: 'male' | 'female'; nameSeed: number }> = [];
+          // First prefer keeping same race+gender with varied names to sample the individuality pool cleanly
+          for (let ns = 0; ns < 18; ns++) {
+            candSpecs.push({ r: npc.race ?? 'human', g: npc.gender, nameSeed: ns });
+          }
+          // Next try other races with same gender, then alternating gender across races
+          for (const r of racePool.filter((rr) => rr !== npc.race)) {
+            for (let ns = 0; ns < 8; ns++) candSpecs.push({ r, g: npc.gender, nameSeed: ns + 20 });
+          }
+          for (const r of racePool) {
+            for (let ns = 0; ns < 8; ns++) candSpecs.push({ r, g: altGender, nameSeed: ns + 40 });
+          }
+
+          let foundRegionUnique = false;
+          let fallbackTownUnique: { r: RaceId; g: 'male' | 'female'; candName: string; baseId: typeof baseId } | null = null;
+          for (let ai = 0; ai < candSpecs.length; ai++) {
+            const { r, g, nameSeed } = candSpecs[ai];
+            const first =
+              ai === 0 && !usedTownFirstNames.has((npc.name.split(' ')[1] ?? '').toLowerCase())
+                ? npc.name.split(' ').slice(1).join(' ')
+                : this.generateVillagerName(spec.tx + nameSeed * 7, spec.ty + ai * 5, 21 + nameSeed, g).split(' ')[0];
+            const candName = first ? `${titlePrefix} ${first}` : npc.name;
+            if (this.npcs.some((n) => n.name === candName)) continue;
+            if (usedTownFirstNames.has((candName.split(' ')[1] ?? candName).toLowerCase())) continue;
+            const resolved = resolveAnimePortraitSpec({ ...npc, race: r, gender: g, name: candName });
+            if (usedTownBases.has(resolved.baseId)) continue;
+            if (!usedRegionBases.has(resolved.baseId)) {
+              npc.race = r;
+              npc.gender = g;
+              npc.name = candName;
+              baseId = resolved.baseId;
+              foundRegionUnique = true;
+              break;
+            }
+            if (!fallbackTownUnique) {
+              fallbackTownUnique = { r, g, candName, baseId: resolved.baseId };
+            }
+          }
+          if (!foundRegionUnique && fallbackTownUnique) {
+            npc.race = fallbackTownUnique.r;
+            npc.gender = fallbackTownUnique.g;
+            npc.name = fallbackTownUnique.candName;
+            baseId = fallbackTownUnique.baseId;
+          }
+        }
+
+        // Guarantee unique full names and non-colliding first names within the settlement
+        const currentFirst = (npc.name.split(' ')[1] ?? npc.name.split(' ')[0]).toLowerCase();
+        if (this.npcs.some((n) => n.name === npc.name) || (!isBriarbrook && usedTownFirstNames.has(currentFirst))) {
+          for (let ni = 1; ni <= 40; ni++) {
+            const altFirst = this.generateVillagerName(spec.tx + ni * 7, spec.ty + ni * 11, 31 + ni, npc.gender).split(' ')[0];
+            const candName = `${titlePrefix} ${altFirst}`;
+            if (
+              !this.npcs.some((n) => n.name === candName) &&
+              !usedTownFirstNames.has(altFirst.toLowerCase()) &&
+              (isBriarbrook || resolveAnimePortraitSpec({ ...npc, name: candName }).baseId === baseId)
+            ) {
+              npc.name = candName;
+              break;
+            }
+          }
+        }
+        usedTownBases.add(baseId);
+        usedRegionBases.add(baseId);
+        usedTownFirstNames.add((npc.name.split(' ')[1] ?? npc.name.split(' ')[0]).toLowerCase());
         this.npcs.push(npc);
         createdNpcs.push(npc);
       }
     };
 
+    const elderGender = isBriarbrook ? 'female' : pickGender(`npc_reg_trade_${suffix}`);
     addTownNpc({
       id: `npc_reg_trade_${suffix}`,
       name: elderName,
@@ -4413,14 +4606,21 @@ export class InfiniteWorldStore {
       x: spec.tx * TILE_SIZE + 16,
       y: spec.ty * TILE_SIZE + 16,
       spriteKey: factionId === 'guild' ? 'guildmaster' : factionId === 'ashen_order' ? 'acolyte' : 'merchant',
-      persona: `${spec.subtitle}. Protects ${spec.name} and tends civic justice.`,
+      persona: isBriarbrook
+        ? 'Crisp-spoken High-Elf steward who keeps Briarbrook grain ledgers spotless and settles fence disputes before dusk.'
+        : pickPersona(`npc_reg_trade_${suffix}`, [
+            `${spec.subtitle}. Keeps quiet watch over caravans, road tolls, and town charters with dry frontier humor.`,
+            `${spec.subtitle}. Retired boundary magistrate who knows every cellar ledger and family debt in ${spec.name}.`,
+            `${spec.subtitle}. Soft-spoken civic planner who trades poetry books with travelers when the council hall empties.`,
+          ]),
       canTrade: true,
       canRecruit: false,
       recruited: false,
       faction: factionId === 'guild' ? 'guild' : 'merchant',
       factionId,
       occupation: 'elder',
-      race: this.pickNpcRace(`npc_reg_trade_${suffix}`, 'elder', factionId),
+      race: isBriarbrook ? 'elf' : this.pickNpcRace(`npc_reg_trade_${suffix}`, 'elder', factionId),
+      gender: elderGender,
       townName: spec.name,
       isElder: true,
       homeTx: spec.tx,
@@ -4433,21 +4633,31 @@ export class InfiniteWorldStore {
       workDoorTy: spec.ty - 4,
     });
 
+    const regSmithGender: 'male' | 'female' = isBriarbrook ? 'female' : pickGender(`npc_reg_smith_${suffix}`);
     addTownNpc({
       id: `npc_reg_smith_${suffix}`,
-      name: `Smith ${this.generateVillagerName(spec.tx, spec.ty, 5).split(' ')[0]}`,
+      name: isBriarbrook
+        ? 'Smith Cordelia'
+        : `Smith ${this.generateVillagerName(spec.tx, spec.ty, 5, regSmithGender).split(' ')[0]}`,
       roleTitle: `${spec.name} Blacksmith`,
       x: (spec.tx - 8) * TILE_SIZE + 16,
       y: (spec.ty - 1) * TILE_SIZE + 16,
       spriteKey: 'artisan',
-      persona: `Blacksmith of ${spec.name}, tending the forge and tempering arms.`,
+      persona: isBriarbrook
+        ? 'Aristocratic court armorer who abandoned gilded salons for quiet bellows work, tempering fine inlaid blades in velvet and leather cuffs.'
+        : pickPersona(`npc_reg_smith_${suffix}`, [
+            `Temperamental perfectionist at the ${spec.name} anvil who hums tavern ballads while folding steel.`,
+            `Soft-handed artisan smith who prefers silver filigree hilts and precision hinges over brute warhammers.`,
+            `Grizzled former siege engineer whose forge smells of cedar coals, sweet oil, and quiet pride.`,
+          ]),
       canTrade: true,
       canRecruit: false,
       recruited: false,
       faction: 'merchant',
       factionId,
       occupation: 'blacksmith',
-      race: this.pickNpcRace(`npc_reg_smith_${suffix}`, 'blacksmith', factionId),
+      race: isBriarbrook ? 'human' : this.pickNpcRace(`npc_reg_smith_${suffix}`, 'blacksmith', factionId),
+      gender: regSmithGender,
       townName: spec.name,
       workTx: spec.tx - 8,
       workTy: spec.ty - 1,
@@ -4459,21 +4669,31 @@ export class InfiniteWorldStore {
       homeDoorTy: spec.ty + 2,
     });
 
+    const regMillerGender: 'male' | 'female' = isBriarbrook ? 'female' : pickGender(`npc_reg_miller_${suffix}`);
     addTownNpc({
       id: `npc_reg_miller_${suffix}`,
-      name: `Miller ${this.generateVillagerName(spec.tx, spec.ty, 6).split(' ')[0]}`,
+      name: isBriarbrook
+        ? 'Miller Freya'
+        : `Miller ${this.generateVillagerName(spec.tx, spec.ty, 6, regMillerGender).split(' ')[0]}`,
       roleTitle: `${spec.name} Miller`,
       x: (spec.tx + 7) * TILE_SIZE + 16,
       y: (spec.ty - 1) * TILE_SIZE + 16,
       spriteKey: 'artisan',
-      persona: `Tends the Mill House and bakery oven in ${spec.name}.`,
+      persona: isBriarbrook
+        ? 'Cheerful, flour-dusted young baker who recently took over the stone waterwheel and sneaks honeyed scones to night sentries.'
+        : pickPersona(`npc_reg_miller_${suffix}`, [
+            `Early-rising miller in ${spec.name} who judges the coming weather by the creak of the millstone.`,
+            `Boisterous storyteller whose ${spec.name} bakery draws half the town before sunrise for cardamom loaves.`,
+            `Methodical bookkeeper behind the ${spec.name} grain sacks, happier with tallies than small talk.`,
+          ]),
       canTrade: true,
       canRecruit: false,
       recruited: false,
       faction: 'refugee',
       factionId,
       occupation: 'miller',
-      race: this.pickNpcRace(`npc_reg_miller_${suffix}`, 'miller', factionId),
+      race: isBriarbrook ? 'human' : this.pickNpcRace(`npc_reg_miller_${suffix}`, 'miller', factionId),
+      gender: regMillerGender,
       townName: spec.name,
       workTx: spec.tx + 7,
       workTy: spec.ty - 1,
@@ -4485,21 +4705,31 @@ export class InfiniteWorldStore {
       homeDoorTy: spec.ty + 3,
     });
 
+    const regFarmerGender: 'male' | 'female' = isBriarbrook ? 'male' : pickGender(`npc_reg_farmer_${suffix}`);
     addTownNpc({
       id: `npc_reg_farmer_${suffix}`,
-      name: `Farmer ${this.generateVillagerName(spec.tx, spec.ty, 7).split(' ')[0]}`,
+      name: isBriarbrook
+        ? 'Farmer Quentin'
+        : `Farmer ${this.generateVillagerName(spec.tx, spec.ty, 7, regFarmerGender).split(' ')[0]}`,
       roleTitle: `${spec.name} Farmer`,
       x: (spec.tx + 6) * TILE_SIZE + 16,
       y: (spec.ty + 6) * TILE_SIZE + 16,
       spriteKey: 'farmer',
-      persona: `Cultivates hardy regional plots within ${spec.name}'s walls.`,
+      persona: isBriarbrook
+        ? 'Scarred ex-mercenary in his late thirties who traded siege halberds for Briarbrook turnip furrows; still walks the treeline like a sentry.'
+        : pickPersona(`npc_reg_farmer_${suffix}`, [
+            `Broad-shouldered retired caravan guard who found peace tending ${spec.name} winter cabbages.`,
+            `Lively young orchardist turning neglected ${spec.name} plots into experimental berry trellises.`,
+            `Quiet elderly soil-keeper who treats every frost-bitten sprout in ${spec.name} like an old friend.`,
+          ]),
       canTrade: true,
       canRecruit: false,
       recruited: false,
       faction: 'merchant',
       factionId,
       occupation: 'farmer',
-      race: this.pickNpcRace(`npc_reg_farmer_${suffix}`, 'farmer', factionId),
+      race: isBriarbrook ? 'human' : this.pickNpcRace(`npc_reg_farmer_${suffix}`, 'farmer', factionId),
+      gender: regFarmerGender,
       townName: spec.name,
       workTx: spec.tx + 6,
       workTy: spec.ty + 6,
@@ -4510,60 +4740,94 @@ export class InfiniteWorldStore {
     });
 
     const recId = `npc_reg_rec_${suffix}`;
-    const recRole = idx % 2 === 0 ? 'vanguard' : 'ranger';
+    const recRole = isBriarbrook ? 'vanguard' : idx % 2 === 0 ? 'vanguard' : 'ranger';
+    const recGender: 'male' | 'female' = isBriarbrook ? 'female' : recRole === 'vanguard' ? 'female' : pickGender(recId);
     addTownNpc({
       id: recId,
-      name: recRole === 'vanguard' ? `Warden ${spec.name.slice(0, 5)}en` : `Tracker ${spec.name.slice(0, 4)}yn`,
-      roleTitle: recRole === 'vanguard' ? `${spec.name} Guard` : `${spec.name} Scout`,
+      name: isBriarbrook
+        ? 'Captain Briara'
+        : recRole === 'vanguard'
+          ? `Shieldmaiden ${this.generateVillagerName(spec.tx, spec.ty, 8, recGender).split(' ')[0]}`
+          : `Tracker ${this.generateVillagerName(spec.tx, spec.ty, 8, recGender).split(' ')[0]}`,
+      roleTitle: isBriarbrook
+        ? `${spec.name} Veteran Captain`
+        : recRole === 'vanguard'
+          ? `${spec.name} Valkyrie Guard`
+          : `${spec.name} Scout`,
       x: (spec.tx - 2) * TILE_SIZE + 16,
       y: (spec.ty + 2) * TILE_SIZE + 16,
       spriteKey: recRole,
-      persona: `Seasoned defender of ${spec.name} willing to rally under a worthy banner.`,
+      persona: isBriarbrook
+        ? 'Weathered fortysomething shield-captain with silver-slate braids and a nose-bridge scar, guarding Briarbrook lanes with dry veteran calm.'
+        : pickPersona(recId, [
+            `Weathered patrol veteran keeping ${spec.name} gates clear of brigands, looking for a banner worth marching under again.`,
+            `Sharp-eyed frontier outrider who knows every ridge trail beyond ${spec.name}.`,
+            `Steady shield-warden with battle scars and zero patience for boastful rookies.`,
+          ]),
       canTrade: false,
       canRecruit: true,
       recruited: this.recruitedIds.has(recId),
       faction: 'refugee',
       factionId,
       occupation: 'guard',
-      race: this.pickNpcRace(recId, 'guard', factionId),
+      race: isBriarbrook ? 'human' : this.pickNpcRace(recId, 'guard', factionId),
+      gender: recGender,
       townName: spec.name,
     });
 
+    const regStableGender: 'male' | 'female' = isBriarbrook ? 'female' : pickGender(`npc_reg_stable_${suffix}`);
     addTownNpc({
       id: `npc_reg_stable_${suffix}`,
-      name: `Ostler ${this.generateVillagerName(spec.tx, spec.ty, 3).split(' ')[0]}`,
+      name: isBriarbrook
+        ? 'Ostler Jora'
+        : `Ostler ${this.generateVillagerName(spec.tx, spec.ty, 3, regStableGender).split(' ')[0]}`,
       roleTitle: `${spec.name} Mount Vendor`,
       x: (spec.tx + 5) * TILE_SIZE + 16,
       y: (spec.ty + 2) * TILE_SIZE + 16,
       spriteKey: 'artisan',
-      persona: `Stablemaster at ${spec.name} tending steeds and pack mules.`,
+      persona: isBriarbrook
+        ? 'Fierce young courier-turned-ostler who breaks stubborn highland colts and keeps leather tack oiled to a mirror shine.'
+        : pickPersona(`npc_reg_stable_${suffix}`, [
+            `Gentle-voiced horse-whisperer in ${spec.name} who trusts foals more quickly than merchants.`,
+            `Fast-talking former dispatch rider grooming swift mounts and stout pack mules in ${spec.name}.`,
+          ]),
       canTrade: true,
       canRecruit: false,
       recruited: false,
       faction: 'stablemaster',
       factionId,
       occupation: 'stablemaster',
-      race: this.pickNpcRace(`npc_reg_stable_${suffix}`, 'stablemaster', factionId),
+      race: isBriarbrook ? 'human' : this.pickNpcRace(`npc_reg_stable_${suffix}`, 'stablemaster', factionId),
+      gender: regStableGender,
       townName: spec.name,
       homeTx: spec.tx + 5,
       homeTy: spec.ty + 2,
     });
 
+    const regCarpGender: 'male' | 'female' = isBriarbrook ? 'female' : pickGender(`npc_reg_carpenter_${suffix}`);
     addTownNpc({
       id: `npc_reg_carpenter_${suffix}`,
-      name: `Carpenter ${this.generateVillagerName(spec.tx, spec.ty, 10).split(' ')[0]}`,
+      name: isBriarbrook
+        ? 'Carpenter Petra'
+        : `Carpenter ${this.generateVillagerName(spec.tx, spec.ty, 10, regCarpGender).split(' ')[0]}`,
       roleTitle: `${spec.name} Master Carpenter`,
       x: (spec.tx + 15) * TILE_SIZE + 16,
       y: (spec.ty + 2) * TILE_SIZE + 16,
       spriteKey: 'artisan',
-      persona: `Tends the Sawmill in ${spec.name}, cutting planks and mending palisades.`,
+      persona: isBriarbrook
+        ? 'Spirited joiner who carves songbird cornices into Briarbrook roofbeams whenever timber orders run ahead of schedule.'
+        : pickPersona(`npc_reg_carpenter_${suffix}`, [
+            `Detail-obsessed cabinetmaker at ${spec.name} Sawmill who refuses to waste a single cedar knot.`,
+            `Sun-weathered bridge-builder whose rough calloused hands turn out surprisingly delicate shutters.`,
+          ]),
       canTrade: true,
       canRecruit: false,
       recruited: false,
       faction: 'merchant',
       factionId,
       occupation: 'carpenter',
-      race: this.pickNpcRace(`npc_reg_carpenter_${suffix}`, 'carpenter', factionId),
+      race: isBriarbrook ? 'human' : this.pickNpcRace(`npc_reg_carpenter_${suffix}`, 'carpenter', factionId),
+      gender: regCarpGender,
       townName: spec.name,
       workTx: spec.tx + 15,
       workTy: spec.ty + 2,
@@ -4573,21 +4837,30 @@ export class InfiniteWorldStore {
       homeTy: spec.ty + 1,
     });
 
+    const regTannerGender: 'male' | 'female' = isBriarbrook ? 'female' : pickGender(`npc_reg_tanner_${suffix}`);
     addTownNpc({
       id: `npc_reg_tanner_${suffix}`,
-      name: `Tanner ${this.generateVillagerName(spec.tx, spec.ty, 11).split(' ')[0]}`,
+      name: isBriarbrook
+        ? 'Tanner Beatrice'
+        : `Tanner ${this.generateVillagerName(spec.tx, spec.ty, 11, regTannerGender).split(' ')[0]}`,
       roleTitle: `${spec.name} Tanner & Weaver`,
       x: (spec.tx - 17) * TILE_SIZE + 16,
       y: (spec.ty + 2) * TILE_SIZE + 16,
       spriteKey: 'artisan',
-      persona: `Works hides and linen at ${spec.name} Tannery.`,
+      persona: isBriarbrook
+        ? 'Serene fallen-house noblewoman in a simple cream linen shawl-hood who quietly cures soft deerhide and stitches Briarbrook tapestries.'
+        : pickPersona(`npc_reg_tanner_${suffix}`, [
+            `Quiet former courtier turned leatherworker in ${spec.name}, wearing plain modest linen despite noble bearing.`,
+            `No-nonsense artisan curing waterproof boots and riding cloaks behind ${spec.name} Tannery.`,
+          ]),
       canTrade: true,
       canRecruit: false,
       recruited: false,
       faction: 'merchant',
       factionId,
       occupation: 'tanner',
-      race: this.pickNpcRace(`npc_reg_tanner_${suffix}`, 'tanner', factionId),
+      race: isBriarbrook ? 'human' : this.pickNpcRace(`npc_reg_tanner_${suffix}`, 'tanner', factionId),
+      gender: regTannerGender,
       townName: spec.name,
       workTx: spec.tx - 17,
       workTy: spec.ty + 2,
@@ -4597,21 +4870,30 @@ export class InfiniteWorldStore {
       homeTy: spec.ty + 1,
     });
 
+    const regMerchGender: 'male' | 'female' = isBriarbrook ? 'male' : pickGender(`npc_reg_merch_${suffix}`);
     addTownNpc({
       id: `npc_reg_merch_${suffix}`,
-      name: `Factor ${this.generateVillagerName(spec.tx, spec.ty, 12).split(' ')[0]}`,
+      name: isBriarbrook
+        ? 'Factor Cassian'
+        : `Factor ${this.generateVillagerName(spec.tx, spec.ty, 12, regMerchGender).split(' ')[0]}`,
       roleTitle: `${spec.name} Storehouse Merchant`,
       x: (spec.tx + 4) * TILE_SIZE + 16,
       y: (spec.ty + 14) * TILE_SIZE + 16,
       spriteKey: 'merchant',
-      persona: `Runs ${spec.name} Storehouse and market stall.`,
+      persona: isBriarbrook
+        ? 'Cold-eyed crimson-gazing highland broker in wolf-fur wool whose silver-inked ledgers never miss an unpaid copper.'
+        : pickPersona(`npc_reg_merch_${suffix}`, [
+            `Sharp-featured broker in ${spec.name} whose intimidating stare alone cuts wagon-toll haggling in half.`,
+            `Warmhearted caravan factor who keeps spiced cider ready for tired couriers at ${spec.name} Storehouse.`,
+          ]),
       canTrade: true,
       canRecruit: false,
       recruited: false,
       faction: 'merchant',
       factionId,
       occupation: 'merchant',
-      race: this.pickNpcRace(`npc_reg_merch_${suffix}`, 'merchant', factionId),
+      race: isBriarbrook ? 'human' : this.pickNpcRace(`npc_reg_merch_${suffix}`, 'merchant', factionId),
+      gender: regMerchGender,
       townName: spec.name,
       workTx: spec.tx + 4,
       workTy: spec.ty + 14,
@@ -4621,21 +4903,30 @@ export class InfiniteWorldStore {
       homeTy: spec.ty - 1,
     });
 
+    const regDocGender: 'male' | 'female' = isBriarbrook ? 'female' : pickGender(`npc_reg_doctor_${suffix}`);
     addTownNpc({
       id: `npc_reg_doctor_${suffix}`,
-      name: `Chirurgeon ${this.generateVillagerName(spec.tx, spec.ty, 13).split(' ')[0]}`,
+      name: isBriarbrook
+        ? 'Apothecary Pippa'
+        : `Chirurgeon ${this.generateVillagerName(spec.tx, spec.ty, 13, regDocGender).split(' ')[0]}`,
       roleTitle: `${spec.name} Chirurgeon & Apothecary`,
       x: (spec.tx - 5) * TILE_SIZE + 16,
       y: (spec.ty + 14) * TILE_SIZE + 16,
       spriteKey: 'acolyte',
-      persona: `Compounds healing draughts and frost tonics in ${spec.name} Infirmary.`,
+      persona: isBriarbrook
+        ? 'Freckled, brass-spectacled alchemist with seafoam twin-buns and clinking glass vials who brews wild moss tonics with a mischievous grin.'
+        : pickPersona(`npc_reg_doctor_${suffix}`, [
+            `Eccentric herbalist in ${spec.name} Infirmary whose desks overflow with dried moss, brass lenses, and ink-stained journals.`,
+            `Calm battlefield chirurgeon who stitches wounds swiftly without lecturing patients twice.`,
+          ]),
       canTrade: true,
       canRecruit: false,
       recruited: false,
       faction: 'merchant',
       factionId,
       occupation: 'doctor',
-      race: this.pickNpcRace(`npc_reg_doctor_${suffix}`, 'doctor', factionId),
+      race: isBriarbrook ? 'human' : this.pickNpcRace(`npc_reg_doctor_${suffix}`, 'doctor', factionId),
+      gender: regDocGender,
       townName: spec.name,
       workTx: spec.tx - 5,
       workTy: spec.ty + 14,
@@ -4645,21 +4936,30 @@ export class InfiniteWorldStore {
       homeTy: spec.ty + 1,
     });
 
+    const regButcherGender: 'male' | 'female' = isBriarbrook ? 'female' : pickGender(`npc_reg_butcher_${suffix}`);
     addTownNpc({
       id: `npc_reg_butcher_${suffix}`,
-      name: `Butcher ${this.generateVillagerName(spec.tx, spec.ty, 14).split(' ')[0]}`,
+      name: isBriarbrook
+        ? 'Butcher Isolde'
+        : `Butcher ${this.generateVillagerName(spec.tx, spec.ty, 14, regButcherGender).split(' ')[0]}`,
       roleTitle: `${spec.name} Butcher`,
       x: (spec.tx - 11) * TILE_SIZE + 16,
       y: (spec.ty + 14) * TILE_SIZE + 16,
       spriteKey: 'butcher',
-      persona: `Cures smoked hams and sausages inside ${spec.name} Butchery.`,
+      persona: isBriarbrook
+        ? 'Rose-cheeked, twintailed meat-curer who seasons venison jerky with juniper berries and keeps immaculate aprons.'
+        : pickPersona(`npc_reg_butcher_${suffix}`, [
+            `Deceptively cheerful curer at ${spec.name} Butchery known for peppered sausages and fierce bargaining.`,
+            `Unflinching cleaver master whose dry humor keeps ${spec.name} hunters returning every evening.`,
+          ]),
       canTrade: true,
       canRecruit: false,
       recruited: false,
       faction: 'merchant',
       factionId,
       occupation: 'butcher',
-      race: this.pickNpcRace(`npc_reg_butcher_${suffix}`, 'butcher', factionId),
+      race: isBriarbrook ? 'human' : this.pickNpcRace(`npc_reg_butcher_${suffix}`, 'butcher', factionId),
+      gender: regButcherGender,
       townName: spec.name,
       workTx: spec.tx - 11,
       workTy: spec.ty + 14,
@@ -4669,21 +4969,30 @@ export class InfiniteWorldStore {
       homeTy: spec.ty + 14,
     });
 
+    const regTavernGender: 'male' | 'female' = isBriarbrook ? 'female' : pickGender(`npc_reg_tavern_${suffix}`);
     addTownNpc({
       id: `npc_reg_tavern_${suffix}`,
-      name: `Barkeep ${this.generateVillagerName(spec.tx, spec.ty, 17).split(' ')[0]}`,
+      name: isBriarbrook
+        ? 'Barkeep Rosalind'
+        : `Barkeep ${this.generateVillagerName(spec.tx, spec.ty, 17, regTavernGender).split(' ')[0]}`,
       roleTitle: `${spec.name} Tavernkeeper`,
       x: (spec.tx + 5) * TILE_SIZE + 16,
       y: (spec.ty - 11) * TILE_SIZE + 16,
       spriteKey: 'merchant',
-      persona: `Keeps a warm fire and pours cordials inside ${spec.name} Tavern.`,
+      persona: isBriarbrook
+        ? 'Regal Tiefling hostess with silver hair and amber eyes who pours spiced cherry cordials and hears every secret in Briarbrook.'
+        : pickPersona(`npc_reg_tavern_${suffix}`, [
+            `Poised host of ${spec.name} Tavern who keeps brawls outside and spiced stew hot past midnight.`,
+            `Sharp-eared barkeep who collects tall tales from merchants alongside silver tankards.`,
+          ]),
       canTrade: true,
       canRecruit: false,
       recruited: false,
       faction: 'merchant',
       factionId,
       occupation: 'tavernkeeper',
-      race: this.pickNpcRace(`npc_reg_tavern_${suffix}`, 'tavernkeeper', factionId),
+      race: isBriarbrook ? 'ashborn' : this.pickNpcRace(`npc_reg_tavern_${suffix}`, 'tavernkeeper', factionId),
+      gender: regTavernGender,
       townName: spec.name,
       workTx: spec.tx + 5,
       workTy: spec.ty - 11,
@@ -4695,21 +5004,30 @@ export class InfiniteWorldStore {
       homeDoorTy: spec.ty - 12,
     });
 
+    const regBrewerGender: 'male' | 'female' = isBriarbrook ? 'male' : pickGender(`npc_reg_brewer_${suffix}`);
     addTownNpc({
       id: `npc_reg_brewer_${suffix}`,
-      name: `Brewer ${this.generateVillagerName(spec.tx, spec.ty, 18).split(' ')[0]}`,
+      name: isBriarbrook
+        ? 'Brewer Ulric'
+        : `Brewer ${this.generateVillagerName(spec.tx, spec.ty, 18, regBrewerGender).split(' ')[0]}`,
       roleTitle: `${spec.name} Master Brewer`,
       x: (spec.tx - 6) * TILE_SIZE + 16,
       y: (spec.ty - 11) * TILE_SIZE + 16,
       spriteKey: 'artisan',
-      persona: `Brews regional ales and cordials in ${spec.name} Brewery.`,
+      persona: isBriarbrook
+        ? 'Dapper waistcoat-clad vintner who treats apple cider fermentation with the solemnity of royal alchemy.'
+        : pickPersona(`npc_reg_brewer_${suffix}`, [
+            `Fastidious cellar master in ${spec.name} who labels every oak cask by orchard slope and moon phase.`,
+            `Laughing cooper who tests every dark stout batch personally before letting a keg roll out.`,
+          ]),
       canTrade: true,
       canRecruit: false,
       recruited: false,
       faction: 'merchant',
       factionId,
       occupation: 'brewer',
-      race: this.pickNpcRace(`npc_reg_brewer_${suffix}`, 'brewer', factionId),
+      race: isBriarbrook ? 'human' : this.pickNpcRace(`npc_reg_brewer_${suffix}`, 'brewer', factionId),
+      gender: regBrewerGender,
       townName: spec.name,
       workTx: spec.tx - 6,
       workTy: spec.ty - 11,
