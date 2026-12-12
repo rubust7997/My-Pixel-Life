@@ -34,14 +34,16 @@ import {
 import { getCaravanCargoTotal } from './economy';
 import { getChildPaperDollScale, getChildStageLabel } from './npcRelations';
 import {
-  buildHeroPaperDollSpec,
   drawAnimalPaperDoll,
   drawBabyCradleSprite,
   drawEnemyPaperDoll,
   drawPaperDoll,
   PaperDollHeldTool,
 } from './paperDoll';
-import { buildPortraitAlignedNpcPaperDollSpec } from './animePortraitSpecs';
+import {
+  buildPortraitAlignedHeroPaperDollSpec,
+  buildPortraitAlignedNpcPaperDollSpec,
+} from './animePortraitSpecs';
 import { getArrowSpriteForVelocity, resolveProjectileArrowVariant } from './arrowSprites';
 import { getSpriteCanvas, isValidSpriteGrid, ITEM_SPRITES, NAMED_SPRITES } from './pixelArt';
 import {
@@ -97,6 +99,8 @@ export interface RenderState {
   playerFaction?: PlayerFactionProfile | null;
   signLabels?: Map<string, { title: string; profession: string }>;
   player: {
+    id?: string;
+    name?: string;
     x: number;
     y: number;
     facing: number;
@@ -312,15 +316,17 @@ function createPixelCanvas(w: number, h: number, draw: (px: (x: number, y: numbe
 const tileArtCache = new Map<string, HTMLCanvasElement>();
 const nodeArtCache = new Map<string, HTMLCanvasElement>();
 
-type HeroPaperDollInputs = Parameters<typeof buildHeroPaperDollSpec>[0];
+type HeroPaperDollInputs = Parameters<typeof buildPortraitAlignedHeroPaperDollSpec>[0];
 type NpcPaperDollInputs = Parameters<typeof buildPortraitAlignedNpcPaperDollSpec>[0];
 let localHeroPaperDollCache: {
+  id: HeroPaperDollInputs['id'];
+  name: HeroPaperDollInputs['name'];
   heroGrid: HeroPaperDollInputs['heroGrid'];
   race: HeroPaperDollInputs['race'];
   gender: HeroPaperDollInputs['gender'];
   armorSprites: NonNullable<HeroPaperDollInputs['armorSprites']>;
   armorDefs: NonNullable<HeroPaperDollInputs['armorDefs']>;
-  spec: ReturnType<typeof buildHeroPaperDollSpec>;
+  spec: ReturnType<typeof buildPortraitAlignedHeroPaperDollSpec>;
 } | null = null;
 const npcPaperDollCache = new WeakMap<
   object,
@@ -333,6 +339,8 @@ function getLocalHeroPaperDollSpec(inputs: HeroPaperDollInputs) {
   const defs = inputs.armorDefs ?? {};
   if (
     cached &&
+    cached.id === inputs.id &&
+    cached.name === inputs.name &&
     cached.heroGrid === inputs.heroGrid &&
     cached.race === inputs.race &&
     cached.gender === inputs.gender &&
@@ -350,8 +358,10 @@ function getLocalHeroPaperDollSpec(inputs: HeroPaperDollInputs) {
     return cached.spec;
   }
 
-  const spec = buildHeroPaperDollSpec(inputs);
+  const spec = buildPortraitAlignedHeroPaperDollSpec(inputs);
   localHeroPaperDollCache = {
+    id: inputs.id,
+    name: inputs.name,
     heroGrid: inputs.heroGrid,
     race: inputs.race,
     gender: inputs.gender,
@@ -5153,6 +5163,8 @@ export function renderGameWorld(
             const p = state.player;
             const baseGrid = isValidSpriteGrid(p.sprite) ? p.sprite : NAMED_SPRITES.hero;
             const spec = getLocalHeroPaperDollSpec({
+              id: p.id,
+              name: p.name,
               heroGrid: baseGrid,
               race: p.race,
               gender: p.gender,
@@ -5613,7 +5625,9 @@ export function renderGameWorld(
     actors.push({
       y: rp.y,
       draw: () => {
-        const spec = buildHeroPaperDollSpec({
+        const spec = buildPortraitAlignedHeroPaperDollSpec({
+          id: rp.id,
+          name: rp.name,
           heroGrid: isValidSpriteGrid(rp.sprite) ? rp.sprite : NAMED_SPRITES.hero,
           race: rp.race,
           gender: rp.gender,
@@ -5650,6 +5664,8 @@ export function renderGameWorld(
       const p = state.player;
       const baseGrid = isValidSpriteGrid(p.sprite) ? p.sprite : NAMED_SPRITES.hero;
       const spec = getLocalHeroPaperDollSpec({
+        id: p.id,
+        name: p.name,
         heroGrid: baseGrid,
         race: p.race,
         gender: p.gender,

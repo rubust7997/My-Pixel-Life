@@ -1,9 +1,17 @@
 import { AnimalKind, ArmorDef, CharacterGender, ChildGrowthStage, Enemy, EnemyKind, PaperDollView, PixelGrid16, RaceId, TimedActionKind, WeaponKind, WorldAnimal } from '../types/game';
 import {
+  DEFAULT_HERO_SPRITE,
   ITEM_SPRITES,
   PAPER_DOLL_H,
   PAPER_DOLL_LEN,
   PAPER_DOLL_W,
+  SPRITE_ASHBORN_HERO,
+  SPRITE_BELT,
+  SPRITE_BOOTS,
+  SPRITE_CHESTPLATE,
+  SPRITE_DWARF_HERO,
+  SPRITE_ELF_HERO,
+  SPRITE_GREAVES,
   getRectSpriteCanvas,
   getSpriteCanvas,
   isValidDollViewGrid,
@@ -37,6 +45,7 @@ export type PaperDollHeadgear =
   | 'lumber_cap'
   | 'acolyte_hood'
   | 'elder_crown'
+  | 'goggles'
   | 'aurelion_flame';
 
 export type PaperDollBodyStyle =
@@ -111,6 +120,39 @@ export interface PaperDollSpec {
   quiver?: boolean;
   heldTool?: PaperDollHeldTool;
   pauldrons?: { main: string; hi: string };
+}
+
+export interface HeroPortraitOverride {
+  skin?: string;
+  eye?: string;
+  hair?: string;
+  hairHi?: string;
+  hairStyle?: PaperDollHairStyle;
+  hairRibbon?: string;
+  headgear?: PaperDollHeadgear;
+  headgearMain?: string;
+  headgearHi?: string;
+  headgearTrim?: string;
+  bodyStyle?: PaperDollBodyStyle;
+  chestMain?: string;
+  chestHi?: string;
+  chestTrim?: string;
+  sleeveMain?: string;
+  sleeveHi?: string;
+  forearmColor?: string;
+  forearmHi?: string;
+  gloveColor?: string;
+  pantsMain?: string;
+  pantsHi?: string;
+  cloakColor?: string | null;
+  cloakHi?: string | null;
+  pauldrons?: { main: string; hi: string } | null;
+  horns?: boolean;
+  elfEars?: boolean;
+  beard?: boolean;
+  quiver?: boolean;
+  skirtHem?: boolean;
+  humanoidForm?: boolean;
 }
 
 function clampByte(n: number): number {
@@ -499,10 +541,46 @@ function sampleRegionMain(grid: PixelGrid16, yStart: number, yEnd: number, exclu
   return [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
 }
 
+function gridsEqual(a: PixelGrid16 | null | undefined, b: PixelGrid16 | null | undefined): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function isDefaultRaceHeroGrid(grid: PixelGrid16): boolean {
+  return (
+    gridsEqual(grid, DEFAULT_HERO_SPRITE) ||
+    gridsEqual(grid, SPRITE_ELF_HERO) ||
+    gridsEqual(grid, SPRITE_DWARF_HERO) ||
+    gridsEqual(grid, SPRITE_ASHBORN_HERO)
+  );
+}
+
+function isUncustomizedStarterArmor(
+  slot: 'chest' | 'legs' | 'boots' | 'belt',
+  grid: PixelGrid16 | null | undefined,
+  def: ArmorDef | null | undefined
+): boolean {
+  if (!def || !STARTER_BASE_ARMOR_IDS.has(def.id)) return false;
+  if (!isValidSpriteGrid(grid)) return true;
+  const starterSprite =
+    slot === 'chest'
+      ? SPRITE_CHESTPLATE
+      : slot === 'legs'
+        ? SPRITE_GREAVES
+        : slot === 'boots'
+          ? SPRITE_BOOTS
+          : SPRITE_BELT;
+  return gridsEqual(grid, starterSprite);
+}
+
 export function buildHeroPaperDollSpec(params: {
   heroGrid: PixelGrid16;
   race?: RaceId;
   gender?: CharacterGender;
+  portraitOverride?: HeroPortraitOverride;
   armorSprites?: {
     helm?: PixelGrid16 | null;
     chest?: PixelGrid16 | null;
@@ -518,7 +596,7 @@ export function buildHeroPaperDollSpec(params: {
     belt?: ArmorDef | null;
   };
 }): PaperDollSpec {
-  const { heroGrid, race, gender = 'male', armorSprites, armorDefs } = params;
+  const { heroGrid, race, gender = 'male', portraitOverride, armorSprites, armorDefs } = params;
   const isFemale = gender === 'female';
   const grid = isValidSpriteGrid(heroGrid) ? heroGrid : [];
 
@@ -531,206 +609,204 @@ export function buildHeroPaperDollSpec(params: {
     else if (grid[10 * 32 + 9] === '#f29d38' || grid[10 * 32 + 9] === '#9c6137') inferredRace = 'dwarf';
   }
 
-  // Sample hero colors so Pixel Studio customizations show on the paper doll
-  const sampledHead = grid.length ? sampleRegionMain(grid, 1, 5) : null;
-  const sampledFace = grid.length ? sampleRegionMain(grid, 7, 11) : null;
-  const sampledTorso = grid.length ? sampleRegionMain(grid, 15, 22) : null;
-  const sampledBoots = grid.length ? sampleRegionMain(grid, 26, 30) : null;
+  // Sample Pixel Studio edits only when the hero sprite was actually customized away from starter defaults
+  const hasCustomHeroSprite = grid.length > 0 && !isDefaultRaceHeroGrid(grid);
+  const sampledHead = hasCustomHeroSprite ? sampleRegionMain(grid, 1, 5) : null;
+  const sampledFace = hasCustomHeroSprite ? sampleRegionMain(grid, 7, 11) : null;
+  const sampledTorso = hasCustomHeroSprite ? sampleRegionMain(grid, 15, 22) : null;
+  const sampledBoots = hasCustomHeroSprite ? sampleRegionMain(grid, 26, 30) : null;
 
   let spec: PaperDollSpec;
   if (inferredRace === 'elf') {
-    const skin = sampledFace && luma(sampledFace) > 130 ? sampledFace : '#e8d2b7';
-    const hood = sampledHead || '#234a33';
-    const chest = sampledTorso || '#b4b7c4';
+    const skin = sampledFace && luma(sampledFace) > 130 ? sampledFace : '#fcdac0';
+    const chest = sampledTorso || '#1d7843';
     spec = {
       skin,
       skinShadow: shadeColor(skin, -26),
-      skinHi: shadeColor(skin, 18),
-      eye: '#3988b8',
-      hair: '#ede0a8',
-      hairHi: '#fff6cc',
+      skinHi: shadeColor(skin, 16),
+      eye: '#2a7a43',
+      hair: '#d3ccbc',
+      hairHi: '#efeae0',
       elfEars: true,
-      headgear: 'elf_circlet',
-      headgearMain: hood,
-      headgearHi: shadeColor(hood, 26),
-      headgearTrim: '#f7d66d',
-      bodyStyle: 'tunic',
+      headgear: 'none',
+      headgearMain: sampledHead || '#234a33',
+      headgearHi: shadeColor(sampledHead || '#234a33', 26),
+      headgearTrim: '#8ec46a',
+      bodyStyle: 'leather',
       chestMain: chest,
       chestHi: shadeColor(chest, 24),
       chestShadow: shadeColor(chest, -26),
-      chestTrim: '#f7d66d',
-      sleeveMain: '#234a33',
-      sleeveHi: '#3d7550',
-      forearmColor: '#754627',
-      forearmHi: '#9e643c',
+      chestTrim: '#cfa16b',
+      sleeveMain: chest,
+      sleeveHi: shadeColor(chest, 20),
+      forearmColor: skin,
+      forearmHi: shadeColor(skin, 16),
       gloveColor: '#472a18',
       pantsMain: '#382519',
       pantsHi: '#593b28',
       bootMain: sampledBoots || '#2a1a12',
       bootHi: shadeColor(sampledBoots || '#2a1a12', 26),
       bootSole: '#141013',
-      cloakColor: '#1f422d',
-      cloakHi: '#346646',
-      pauldrons: { main: '#8a91a6', hi: '#dce0eb' },
+      pauldrons: { main: '#69442a', hi: '#94613d' },
+      quiver: true,
     };
   } else if (inferredRace === 'dwarf') {
-    const skin = sampledFace && luma(sampledFace) > 120 ? sampledFace : '#d9ad87';
-    const helm = sampledHead || '#6e7387';
-    const chest = sampledTorso || '#4a4354';
+    const skin = sampledFace && luma(sampledFace) > 120 ? sampledFace : '#efbf9c';
+    const chest = sampledTorso || '#4f352b';
     spec = {
       skin,
       skinShadow: shadeColor(skin, -26),
-      skinHi: shadeColor(skin, 18),
-      eye: '#262129',
-      hair: '#c96d28',
-      hairHi: '#f29d38',
-      beard: '#b85b21',
-      beardHi: '#f29d38',
+      skinHi: shadeColor(skin, 16),
+      eye: '#5a3b28',
+      hair: '#85462a',
+      hairHi: '#b86842',
+      beard: '#85462a',
+      beardHi: '#b86842',
       stocky: true,
       spriteScaleX: 1.02,
       spriteScaleY: 0.54,
-      headgear: 'dwarf_helm',
-      headgearMain: helm,
-      headgearHi: shadeColor(helm, 32),
+      headgear: 'none',
+      headgearMain: sampledHead || '#6e7387',
+      headgearHi: shadeColor(sampledHead || '#6e7387', 32),
       headgearTrim: '#f7d66d',
-      bodyStyle: 'plate',
+      bodyStyle: 'apron',
       chestMain: chest,
       chestHi: shadeColor(chest, 26),
       chestShadow: shadeColor(chest, -22),
       chestTrim: '#cfa16b',
-      sleeveMain: '#5a5f70',
-      sleeveHi: '#858ca3',
-      forearmColor: '#754627',
-      forearmHi: '#ab6d3f',
-      gloveColor: '#472c18',
+      sleeveMain: '#5a5d66',
+      sleeveHi: '#7b7f8a',
+      forearmColor: skin,
+      forearmHi: shadeColor(skin, 16),
+      gloveColor: skin,
       pantsMain: '#473023',
       pantsHi: '#694633',
       bootMain: sampledBoots || '#2b1b13',
       bootHi: shadeColor(sampledBoots || '#2b1b13', 28),
       bootSole: '#141013',
-      cloakColor: '#5e1d1d',
-      cloakHi: '#8c2b2b',
-      pauldrons: { main: '#767185', hi: '#b4b7c4' },
+      pauldrons: { main: '#5b4c46', hi: '#8a766e' },
     };
   } else if (inferredRace === 'ashborn') {
-    const skin = sampledFace && luma(sampledFace) > 65 ? sampledFace : '#a62b2b';
-    const chest = sampledTorso || '#2b2533';
+    const skin = sampledFace && luma(sampledFace) > 65 ? sampledFace : '#c26b58';
+    const chest = sampledTorso || '#2b272c';
     spec = {
       skin,
       skinShadow: shadeColor(skin, -30),
-      skinHi: shadeColor(skin, 28),
-      eye: '#f7d66d',
-      hair: '#262129',
-      hairHi: '#453e4f',
+      skinHi: shadeColor(skin, 20),
+      eye: '#f2b85e',
+      hair: '#33343a',
+      hairHi: '#565863',
       horns: true,
       headgear: 'ashborn_horns',
       headgearMain: '#262129',
       headgearHi: '#574e63',
       headgearTrim: '#e05545',
-      bodyStyle: 'plate',
+      bodyStyle: 'leather',
       chestMain: chest,
       chestHi: shadeColor(chest, 26),
       chestShadow: shadeColor(chest, -18),
-      chestTrim: '#e05545',
-      sleeveMain: '#38224a',
-      sleeveHi: '#6b3e82',
+      chestTrim: '#a8222e',
+      sleeveMain: chest,
+      sleeveHi: shadeColor(chest, 20),
       forearmColor: skin,
-      forearmHi: shadeColor(skin, 28),
+      forearmHi: shadeColor(skin, 16),
       gloveColor: '#1e1924',
       pantsMain: '#1f1926',
       pantsHi: '#3d314a',
       bootMain: sampledBoots || '#1b161f',
       bootHi: shadeColor(sampledBoots || '#1b161f', 28),
       bootSole: '#0f0c12',
-      cloakColor: '#38224a',
-      cloakHi: '#6b3e82',
-      pauldrons: { main: '#3d3347', hi: '#6b3e82' },
+      pauldrons: { main: '#634330', hi: '#8f654b' },
     };
   } else if (inferredRace === 'goblin') {
     spec = {
-      skin: '#6ea343',
-      skinShadow: '#466e26',
-      skinHi: '#95c965',
-      eye: '#f5be36',
-      hair: '#24211b',
-      hairHi: '#453e32',
+      skin: '#95905c',
+      skinShadow: '#63603b',
+      skinHi: '#b8b37b',
+      eye: '#d49419',
+      hair: '#1d2229',
+      hairHi: '#3a424f',
       elfEars: true,
       spriteScaleX: 0.86,
       spriteScaleY: 0.72,
-      headgear: 'none',
-      headgearMain: '#4f3a26',
-      headgearHi: '#785a3d',
-      bodyStyle: 'tunic',
-      chestMain: '#63462c',
-      chestHi: '#8a6442',
-      chestShadow: '#3d2a19',
+      headgear: 'ranger_hood',
+      headgearMain: '#5e5954',
+      headgearHi: '#857f78',
+      headgearTrim: '#cfa16b',
+      bodyStyle: 'leather',
+      chestMain: '#473b34',
+      chestHi: '#6e5c51',
+      chestShadow: '#2b231e',
       chestTrim: '#cfa15a',
-      sleeveMain: '#523922',
-      sleeveHi: '#755336',
-      forearmColor: '#6ea343',
-      forearmHi: '#95c965',
+      sleeveMain: '#38302a',
+      sleeveHi: '#594c42',
+      forearmColor: '#95905c',
+      forearmHi: '#b8b37b',
       gloveColor: '#3d2a19',
       pantsMain: '#382a1e',
       pantsHi: '#594330',
       bootMain: '#2b1e14',
       bootHi: '#4a3524',
       bootSole: '#140f0b',
+      cloakColor: '#25452e',
+      cloakHi: '#396946',
+      pauldrons: { main: '#4f3e34', hi: '#785e50' },
     };
   } else if (inferredRace === 'orc') {
     spec = {
-      skin: '#4f7d3a',
-      skinShadow: '#305221',
-      skinHi: '#72a358',
-      eye: '#e8513c',
-      hair: '#1c1816',
-      hairHi: '#3d3530',
+      skin: '#7c9252',
+      skinShadow: '#546635',
+      skinHi: '#9eb56e',
+      eye: '#d14334',
+      hair: '#26282d',
+      hairHi: '#454952',
       stocky: true,
       spriteScaleX: 1.18,
       spriteScaleY: 1.12,
       headgear: 'none',
       headgearMain: '#47434d',
       headgearHi: '#75707d',
-      bodyStyle: 'plate',
-      chestMain: '#42362d',
-      chestHi: '#665447',
-      chestShadow: '#261e19',
-      chestTrim: '#b34334',
-      sleeveMain: '#4f7d3a',
-      sleeveHi: '#72a358',
-      forearmColor: '#4f7d3a',
-      forearmHi: '#72a358',
-      gloveColor: '#2e2520',
+      bodyStyle: 'leather',
+      chestMain: '#7c9252',
+      chestHi: '#9eb56e',
+      chestShadow: '#546635',
+      chestTrim: '#5c402c',
+      sleeveMain: '#7c9252',
+      sleeveHi: '#9eb56e',
+      forearmColor: '#7c9252',
+      forearmHi: '#9eb56e',
+      gloveColor: '#3d2b1f',
       pantsMain: '#30251c',
       pantsHi: '#4f3d2f',
       bootMain: '#241c17',
       bootHi: '#42352c',
       bootSole: '#120d0b',
-      pauldrons: { main: '#57525c', hi: '#8c8694' },
+      pauldrons: { main: '#4f5452', hi: '#7c827f' },
     };
   } else if (inferredRace === 'kobold') {
     spec = {
-      skin: '#b85c34',
-      skinShadow: '#7d391c',
-      skinHi: '#de7c4e',
-      eye: '#ffbe3b',
-      hair: '#692a17',
-      hairHi: '#9e4326',
+      skin: '#e89572',
+      skinShadow: '#b06648',
+      skinHi: '#f7b394',
+      eye: '#c44a1f',
+      hair: '#c9bdb7',
+      hairHi: '#ede5e1',
       horns: true,
       elfEars: true,
       spriteScaleX: 0.88,
       spriteScaleY: 0.78,
-      headgear: 'none',
+      headgear: 'ashborn_horns',
       headgearMain: '#5c4128',
       headgearHi: '#855f3b',
-      bodyStyle: 'tunic',
-      chestMain: '#4a3b2c',
-      chestHi: '#6e5842',
-      chestShadow: '#2e241b',
+      bodyStyle: 'apron',
+      chestMain: '#654236',
+      chestHi: '#8f6050',
+      chestShadow: '#3d261e',
       chestTrim: '#e0a94f',
-      sleeveMain: '#b85c34',
-      sleeveHi: '#de7c4e',
-      forearmColor: '#b85c34',
-      forearmHi: '#de7c4e',
+      sleeveMain: '#ede4d5',
+      sleeveHi: '#ffffff',
+      forearmColor: '#e89572',
+      forearmHi: '#f7b394',
       gloveColor: '#36291e',
       pantsMain: '#30261d',
       pantsHi: '#4d3d2f',
@@ -743,19 +819,19 @@ export function buildHeroPaperDollSpec(params: {
       skin: '#e0dcd0',
       skinShadow: '#9e998b',
       skinHi: '#f7f4eb',
-      eye: '#6ee2ff',
-      hair: '#cfc9b8',
-      hairHi: '#ebe6d8',
+      eye: '#e6a535',
+      hair: '#25294a',
+      hairHi: '#42497d',
       headgear: 'none',
       headgearMain: '#3a3c4a',
       headgearHi: '#64687d',
-      bodyStyle: 'plate',
-      chestMain: '#2d2d38',
-      chestHi: '#4c4d5e',
-      chestShadow: '#1a1a21',
-      chestTrim: '#9e7bc9',
-      sleeveMain: '#282633',
-      sleeveHi: '#444154',
+      bodyStyle: 'robe',
+      chestMain: '#471928',
+      chestHi: '#702940',
+      chestShadow: '#290d16',
+      chestTrim: '#cfa16b',
+      sleeveMain: '#282635',
+      sleeveHi: '#48445e',
       forearmColor: '#e0dcd0',
       forearmHi: '#f7f4eb',
       gloveColor: '#cfc9b8',
@@ -764,9 +840,8 @@ export function buildHeroPaperDollSpec(params: {
       bootMain: '#1e1d24',
       bootHi: '#383642',
       bootSole: '#0f0e12',
-      cloakColor: '#332245',
-      cloakHi: '#5a3c78',
-      pauldrons: { main: '#4c4b59', hi: '#7f7e91' },
+      cloakColor: '#1f1b2b',
+      cloakHi: '#3d3452',
     };
   } else if (
     inferredRace === 'slime' ||
@@ -776,26 +851,26 @@ export function buildHeroPaperDollSpec(params: {
     inferredRace === 'crow'
   ) {
     spec = {
-      creatureForm: inferredRace,
-      skin: inferredRace === 'slime' ? '#5ec4f2' : '#7a7066',
-      skinShadow: '#3a342e',
-      skinHi: '#a6ebff',
-      eye: '#f7d66d',
-      hair: '#3a342e',
-      hairHi: '#5c534a',
+      creatureForm: portraitOverride?.humanoidForm ? undefined : inferredRace,
+      skin: inferredRace === 'slime' ? '#83c7c8' : '#7a7066',
+      skinShadow: inferredRace === 'slime' ? '#4d9294' : '#3a342e',
+      skinHi: inferredRace === 'slime' ? '#b3e8e9' : '#a6ebff',
+      eye: '#5c4034',
+      hair: '#35d794',
+      hairHi: '#75f0bc',
       headgear: 'none',
       headgearMain: '#3a342e',
       headgearHi: '#5c534a',
-      bodyStyle: 'tunic',
-      chestMain: '#3a342e',
-      chestHi: '#5c534a',
-      chestShadow: '#1e1b18',
+      bodyStyle: 'leather',
+      chestMain: '#364f47',
+      chestHi: '#56786d',
+      chestShadow: '#1e2e29',
       chestTrim: '#cfa15a',
-      sleeveMain: '#3a342e',
-      sleeveHi: '#5c534a',
-      forearmColor: '#3a342e',
-      forearmHi: '#5c534a',
-      gloveColor: '#3a342e',
+      sleeveMain: '#83c7c8',
+      sleeveHi: '#b3e8e9',
+      forearmColor: '#83c7c8',
+      forearmHi: '#b3e8e9',
+      gloveColor: '#5c4034',
       pantsMain: '#3a342e',
       pantsHi: '#5c534a',
       bootMain: '#3a342e',
@@ -803,38 +878,39 @@ export function buildHeroPaperDollSpec(params: {
       bootSole: '#1e1b18',
     };
   } else {
-    const skin = sampledFace && luma(sampledFace) > 125 ? sampledFace : '#dfb893';
-    const hood = sampledHead || '#5e2828';
-    const chest = sampledTorso || '#5f6775';
+    // Canonical Human Hero matches the obsidian-coated, crimson-caped protagonist portrait (`hero_male`)
+    const skin = sampledFace && luma(sampledFace) > 125 ? sampledFace : '#e2b095';
+    const chest = sampledTorso || '#262426';
+    const hair = '#1c1716';
     spec = {
       skin,
       skinShadow: shadeColor(skin, -26),
-      skinHi: shadeColor(skin, 18),
-      eye: '#2d5980',
-      hair: '#4f301d',
-      hairHi: '#7d4d2f',
-      headgear: 'traveler_hood',
-      headgearMain: hood,
-      headgearHi: shadeColor(hood, 26),
+      skinHi: shadeColor(skin, 16),
+      eye: '#d9982c',
+      hair,
+      hairHi: '#3d3533',
+      headgear: 'none',
+      headgearMain: sampledHead || '#262426',
+      headgearHi: shadeColor(sampledHead || '#262426', 24),
       headgearTrim: '#cfa16b',
-      bodyStyle: 'tunic',
+      bodyStyle: 'doublet',
       chestMain: chest,
       chestHi: shadeColor(chest, 26),
-      chestShadow: shadeColor(chest, -22),
-      chestTrim: '#f7d66d',
-      sleeveMain: '#363f4d',
-      sleeveHi: '#59677d',
+      chestShadow: shadeColor(chest, -18),
+      chestTrim: '#9e262c',
+      sleeveMain: chest,
+      sleeveHi: shadeColor(chest, 24),
       forearmColor: skin,
       forearmHi: shadeColor(skin, 16),
-      gloveColor: '#473023',
-      pantsMain: '#473023',
-      pantsHi: '#6b4935',
-      bootMain: sampledBoots || '#2b1c14',
-      bootHi: shadeColor(sampledBoots || '#2b1c14', 28),
+      gloveColor: '#262124',
+      pantsMain: '#2b2422',
+      pantsHi: '#4a3d39',
+      bootMain: sampledBoots || '#211814',
+      bootHi: shadeColor(sampledBoots || '#211814', 28),
       bootSole: '#141013',
-      cloakColor: shadeColor(hood, -16),
-      cloakHi: hood,
-      pauldrons: { main: '#4b5363', hi: '#78849c' },
+      cloakColor: '#6e1a1e',
+      cloakHi: '#9e262c',
+      pauldrons: { main: '#5a5659', hi: '#8e888d' },
     };
   }
 
@@ -844,32 +920,98 @@ export function buildHeroPaperDollSpec(params: {
     spec.beardHi = undefined;
     spec.skirtHem = true;
     if (inferredRace === 'elf') {
-      spec.hair = '#f0e2a6';
-      spec.hairHi = '#fff9d9';
+      spec.hair = '#dcdce2';
+      spec.hairHi = '#f4f4f8';
       spec.hairStyle = 'long';
-      spec.hairRibbon = '#3d7550';
-      spec.eye = '#42a3d4';
+      spec.hairRibbon = '#8ec46a';
+      spec.eye = '#77442a';
     } else if (inferredRace === 'dwarf') {
-      spec.hair = '#c96d28';
-      spec.hairHi = '#f7ab4a';
+      spec.hair = '#7a2f1e';
+      spec.hairHi = '#b34b32';
       spec.hairStyle = 'braid';
       spec.hairRibbon = '#f7d66d';
-      spec.eye = '#3d5e7a';
+      spec.eye = '#4f99cc';
     } else if (inferredRace === 'ashborn') {
-      spec.hair = '#261d30';
-      spec.hairHi = '#5e4573';
-      spec.hairStyle = 'ponytail';
-      spec.hairRibbon = '#e05545';
-    } else {
-      spec.hair = '#5e331c';
-      spec.hairHi = '#9c5b36';
+      spec.hair = '#342c33';
+      spec.hairHi = '#594b57';
       spec.hairStyle = 'long';
-      spec.hairRibbon = '#b83b3b';
-      spec.eye = '#3b73a6';
+      spec.hairRibbon = '#c48329';
+      spec.eye = '#c48329';
+    } else if (inferredRace === 'orc') {
+      spec.hairStyle = 'braid';
+    } else if (inferredRace === 'kobold' || inferredRace === 'goblin') {
+      spec.hairStyle = 'bob';
+    } else if (inferredRace === 'slime' || inferredRace === 'skeleton') {
+      spec.hairStyle = 'long';
+    } else if (inferredRace === 'human') {
+      spec.hair = '#a8223e';
+      spec.hairHi = '#d44866';
+      spec.hairStyle = 'long';
+      spec.hairRibbon = '#192242';
+      spec.eye = '#183878';
     }
   } else {
-    spec.hairStyle = 'short';
+    spec.hairStyle = inferredRace === 'elf' ? 'long' : inferredRace === 'orc' ? 'ponytail' : 'short';
     spec.skirtHem = false;
+  }
+
+  // Apply explicit portrait-aligned hero profile overrides (preserving custom heroGrid skin/torso edits only if non-default)
+  if (portraitOverride) {
+    if (portraitOverride.humanoidForm) spec.creatureForm = undefined;
+    if (portraitOverride.skin && !sampledFace) {
+      spec.skin = portraitOverride.skin;
+      spec.skinShadow = shadeColor(portraitOverride.skin, -26);
+      spec.skinHi = shadeColor(portraitOverride.skin, 16);
+    }
+    if (portraitOverride.eye) spec.eye = portraitOverride.eye;
+    if (portraitOverride.hair) spec.hair = portraitOverride.hair;
+    if (portraitOverride.hairHi) spec.hairHi = portraitOverride.hairHi;
+    if (portraitOverride.hairStyle) spec.hairStyle = portraitOverride.hairStyle;
+    if (portraitOverride.hairRibbon !== undefined) spec.hairRibbon = portraitOverride.hairRibbon;
+    if (portraitOverride.headgear !== undefined) spec.headgear = portraitOverride.headgear;
+    if (portraitOverride.headgearMain) spec.headgearMain = portraitOverride.headgearMain;
+    if (portraitOverride.headgearHi) spec.headgearHi = portraitOverride.headgearHi;
+    if (portraitOverride.headgearTrim !== undefined) spec.headgearTrim = portraitOverride.headgearTrim;
+    if (portraitOverride.bodyStyle && !sampledTorso) spec.bodyStyle = portraitOverride.bodyStyle;
+    if (portraitOverride.chestMain && !sampledTorso) {
+      spec.chestMain = portraitOverride.chestMain;
+      spec.chestShadow = shadeColor(portraitOverride.chestMain, -26);
+    }
+    if (portraitOverride.chestHi && !sampledTorso) spec.chestHi = portraitOverride.chestHi;
+    if (portraitOverride.chestTrim) spec.chestTrim = portraitOverride.chestTrim;
+    if (portraitOverride.sleeveMain) {
+      spec.sleeveMain = portraitOverride.sleeveMain;
+      spec.sleeveHi = portraitOverride.sleeveHi ?? shadeColor(portraitOverride.sleeveMain, 18);
+    }
+    if (portraitOverride.forearmColor) {
+      spec.forearmColor = portraitOverride.forearmColor;
+      spec.forearmHi = portraitOverride.forearmHi ?? shadeColor(portraitOverride.forearmColor, 16);
+    }
+    if (portraitOverride.gloveColor) spec.gloveColor = portraitOverride.gloveColor;
+    if (portraitOverride.pantsMain) {
+      spec.pantsMain = portraitOverride.pantsMain;
+      spec.pantsHi = portraitOverride.pantsHi ?? shadeColor(portraitOverride.pantsMain, 20);
+    }
+    if (portraitOverride.cloakColor !== undefined) {
+      spec.cloakColor = portraitOverride.cloakColor === null ? undefined : portraitOverride.cloakColor;
+      spec.cloakHi = portraitOverride.cloakHi === null ? undefined : (portraitOverride.cloakHi ?? undefined);
+    }
+    if (portraitOverride.pauldrons !== undefined) {
+      spec.pauldrons = portraitOverride.pauldrons === null ? undefined : portraitOverride.pauldrons;
+    }
+    if (portraitOverride.horns !== undefined) spec.horns = portraitOverride.horns;
+    if (portraitOverride.elfEars !== undefined) spec.elfEars = portraitOverride.elfEars;
+    if (portraitOverride.quiver !== undefined) spec.quiver = portraitOverride.quiver;
+    if (portraitOverride.skirtHem !== undefined) spec.skirtHem = isFemale ? portraitOverride.skirtHem : false;
+    if (portraitOverride.beard !== undefined) {
+      if (!isFemale && portraitOverride.beard) {
+        spec.beard = spec.hair;
+        spec.beardHi = spec.hairHi;
+      } else {
+        spec.beard = undefined;
+        spec.beardHi = undefined;
+      }
+    }
   }
 
   // Layer equipped Helm (inspects material + custom sprite palette)
@@ -883,9 +1025,13 @@ export function buildHeroPaperDollSpec(params: {
     spec.headgearTrim = p.trim;
   }
 
-  // Layer equipped Chest (chestplate + pauldrons + gauntlets/forearm vambraces)
+  // Layer equipped Chest (skip uncustomized starter base armor so starter hero matches their portrait)
   const chestGrid = armorSprites?.chest ?? armorDefs?.chest?.sprite;
-  if (isValidSpriteGrid(chestGrid) && getSpriteContentBounds(chestGrid)) {
+  if (
+    isValidSpriteGrid(chestGrid) &&
+    getSpriteContentBounds(chestGrid) &&
+    !isUncustomizedStarterArmor('chest', chestGrid, armorDefs?.chest)
+  ) {
     const p = pickPaletteFromGrid(chestGrid, '#575c6e', '#949cb5');
     spec.bodyStyle = 'plate';
     spec.chestMain = p.main;
@@ -902,7 +1048,11 @@ export function buildHeroPaperDollSpec(params: {
 
   // Layer equipped Legs (greaves/leggings)
   const legsGrid = armorSprites?.legs ?? armorDefs?.legs?.sprite;
-  if (isValidSpriteGrid(legsGrid) && getSpriteContentBounds(legsGrid)) {
+  if (
+    isValidSpriteGrid(legsGrid) &&
+    getSpriteContentBounds(legsGrid) &&
+    !isUncustomizedStarterArmor('legs', legsGrid, armorDefs?.legs)
+  ) {
     const p = pickPaletteFromGrid(legsGrid, '#4e5466', '#858ca6');
     spec.pantsMain = p.main;
     spec.pantsHi = p.hi;
@@ -910,7 +1060,11 @@ export function buildHeroPaperDollSpec(params: {
 
   // Layer equipped Boots / Shoes
   const bootsGrid = armorSprites?.boots ?? armorDefs?.boots?.sprite;
-  if (isValidSpriteGrid(bootsGrid) && getSpriteContentBounds(bootsGrid)) {
+  if (
+    isValidSpriteGrid(bootsGrid) &&
+    getSpriteContentBounds(bootsGrid) &&
+    !isUncustomizedStarterArmor('boots', bootsGrid, armorDefs?.boots)
+  ) {
     const p = pickPaletteFromGrid(bootsGrid, '#59361e', '#8f5932');
     spec.bootMain = p.main;
     spec.bootHi = p.hi;
@@ -919,7 +1073,11 @@ export function buildHeroPaperDollSpec(params: {
 
   // Layer equipped Belt
   const beltGrid = armorSprites?.belt ?? armorDefs?.belt?.sprite;
-  if (isValidSpriteGrid(beltGrid) && getSpriteContentBounds(beltGrid)) {
+  if (
+    isValidSpriteGrid(beltGrid) &&
+    getSpriteContentBounds(beltGrid) &&
+    !isUncustomizedStarterArmor('belt', beltGrid, armorDefs?.belt)
+  ) {
     const p = pickPaletteFromGrid(beltGrid, '#59361e', '#f7d66d');
     spec.beltMain = p.main;
     spec.beltBuckle = p.trim;
@@ -1902,7 +2060,7 @@ function getLipColor(skin: string, horns?: boolean): string {
 
 /**
  * Draws the flowing back-hair layer (long waves, twin braids, high ponytail, or bob)
- * behind the torso and head so female silhouettes read clearly even under hoods or armor.
+ * behind the torso and head so any character with long, braided, bobbed, or tied hair matches their portrait.
  */
 function drawBackHair(
   ctx: CanvasRenderingContext2D,
@@ -1911,13 +2069,12 @@ function drawBackHair(
   bob: number,
   stride: number
 ) {
-  if (s.gender !== 'female') return;
-  const style: PaperDollHairStyle = s.hairStyle ?? 'long';
+  const style: PaperDollHairStyle = s.hairStyle ?? (s.gender === 'female' ? 'long' : 'short');
   if (style === 'short') return;
 
   const ink = '#141013';
   const dark = shadeColor(s.hair, -22);
-  const ribbon = s.hairRibbon || '#cfa16b';
+  const ribbon = s.hairRibbon || (s.gender === 'female' ? '#cfa16b' : '#4a3525');
 
   ctx.save();
   if (view === 'center') {
@@ -2220,15 +2377,17 @@ function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
       s.headgear === 'elf_circlet' ||
       s.headgear === 'ember_crown' ||
       s.headgear === 'elder_crown' ||
+      s.headgear === 'goggles' ||
       s.headgear === 'ashborn_horns';
+    const hairStyle = s.hairStyle ?? (isFemale ? 'long' : 'short');
     if (openCrown) {
       for (let x = 5; x <= 14; x++) {
         px(x, 4, ink);
         px(x, 5, s.hairHi);
         px(x, 6, s.hair);
       }
-      if (isFemale) {
-        // Fuller crown & swept side-parted bangs
+      if (isFemale || hairStyle === 'long' || hairStyle === 'bob') {
+        // Fuller crown & swept side-parted bangs with framing cheek locks
         for (let x = 6; x <= 14; x++) px(x, 3, ink);
         for (let x = 6; x <= 13; x++) px(x, 4, x % 3 === 0 ? s.hairHi : s.hair);
         px(6, 7, s.hair);
@@ -2236,13 +2395,13 @@ function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
         px(8, 7, s.hair);
         px(13, 7, s.hairHi);
         px(14, 7, s.hair);
-        // Side framing lock running down past cheek & jaw
-        for (let y = 6; y <= 15; y++) {
+        const lockBottom = isFemale ? 15 : hairStyle === 'long' ? 14 : 12;
+        for (let y = 6; y <= lockBottom; y++) {
           px(4, y, ink);
           px(5, y, y <= 10 ? s.hairHi : s.hair);
-          if (y <= 13) px(6, y, s.hair);
+          if (y <= lockBottom - 2) px(6, y, s.hair);
         }
-        px(5, 16, ink);
+        px(5, lockBottom + 1, ink);
       } else {
         px(6, 7, s.hair);
         px(7, 7, s.hair);
@@ -2423,6 +2582,27 @@ function getHeadCanvas(s: PaperDollSpec): HTMLCanvasElement {
         }
         px(5, 16, ink);
       }
+    } else if (s.headgear === 'goggles') {
+      const strap = s.headgearMain || '#4a3022';
+      const brass = s.headgearTrim || '#cfa16b';
+      const lens = s.headgearHi || '#8ac7db';
+      for (let x = 4; x <= 15; x++) px(x, 5, strap);
+      // Side goggle & brow lens
+      px(7, 4, ink);
+      px(8, 4, ink);
+      px(7, 5, brass);
+      px(8, 5, lens);
+      px(9, 5, brass);
+      px(7, 6, ink);
+      px(8, 6, brass);
+      px(12, 4, ink);
+      px(13, 4, ink);
+      px(11, 5, brass);
+      px(12, 5, lens);
+      px(13, 5, lens);
+      px(14, 5, brass);
+      px(12, 6, ink);
+      px(13, 6, brass);
     }
     if (s.horns && s.headgear !== 'ashborn_horns') {
       const hMain = '#2c1e26';
@@ -2613,14 +2793,16 @@ function getFrontHeadCanvas(s: PaperDollSpec, helmOnly = false): HTMLCanvasEleme
         s.headgear === 'elf_circlet' ||
         s.headgear === 'ember_crown' ||
         s.headgear === 'elder_crown' ||
+        s.headgear === 'goggles' ||
         s.headgear === 'ashborn_horns';
+      const hairStyle = s.hairStyle ?? (isFemale ? 'long' : 'short');
       if (openCrown) {
         for (let x = 5; x <= 14; x++) {
           px(x, 4, ink);
           px(x, 5, s.hairHi);
           px(x, 6, s.hair);
         }
-        if (isFemale) {
+        if (isFemale || hairStyle === 'long' || hairStyle === 'bob') {
           for (let x = 6; x <= 13; x++) px(x, 3, ink);
           for (let x = 6; x <= 13; x++) px(x, 4, x === 8 || x === 11 ? s.hairHi : s.hair);
           // Parted curtain bangs
@@ -2629,14 +2811,15 @@ function getFrontHeadCanvas(s: PaperDollSpec, helmOnly = false): HTMLCanvasEleme
           px(12, 7, s.hairHi);
           px(13, 7, s.hair);
           // Symmetrical framing locks flowing down past cheeks
-          for (let y = 6; y <= 15; y++) {
+          const lockBottom = isFemale ? 15 : hairStyle === 'long' ? 14 : 12;
+          for (let y = 6; y <= lockBottom; y++) {
             px(4, y, ink);
             px(5, y, y <= 11 ? s.hairHi : s.hair);
             px(14, y, y <= 11 ? s.hairHi : s.hair);
             px(15, y, ink);
           }
-          px(5, 16, ink);
-          px(14, 16, ink);
+          px(5, lockBottom + 1, ink);
+          px(14, lockBottom + 1, ink);
         } else {
           px(6, 7, s.hair);
           px(13, 7, s.hair);
@@ -2835,6 +3018,20 @@ function getFrontHeadCanvas(s: PaperDollSpec, helmOnly = false): HTMLCanvasEleme
         px(5, 16, ink);
         px(14, 16, ink);
       }
+    } else if (s.headgear === 'goggles') {
+      const strap = s.headgearMain || '#4a3022';
+      const brass = s.headgearTrim || '#cfa16b';
+      const lens = s.headgearHi || '#8ac7db';
+      for (let x = 4; x <= 15; x++) px(x, 5, strap);
+      for (const lx of [6, 11]) {
+        px(lx, 4, ink);
+        px(lx + 1, 4, ink);
+        px(lx, 5, brass);
+        px(lx + 1, 5, lens);
+        px(lx + 2, 5, brass);
+        px(lx, 6, ink);
+        px(lx + 1, 6, brass);
+      }
     }
     if (s.horns && s.headgear !== 'ashborn_horns') {
       const hMain = '#2c1e26';
@@ -2921,6 +3118,19 @@ function getProfileHelmOverlayCanvas(s: PaperDollSpec): HTMLCanvasElement {
         px(7, 4, '#e05545');
         px(13, 4, '#e05545');
       }
+    } else if (s.headgear === 'goggles') {
+      const strap = s.headgearMain || '#4a3022';
+      const brass = s.headgearTrim || '#cfa16b';
+      const lens = s.headgearHi || '#8ac7db';
+      for (let x = 4; x <= 15; x++) px(x, 5, strap);
+      px(12, 4, ink);
+      px(13, 4, ink);
+      px(11, 5, brass);
+      px(12, 5, lens);
+      px(13, 5, lens);
+      px(14, 5, brass);
+      px(12, 6, ink);
+      px(13, 6, brass);
     }
   });
 }
@@ -3254,6 +3464,7 @@ function getArmCanvas(s: PaperDollSpec, isFront: boolean): HTMLCanvasElement {
       return;
     }
 
+    const bareForearm = s.forearmColor === s.skin && s.gloveColor === s.skin;
     if (isFemale) {
       // Sleeker contoured 3px female arm & soft sleeve puff
       for (let y = 1; y <= 6; y++) {
@@ -3269,8 +3480,8 @@ function getArmCanvas(s: PaperDollSpec, isFront: boolean): HTMLCanvasElement {
         for (let x = 3 + xShift; x <= 5 + xShift; x++) {
           const edge = x === 3 + xShift || x === 5 + xShift;
           if (edge) px(x, y, ink);
-          else if (y === 9) px(x, y, '#262129');
-          else px(x, y, s.forearmHi);
+          else if (y === 9) px(x, y, bareForearm ? s.skinShadow : '#262129');
+          else px(x, y, s.forearmColor);
         }
       }
       for (let y = 10; y <= 12; y++) {
@@ -3295,7 +3506,7 @@ function getArmCanvas(s: PaperDollSpec, isFront: boolean): HTMLCanvasElement {
       for (let x = 2 + xShift; x <= 5 + xShift; x++) {
         const edge = x === 2 + xShift || x === 5 + xShift;
         if (edge) px(x, y, ink);
-        else if (y === 9) px(x, y, '#262129'); // wrist strap / cuff
+        else if (y === 9) px(x, y, bareForearm ? s.skinShadow : '#262129'); // wrist strap / cuff
         else px(x, y, x === 3 + xShift ? s.forearmHi : s.forearmColor);
       }
     }
@@ -3717,16 +3928,16 @@ function drawCustomEquippedArmorOverlays(
     Boolean(getSpriteContentBounds(helmGrid)) ||
     Boolean(!opts.armorSprites?.helm && opts.armorDefs?.helm && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.helm.id));
   const hasChest =
-    Boolean(getSpriteContentBounds(chestGrid)) ||
+    (Boolean(getSpriteContentBounds(chestGrid)) && !isUncustomizedStarterArmor('chest', chestGrid, opts.armorDefs?.chest)) ||
     Boolean(!opts.armorSprites?.chest && opts.armorDefs?.chest && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.chest.id));
   const hasLegs =
-    Boolean(getSpriteContentBounds(legsGrid)) ||
+    (Boolean(getSpriteContentBounds(legsGrid)) && !isUncustomizedStarterArmor('legs', legsGrid, opts.armorDefs?.legs)) ||
     Boolean(!opts.armorSprites?.legs && opts.armorDefs?.legs && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.legs.id));
   const hasBoots =
-    Boolean(getSpriteContentBounds(bootsGrid)) ||
+    (Boolean(getSpriteContentBounds(bootsGrid)) && !isUncustomizedStarterArmor('boots', bootsGrid, opts.armorDefs?.boots)) ||
     Boolean(!opts.armorSprites?.boots && opts.armorDefs?.boots && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.boots.id));
   const hasBelt =
-    Boolean(getSpriteContentBounds(beltGrid)) ||
+    (Boolean(getSpriteContentBounds(beltGrid)) && !isUncustomizedStarterArmor('belt', beltGrid, opts.armorDefs?.belt)) ||
     Boolean(!opts.armorSprites?.belt && opts.armorDefs?.belt && !STARTER_BASE_ARMOR_IDS.has(opts.armorDefs.belt.id));
 
   if (!hasHelm && !hasChest && !hasLegs && !hasBoots && !hasBelt) return;
@@ -4202,10 +4413,15 @@ export function drawPaperDoll(
   }
 
   const helmGrid = !opts.hideArmorOverlays ? (opts.armorSprites?.helm ?? opts.armorDefs?.helm?.sprite) : null;
-  const chestGrid = !opts.hideArmorOverlays ? (opts.armorSprites?.chest ?? opts.armorDefs?.chest?.sprite) : null;
-  const legsGrid = !opts.hideArmorOverlays ? (opts.armorSprites?.legs ?? opts.armorDefs?.legs?.sprite) : null;
-  const bootsGrid = !opts.hideArmorOverlays ? (opts.armorSprites?.boots ?? opts.armorDefs?.boots?.sprite) : null;
-  const beltGrid = !opts.hideArmorOverlays ? (opts.armorSprites?.belt ?? opts.armorDefs?.belt?.sprite) : null;
+  const chestRaw = !opts.hideArmorOverlays ? (opts.armorSprites?.chest ?? opts.armorDefs?.chest?.sprite) : null;
+  const legsRaw = !opts.hideArmorOverlays ? (opts.armorSprites?.legs ?? opts.armorDefs?.legs?.sprite) : null;
+  const bootsRaw = !opts.hideArmorOverlays ? (opts.armorSprites?.boots ?? opts.armorDefs?.boots?.sprite) : null;
+  const beltRaw = !opts.hideArmorOverlays ? (opts.armorSprites?.belt ?? opts.armorDefs?.belt?.sprite) : null;
+
+  const chestGrid = isUncustomizedStarterArmor('chest', chestRaw, opts.armorDefs?.chest) ? null : chestRaw;
+  const legsGrid = isUncustomizedStarterArmor('legs', legsRaw, opts.armorDefs?.legs) ? null : legsRaw;
+  const bootsGrid = isUncustomizedStarterArmor('boots', bootsRaw, opts.armorDefs?.boots) ? null : bootsRaw;
+  const beltGrid = isUncustomizedStarterArmor('belt', beltRaw, opts.armorDefs?.belt) ? null : beltRaw;
 
   const hasCustomHelm = Boolean(getSpriteContentBounds(helmGrid));
   const hasCustomChest = Boolean(getSpriteContentBounds(chestGrid));

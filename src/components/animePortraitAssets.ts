@@ -66,6 +66,18 @@ import intimidatingBrokerMaleUrl from '../assets/images/intimidating_broker_male
 import veteranCaptainFemaleUrl from '../assets/images/veteran_captain_female_1796987797360.jpg';
 import eccentricHerbalistFemaleUrl from '../assets/images/eccentric_herbalist_female_1796987798396.jpg';
 import modestNobleLadyUrl from '../assets/images/modest_noble_lady_1796987799908.jpg';
+import frostAshbornMillerFemaleUrl from '../assets/images/frost_ashborn_miller_f_1796989060891.jpg';
+import frostHumanMillerMaleUrl from '../assets/images/frost_human_miller_m_1796989061261.jpg';
+import frostAshbornAcolyteFemaleUrl from '../assets/images/frost_ashborn_acolyte_f_1796989064008.jpg';
+import frostHumanAnglerMaleUrl from '../assets/images/frost_human_angler_m_1796989063636.jpg';
+import skeletonShamanFemaleUrl from '../assets/images/skeleton_shaman_f_1796989063688.jpg';
+import suncrestElfButcherFemaleUrl from '../assets/images/suncrest_elf_butcher_f_1796989064739.jpg';
+import oakGuardHalberdierMaleUrl from '../assets/images/oak_guard_halberdier_m_1797066942846.jpg';
+import oakGuardWatchmanMaleUrl from '../assets/images/oak_guard_watchman_m_1797066944862.jpg';
+import oakGuardPikemanMaleUrl from '../assets/images/oak_guard_pikeman_m_1797066945975.jpg';
+import oakGuardBowyerFemaleUrl from '../assets/images/oak_guard_bowyer_f_1797066944444.jpg';
+import oakGuardFletcherMaleUrl from '../assets/images/oak_guard_fletcher_m_1797066946127.jpg';
+import oakGuardWatcherFemaleUrl from '../assets/images/oak_guard_watcher_f_1797066945671.jpg';
 import type { AnimePortraitBaseId } from '../engine/animePortraitSpecs';
 
 export const ANIME_PORTRAIT_URLS: Record<AnimePortraitBaseId, string> = {
@@ -137,6 +149,18 @@ export const ANIME_PORTRAIT_URLS: Record<AnimePortraitBaseId, string> = {
   veteran_captain_female: veteranCaptainFemaleUrl,
   eccentric_herbalist_female: eccentricHerbalistFemaleUrl,
   modest_noble_lady: modestNobleLadyUrl,
+  frost_ashborn_miller_female: frostAshbornMillerFemaleUrl,
+  frost_human_miller_male: frostHumanMillerMaleUrl,
+  frost_ashborn_acolyte_female: frostAshbornAcolyteFemaleUrl,
+  frost_human_angler_male: frostHumanAnglerMaleUrl,
+  skeleton_shaman_female: skeletonShamanFemaleUrl,
+  suncrest_elf_butcher_female: suncrestElfButcherFemaleUrl,
+  oak_guard_halberdier_m: oakGuardHalberdierMaleUrl,
+  oak_guard_watchman_m: oakGuardWatchmanMaleUrl,
+  oak_guard_pikeman_m: oakGuardPikemanMaleUrl,
+  oak_guard_bowyer_f: oakGuardBowyerFemaleUrl,
+  oak_guard_fletcher_m: oakGuardFletcherMaleUrl,
+  oak_guard_watcher_f: oakGuardWatcherFemaleUrl,
 };
 
 const decodedImageCache = new Map<AnimePortraitBaseId, Promise<HTMLImageElement>>();

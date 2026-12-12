@@ -10,12 +10,14 @@ import {
 } from '../engine/pixelArt';
 import { isTwoHandedWeapon } from '../engine/catalog';
 import {
-  buildHeroPaperDollSpec,
   drawAnimalPaperDoll,
   drawEnemyPaperDoll,
   drawPaperDoll,
 } from '../engine/paperDoll';
-import { buildPortraitAlignedNpcPaperDollSpec } from '../engine/animePortraitSpecs';
+import {
+  buildPortraitAlignedHeroPaperDollSpec,
+  buildPortraitAlignedNpcPaperDollSpec,
+} from '../engine/animePortraitSpecs';
 
 export type PaperDollPose = 'idle' | 'walk' | 'swing' | 'block';
 
@@ -193,7 +195,9 @@ export const LayeredHeroIcon = memo(function LayeredHeroIcon({
           boots: bootsDef,
           belt: beltDef,
         };
-    const spec = buildHeroPaperDollSpec({
+    const spec = buildPortraitAlignedHeroPaperDollSpec({
+      id: character.id,
+      name: character.name,
       heroGrid: base,
       race: character.race,
       gender: overrideGender ?? character.gender ?? 'male',
@@ -229,6 +233,8 @@ export const LayeredHeroIcon = memo(function LayeredHeroIcon({
     ctx.restore();
   }, [
     base,
+    character.id,
+    character.name,
     character.race,
     character.gender,
     overrideGender,
@@ -361,7 +367,7 @@ export function RacePaperDollPreview({
           : race === 'ashborn'
             ? SPRITE_ASHBORN_HERO
             : DEFAULT_HERO_SPRITE;
-    const spec = buildHeroPaperDollSpec({
+    const spec = buildPortraitAlignedHeroPaperDollSpec({
       heroGrid,
       race,
       gender,

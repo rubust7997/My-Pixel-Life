@@ -52,6 +52,7 @@ export function AnimeArmorShowcase({
       occupation: occHint,
       race: character.race,
       gender: character.gender,
+      isPlayerHero: true,
     });
   }, [character.id, character.name, character.race, character.gender, armorClass]);
 

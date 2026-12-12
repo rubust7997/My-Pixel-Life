@@ -349,6 +349,8 @@ import {
   tickColonistFieldRecovery,
   tickSurvivalBuffs,
 } from './livingWorld';
+import { PERMANENT_NPC_PORTRAIT_REGISTRY, resolveAnimePortraitSpec } from './animePortraitSpecs';
+import { inferNpcGender } from './paperDoll';
 
 export const DAY_CYCLE_SECONDS = 600;
 
@@ -15470,6 +15472,8 @@ export class GameSimulation {
       messengerBirds: isOverworld ? this.messengerBirds : [],
       signLabels: isOverworld ? this.signLabels : new Map(),
       player: {
+        id: this.character.id,
+        name: this.character.name,
         x: this.player.x,
         y: this.player.y,
         facing: this.player.facing,
@@ -16100,24 +16104,123 @@ export class GameSimulation {
     }
   }
 
+  private ensureUniqueRuntimeNpcIdentity(npc: WorldNPC) {
+    if (!npc.gender) {
+      npc.gender = inferNpcGender(npc.id, npc.name);
+    }
+    if (PERMANENT_NPC_PORTRAIT_REGISTRY[npc.id]) return;
+
+    const usedBases = new Set<string>();
+    const usedNames = new Set<string>();
+    if (this.activeRegionId === 'heartlands') {
+      for (const [regId, regBase] of Object.entries(PERMANENT_NPC_PORTRAIT_REGISTRY)) {
+        if (regId.startsWith('guard_oakhaven_guildhall_')) {
+          usedBases.add(regBase);
+        }
+      }
+    }
+    for (const other of this.npcs) {
+      if (other === npc || other.id === npc.id) continue;
+      usedNames.add(other.name);
+      usedBases.add(resolveAnimePortraitSpec(other).baseId);
+    }
+
+    const curBase = resolveAnimePortraitSpec(npc).baseId;
+    if (!usedBases.has(curBase) && !usedNames.has(npc.name)) {
+      return;
+    }
+
+    const roleTitles =
+      npc.occupation === 'doctor'
+        ? { male: ['Chirurgeon', 'Physician', 'Apothecary'], female: ['Apothecary', 'Herbalist', 'Chirurgeon'] }
+        : npc.occupation === 'butcher'
+          ? { male: ['Butcher', 'Salter', 'Master'], female: ['Butcher', 'Salter', 'Mistress'] }
+          : npc.occupation === 'hunter'
+            ? { male: ['Huntsman', 'Ranger', 'Tracker'], female: ['Tracker', 'Ranger', 'Huntress'] }
+            : npc.guardKind === 'archer'
+              ? { male: ['Fletcher', 'Longbowman', 'Marksman'], female: ['Bowyer', 'Watcher', 'Vanguard'] }
+              : { male: ['Halberdier', 'Watchman', 'Pikeman'], female: ['Warden', 'Shieldmaiden', 'Sentinel'] };
+
+    const maleFirsts = [
+      'Garrick', 'Dorin', 'Oswin', 'Soren', 'Torin', 'Galen', 'Alaric', 'Cedric',
+      'Gideon', 'Leif', 'Rurik', 'Henrik', 'Kieran', 'Willem', 'Lucian', 'Bramwell',
+      'Hector', 'Dorian', 'Caelum', 'Tobias', 'Evander', 'Stellan', 'Joren', 'Magnus',
+    ];
+    const femaleFirsts = [
+      'Tamsin', 'Astrid', 'Kira', 'Ysolda', 'Freya', 'Brigid', 'Sigrid', 'Selene',
+      'Linnea', 'Ingrid', 'Corinne', 'Thalia', 'Valeria', 'Isolde', 'Mireille', 'Rhea',
+      'Elowen', 'Sabine', 'Nadia', 'Fiora', 'Sylvie', 'Vera', 'Daphne', 'Helga',
+    ];
+
+    const racePool: RaceId[] = ['human', 'elf', 'dwarf', 'ashborn'];
+    const curRace: RaceId = (npc.race && racePool.includes(npc.race) ? npc.race : 'human') as RaceId;
+    const curGender: 'male' | 'female' = npc.gender === 'female' ? 'female' : 'male';
+    const altGender: 'male' | 'female' = curGender === 'female' ? 'male' : 'female';
+
+    const tries: Array<{ r: RaceId; g: 'male' | 'female' }> = [
+      { r: curRace, g: curGender },
+      ...racePool.filter((r) => r !== curRace).map((r) => ({ r, g: curGender })),
+      { r: curRace, g: altGender },
+      ...racePool.filter((r) => r !== curRace).map((r) => ({ r, g: altGender })),
+    ];
+
+    const curTitle = npc.name.split(' ')[0];
+    for (const { r, g } of tries) {
+      const firstList = g === 'female' ? femaleFirsts : maleFirsts;
+      const titles = roleTitles[g];
+      for (let fi = 0; fi < firstList.length; fi++) {
+        const first = firstList[fi];
+        const title =
+          g === curGender && fi === 0 && !usedNames.has(npc.name)
+            ? curTitle
+            : titles[fi % titles.length];
+        const candName =
+          g === curGender && fi === 0 && !usedNames.has(npc.name)
+            ? npc.name
+            : `${title} ${first}`;
+        if (usedNames.has(candName)) continue;
+        const candBase = resolveAnimePortraitSpec({
+          ...npc,
+          race: r,
+          gender: g,
+          name: candName,
+        }).baseId;
+        if (!usedBases.has(candBase)) {
+          npc.race = r;
+          npc.gender = g;
+          npc.name = candName;
+          return;
+        }
+      }
+    }
+  }
+
   private ensureSettlementGuards() {
     const econMap = ensureAllSettlementEconomies(this.worldSave, this.towns);
-    const spearNames = [
-      'Halberdier Rowan',
-      'Watchman Bram',
-      'Pikeman Oswin',
-      'Gatekeeper Torin',
-      'Sentinel Ward',
-      'Spearman Corvus',
+    const spearDefs: Array<{ name: string; gender: 'male' | 'female' }> = [
+      { name: 'Halberdier Garrick', gender: 'male' },
+      { name: 'Watchman Dorin', gender: 'male' },
+      { name: 'Pikeman Oswin', gender: 'male' },
+      { name: 'Gatekeeper Torin', gender: 'male' },
+      { name: 'Sentinel Ward', gender: 'male' },
+      { name: 'Spearman Corvus', gender: 'male' },
     ];
-    const archerNames = [
-      'Bowyer Tamsin',
-      'Fletcher Soren',
-      'Watcher Astrid',
-      'Longbowman Fen',
-      'Rampart Kira',
-      'Marksman Galen',
+    const archerDefs: Array<{ name: string; gender: 'male' | 'female' }> = [
+      { name: 'Bowyer Tamsin', gender: 'female' },
+      { name: 'Fletcher Soren', gender: 'male' },
+      { name: 'Watcher Astrid', gender: 'female' },
+      { name: 'Longbowman Fen', gender: 'male' },
+      { name: 'Rampart Kira', gender: 'female' },
+      { name: 'Marksman Galen', gender: 'male' },
     ];
+    const oakhavenGuardOverrides: Record<string, { name: string; race: RaceId; gender: 'male' | 'female' }> = {
+      guard_oakhaven_guildhall_spear_0: { name: 'Halberdier Garrick', race: 'human', gender: 'male' },
+      guard_oakhaven_guildhall_spear_1: { name: 'Watchman Dorin', race: 'dwarf', gender: 'male' },
+      guard_oakhaven_guildhall_spear_2: { name: 'Pikeman Oswin', race: 'elf', gender: 'male' },
+      guard_oakhaven_guildhall_archer_0: { name: 'Bowyer Tamsin', race: 'elf', gender: 'female' },
+      guard_oakhaven_guildhall_archer_1: { name: 'Fletcher Soren', race: 'ashborn', gender: 'male' },
+      guard_oakhaven_guildhall_archer_2: { name: 'Watcher Astrid', race: 'human', gender: 'female' },
+    };
     const townFactionMap: Record<TownInfo['kind'], FactionId> = {
       guild_citadel: 'guild',
       outpost: 'hearthwardens',
@@ -16169,19 +16272,32 @@ export class GameSimulation {
 
       for (let i = 0; i < plan.spearmen; i++) {
         const id = `guard_${townSlug}_spear_${i}`;
-        if (this.npcs.some((n) => n.id === id)) continue;
+        const oakLock = oakhavenGuardOverrides[id];
+        const existing = this.npcs.find((n) => n.id === id);
+        if (existing) {
+          if (oakLock) {
+            existing.race = oakLock.race;
+            existing.gender = oakLock.gender;
+            if (existing.name === 'Halberdier Rowan' || existing.name === 'Watchman Bram') {
+              existing.name = oakLock.name;
+            }
+          } else {
+            this.ensureUniqueRuntimeNpcIdentity(existing);
+          }
+          continue;
+        }
         const post = spearPosts[i % spearPosts.length];
         const safe = this.worldStore.findNearestWalkableTile(post[0], post[1], 3, true);
-        const name = spearNames[(townIdx * 3 + i) % spearNames.length];
-        const race = guardRaces[(townIdx + i) % guardRaces.length];
-        this.npcs.push({
+        const def = spearDefs[(townIdx * 3 + i) % spearDefs.length];
+        const npc: WorldNPC = {
           id,
-          name,
+          name: oakLock ? oakLock.name : def.name,
           roleTitle: `${town.name.split(' ')[0]} Gate Spearman`,
           faction,
           factionId,
           occupation: 'guard',
-          race,
+          race: oakLock ? oakLock.race : guardRaces[(townIdx + i) % guardRaces.length],
+          gender: oakLock ? oakLock.gender : def.gender,
           guardKind: 'spearman',
           townName: town.name,
           x: safe.tx * TILE_SIZE + 16,
@@ -16197,24 +16313,36 @@ export class GameSimulation {
           maxHp: 155,
           lookAngle: post[2],
           facing: Math.cos(post[2]) >= 0 ? 1 : -1,
-        });
+        };
+        this.ensureUniqueRuntimeNpcIdentity(npc);
+        this.npcs.push(npc);
       }
 
       for (let i = 0; i < plan.archers; i++) {
         const id = `guard_${townSlug}_archer_${i}`;
-        if (this.npcs.some((n) => n.id === id)) continue;
+        const oakLock = oakhavenGuardOverrides[id];
+        const existing = this.npcs.find((n) => n.id === id);
+        if (existing) {
+          if (oakLock) {
+            existing.race = oakLock.race;
+            existing.gender = oakLock.gender;
+          } else {
+            this.ensureUniqueRuntimeNpcIdentity(existing);
+          }
+          continue;
+        }
         const post = archerPosts[i % archerPosts.length];
         const safe = this.worldStore.findNearestWalkableTile(post[0], post[1], 3, true);
-        const name = archerNames[(townIdx * 3 + i) % archerNames.length];
-        const race = guardRaces[(townIdx + i + 2) % guardRaces.length];
-        this.npcs.push({
+        const def = archerDefs[(townIdx * 3 + i) % archerDefs.length];
+        const npc: WorldNPC = {
           id,
-          name,
+          name: oakLock ? oakLock.name : def.name,
           roleTitle: `${town.name.split(' ')[0]} Wall Archer`,
           faction,
           factionId,
           occupation: 'guard',
-          race,
+          race: oakLock ? oakLock.race : guardRaces[(townIdx + i + 2) % guardRaces.length],
+          gender: oakLock ? oakLock.gender : def.gender,
           guardKind: 'archer',
           townName: town.name,
           x: safe.tx * TILE_SIZE + 16,
@@ -16230,7 +16358,9 @@ export class GameSimulation {
           maxHp: 130,
           lookAngle: post[2],
           facing: Math.cos(post[2]) >= 0 ? 1 : -1,
-        });
+        };
+        this.ensureUniqueRuntimeNpcIdentity(npc);
+        this.npcs.push(npc);
       }
     });
   }
@@ -17140,29 +17270,29 @@ export class GameSimulation {
   }
 
   private ensureSettlementDoctors() {
-    const docNames = [
-      'Chirurgeon Aldric',
-      'Apothecary Lysandra',
-      'Physician Corin',
-      'Herbalist Miriel',
-      'Sawbones Halvard',
-      'Leach-Mistress Vesper',
+    const docDefs: Array<{ name: string; gender: 'male' | 'female' }> = [
+      { name: 'Chirurgeon Aldric', gender: 'male' },
+      { name: 'Apothecary Lysandra', gender: 'female' },
+      { name: 'Physician Corin', gender: 'male' },
+      { name: 'Herbalist Miriel', gender: 'female' },
+      { name: 'Sawbones Halvard', gender: 'male' },
+      { name: 'Leech-Mistress Vesper', gender: 'female' },
     ];
-    const butcherNames = [
-      'Butcher Torvin',
-      'Abattoir Master Gora',
-      'Cleaver-Jack Borin',
-      'Salter Maren',
-      'Sausage-Wright Odo',
-      'Tallow-Master Krag',
+    const butcherDefs: Array<{ name: string; gender: 'male' | 'female' }> = [
+      { name: 'Butcher Torvin', gender: 'male' },
+      { name: 'Abattoir Master Gora', gender: 'female' },
+      { name: 'Cleaver-Jack Borin', gender: 'male' },
+      { name: 'Salter Maren', gender: 'female' },
+      { name: 'Sausage-Wright Odo', gender: 'male' },
+      { name: 'Tallow-Master Krag', gender: 'male' },
     ];
-    const hunterNames = [
-      'Ranger Corwin',
-      'Tracker Ysolda',
-      'Huntsman Fenric',
-      'Bow-Warden Lyra',
-      'Stalker Bracken',
-      'Fell-Tracker Vane',
+    const hunterDefs: Array<{ name: string; gender: 'male' | 'female' }> = [
+      { name: 'Ranger Corwin', gender: 'male' },
+      { name: 'Tracker Ysolda', gender: 'female' },
+      { name: 'Huntsman Fenric', gender: 'male' },
+      { name: 'Bow-Warden Lyra', gender: 'female' },
+      { name: 'Stalker Bracken', gender: 'male' },
+      { name: 'Fell-Tracker Vane', gender: 'male' },
     ];
     const races: RaceId[] = ['human', 'elf', 'dwarf', 'ashborn'];
     this.towns.forEach((town, idx) => {
@@ -17180,17 +17310,21 @@ export class GameSimulation {
           existingDoc.workTx = town.tx - 5;
           existingDoc.workDoorTx = town.tx - 5;
         }
+        if (existingDoc.id.startsWith('doctor_')) {
+          this.ensureUniqueRuntimeNpcIdentity(existingDoc);
+        }
       } else {
         const spot = this.worldStore.findNearestWalkableTile(town.tx - 5, town.ty + 14, 4, true);
-        const name = docNames[idx % docNames.length];
-        this.npcs.push({
+        const def = docDefs[idx % docDefs.length];
+        const npc: WorldNPC = {
           id: `doctor_${townSlug}`,
-          name,
+          name: def.name,
           roleTitle: `${town.name.split(' ')[0]} Chirurgeon & Apothecary`,
           faction,
           factionId,
           occupation: 'doctor',
           race: races[(idx + (town.kind === 'marsh_haven' ? 3 : 0)) % races.length],
+          gender: def.gender,
           townName: town.name,
           x: spot.tx * TILE_SIZE + 16,
           y: spot.ty * TILE_SIZE + 16,
@@ -17207,22 +17341,30 @@ export class GameSimulation {
           recruited: false,
           hp: 95,
           maxHp: 95,
-        });
+        };
+        this.ensureUniqueRuntimeNpcIdentity(npc);
+        this.npcs.push(npc);
       }
 
-      const hasLivingButcher = this.npcs.some(
+      const existingButcher = this.npcs.find(
         (n) => !n.dead && !n.recruited && n.occupation === 'butcher' && this.isNpcResidentOfTown(n, town)
       );
-      if (!hasLivingButcher) {
+      if (existingButcher) {
+        if (existingButcher.id.startsWith('butcher_')) {
+          this.ensureUniqueRuntimeNpcIdentity(existingButcher);
+        }
+      } else {
         const bSpot = this.worldStore.findNearestWalkableTile(town.tx - 11, town.ty + 14, 4, true);
-        this.npcs.push({
+        const def = butcherDefs[idx % butcherDefs.length];
+        const npc: WorldNPC = {
           id: `butcher_${townSlug}`,
-          name: butcherNames[idx % butcherNames.length],
+          name: def.name,
           roleTitle: `${town.name.split(' ')[0]} Master Butcher`,
           faction: factionId === 'ashen_order' ? 'hermit' : 'merchant',
           factionId,
           occupation: 'butcher',
           race: races[(idx + 2) % races.length],
+          gender: def.gender,
           townName: town.name,
           x: bSpot.tx * TILE_SIZE + 16,
           y: bSpot.ty * TILE_SIZE + 16,
@@ -17239,22 +17381,30 @@ export class GameSimulation {
           recruited: false,
           hp: 95,
           maxHp: 95,
-        });
+        };
+        this.ensureUniqueRuntimeNpcIdentity(npc);
+        this.npcs.push(npc);
       }
 
-      const hasLivingHunter = this.npcs.some(
+      const existingHunter = this.npcs.find(
         (n) => !n.dead && !n.recruited && n.occupation === 'hunter' && this.isNpcResidentOfTown(n, town)
       );
-      if (!hasLivingHunter) {
+      if (existingHunter) {
+        if (existingHunter.id.startsWith('hunter_')) {
+          this.ensureUniqueRuntimeNpcIdentity(existingHunter);
+        }
+      } else {
         const hSpot = this.worldStore.findNearestWalkableTile(town.tx + 9, town.ty + 14, 4, true);
-        this.npcs.push({
+        const def = hunterDefs[idx % hunterDefs.length];
+        const npc: WorldNPC = {
           id: `hunter_${townSlug}`,
-          name: hunterNames[idx % hunterNames.length],
+          name: def.name,
           roleTitle: `${town.name.split(' ')[0]} Town Hunter`,
           faction,
           factionId,
           occupation: 'hunter',
           race: races[(idx + 1) % races.length],
+          gender: def.gender,
           townName: town.name,
           x: hSpot.tx * TILE_SIZE + 16,
           y: hSpot.ty * TILE_SIZE + 16,
@@ -17269,7 +17419,9 @@ export class GameSimulation {
           recruited: false,
           hp: 110,
           maxHp: 110,
-        });
+        };
+        this.ensureUniqueRuntimeNpcIdentity(npc);
+        this.npcs.push(npc);
       }
     });
   }

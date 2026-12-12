@@ -108,6 +108,7 @@ export interface NpcPortraitParams {
   guardKind?: 'spearman' | 'archer';
   isElder?: boolean;
   roleTitle?: string;
+  isPlayerHero?: boolean;
 }
 
 export function parsePortraitMood(moodText?: string | null): PortraitMood {

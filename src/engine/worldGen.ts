@@ -22,7 +22,7 @@ import {
   WorldNPC,
 } from '../types/game';
 import { inferNpcGender } from './paperDoll';
-import { resolveAnimePortraitSpec } from './animePortraitSpecs';
+import { PERMANENT_NPC_PORTRAIT_REGISTRY, resolveAnimePortraitSpec } from './animePortraitSpecs';
 import { getMonsterSettlementForRegion } from './isekaiSaga';
 import {
   getRegionDef,
@@ -1694,17 +1694,43 @@ export class InfiniteWorldStore {
     const spawned: WorldNPC[] = [];
     const emId = `npc_ashen_emissary_${idSuffix}`;
     if (!this.npcs.some((n) => n.id === emId)) {
-      const emissaryNames = ['Malakor', 'Vaelor', 'Draven', 'Corvath', 'Kaelus', 'Mordred'];
+      const emissaryNames = [
+        'Malakor',
+        'Vaelor',
+        'Draven',
+        'Corvath',
+        'Kaelus',
+        'Mordred',
+        'Theron',
+        'Orlov',
+        'Ravik',
+        'Cyrus',
+      ];
       const preferredIdx = idSuffix.startsWith('cinderbarrow')
         ? 0
         : (Math.floor(hash2D(kx, ky, this.seed + 733) * (emissaryNames.length - 1)) % (emissaryNames.length - 1)) + 1;
+      const usedRegionBases = new Set(this.npcs.map((n) => resolveAnimePortraitSpec(n).baseId));
       let chosenName = `Emissary ${emissaryNames[preferredIdx]}`;
+      let fallbackName: string | null = null;
       for (let step = 0; step < emissaryNames.length; step++) {
         const candidate = `Emissary ${emissaryNames[(preferredIdx + step) % emissaryNames.length]}`;
-        if (!this.npcs.some((n) => n.name === candidate)) {
+        if (this.npcs.some((n) => n.name === candidate)) continue;
+        if (!fallbackName) fallbackName = candidate;
+        const candBase = resolveAnimePortraitSpec({
+          id: emId,
+          name: candidate,
+          spriteKey: 'acolyte',
+          occupation: 'scholar',
+          race: 'ashborn',
+          gender: 'male',
+        }).baseId;
+        if (!usedRegionBases.has(candBase)) {
           chosenName = candidate;
           break;
         }
+      }
+      if (this.npcs.some((n) => n.name === chosenName) && fallbackName) {
+        chosenName = fallbackName;
       }
       const isSecondKeep = this.npcs.some((n) => n.factionId === 'ashen_order' && n.id.startsWith('npc_ashen_emissary_'));
       const emissary: WorldNPC = {
@@ -1736,15 +1762,41 @@ export class InfiniteWorldStore {
 
     const acoId = `npc_ashen_acolyte_${idSuffix}`;
     if (!this.npcs.some((n) => n.id === acoId)) {
-      const acolyteNames = ['Nyxara', 'Seraphine', 'Vespera', 'Morgana', 'Lilith', 'Bellatrix'];
+      const acolyteNames = [
+        'Nyxara',
+        'Seraphine',
+        'Vespera',
+        'Morgana',
+        'Lilith',
+        'Bellatrix',
+        'Carmilla',
+        'Selene',
+        'Ignis',
+        'Ravina',
+      ];
       const acoIdx = Math.floor(hash2D(kx, ky, this.seed + 911) * acolyteNames.length) % acolyteNames.length;
+      const usedRegionBases = new Set(this.npcs.map((n) => resolveAnimePortraitSpec(n).baseId));
       let chosenAcoName = `Initiate ${acolyteNames[acoIdx]}`;
+      let fallbackAcoName: string | null = null;
       for (let step = 0; step < acolyteNames.length; step++) {
         const candidate = `Initiate ${acolyteNames[(acoIdx + step) % acolyteNames.length]}`;
-        if (!this.npcs.some((n) => n.name === candidate)) {
+        if (this.npcs.some((n) => n.name === candidate)) continue;
+        if (!fallbackAcoName) fallbackAcoName = candidate;
+        const candBase = resolveAnimePortraitSpec({
+          id: acoId,
+          name: candidate,
+          spriteKey: 'acolyte',
+          occupation: 'scholar',
+          race: 'ashborn',
+          gender: 'female',
+        }).baseId;
+        if (!usedRegionBases.has(candBase)) {
           chosenAcoName = candidate;
           break;
         }
+      }
+      if (this.npcs.some((n) => n.name === chosenAcoName) && fallbackAcoName) {
+        chosenAcoName = fallbackAcoName;
       }
       const acolyte: WorldNPC = {
         id: acoId,
@@ -4502,6 +4554,11 @@ export class InfiniteWorldStore {
         .map((n) => resolveAnimePortraitSpec(n).baseId)
     );
     const usedRegionBases = new Set<string>(this.npcs.map((n) => resolveAnimePortraitSpec(n).baseId));
+    for (const [regId, regBase] of Object.entries(PERMANENT_NPC_PORTRAIT_REGISTRY)) {
+      if (regId.includes(this.regionId)) {
+        usedRegionBases.add(regBase);
+      }
+    }
     const usedTownFirstNames = new Set<string>(
       this.npcs
         .filter((n) => n.townName === spec.name)
@@ -4524,8 +4581,9 @@ export class InfiniteWorldStore {
         if (!npc.gender) npc.gender = inferNpcGender(npc.id, npc.name);
         const titlePrefix = npc.name.split(' ')[0];
         let baseId = resolveAnimePortraitSpec(npc).baseId;
+        const isRegisteredIndividual = Boolean(PERMANENT_NPC_PORTRAIT_REGISTRY[npc.id]);
 
-        if (!isBriarbrook && (usedTownBases.has(baseId) || usedRegionBases.has(baseId))) {
+        if (!isBriarbrook && !isRegisteredIndividual && (usedTownBases.has(baseId) || usedRegionBases.has(baseId))) {
           const racePool: RaceId[] = ['human', 'elf', 'dwarf', 'ashborn'];
           const altGender: 'male' | 'female' = npc.gender === 'female' ? 'male' : 'female';
           const candSpecs: Array<{ r: RaceId; g: 'male' | 'female'; nameSeed: number }> = [];
@@ -4577,7 +4635,8 @@ export class InfiniteWorldStore {
         // Guarantee unique full names and non-colliding first names within the settlement
         const currentFirst = (npc.name.split(' ')[1] ?? npc.name.split(' ')[0]).toLowerCase();
         if (this.npcs.some((n) => n.name === npc.name) || (!isBriarbrook && usedTownFirstNames.has(currentFirst))) {
-          for (let ni = 1; ni <= 40; ni++) {
+          let renamed = false;
+          for (let ni = 1; ni <= 200; ni++) {
             const altFirst = this.generateVillagerName(spec.tx + ni * 7, spec.ty + ni * 11, 31 + ni, npc.gender).split(' ')[0];
             const candName = `${titlePrefix} ${altFirst}`;
             if (
@@ -4586,7 +4645,26 @@ export class InfiniteWorldStore {
               (isBriarbrook || resolveAnimePortraitSpec({ ...npc, name: candName }).baseId === baseId)
             ) {
               npc.name = candName;
+              renamed = true;
               break;
+            }
+          }
+          if (!renamed) {
+            for (let ni = 1; ni <= 200; ni++) {
+              const altFirst = this.generateVillagerName(spec.tx + ni * 7, spec.ty + ni * 11, 31 + ni, npc.gender).split(' ')[0];
+              const candName = `${titlePrefix} ${altFirst}`;
+              const candBase = resolveAnimePortraitSpec({ ...npc, name: candName }).baseId;
+              if (
+                !this.npcs.some((n) => n.name === candName) &&
+                !usedTownFirstNames.has(altFirst.toLowerCase()) &&
+                !usedTownBases.has(candBase) &&
+                (isRegisteredIndividual || !usedRegionBases.has(candBase))
+              ) {
+                npc.name = candName;
+                baseId = candBase;
+                renamed = true;
+                break;
+              }
             }
           }
         }
@@ -5275,6 +5353,88 @@ export class InfiniteWorldStore {
     }
 
     this.stampOceanDockAndBoats(region);
+    this.deduplicateOuterRegionNpcs();
+  }
+
+  /**
+   * Ensures every outer region hits 0 intra-region portrait base collisions even after
+   * Ashen Keeps and Monster Warrens are stamped after settlement NPCs.
+   */
+  private deduplicateOuterRegionNpcs() {
+    if (this.regionId === 'heartlands') return;
+    const isPriority = (n: WorldNPC) =>
+      Boolean(PERMANENT_NPC_PORTRAIT_REGISTRY[n.id]) ||
+      n.factionId === 'ashen_order' ||
+      n.factionId === 'monster_horde';
+
+    const usedBases = new Set<string>();
+    const ordered = [
+      ...this.npcs.filter(isPriority),
+      ...this.npcs.filter((n) => !isPriority(n)),
+    ];
+
+    for (const npc of ordered) {
+      if (!npc.gender) npc.gender = inferNpcGender(npc.id, npc.name);
+      const curBase = resolveAnimePortraitSpec(npc).baseId;
+      if (!usedBases.has(curBase)) {
+        usedBases.add(curBase);
+        continue;
+      }
+      if (PERMANENT_NPC_PORTRAIT_REGISTRY[npc.id]) {
+        usedBases.add(curBase);
+        continue;
+      }
+
+      const curTown = npc.townName ?? '';
+      const usedTownFirsts = new Set<string>(
+        this.npcs
+          .filter((o) => o !== npc && (o.townName ?? '') === curTown)
+          .map((o) => (o.name.split(' ')[1] ?? o.name.split(' ')[0]).toLowerCase())
+      );
+      const titlePrefix = npc.name.split(' ')[0];
+      const racePool: RaceId[] = ['human', 'elf', 'dwarf', 'ashborn'];
+      const curRace: RaceId = (npc.race && racePool.includes(npc.race) ? npc.race : 'human') as RaceId;
+      const curGender: 'male' | 'female' = npc.gender === 'female' ? 'female' : 'male';
+      const altGender: 'male' | 'female' = curGender === 'female' ? 'male' : 'female';
+
+      const attempts: Array<{ r: RaceId; g: 'male' | 'female'; seedOffset: number }> = [];
+      for (let i = 0; i < 24; i++) attempts.push({ r: curRace, g: curGender, seedOffset: i });
+      for (const r of racePool.filter((rr) => rr !== curRace)) {
+        for (let i = 0; i < 12; i++) attempts.push({ r, g: curGender, seedOffset: 40 + i });
+      }
+      for (const r of racePool) {
+        for (let i = 0; i < 12; i++) attempts.push({ r, g: altGender, seedOffset: 80 + i });
+      }
+
+      let resolved = false;
+      for (let ai = 0; ai < attempts.length; ai++) {
+        const { r, g, seedOffset } = attempts[ai];
+        const first =
+          g === curGender && ai === 0 && !usedTownFirsts.has((npc.name.split(' ')[1] ?? '').toLowerCase())
+            ? npc.name.split(' ').slice(1).join(' ')
+            : this.generateVillagerName(
+                (npc.homeTx ?? 10) + seedOffset * 7,
+                (npc.homeTy ?? 10) + ai * 5,
+                21 + seedOffset,
+                g
+              ).split(' ')[0];
+        const candName = first ? `${titlePrefix} ${first}` : npc.name;
+        if (candName !== npc.name && this.npcs.some((o) => o !== npc && o.name === candName)) continue;
+        if (candName !== npc.name && usedTownFirsts.has((candName.split(' ')[1] ?? candName).toLowerCase())) continue;
+        const candBase = resolveAnimePortraitSpec({ ...npc, race: r, gender: g, name: candName }).baseId;
+        if (!usedBases.has(candBase)) {
+          npc.race = r;
+          npc.gender = g;
+          npc.name = candName;
+          usedBases.add(candBase);
+          resolved = true;
+          break;
+        }
+      }
+      if (!resolved) {
+        usedBases.add(curBase);
+      }
+    }
   }
 
   private stampOceanDockAndBoats(region: ReturnType<typeof getRegionDef>) {

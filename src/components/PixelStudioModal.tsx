@@ -43,7 +43,8 @@ import {
   isValidDollViewGrid,
   isValidSpriteGrid,
 } from '../engine/pixelArt';
-import { buildHeroPaperDollSpec, renderPaperDollBaseToGrid } from '../engine/paperDoll';
+import { renderPaperDollBaseToGrid } from '../engine/paperDoll';
+import { buildPortraitAlignedHeroPaperDollSpec } from '../engine/animePortraitSpecs';
 import {
   MOUNTS,
   canDualWieldWeapon,
@@ -213,7 +214,9 @@ export function PixelStudioModal({
       !useRaceOnly && isValidSpriteGrid(character.sprite)
         ? character.sprite
         : getRaceDefaultHeroGrid();
-    const baseSpec = buildHeroPaperDollSpec({
+    const baseSpec = buildPortraitAlignedHeroPaperDollSpec({
+      id: character.id,
+      name: character.name,
       heroGrid,
       race: character.race,
       gender: genderOverride ?? draftGender,
