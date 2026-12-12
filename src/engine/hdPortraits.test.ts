@@ -1155,8 +1155,19 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
     assert.ok(lm.leftEye.y > 0.16 && lm.leftEye.y < 0.46, `${key} leftEye.y out of range`);
     assert.ok(lm.leftEye.rx >= 0.024 && lm.leftEye.rx <= 0.052, `${key} leftEye.rx proportional bound`);
     assert.ok(lm.leftEye.ry >= 0.009 && lm.leftEye.ry <= 0.026, `${key} leftEye.ry proportional bound`);
+    assert.ok(lm.rightEye.rx >= 0.024 && lm.rightEye.rx <= 0.052, `${key} rightEye.rx proportional bound`);
+    assert.ok(lm.rightEye.ry >= 0.009 && lm.rightEye.ry <= 0.026, `${key} rightEye.ry proportional bound`);
     assert.ok(lm.mouth.y > lm.leftEye.y && lm.mouth.y < 0.56, `${key} mouth.y out of range`);
     assert.ok(lm.mouth.w >= 0.036 && lm.mouth.w <= 0.072, `${key} mouth.w proportional bound`);
+    if (lm.mouth.lowerLipDy !== undefined) {
+      assert.ok(lm.mouth.lowerLipDy >= 0.008 && lm.mouth.lowerLipDy <= 0.024, `${key} mouth.lowerLipDy out of range`);
+    }
+    if (lm.mouth.lowerLipW !== undefined) {
+      assert.ok(lm.mouth.lowerLipW >= 0.014 && lm.mouth.lowerLipW <= 0.044 && lm.mouth.lowerLipW <= lm.mouth.w, `${key} mouth.lowerLipW out of range`);
+    }
+    if (lm.mouth.upperLipDy !== undefined) {
+      assert.ok(lm.mouth.upperLipDy >= 0.004 && lm.mouth.upperLipDy <= 0.012, `${key} mouth.upperLipDy out of range`);
+    }
     assert.ok(
       lm.outfitShiftMinY >= 0.44 && lm.outfitShiftMinY > lm.mouth.y,
       `${key} outfitShiftMinY (${lm.outfitShiftMinY}) must stay strictly below face/eyes`

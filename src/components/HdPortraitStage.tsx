@@ -279,12 +279,12 @@ export function HdPortraitStage({
         const t = prefersReduced ? 0 : (nowMs - (startMsRef.current ?? nowMs)) / 1000;
         const cur = latestRef.current;
 
-        // Natural blinking cycle (~every 3.6s)
+        // Natural smooth blinking cycle (~every 3.6s, 0.24s eased lid sweep)
         const blinkMod = t % 3.6;
         let blinkAmount = 0;
-        if (!prefersReduced && blinkMod > 3.42) {
-          const p = (blinkMod - 3.42) / 0.18;
-          blinkAmount = p < 0.5 ? p * 2 : (1 - p) * 2;
+        if (!prefersReduced && blinkMod > 3.36) {
+          const p = (blinkMod - 3.36) / 0.24;
+          blinkAmount = Math.pow(Math.sin(p * Math.PI), 0.85);
         }
 
         const bgCanvas = backdropRef.current;

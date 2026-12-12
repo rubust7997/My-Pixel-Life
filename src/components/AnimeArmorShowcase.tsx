@@ -113,9 +113,9 @@ export function AnimeArmorShowcase({
         const t = prefersReduced ? 0 : (nowMs - startMs) / 1000;
         const blinkMod = t % 3.8;
         let blinkAmount = 0;
-        if (!prefersReduced && blinkMod > 3.62) {
-          const p = (blinkMod - 3.62) / 0.18;
-          blinkAmount = p < 0.5 ? p * 2 : (1 - p) * 2;
+        if (!prefersReduced && blinkMod > 3.56) {
+          const p = (blinkMod - 3.56) / 0.24;
+          blinkAmount = Math.pow(Math.sin(p * Math.PI), 0.85);
         }
         const c = canvasRef.current;
         const cutout = cutoutRef.current;
