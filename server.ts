@@ -5,6 +5,7 @@ import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,7 +16,37 @@ const HOST = process.env.HOST || '0.0.0.0';
 const ALLOWED_TTS_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
 const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
 const ttsCache = new Map<string, { audioBase64: string; mimeType: string }>();
-const MAX_TTS_CACHE = 160;
+const MAX_TTS_CACHE = 240;
+
+const ANIME_NEURAL_CAST_MAP: Record<string, { voice: string; pitchPct: number; ratePct: number }> = {
+  heroine_sweet: { voice: 'en-US-AvaMultilingualNeural', pitchPct: 2, ratePct: 0 },
+  lady_noble: { voice: 'en-GB-HollieNeural', pitchPct: -2, ratePct: -3 },
+  rogue_spunky: { voice: 'en-US-AriaNeural', pitchPct: 3, ratePct: 6 },
+  crone_mystic: { voice: 'en-IE-EmilyNeural', pitchPct: -5, ratePct: -7 },
+  slime_sprite: { voice: 'en-US-EmmaMultilingualNeural', pitchPct: 4, ratePct: 3 },
+  hero_youth: { voice: 'en-US-GuyNeural', pitchPct: 2, ratePct: 4 },
+  sage_scholar: { voice: 'en-GB-OliverNeural', pitchPct: -2, ratePct: -4 },
+  warrior_gruff: { voice: 'en-US-ChristopherNeural', pitchPct: -5, ratePct: -5 },
+  trickster_imp: { voice: 'en-US-RogerNeural', pitchPct: 5, ratePct: 9 },
+  beast_titan: { voice: 'en-US-SteffanNeural', pitchPct: -6, ratePct: -7 },
+};
+
+function sanitizeNeuralTtsText(raw: string): string {
+  return raw
+    .replace(/&/g, ' and ')
+    .replace(/[<>]/g, ' ')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 600);
+}
+
+function formatSignedPct(val: number, min: number, max: number): string {
+  const clamped = Math.round(Math.max(min, Math.min(max, val)));
+  return clamped >= 0 ? `+${clamped}%` : `${clamped}%`;
+}
+
 let cachedTtsAi: GoogleGenAI | null = null;
 let cachedTtsKey = '';
 
@@ -123,7 +154,98 @@ async function startServer() {
     res.json({
       configured: Boolean((process.env.GEMINI_API_KEY ?? '').trim()),
       model: TTS_MODEL,
+      neuralAnimeTts: true,
     });
+  });
+
+  app.post('/api/tts/neural', async (req, res) => {
+    const rawText = typeof req.body?.text === 'string' ? req.body.text : '';
+    const text = sanitizeNeuralTtsText(rawText);
+    if (!text) {
+      res.status(400).json({ error: 'Text is required for neural voice synthesis.' });
+      return;
+    }
+
+    const castIdRaw = typeof req.body?.animeCast === 'string' ? req.body.animeCast.trim() : 'heroine_sweet';
+    const castSpec = ANIME_NEURAL_CAST_MAP[castIdRaw] ?? ANIME_NEURAL_CAST_MAP.heroine_sweet;
+    const mood = typeof req.body?.mood === 'string' ? req.body.mood.toLowerCase() : '';
+    const pitchDeltaRaw = Number(req.body?.pitchDeltaPct);
+    const pitchDelta = Number.isFinite(pitchDeltaRaw) ? Math.max(-3, Math.min(3, pitchDeltaRaw)) : 0;
+
+    let moodPitch = 0;
+    let moodRate = 0;
+    if (mood.includes('angry') || mood.includes('fierce') || mood.includes('hostile')) {
+      moodPitch = 1;
+      moodRate = 5;
+    } else if (mood.includes('shy') || mood.includes('flustered')) {
+      moodPitch = 1;
+      moodRate = -4;
+    } else if (mood.includes('sad') || mood.includes('somber')) {
+      moodPitch = -2;
+      moodRate = -6;
+    } else if (mood.includes('warm') || mood.includes('happy') || mood.includes('flirty')) {
+      moodPitch = 1;
+      moodRate = 2;
+    }
+
+    const pitch = formatSignedPct(castSpec.pitchPct + pitchDelta + moodPitch, -8, 6);
+    const rate = formatSignedPct(castSpec.ratePct + moodRate, -14, 14);
+    const cacheKey = `neural_v2::${castIdRaw}::${pitch}::${rate}::${text}`;
+
+    const hit = ttsCache.get(cacheKey);
+    if (hit) {
+      res.json({
+        audioBase64: hit.audioBase64,
+        mimeType: hit.mimeType,
+        animeCast: castIdRaw,
+        cached: true,
+      });
+      return;
+    }
+
+    const synthOnce = async () => {
+      const tts = new MsEdgeTTS();
+      try {
+        await tts.setMetadata(castSpec.voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+        const { audioStream } = tts.toStream(text, { pitch, rate });
+        const chunks: Buffer[] = [];
+        for await (const chunk of audioStream) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        }
+        return Buffer.concat(chunks);
+      } finally {
+        tts.close();
+      }
+    };
+
+    try {
+      let buf: Buffer;
+      try {
+        buf = await synthOnce();
+      } catch {
+        buf = await synthOnce();
+      }
+      if (!buf || buf.length < 400) {
+        res.status(502).json({ error: 'Neural TTS returned empty audio.' });
+        return;
+      }
+      const audioBase64 = buf.toString('base64');
+      const mimeType = 'audio/mpeg';
+      if (ttsCache.size >= MAX_TTS_CACHE) {
+        const oldestKey = ttsCache.keys().next().value;
+        if (oldestKey) ttsCache.delete(oldestKey);
+      }
+      ttsCache.set(cacheKey, { audioBase64, mimeType });
+      res.json({
+        audioBase64,
+        mimeType,
+        animeCast: castIdRaw,
+        cached: false,
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error && err.message ? err.message : 'Neural anime voice synthesis failed.';
+      res.status(503).json({ error: message });
+    }
   });
 
   app.post('/api/tts', async (req, res) => {

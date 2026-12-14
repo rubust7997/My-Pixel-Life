@@ -263,6 +263,7 @@ export function OriginIntroSlideshow({
       text: `${activeScene.captionLine} ${activeScene.paragraphs.join(' ')}`,
       speakerName: 'Chronicle Narrator',
       isNarrator: true,
+      introSceneId: activeScene.id,
       mood: activeScene.accentTone === 'ember' ? 'warm' : 'somber',
       muted: sfx.muted,
     });
@@ -859,7 +860,7 @@ export function OriginIntroSlideshow({
               type="button"
               onClick={() => {
                 if (voiceState.mode === 'off') {
-                  voiceActing.setMode('auto');
+                  voiceActing.setMode('offline');
                 } else {
                   voiceActing.setMode('off');
                 }

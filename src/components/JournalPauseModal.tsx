@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Flame, Lock, Skull, Sparkles, X } from 'lucide-react';
+import { BookOpen, Flame, Lock, Skull, Sparkles, Volume2, X } from 'lucide-react';
 import {
   ActiveWorldEvent,
   AdoptionPendingState,
@@ -38,7 +38,12 @@ import { ITEM_SPRITES } from '../engine/pixelArt';
 import { formatBalanceShiftTags, getWorldBalanceSummary } from '../engine/questConsequences';
 import { CoinAmount } from './CoinAmount';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
-import { voiceActing, VoiceMode, VoicePlaybackState } from '../engine/voiceActing';
+import {
+  OFFLINE_ANIME_CAST_LIST,
+  voiceActing,
+  VoiceMode,
+  VoicePlaybackState,
+} from '../engine/voiceActing';
 import {
   PixelCornerRivets,
   PixelFiligreeRule,
@@ -1040,48 +1045,111 @@ export function JournalPauseModal({
                       </div>
                     </div>
                   )}
-                  <div className="flex items-start justify-between gap-3 py-2">
-                    <div className="min-w-0">
-                      <div className="font-display text-xs font-bold text-[#3b2214]">
-                        NPC &amp; Narrator Voice Acting
-                      </div>
-                      <p className="text-[11px] leading-snug text-[#5c4329] mt-0.5">
-                        {voiceState.mode === 'auto'
-                          ? 'Auto: Casts distinct Studio AI voices per NPC with instant Browser voice fallback.'
-                          : voiceState.mode === 'gemini'
-                            ? 'Studio AI: Dedicated Gemini expressive voice acting for NPCs, merchants, and intro.'
+                  <div className="py-2 space-y-2.5">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-display text-xs font-bold text-[#3b2214]">
+                          NPC &amp; Narrator Voice Acting
+                        </div>
+                        <p className="text-[11px] leading-snug text-[#5c4329] mt-0.5">
+                          {voiceState.mode === 'offline'
+                            ? 'Anime (No-Key TTS): 10 sampled anime voice actors reading every dialogue line word-for-word (plus offline fallback) — zero AI key required.'
                             : voiceState.mode === 'browser'
-                              ? 'Browser: Instant device speech tuned per character gender, race, and mood.'
-                              : 'Off: Classic retro dialogue blips only.'}
-                      </p>
-                      {voiceState.error && voiceState.mode !== 'off' && (
-                        <p className="text-[10px] text-[#7a3c16] mt-0.5">{voiceState.error}</p>
-                      )}
+                              ? 'Speech: Instant device text-to-speech tuned per character gender, race, and mood.'
+                              : voiceState.mode === 'auto'
+                                ? 'Auto: Uses optional Studio AI voices when configured, automatically falling back to Offline Anime voices.'
+                                : voiceState.mode === 'gemini'
+                                  ? 'Studio AI: Dedicated Gemini expressive voice acting for NPCs, merchants, and intro.'
+                                  : 'Off: Classic retro dialogue blips only.'}
+                        </p>
+                        {voiceState.error && voiceState.mode !== 'off' && (
+                          <p className="text-[10px] text-[#7a3c16] mt-0.5">{voiceState.error}</p>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1 shrink-0">
+                        {(
+                          [
+                            { id: 'offline', label: 'Anime' },
+                            { id: 'browser', label: 'Speech' },
+                            { id: 'auto', label: 'Auto' },
+                            { id: 'gemini', label: 'Studio' },
+                            { id: 'off', label: 'Off' },
+                          ] as { id: VoiceMode; label: string }[]
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => voiceActing.setMode(opt.id)}
+                            className={`px-2 py-1.5 text-[10px] font-display font-bold tracking-wider uppercase border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                              voiceState.mode === opt.id
+                                ? opt.id === 'off'
+                                  ? 'bg-[#6e1a17] text-[#fcf1d4] border-[#3d0e0c]'
+                                  : 'bg-[#2c5c34] text-[#f5eed4] border-[#1b3a20]'
+                                : 'bg-[#e2cea9] hover:bg-[#d8bf93] text-[#3b2214] border-[#7a5b35]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {(
-                        [
-                          { id: 'auto', label: 'Auto' },
-                          { id: 'gemini', label: 'AI' },
-                          { id: 'browser', label: 'Web' },
-                          { id: 'off', label: 'Off' },
-                        ] as { id: VoiceMode; label: string }[]
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => voiceActing.setMode(opt.id)}
-                          className={`px-2 py-1.5 text-[10px] font-display font-bold tracking-wider uppercase border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                            voiceState.mode === opt.id
-                              ? opt.id === 'off'
-                                ? 'bg-[#6e1a17] text-[#fcf1d4] border-[#3d0e0c]'
-                                : 'bg-[#2c5c34] text-[#f5eed4] border-[#1b3a20]'
-                              : 'bg-[#e2cea9] hover:bg-[#d8bf93] text-[#3b2214] border-[#7a5b35]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
+                    <div className="p-2 bg-[#ead7b2]/75 border border-[#8c6b3f]/40">
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className="font-display text-[10px] font-bold uppercase tracking-wider text-[#4f3319]">
+                          Sample Offline Anime Cast ({OFFLINE_ANIME_CAST_LIST.length} Bundled Voices)
+                        </span>
+                        {voiceState.speaking && (
+                          <button
+                            type="button"
+                            onClick={() => voiceActing.stop()}
+                            className="px-2 py-0.5 text-[10px] font-display font-bold uppercase border bg-[#6e1a17] text-[#fcf1d4] border-[#3d0e0c] cursor-pointer"
+                          >
+                            Stop
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {OFFLINE_ANIME_CAST_LIST.map((cast) => {
+                          const isPlaying =
+                            voiceState.speaking && voiceState.activeCastId === cast.id;
+                          return (
+                            <button
+                              key={cast.id}
+                              type="button"
+                              onClick={() => {
+                                if (isPlaying) {
+                                  voiceActing.stop();
+                                } else {
+                                  void voiceActing.previewAnimeCast(cast.id);
+                                }
+                              }}
+                              className={`flex items-center justify-between gap-2 px-2 py-1.5 text-left border cursor-pointer transition-colors ${
+                                isPlaying
+                                  ? 'bg-[#2c5c34] text-[#f5eed4] border-[#1b3a20]'
+                                  : 'bg-[#f6ebd4] hover:bg-[#ecd8b1] text-[#3b2214] border-[#8c6b3f]/50'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-display font-bold truncate">
+                                  {cast.name}
+                                </div>
+                                <div
+                                  className={`text-[10px] truncate ${
+                                    isPlaying ? 'text-[#d9ecd9]' : 'text-[#5c4329]'
+                                  }`}
+                                >
+                                  {cast.role}
+                                </div>
+                              </div>
+                              <Volume2
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  isPlaying ? 'animate-pulse text-[#f5eed4]' : 'text-[#6e4e2d]'
+                                }`}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 </div>

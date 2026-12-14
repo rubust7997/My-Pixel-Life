@@ -1225,6 +1225,35 @@ test('resolveAnimePortraitSpec routes every race, gender, occupation, and patron
   assert.ok((ANIME_BASE_LANDMARKS.veteran_captain_female.enclosedBgSeeds?.length ?? 0) >= 3);
   assert.ok((ANIME_BASE_LANDMARKS.modest_noble_lady.enclosedBgSeeds?.length ?? 0) >= 2);
   assert.ok((ANIME_BASE_LANDMARKS.kobold_smith.hairGrayBand?.lMin ?? 0) >= 100);
+  // Crisp 2-line anime mouths (no painted top lip) vs sculpted/painted top-lip portraits
+  for (const twoLineKey of [
+    'hero_male',
+    'woodwright_male',
+    'ranger_male',
+    'knight_male',
+    'ashborn_male',
+    'elf_male',
+    'scholar_mage',
+    'human_stablemaster_male',
+    'frost_human_angler_male',
+    'oak_guard_fletcher_m',
+    'elf_female',
+    'valkyrie_female',
+  ] as const) {
+    const m = ANIME_BASE_LANDMARKS[twoLineKey].mouth;
+    assert.equal(Boolean(m.hasTopLip), false, `${twoLineKey} should animate as crisp 2-line mouth without top lip`);
+    assert.ok((m.lowerLipDy ?? 0) >= 0.008 && (m.lowerLipW ?? 0) >= 0.014, `${twoLineKey} must specify lower-lip crease metrics`);
+  }
+  for (const topLipKey of [
+    'guild_female',
+    'maiden_artisan',
+    'ashborn_female',
+    'dwarf_elder_female',
+    'oak_guard_bowyer_f',
+    'oak_guard_watcher_f',
+  ] as const) {
+    assert.equal(ANIME_BASE_LANDMARKS[topLipKey].mouth.hasTopLip, true, `${topLipKey} should preserve sculpted upper lip`);
+  }
 });
 
 test('Heartlands world generation assigns unique NPC names, 59/59 genuinely distinct base portraits without recoloring, and portrait-aligned paper dolls', () => {

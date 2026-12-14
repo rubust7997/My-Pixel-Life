@@ -481,7 +481,7 @@ export function MarketStallModal({
                     return;
                   }
                   if (voiceState.mode === 'off') {
-                    voiceActing.setMode('auto');
+                    voiceActing.setMode('offline');
                   }
                   void voiceActing.speakLine({
                     text: counterLine,

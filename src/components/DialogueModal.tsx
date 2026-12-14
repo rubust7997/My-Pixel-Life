@@ -757,11 +757,12 @@ export function DialogueModal({
     activeStageTurn?.mood,
   ]);
 
-  const VOICE_MODE_ORDER: VoiceMode[] = ['auto', 'gemini', 'browser', 'off'];
+  const VOICE_MODE_ORDER: VoiceMode[] = ['offline', 'browser', 'auto', 'gemini', 'off'];
   const VOICE_MODE_LABEL: Record<VoiceMode, string> = {
+    offline: 'Anime',
     auto: 'Auto',
-    gemini: 'AI',
-    browser: 'Web',
+    browser: 'Speech',
+    gemini: 'Studio',
     off: 'Off',
   };
 
@@ -771,7 +772,7 @@ export function DialogueModal({
       return;
     }
     if (voiceState.mode === 'off') {
-      voiceActing.setMode('auto');
+      voiceActing.setMode('offline');
     }
     void voiceActing.speakLine({
       text: stageFullText,
@@ -1258,7 +1259,7 @@ export function DialogueModal({
                 <button
                   type="button"
                   onClick={handleCycleVoiceMode}
-                  title="Cycle NPC Voice Mode: Auto / Studio AI / Browser / Off"
+                  title="Cycle Voice Mode: Anime Voices (No AI Key) / Device Speech / Auto / Optional Studio / Off"
                   className="px-2 py-0.5 bg-[#0c1424]/95 border border-[#4a6287] hover:border-[#f0cf7b] text-[10px] font-mono-tabular text-[#b8cce8] hover:text-[#f0cf7b] cursor-pointer whitespace-nowrap shrink-0"
                 >
                   {VOICE_MODE_LABEL[voiceState.mode]}

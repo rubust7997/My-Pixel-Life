@@ -27,7 +27,10 @@ import { createDefaultCharacter } from './catalog';
 import { TILE_SIZE } from './worldGen';
 import { createNewWorldSave } from './storage';
 import { GameSimulation } from './simulation';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
+  OFFLINE_ANIME_CAST_LIST,
   extractSpokenDialogue,
   resolveNpcVoiceCasting,
   voiceActing,
@@ -315,10 +318,46 @@ test('voice acting strips stage emotes cleanly and casts distinct voices per cha
     voiceArchetype: 'shy_dreamer',
     mood: 'flustered',
   });
-  assert.equal(elfGirlCast.voiceName, 'Zephyr');
+  assert.equal(elfGirlCast.voiceName, 'Kore');
+  assert.ok(['lady_noble', 'crone_mystic', 'heroine_sweet'].includes(elfGirlCast.animeCast));
   assert.ok(elfGirlCast.browserPitch > smithCast.browserPitch);
 
+  const slimeCast = resolveNpcVoiceCasting({
+    speakerName: 'Shizuku Dew',
+    gender: 'female',
+    race: 'slime',
+    occupation: 'scholar',
+    voiceArchetype: 'shy_dreamer',
+  });
+  assert.equal(slimeCast.animeCast, 'slime_sprite');
+
+  const goblinCast = resolveNpcVoiceCasting({
+    speakerName: 'Snag',
+    gender: 'male',
+    race: 'goblin',
+    occupation: 'merchant',
+  });
+  assert.equal(goblinCast.animeCast, 'trickster_imp');
+
+  assert.equal(narratorCast.animeCast, 'sage_scholar');
+  assert.equal(patronCast.animeCast, 'beast_titan');
+  assert.equal(smithCast.animeCast, 'warrior_gruff');
+
+  // Every bundled offline anime voice cast atlas + intro narrator must exist on disk for offline playback
+  assert.equal(OFFLINE_ANIME_CAST_LIST.length, 10);
+  for (const cast of OFFLINE_ANIME_CAST_LIST) {
+    const mp3Path = path.resolve(process.cwd(), 'public', 'assets', 'voices', `voice_${cast.id}.mp3`);
+    assert.ok(fs.existsSync(mp3Path), `Missing bundled anime voice sample atlas: ${mp3Path}`);
+    assert.ok(fs.statSync(mp3Path).size > 80000, `Expected full spoken TTS sample atlas for ${cast.id}`);
+  }
+  const introPath = path.resolve(process.cwd(), 'public', 'assets', 'voices', 'intro_narrator.mp3');
+  assert.ok(fs.existsSync(introPath), `Missing bundled intro narrator audio: ${introPath}`);
+  assert.ok(fs.statSync(introPath).size > 80000, 'Expected full spoken intro narrator MP3');
+
   const prevMode = voiceActing.getState().mode;
+  voiceActing.setMode('offline');
+  assert.equal(voiceActing.getState().mode, 'offline');
+  assert.equal(voiceActing.isVoiceEnabled(), true);
   voiceActing.setMode('browser');
   assert.equal(voiceActing.getState().mode, 'browser');
   assert.equal(voiceActing.isVoiceEnabled(), true);

@@ -160,6 +160,15 @@ function sampleLipTone(
   const sinA = Math.sin(ang);
   const lowerDyPx = (lm.mouth.lowerLipDy ?? 0.014) * h;
 
+  // Non-top-lip portraits (male 2-line anime mouths, crisp 2-line females, bearded faces) use natural skin-shadowed cushion rather than pink lipstick
+  if (!lm.mouth.hasTopLip || lm.hasBeard) {
+    return [
+      Math.max(28, Math.min(242, Math.round(skinRgb[0] * 0.90 + 4))),
+      Math.max(20, Math.min(220, Math.round(skinRgb[1] * 0.79))),
+      Math.max(20, Math.min(220, Math.round(skinRgb[2] * 0.80))),
+    ];
+  }
+
   let rSum = 0;
   let gSum = 0;
   let bSum = 0;
@@ -252,32 +261,35 @@ export function buildCutoutCanvas(
   const total = targetW * targetH;
   const lm = spec.landmarks;
 
-  // Sample true upper-eyelid, under-eye, lip, and local chin skin colors adjacent to calibrated landmarks
+  // Sample clean eyelid & under-eye skin directly around eye corners/bridge, avoiding eyebrows & cheek blush
+  const eyeBridgeX = (lm.leftEye.x + lm.rightEye.x) * 0.5;
+  const eyeBridgeY = (lm.leftEye.y + lm.rightEye.y) * 0.5;
   const sampledLidRgb = sampleSkinTone(
     data,
     targetW,
     targetH,
     [
-      { x: lm.leftEye.x, y: lm.leftEye.y - lm.leftEye.ry * 1.45 },
-      { x: lm.rightEye.x, y: lm.rightEye.y - lm.rightEye.ry * 1.45 },
-      { x: lm.leftCheek.x, y: lm.leftCheek.y - 0.012 },
-      { x: lm.rightCheek.x, y: lm.rightCheek.y - 0.012 },
+      { x: lm.leftEye.x, y: lm.leftEye.y - lm.leftEye.ry * 1.18 },
+      { x: lm.rightEye.x, y: lm.rightEye.y - lm.rightEye.ry * 1.18 },
+      { x: eyeBridgeX, y: eyeBridgeY },
+      { x: lm.leftEye.x + lm.leftEye.rx * 0.48, y: lm.leftEye.y + lm.leftEye.ry * 1.28 },
+      { x: lm.rightEye.x - lm.rightEye.rx * 0.48, y: lm.rightEye.y + lm.rightEye.ry * 1.28 },
     ],
     lm.skinRgb,
-    58
+    48
   );
   const sampledUnderEyeRgb = sampleSkinTone(
     data,
     targetW,
     targetH,
     [
-      { x: lm.leftEye.x, y: lm.leftEye.y + lm.leftEye.ry * 1.45 },
-      { x: lm.rightEye.x, y: lm.rightEye.y + lm.rightEye.ry * 1.45 },
-      { x: lm.leftCheek.x, y: lm.leftCheek.y },
-      { x: lm.rightCheek.x, y: lm.rightCheek.y },
+      { x: lm.leftEye.x, y: lm.leftEye.y + lm.leftEye.ry * 1.28 },
+      { x: lm.rightEye.x, y: lm.rightEye.y + lm.rightEye.ry * 1.28 },
+      { x: lm.leftEye.x + lm.leftEye.rx * 0.55, y: lm.leftEye.y + lm.leftEye.ry * 1.32 },
+      { x: lm.rightEye.x - lm.rightEye.rx * 0.55, y: lm.rightEye.y + lm.rightEye.ry * 1.32 },
     ],
     sampledLidRgb,
-    54
+    48
   );
   const sampledChinRgb = sampleSkinTone(
     data,
@@ -682,15 +694,17 @@ export function buildCutoutCanvas(
   const mouthAngle = lm.mouth.angle ?? 0;
   const mCos = Math.cos(mouthAngle);
   const mSin = Math.sin(mouthAngle);
-  const upperLipCov = lm.mouth.hasTopLip
-    ? Math.max(mwPx * 0.34, (lm.mouth.upperLipDy ?? 0.008) * targetH + 7)
-    : mwPx * 0.30;
-  const lowerLipCov =
-    (lm.mouth.lowerLipDy ?? 0.016) * targetH + (lm.hasOpenTeethSmile ? 9 : 7);
+  const reqUpperCov = lm.mouth.hasTopLip
+    ? Math.max(mwPx * 0.28, (lm.mouth.upperLipDy ?? 0.008) * targetH + 4)
+    : lm.hasOpenTeethSmile
+      ? Math.max(10, mwPx * 0.25)
+      : Math.max(7, mwPx * 0.18);
+  const reqLowerCov = (lm.mouth.lowerLipDy ?? 0.015) * targetH + 3.5;
 
   const eyeMidY = (lm.leftEye.y + lm.rightEye.y) * 0.5 * targetH;
   const myPx = lm.mouth.y * targetH;
-  const maxSafeRyUp = Math.max(7, Math.round((myPx - eyeMidY) * 0.22));
+  const maxSafeRyUp = Math.max(8, Math.round((myPx - eyeMidY) * 0.24));
+  const maxSafeRyDn = Math.max(12, Math.round((myPx - eyeMidY) * 0.56));
   const mxPx = lm.mouth.x * targetW;
 
   // Baseline clean skin/mustache tone sampled right outside both mouth corners (in rotated face coords)
@@ -712,7 +726,7 @@ export function buildCutoutCanvas(
       { x: lm.rightCheek.x - 0.025, y: lm.mouth.y - 0.012 },
     ],
     lm.skinRgb,
-    58
+    72
   );
   const cleanSkinLuma = (cleanSkinFallback[0] + cleanSkinFallback[1] + cleanSkinFallback[2]) / 3;
 
@@ -751,19 +765,18 @@ export function buildCutoutCanvas(
   const hasBeardOverMouth = Boolean(lm.hasBeard && hasMustacheAbove);
 
   const rxPx = Math.max(
-    19,
-    Math.round(mwPx * (hasBeardOverMouth ? 1.08 : lm.hasOpenTeethSmile ? 1.15 : 1.10))
+    20,
+    Math.round(mwPx * (hasBeardOverMouth ? 1.12 : lm.hasOpenTeethSmile ? 1.18 : 1.15))
   );
+  // Size ryUp/ryDn so the full 100%-opaque superellipse interior (dist <= 0.78) encloses teeth, top lip, and bottom lip crease
   const ryUp = hasBeardOverMouth
-    ? Math.max(7, Math.min(maxSafeRyUp, Math.round(mwPx * (lm.hasOpenTeethSmile ? 0.24 : 0.17))))
+    ? Math.max(7, Math.min(maxSafeRyUp, Math.round(mwPx * (lm.hasOpenTeethSmile ? 0.28 : 0.19))))
     : lm.hasOpenTeethSmile
-      ? Math.max(12, Math.min(maxSafeRyUp, Math.round(mwPx * 0.34)))
-      : Math.max(9, Math.min(maxSafeRyUp, Math.round(upperLipCov)));
+      ? Math.max(13, Math.min(maxSafeRyUp, Math.ceil(reqUpperCov / 0.78)))
+      : Math.max(9, Math.min(maxSafeRyUp, Math.ceil(reqUpperCov / 0.78)));
   const ryDn = hasBeardOverMouth
-    ? Math.max(9, Math.round(mwPx * (lm.hasOpenTeethSmile ? 0.28 : 0.21)))
-    : lm.hasOpenTeethSmile
-      ? Math.max(14, Math.min(24, Math.round(lowerLipCov)))
-      : Math.max(11, Math.min(22, Math.round(lowerLipCov)));
+    ? Math.max(10, Math.min(maxSafeRyDn, Math.min(lm.hasOpenTeethSmile ? 24 : 20, Math.round(mwPx * (lm.hasOpenTeethSmile ? 0.34 : 0.24)))))
+    : Math.min(maxSafeRyDn, Math.min(lm.hasOpenTeethSmile ? 29 : 27, Math.max(12, Math.ceil(reqLowerCov / 0.78))));
   const pw = rxPx * 2 + 1;
   const ph = ryUp + ryDn + 1;
 
@@ -798,7 +811,7 @@ export function buildCutoutCanvas(
       const sampleRotatedBorderRgb = (
         localX: number,
         localY: number
-      ): [number, number, number] => {
+      ): [number, number, number] | null => {
         const worldX = mxPx + localX * mCos - localY * mSin;
         const worldY = myPx + localX * mSin + localY * mCos;
         let rSum = 0;
@@ -843,25 +856,71 @@ export function buildCutoutCanvas(
             cnt++;
           }
         }
-        if (cnt === 0) return [cleanSkinFallback[0], cleanSkinFallback[1], cleanSkinFallback[2]];
+        if (cnt === 0) return null;
         return [Math.round(rSum / cnt), Math.round(gSum / cnt), Math.round(bSum / cnt)];
       };
 
-      const topRow: Array<[number, number, number]> = new Array(pw);
-      const botRow: Array<[number, number, number]> = new Array(pw);
-      const leftCol: Array<[number, number, number]> = new Array(ph);
-      const rightCol: Array<[number, number, number]> = new Array(ph);
+      const fillBorderGaps = (
+        raw: Array<[number, number, number] | null>,
+        fallback: readonly [number, number, number]
+      ): Array<[number, number, number]> => {
+        const len = raw.length;
+        const out: Array<[number, number, number]> = new Array(len);
+        const validIdx: number[] = [];
+        for (let i = 0; i < len; i++) {
+          if (raw[i]) validIdx.push(i);
+        }
+        if (validIdx.length === 0) {
+          for (let i = 0; i < len; i++) out[i] = [fallback[0], fallback[1], fallback[2]];
+          return out;
+        }
+        let cursor = 0;
+        for (let i = 0; i < len; i++) {
+          const item = raw[i];
+          if (item) {
+            out[i] = item;
+            while (cursor < validIdx.length - 1 && validIdx[cursor] < i) cursor++;
+            continue;
+          }
+          const right = validIdx.find((idx) => idx > i) ?? -1;
+          const left = right === -1 ? validIdx[validIdx.length - 1] : validIdx[Math.max(0, validIdx.indexOf(right) - 1)];
+          if (right === -1 || left > i) {
+            const src = raw[left]!;
+            out[i] = [src[0], src[1], src[2]];
+          } else {
+            const t = (i - left) / Math.max(1, right - left);
+            const a = raw[left]!;
+            const b = raw[right]!;
+            out[i] = [
+              Math.round(a[0] + (b[0] - a[0]) * t),
+              Math.round(a[1] + (b[1] - a[1]) * t),
+              Math.round(a[2] + (b[2] - a[2]) * t),
+            ];
+          }
+        }
+        return out;
+      };
+
+      const rawTop: Array<[number, number, number] | null> = new Array(pw);
+      const rawBot: Array<[number, number, number] | null> = new Array(pw);
+      const rawLeft: Array<[number, number, number] | null> = new Array(ph);
+      const rawRight: Array<[number, number, number] | null> = new Array(ph);
 
       for (let dx = 0; dx < pw; dx++) {
         const lx = dx - rxPx;
-        topRow[dx] = sampleRotatedBorderRgb(lx, -ryUp - 1);
-        botRow[dx] = sampleRotatedBorderRgb(lx, ryDn + 1);
+        rawTop[dx] = sampleRotatedBorderRgb(lx, -ryUp - 1);
+        rawBot[dx] = sampleRotatedBorderRgb(lx, ryDn + 1);
       }
       for (let dy = 0; dy < ph; dy++) {
         const ly = dy - ryUp;
-        leftCol[dy] = sampleRotatedBorderRgb(-rxPx - 1, ly);
-        rightCol[dy] = sampleRotatedBorderRgb(rxPx + 1, ly);
+        rawLeft[dy] = sampleRotatedBorderRgb(-rxPx - 1, ly);
+        rawRight[dy] = sampleRotatedBorderRgb(rxPx + 1, ly);
       }
+
+      const topRow = fillBorderGaps(rawTop, cleanSkinFallback);
+      const botRow = fillBorderGaps(rawBot, cleanSkinFallback);
+      const leftCol = fillBorderGaps(rawLeft, cleanSkinFallback);
+      const rightCol = fillBorderGaps(rawRight, cleanSkinFallback);
 
       // If mouth center top & bottom sit on clean skin on a bearded portrait (e.g. horseshoe beard),
       // clamp outer side/corner beard hairs out so dark beard shadows never smear horizontally across skin.
@@ -1028,14 +1087,14 @@ function traceAnimeEyeContour(
   ctx: CanvasRenderingContext2D,
   halfW: number,
   ery: number,
-  topFactor = 1.54,
-  botFactor = 1.64
+  topFactor = 1.58,
+  botFactor = 1.66
 ) {
-  const cornerY = ery * 0.05;
+  const cornerY = ery * 0.04;
   ctx.beginPath();
   ctx.moveTo(-halfW, cornerY);
-  ctx.bezierCurveTo(-halfW * 0.72, -ery * topFactor, halfW * 0.72, -ery * topFactor, halfW, cornerY);
-  ctx.bezierCurveTo(halfW * 0.72, ery * botFactor, -halfW * 0.72, ery * botFactor, -halfW, cornerY);
+  ctx.bezierCurveTo(-halfW * 0.82, -ery * topFactor, halfW * 0.82, -ery * topFactor, halfW, cornerY);
+  ctx.bezierCurveTo(halfW * 0.82, ery * botFactor, -halfW * 0.82, ery * botFactor, -halfW, cornerY);
   ctx.closePath();
 }
 
@@ -1060,11 +1119,14 @@ function drawAnimeEyeBlink(ctx: CanvasRenderingContext2D, opts: AnimeEyeBlinkOpt
   ctx.translate(ex, ey);
   if (angle !== 0) ctx.rotate(angle);
 
-  const clipRx = erx * 1.08;
-  const isRoundEye = ery / Math.max(1, erx) > 0.45;
-  const botFactor = isRoundEye ? 1.74 : 1.64;
-  const clipRy = ery * (isRoundEye ? 1.32 : 1.24);
-  traceAnimeEyeContour(ctx, clipRx, ery, 1.54, botFactor);
+  // Smoothly scale almond height factor for tall round anime eyes (even when ry is capped by spec invariants)
+  const aspectRatio = ery / Math.max(1, erx);
+  const roundBoost = Math.max(0, Math.min(1, (aspectRatio - 0.58) / 0.22));
+  const clipRx = erx * (1.14 + roundBoost * 0.04);
+  const topFactor = 1.58 + roundBoost * 0.30;
+  const botFactor = 1.66 + roundBoost * 0.34;
+  const clipRy = ery * (1.24 + roundBoost * 0.28);
+  traceAnimeEyeContour(ctx, clipRx, ery, topFactor, botFactor);
   ctx.clip();
 
   if (isSkeleton) {
@@ -1088,31 +1150,32 @@ function drawAnimeEyeBlink(ctx: CanvasRenderingContext2D, opts: AnimeEyeBlinkOpt
   }
 
   const fadeIn = smoothstep(0.04, 0.22, closeAmt);
-  const topEdge = -clipRy - 1.5;
-  const botEdge = clipRy + 1.5;
+  const topEdge = -clipRy - 2.0;
+  const botEdge = clipRy + 2.0;
   // Natural closed seam sits just below vertical midpoint so upper lash meets lower lash cleanly
-  const closedMeetY = ery * 0.24;
-  const upperBottom = topEdge + closeAmt * (closedMeetY - topEdge);
-  const lowerTop = botEdge - closeAmt * (botEdge - closedMeetY);
+  const closedMeetY = ery * 0.22;
+  const seamOverlap = closeAmt >= 0.94 ? 1.2 : 0;
+  const upperBottom = topEdge + closeAmt * (closedMeetY - topEdge) + seamOverlap;
+  const lowerTop = botEdge - closeAmt * (botEdge - closedMeetY) - seamOverlap;
 
   // Upper eyelid descending from brow/crest down to upperBottom across entire sclera width
   const lidGrad = ctx.createLinearGradient(0, topEdge, 0, upperBottom + 1.5);
   lidGrad.addColorStop(0, skinLidShade);
-  lidGrad.addColorStop(0.55, skinLid);
+  lidGrad.addColorStop(0.52, skinLid);
   lidGrad.addColorStop(1, skinLid);
 
   ctx.globalAlpha = fadeIn;
   ctx.fillStyle = lidGrad;
-  ctx.fillRect(-clipRx - 2, topEdge, clipRx * 2 + 4, Math.max(0, upperBottom - topEdge + 1.4));
+  ctx.fillRect(-clipRx - 2, topEdge, clipRx * 2 + 4, Math.max(0, upperBottom - topEdge + 1.5));
 
   // Lower eyelid rising to meet upperBottom cleanly across inner and outer sclera corners
-  if (closeAmt > 0.20) {
+  if (closeAmt > 0.18) {
     const lowGrad = ctx.createLinearGradient(0, lowerTop - 1.2, 0, botEdge);
     lowGrad.addColorStop(0, skinUnderEyeShade);
-    lowGrad.addColorStop(0.65, skinUnderEye);
+    lowGrad.addColorStop(0.62, skinUnderEye);
     lowGrad.addColorStop(1, skinUnderEye);
     ctx.fillStyle = lowGrad;
-    ctx.fillRect(-clipRx - 2, lowerTop - 1.0, clipRx * 2 + 4, Math.max(0, botEdge - lowerTop + 1.5));
+    ctx.fillRect(-clipRx - 2, lowerTop - 1.2, clipRx * 2 + 4, Math.max(0, botEdge - lowerTop + 1.8));
   }
 
   // Subtle upper-eyelid fold line near crest when shut/nearly shut
@@ -1138,7 +1201,7 @@ function drawAnimeEyeBlink(ctx: CanvasRenderingContext2D, opts: AnimeEyeBlinkOpt
     ctx.moveTo(-erx * 1.02, arcY + ery * 0.12);
     ctx.quadraticCurveTo(0, arcY - ery * 0.62, erx * 1.02, arcY + ery * 0.12);
   } else {
-    const lineY = upperBottom;
+    const lineY = upperBottom - seamOverlap * 0.5;
     const curveDip = closeAmt * ery * 0.24;
     ctx.moveTo(-erx * 1.04, lineY - curveDip * 0.42);
     ctx.quadraticCurveTo(0, lineY + curveDip * 0.52, erx * 1.04, lineY - curveDip * 0.42);
@@ -1702,14 +1765,21 @@ export function renderAnimePortraitFrame(
     const upperLipH = lm.mouth.upperLipDy ? lm.mouth.upperLipDy * drawH : Math.max(2.2, mw * 0.14);
 
     // Portrait-tailored mouth personality & stop-motion viseme parameters
-    const isSmileyChar = Boolean(
-      lm.hasOpenTeethSmile || poseHint === 'greeting' || mood === 'happy' || mood === 'warm'
-    );
+    const isTenseMood = mood === 'angry' || mood === 'fierce' || mood === 'sad' || isGuarded;
+    const isSmileyChar =
+      !isTenseMood &&
+      Boolean(lm.hasOpenTeethSmile || poseHint === 'greeting' || mood === 'happy' || mood === 'warm');
     const isGruffMale =
       spec.gender === 'male' &&
       (spec.voiceArchetype === 'gruff_veteran' || spec.voiceArchetype === 'stoic_warden' || lm.hasBeard);
     const isGoblinFang = spec.baseId === 'goblin_merchant_female';
-    const cornerLift = isSmileyChar ? -mw * 0.044 : isGruffMale ? mw * 0.012 : -mw * 0.014;
+    const cornerLift = isTenseMood
+      ? mw * 0.026
+      : isSmileyChar
+        ? -mw * 0.044
+        : isGruffMale
+          ? mw * 0.012
+          : -mw * 0.014;
 
     // Local rotated mouth helpers (origin (0, 0) = exact pixel center of portrait mouth)
     const stampMouthConcealer = () => {
@@ -1739,13 +1809,14 @@ export function renderAnimePortraitFrame(
 
     const drawTopLipForm = (topEdgeY: number, cornerY: number, halfSpan: number) => {
       if (!hasTopLip) return;
+      const lipSpan = Math.max(halfSpan, mw * 0.34);
       ctx.save();
       ctx.beginPath();
-      ctx.moveTo(-halfSpan * 1.02, cornerY);
-      ctx.quadraticCurveTo(-halfSpan * 0.36, topEdgeY - upperLipH * 1.02, -halfSpan * 0.14, topEdgeY - upperLipH * 0.92);
-      ctx.quadraticCurveTo(0, topEdgeY - upperLipH * 0.58, halfSpan * 0.14, topEdgeY - upperLipH * 0.92);
-      ctx.quadraticCurveTo(halfSpan * 0.36, topEdgeY - upperLipH * 1.02, halfSpan * 1.02, cornerY);
-      ctx.quadraticCurveTo(0, topEdgeY + 0.5, -halfSpan * 1.02, cornerY);
+      ctx.moveTo(-lipSpan * 1.02, cornerY);
+      ctx.quadraticCurveTo(-lipSpan * 0.36, topEdgeY - upperLipH * 1.02, -lipSpan * 0.14, topEdgeY - upperLipH * 0.92);
+      ctx.quadraticCurveTo(0, topEdgeY - upperLipH * 0.58, lipSpan * 0.14, topEdgeY - upperLipH * 0.92);
+      ctx.quadraticCurveTo(lipSpan * 0.36, topEdgeY - upperLipH * 1.02, lipSpan * 1.02, cornerY);
+      ctx.quadraticCurveTo(0, topEdgeY + 0.5, -lipSpan * 1.02, cornerY);
       ctx.closePath();
       const topGrad = ctx.createLinearGradient(0, topEdgeY - upperLipH * 1.1, 0, topEdgeY + 0.5);
       topGrad.addColorStop(0, `rgba(${lipR}, ${lipG}, ${lipB}, 0.42)`);
@@ -1758,9 +1829,9 @@ export function renderAnimePortraitFrame(
       ctx.lineWidth = Math.max(0.65, strokeW * 0.52);
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(-halfSpan * 0.88, cornerY - upperLipH * 0.12);
-      ctx.quadraticCurveTo(-halfSpan * 0.22, topEdgeY - upperLipH * 0.96, 0, topEdgeY - upperLipH * 0.62);
-      ctx.quadraticCurveTo(halfSpan * 0.22, topEdgeY - upperLipH * 0.96, halfSpan * 0.88, cornerY - upperLipH * 0.12);
+      ctx.moveTo(-lipSpan * 0.88, cornerY - upperLipH * 0.12);
+      ctx.quadraticCurveTo(-lipSpan * 0.22, topEdgeY - upperLipH * 0.96, 0, topEdgeY - upperLipH * 0.62);
+      ctx.quadraticCurveTo(lipSpan * 0.22, topEdgeY - upperLipH * 0.96, lipSpan * 0.88, cornerY - upperLipH * 0.12);
       ctx.stroke();
       ctx.restore();
     };
@@ -1769,7 +1840,7 @@ export function renderAnimePortraitFrame(
       if (lm.hasBeard) {
         // Bearded faces keep only a faint crease right beneath the mouth without painting lips on facial hair
         ctx.save();
-        ctx.strokeStyle = 'rgba(42, 18, 22, 0.20)';
+        ctx.strokeStyle = 'rgba(42, 18, 22, 0.22)';
         ctx.lineWidth = Math.max(0.75, strokeW * 0.55);
         ctx.lineCap = 'round';
         ctx.beginPath();
@@ -1780,13 +1851,13 @@ export function renderAnimePortraitFrame(
         return;
       }
 
-      // Soft lower-lip cushion tint between lower mouth edge and short bottom lip line
+      // Soft lower-lip cushion tint between lower mouth edge and short bottom lip line (subtle skin-shadow on 2-line un-bearded mouths)
       const lipSpan = Math.max(lowerLineHalfW * 1.18, mw * 0.26) * (1 - openness * 0.12);
       ctx.save();
       const midLipY = (jawBottomY + lineY) * 0.52;
       const cushionH = Math.max(1.8, (lineY - jawBottomY) * 0.55);
       const cushionGrad = ctx.createRadialGradient(0, midLipY, cushionH * 0.2, 0, midLipY, lipSpan);
-      const lipOpacity = isGruffMale ? 0.22 : hasTopLip ? 0.56 : 0.36;
+      const lipOpacity = hasTopLip ? 0.56 : spec.gender === 'male' ? 0.14 : 0.22;
       cushionGrad.addColorStop(0, `rgba(${lipR}, ${lipG}, ${lipB}, ${lipOpacity})`);
       cushionGrad.addColorStop(0.75, `rgba(${lipR}, ${lipG}, ${lipB}, ${lipOpacity * 0.42})`);
       cushionGrad.addColorStop(1, `rgba(${lipR}, ${lipG}, ${lipB}, 0)`);
@@ -1795,16 +1866,18 @@ export function renderAnimePortraitFrame(
       ctx.ellipse(0, midLipY, lipSpan, cushionH * 1.12, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      if (spec.gender === 'female') {
+      if (hasTopLip && spec.gender === 'female') {
         ctx.fillStyle = 'rgba(255, 234, 240, 0.32)';
         ctx.beginPath();
         ctx.ellipse(lipSpan * 0.12, midLipY - cushionH * 0.08, lipSpan * 0.28, Math.max(0.8, cushionH * 0.24), 0, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Distinct short lower-lip contour line anchored beneath lower mouth edge
-      ctx.strokeStyle = `rgba(${Math.max(18, Math.round(lipR * 0.28))}, ${Math.max(10, Math.round(lipG * 0.18))}, ${Math.max(14, Math.round(lipB * 0.20))}, ${hasTopLip ? 0.64 : 0.54})`;
-      ctx.lineWidth = Math.max(0.8, strokeW * 0.68);
+      // Distinct short lower-lip contour line anchored cleanly beneath lower mouth edge
+      ctx.strokeStyle = hasTopLip
+        ? `rgba(${Math.max(18, Math.round(lipR * 0.28))}, ${Math.max(10, Math.round(lipG * 0.18))}, ${Math.max(14, Math.round(lipB * 0.20))}, 0.66)`
+        : `rgba(${Math.max(20, Math.round(cr * 0.22))}, ${Math.max(12, Math.round(cg * 0.16))}, ${Math.max(16, Math.round(cb * 0.18))}, 0.62)`;
+      ctx.lineWidth = Math.max(0.8, strokeW * 0.70);
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(-lowerLineHalfW, lineY - mw * 0.008);
@@ -1857,7 +1930,7 @@ export function renderAnimePortraitFrame(
             ? Math.min(mw * 0.28, drawH * 0.0165)
             : Math.min(mw * 0.32, drawH * 0.018);
         const dropH = maxDrop * jawOpen;
-        const topY = isSmileyChar ? -mw * 0.036 : -mw * 0.018;
+        const topY = isSmileyChar ? -mw * 0.036 : isTenseMood ? -mw * 0.008 : -mw * 0.018;
         const cornerY = syllableMod === 1 ? topY + dropH * 0.14 : cornerLift;
         const botY = topY + dropH;
 
@@ -1920,8 +1993,11 @@ export function renderAnimePortraitFrame(
         }
         ctx.restore();
 
-        // Moving short bottom lip line riding cleanly and continuously with jaw drop
-        const lowerLineY = botY + baseLowerOffset * (1 - jawOpen * 0.34);
+        // Moving short bottom lip line riding cleanly and continuously below jaw drop without intersecting the main line
+        const lowerLineY = Math.max(
+          botY + Math.max(2.0, baseLowerOffset * 0.58),
+          botY + baseLowerOffset * (1 - jawOpen * 0.30)
+        );
         drawLowerLipTwoLine(botY, lowerLineY, jawOpen);
       } else {
         // Brief closed syllable stop-motion plate matching portrait resting smile/pose
@@ -1932,7 +2008,12 @@ export function renderAnimePortraitFrame(
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(-mw * 0.46, cornerLift);
-        ctx.quadraticCurveTo(0, isSmileyChar ? mw * 0.055 : mw * 0.032, mw * 0.46, cornerLift);
+        ctx.quadraticCurveTo(
+          0,
+          isTenseMood ? -mw * 0.025 : isSmileyChar ? mw * 0.055 : mw * 0.032,
+          mw * 0.46,
+          cornerLift
+        );
         ctx.stroke();
         ctx.restore();
         drawLowerLipTwoLine(0, baseLowerOffset, 0);
