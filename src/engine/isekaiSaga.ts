@@ -1143,35 +1143,24 @@ export function createAscendedDemonKingQuest(defeatedCount: number): Quest {
   };
 }
 
+export function isUnsolicitedChapterQuest(q: Quest): boolean {
+  if (q.category === 'main') return true;
+  if (q.id.startsWith('mq_')) return true;
+  if ((q.id === 'q_starter_hearth' || q.id === 'q_starter_purge') && !q.giverNpcId) return true;
+  return false;
+}
+
+export function stripUnsolicitedChapterQuests(quests: Quest[]): Quest[] {
+  return quests.filter((q) => !isUnsolicitedChapterQuest(q));
+}
+
 export function ensureMainQuestActive(
   quests: Quest[],
-  currentChapter = 1,
-  demonKingDefeated = 0,
-  originKind: PlayableOriginKind = 'humanoid'
+  _currentChapter = 1,
+  _demonKingDefeated = 0,
+  _originKind: PlayableOriginKind = 'humanoid'
 ): Quest[] {
-  const hasActiveMain = quests.some((q) => q.category === 'main' && !q.claimed);
-  if (hasActiveMain) return quests;
-  const chapters = getCampaignChapters(originKind);
-  const clamped = Math.max(1, currentChapter);
-  if (clamped <= chapters.length) {
-    const existingId = chapters[clamped - 1].id;
-    const alreadyClaimed = quests.some((q) => q.id === existingId && q.claimed);
-    if (!alreadyClaimed) {
-      const nextQ = createMainQuestForChapter(clamped, originKind);
-      if (nextQ) return [nextQ, ...quests];
-    }
-    // Find first unclaimed chapter
-    for (const def of chapters) {
-      if (!quests.some((q) => q.id === def.id)) {
-        const nextQ = createMainQuestForChapter(def.chapter, originKind);
-        if (nextQ) return [nextQ, ...quests];
-      }
-    }
-  }
-  if (demonKingDefeated > 0 && !quests.some((q) => q.id.startsWith('mq_rematch_malgorth_') && !q.claimed)) {
-    return [createAscendedDemonKingQuest(demonKingDefeated), ...quests];
-  }
-  return quests;
+  return stripUnsolicitedChapterQuests(quests);
 }
 
 export function getIsekaiHeroTitle(
@@ -1186,9 +1175,9 @@ export function getIsekaiHeroTitle(
     if (isAnimalRace(race)) return 'Apex Spirit of the Five Realms';
     return 'Hero of the Five Provinces';
   }
-  if (chapter >= 8) return 'Breaker of the Obsidian Seal';
-  if (chapter >= 6) return 'Banner-Bearer of the Rift';
-  if (chapter >= 4) return 'Seeker of the Four Seals';
+  if (chapter >= 8 || level >= 16) return 'Breaker of the Obsidian Seal';
+  if (chapter >= 6 || level >= 12) return 'Banner-Bearer of the Rift';
+  if (chapter >= 4 || level >= 8) return 'Seeker of the Five Realms';
   if (level >= 10) return 'Mythic Otherworlder';
   if (isMonsterRace(race)) return 'Reborn Monster';
   if (isAnimalRace(race)) return 'Awakened Wildling';

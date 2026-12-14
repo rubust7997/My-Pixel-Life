@@ -25,7 +25,7 @@ import {
   TALENT_TIER_THRESHOLDS,
 } from './classSkillTrees';
 import { CLASS_SKILL_SPRITES } from './classSkillSprites';
-import { createDefaultCharacter } from './catalog';
+import { createDefaultCharacter, ITEM_CATALOG } from './catalog';
 import { ClassSkillId } from '../types/game';
 import { GameSimulation, SimulationCallbacks } from './simulation';
 import { createNewWorldSave } from './storage';
@@ -448,4 +448,87 @@ test('all 24 active class skills execute cleanly and emit matching animated Skil
   }
 
   assert.equal(activeTested, 24, 'Expected to verify all 24 active class skills');
+});
+
+test('quickUseProvision preserves tactical combat buffs, Perfect Parry refunds stamina/riposte, and drop magnet pulls within 96px', () => {
+  const hero = createDefaultCharacter('Alden', 'Hearthbound', 'human', 'male');
+  hero.stats.maxHp = 160;
+  hero.stats.maxStamina = 120;
+  hero.inventory = [
+    { ...ITEM_CATALOG.blade_whetstone, count: 1 },
+    { ...ITEM_CATALOG.ironbark_draught, count: 1 },
+  ];
+  const world = createNewWorldSave('Combat Feel Realm', 246810);
+  const sim = new GameSimulation(hero, world, createNoopCallbacks());
+  sim.player.hp = 60;
+  sim.player.stamina = 40;
+  sim.player.attackCooldown = 0.35;
+
+  // Quick-heal [Q] should NOT consume tactical buffs like blade_whetstone or ironbark_draught
+  const usedTactical = sim.quickUseProvision();
+  assert.equal(usedTactical, false, 'quickUseProvision should not waste tactical combat consumables');
+  assert.equal(sim.character.inventory.find((i) => i.id === 'blade_whetstone')?.count, 1);
+  assert.equal(sim.character.inventory.find((i) => i.id === 'ironbark_draught')?.count, 1);
+
+  // Adding a salve_bandage starts its timed healing action on [Q]
+  sim.character.inventory.push({ ...ITEM_CATALOG.salve_bandage, count: 1 });
+  const usedSalve = sim.quickUseProvision();
+  assert.equal(usedSalve, true, 'quickUseProvision should select salve_bandage when injured');
+  assert.equal(sim.player.blocking, false);
+
+  // Perfect Parry refunds +18 stamina and caps attackCooldown <= 0.06 for immediate riposte
+  sim.player.stamina = 40;
+  sim.player.attackCooldown = 0.4;
+  sim.player.blocking = true;
+  sim.player.parryWindow = 0.25;
+  const bandit = {
+    id: 'parry_bandit',
+    kind: 'bandit_raider' as const,
+    name: 'Bandit',
+    level: 4,
+    x: sim.player.x + 28,
+    y: sim.player.y,
+    vx: 0,
+    vy: 0,
+    facing: Math.PI,
+    hp: 90,
+    maxHp: 90,
+    speed: 75,
+    damage: 16,
+    range: 28,
+    attackCooldown: 0,
+    windupTimer: 0,
+    staggerTimer: 0,
+    hitFlash: 0,
+    aiState: 'hunt' as const,
+    alertTimer: 5,
+    detectRange: 200,
+    patrolTimer: 1,
+    patrolX: sim.player.x + 28,
+    patrolY: sim.player.y,
+  };
+  sim.enemies.push(bandit);
+  (sim as unknown as { applyDamageToPlayer: (d: number, e?: typeof bandit) => void }).applyDamageToPlayer(18, bandit);
+  assert.equal(sim.player.stamina, 58, 'Perfect Parry should refund +18 Stamina');
+  assert.ok(sim.player.attackCooldown <= 0.06, 'Perfect Parry should reset attackCooldown for instant riposte');
+  assert.ok(bandit.staggerTimer >= 1.5, 'Perfect Parry should stagger the attacker');
+
+  // Drop magnet pulls items at 80px distance (within expanded 96px radius)
+  sim.drops = [
+    {
+      id: 'magnet_drop_1',
+      kind: 'item',
+      label: 'Wood',
+      x: sim.player.x + 80,
+      y: sim.player.y,
+      vx: 0,
+      vy: 0,
+      itemId: 'wood',
+      spriteKey: 'wood',
+      count: 1,
+      life: 30,
+    },
+  ];
+  (sim as unknown as { updateDrops: (dt: number) => void }).updateDrops(0.2);
+  assert.ok(sim.drops[0].x < sim.player.x + 80, 'Drop within 96px should be magnetized toward player');
 });

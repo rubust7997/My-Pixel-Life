@@ -26,12 +26,20 @@ import {
   MapPin,
   HelpCircle,
   HandHeart,
+  Home,
+  Compass,
+  Briefcase,
+  Volume2,
+  VolumeX,
+  Square,
+  Loader2,
 } from 'lucide-react';
 import {
   AdoptionPendingState,
   BackpackId,
   CharacterGender,
   CharacterSave,
+  Colonist,
   DialoguePromptCategory,
   DMDialogueResponse,
   FactionId,
@@ -43,6 +51,7 @@ import {
   Quest,
   SettlementEconomy,
   SettlementLawRecord,
+  SettlementProfession,
   ThreefoldEndingId,
   TownInfo,
   TownSpecialization,
@@ -51,6 +60,8 @@ import {
   WorldMount,
   WorldNPC,
 } from '../types/game';
+import { SETTLEMENT_PROFESSION_LABELS } from '../engine/settlementSimulation';
+import type { SettlementOverviewSnapshot } from './SettlementOverviewModal';
 import {
   areRacesBiologicallyCompatible,
   clampAffinity,
@@ -96,6 +107,12 @@ import {
 import { ITEM_SPRITES, NAMED_SPRITES } from '../engine/pixelArt';
 import { sfx } from '../engine/audio';
 import { getVoicePitchForSpeaker } from '../engine/merchantDialogue';
+import { getNpcCharacterProfile } from '../engine/npcProfiles';
+import {
+  voiceActing,
+  VoiceMode,
+  VoicePlaybackState,
+} from '../engine/voiceActing';
 import {
   generateDialogue,
   generateNpcGreeting,
@@ -153,6 +170,7 @@ type DialogueOverlayMode =
   | 'wares'
   | 'bonds'
   | 'services'
+  | 'settlement'
   | 'duel_declare'
   | 'log';
 
@@ -275,6 +293,14 @@ interface DialogueModalProps {
     impactSummary?: string;
     npcAffinityDelta?: number;
   };
+  settlementResident?: Colonist | null;
+  settlementOverview?: SettlementOverviewSnapshot | null;
+  onAssignSettlementWork?: (
+    residentId: string,
+    profession: SettlementProfession
+  ) => { ok: boolean; accepted: boolean; reason: string; loyaltyDelta: number };
+  onAssignSettlementHouse?: (residentId: string, houseId: string) => { ok: boolean; message: string };
+  onInviteExpedition?: (residentId: string, invited: boolean) => { ok: boolean; message: string };
   onClose: () => void;
 }
 
@@ -353,6 +379,11 @@ export function DialogueModal({
   onIntroduce,
   onAcceptNpcQuest,
   onClaimNpcQuest,
+  settlementResident = null,
+  settlementOverview = null,
+  onAssignSettlementWork,
+  onAssignSettlementHouse,
+  onInviteExpedition,
   onClose,
 }: DialogueModalProps) {
   const factionMeta = FACTION_META[npc.factionId] ?? FACTION_META.hearthwardens;
@@ -649,6 +680,29 @@ export function DialogueModal({
     [npc.name, npc.gender, npc.race, npc.occupation, npc.faction]
   );
 
+  const npcVoiceArchetype = useMemo(
+    () =>
+      getNpcCharacterProfile({
+        npcId: npc.id,
+        npcName: npc.name,
+        occupation: npc.occupation,
+        race: npc.race,
+        gender: npc.gender,
+        townName: resolvedTownName,
+        faction: npc.faction,
+      }).archetype,
+    [npc.id, npc.name, npc.occupation, npc.race, npc.gender, resolvedTownName, npc.faction]
+  );
+
+  const [voiceState, setVoiceState] = useState<VoicePlaybackState>(() => voiceActing.getState());
+  useEffect(() => {
+    const unsub = voiceActing.subscribe(setVoiceState);
+    return () => {
+      unsub();
+      voiceActing.stop();
+    };
+  }, []);
+
   const stageFullText = activeStageTurn?.text ?? '';
   const stageTurnKey = `${latestNpcTurnIndex}:${stageFullText}`;
 
@@ -669,11 +723,87 @@ export function DialogueModal({
         window.clearInterval(timer);
       } else {
         setRevealedChars(idx);
-        sfx.voiceBlip(voicePitch);
+        if (!voiceActing.isVoiceEnabled()) {
+          sfx.voiceBlip(voicePitch);
+        }
       }
     }, 22);
     return () => window.clearInterval(timer);
   }, [stageTurnKey, stageFullText.length, turns.length, voicePitch]);
+
+  useEffect(() => {
+    if (voiceActing.getState().mode === 'off' || sfx.muted) return;
+    if (!stageFullText) return;
+    void voiceActing.speakLine({
+      text: stageFullText,
+      speakerName: npc.name,
+      gender: npc.gender,
+      race: npc.race,
+      occupation: npc.occupation,
+      voiceArchetype: npcVoiceArchetype,
+      isPatron: npc.faction === 'patron',
+      mood: activeStageTurn?.mood,
+      muted: sfx.muted,
+    });
+  }, [
+    stageTurnKey,
+    stageFullText,
+    npc.name,
+    npc.gender,
+    npc.race,
+    npc.occupation,
+    npcVoiceArchetype,
+    npc.faction,
+    activeStageTurn?.mood,
+  ]);
+
+  const VOICE_MODE_ORDER: VoiceMode[] = ['auto', 'gemini', 'browser', 'off'];
+  const VOICE_MODE_LABEL: Record<VoiceMode, string> = {
+    auto: 'Auto',
+    gemini: 'AI',
+    browser: 'Web',
+    off: 'Off',
+  };
+
+  const handleReplayOrStopVoice = () => {
+    if (voiceState.speaking || voiceState.loading) {
+      voiceActing.stop();
+      return;
+    }
+    if (voiceState.mode === 'off') {
+      voiceActing.setMode('auto');
+    }
+    void voiceActing.speakLine({
+      text: stageFullText,
+      speakerName: npc.name,
+      gender: npc.gender,
+      race: npc.race,
+      occupation: npc.occupation,
+      voiceArchetype: npcVoiceArchetype,
+      isPatron: npc.faction === 'patron',
+      mood: activeStageTurn?.mood,
+      muted: sfx.muted,
+    });
+  };
+
+  const handleCycleVoiceMode = () => {
+    const idx = VOICE_MODE_ORDER.indexOf(voiceState.mode);
+    const next = VOICE_MODE_ORDER[(idx + 1) % VOICE_MODE_ORDER.length];
+    voiceActing.setMode(next);
+    if (next !== 'off' && stageFullText) {
+      void voiceActing.speakLine({
+        text: stageFullText,
+        speakerName: npc.name,
+        gender: npc.gender,
+        race: npc.race,
+        occupation: npc.occupation,
+        voiceArchetype: npcVoiceArchetype,
+        isPatron: npc.faction === 'patron',
+        mood: activeStageTurn?.mood,
+        muted: sfx.muted,
+      });
+    }
+  };
 
   const isTyping = revealedChars < stageFullText.length;
   const finishTypewriter = () => setRevealedChars(stageFullText.length);
@@ -1011,7 +1141,8 @@ export function DialogueModal({
             : recognition.recognizedOnSight && recognition.isFamous
               ? 'proud'
               : 'idle';
-  const isDeepDrawer = overlay === 'wares' || overlay === 'bonds' || overlay === 'services';
+  const isDeepDrawer =
+    overlay === 'wares' || overlay === 'bonds' || overlay === 'services' || overlay === 'settlement';
 
   return (
     <div className="fixed inset-0 z-50 bg-black/86 flex items-center justify-center p-2 sm:p-4">
@@ -1037,7 +1168,7 @@ export function DialogueModal({
             season={seasonLabel}
             locationName={locationHeading}
             moodText={stageMood}
-            speaking={isTyping}
+            speaking={isTyping || voiceState.speaking}
             poseHint={effectivePoseHint}
             relationship={{
               status: relState.status,
@@ -1067,29 +1198,72 @@ export function DialogueModal({
             }}
             className={`${isCrimsonDuel ? 'ds-speech-box-crimson' : 'ds-speech-box'} relative px-5 sm:px-7 pt-5 pb-4 cursor-pointer shrink-0`}
           >
-            {/* Docked Speaker Tab straddling the seam just like classic VN / DS RPGs */}
-            <div className="absolute -top-4 left-4 z-30 flex items-center gap-2">
-              <div
-                className="ds-speaker-tab px-3.5 py-0.5 text-xs sm:text-sm font-display font-bold tracking-wide text-[#f7f1e1]"
-                style={
-                  isCrimsonDuel
-                    ? {
-                        background: 'linear-gradient(180deg, #6e2020 0%, #3d1010 100%)',
-                        borderColor: '#d97a73',
-                      }
-                    : undefined
-                }
-              >
-                {displayNpcName}
-              </div>
-              {(!introduced || recognition.recognizedOnSight) && !isPatron && (
+            {/* Docked Speaker Tab + Voice Acting Controls straddling the seam */}
+            <div className="absolute -top-4 left-4 right-4 z-30 flex items-center justify-between gap-2 pointer-events-none">
+              <div className="flex items-center gap-2 min-w-0 pointer-events-auto">
                 <div
-                  className="px-2 py-0.5 bg-[#0c1424]/95 border text-[10px] font-mono-tabular font-semibold shadow-md"
-                  style={{ color: recognition.badgeColor, borderColor: recognition.badgeColor }}
+                  className="ds-speaker-tab px-3.5 py-0.5 text-xs sm:text-sm font-display font-bold tracking-wide text-[#f7f1e1] truncate"
+                  style={
+                    isCrimsonDuel
+                      ? {
+                          background: 'linear-gradient(180deg, #6e2020 0%, #3d1010 100%)',
+                          borderColor: '#d97a73',
+                        }
+                      : undefined
+                  }
                 >
-                  {recognition.badgeLabel}
+                  {displayNpcName}
                 </div>
-              )}
+                {(!introduced || recognition.recognizedOnSight) && !isPatron && (
+                  <div
+                    className="px-2 py-0.5 bg-[#0c1424]/95 border text-[10px] font-mono-tabular font-semibold shadow-md whitespace-nowrap shrink-0"
+                    style={{ color: recognition.badgeColor, borderColor: recognition.badgeColor }}
+                  >
+                    {recognition.badgeLabel}
+                  </div>
+                )}
+              </div>
+
+              <div
+                className="flex items-center gap-1 pointer-events-auto shrink-0"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={handleReplayOrStopVoice}
+                  title={
+                    voiceState.speaking || voiceState.loading
+                      ? 'Stop voice line'
+                      : 'Speak dialogue line aloud'
+                  }
+                  className={`px-2 py-0.5 border text-[10px] font-mono-tabular font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    voiceState.speaking
+                      ? 'bg-[#2a4f36] border-[#7ad496] text-[#effcf3]'
+                      : voiceState.loading
+                        ? 'bg-[#2c3f63] border-[#8aaae0] text-[#e7f0ff]'
+                        : 'bg-[#0c1424]/95 border-[#5f7ba6] text-[#dce8fa] hover:border-[#f0cf7b] hover:text-[#f0cf7b]'
+                  }`}
+                >
+                  {voiceState.loading ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : voiceState.speaking ? (
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                  ) : voiceState.mode === 'off' ? (
+                    <VolumeX className="w-3 h-3" />
+                  ) : (
+                    <Volume2 className="w-3 h-3" />
+                  )}
+                  <span>{voiceState.loading ? 'Voicing' : voiceState.speaking ? 'Stop' : 'Speak'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCycleVoiceMode}
+                  title="Cycle NPC Voice Mode: Auto / Studio AI / Browser / Off"
+                  className="px-2 py-0.5 bg-[#0c1424]/95 border border-[#4a6287] hover:border-[#f0cf7b] text-[10px] font-mono-tabular text-[#b8cce8] hover:text-[#f0cf7b] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {VOICE_MODE_LABEL[voiceState.mode]}
+                </button>
+              </div>
             </div>
 
             {/* Dialogue Text Area + Classic Bottom-Right Continue Triangle */}
@@ -1113,6 +1287,12 @@ export function DialogueModal({
               <div className="mt-2 pt-1.5 border-t border-[#3b557d]/45 text-[11px] italic text-[#bfd2ef] flex items-center gap-1.5">
                 <ScrollText className="w-3 h-3 text-[#f0cf7b] shrink-0" />
                 <span className="truncate">Remembers: {relState.rememberedDeeds[0]}</span>
+              </div>
+            )}
+
+            {voiceState.error && voiceState.mode !== 'off' && (
+              <div className="mt-1 text-[10px] font-mono-tabular text-[#e9c881]/85 truncate">
+                {voiceState.error}
               </div>
             )}
           </div>
@@ -2552,16 +2732,228 @@ export function DialogueModal({
                       onClick={() => {
                         sfx.waxStamp();
                         onRecruit(npc.id);
-                        onClose();
+                        setCanJoinNow(false);
+                        setTurns((prev) => [
+                          ...prev,
+                          { speaker: playerName, text: 'Will you join my settlement?' },
+                          {
+                            speaker: displayNpcName,
+                            text: 'I will settle with your people—though let us discuss housing and my duties properly first.',
+                            mood: 'warm',
+                          },
+                        ]);
+                        setOverlay('settlement');
                       }}
                       className="rpg-btn-emerald px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
-                      {discount.hostile ? 'Standing Too Low to Recruit' : 'Recruit to Stronghold'}
+                      {discount.hostile ? 'Standing Too Low to Recruit' : 'Recruit to Settlement'}
                     </button>
                   )}
                 </div>
               </div>
+            </div>
+          )}
+
+          {overlay === 'settlement' && settlementResident && (
+            <div className="p-3.5 sm:p-4 bg-[#101624] border-b border-[#3a5278] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="font-mono-tabular text-[#d9e5f7]">
+                  <strong className="text-[#f0cf7b]">
+                    {SETTLEMENT_PROFESSION_LABELS[settlementResident.profession ?? 'unassigned']}
+                  </strong>{' '}
+                  · Status: {settlementResident.assignmentStatus ?? 'unassigned'} · Loyalty{' '}
+                  {Math.round(settlementResident.loyalty ?? 60)} · Home:{' '}
+                  {settlementOverview?.houses.find((h) => h.id === settlementResident.homeHouseId)?.name ?? 'Homeless'}
+                </div>
+                {onInviteExpedition && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextInv = !settlementResident.expeditionInvited;
+                      const res = onInviteExpedition(settlementResident.id, nextInv);
+                      sfx.voiceBlip(voicePitch);
+                      setTurns((prev) => [
+                        ...prev,
+                        {
+                          speaker: playerName,
+                          text: nextInv ? 'Would you travel with me on an expedition?' : 'Please tend the settlement while I travel.',
+                        },
+                        { speaker: displayNpcName, text: res.message, mood: 'warm' },
+                      ]);
+                      setTradeFeedback(res.message);
+                    }}
+                    className={`px-2.5 py-1 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                      settlementResident.expeditionInvited ? 'rpg-btn-emerald' : 'rpg-btn text-[#d9e5f7]'
+                    }`}
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    {settlementResident.expeditionInvited ? 'Traveling With You (Send Home)' : 'Invite on Expedition'}
+                  </button>
+                )}
+              </div>
+
+              {/* Conversation Prompts for Supplies, Problems & Personal Needs */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const foodCount = settlementOverview?.totalFood ?? 0;
+                    const used = settlementOverview?.totalStorageUsed ?? 0;
+                    const cap = settlementOverview?.totalStorageCapacity ?? 0;
+                    const reply =
+                      cap === 0
+                        ? 'We have no storage buildings constructed yet, so goods cannot be stored safely.'
+                        : `Our settlement holds ${foodCount} food rations across ${settlementOverview?.storages.length ?? 0} storage building(s), using ${used} of ${cap} capacity.`;
+                    sfx.voiceBlip(voicePitch);
+                    setTurns((prev) => [
+                      ...prev,
+                      { speaker: playerName, text: 'How do our supplies and storage stand?' },
+                      { speaker: displayNpcName, text: reply, mood: foodCount === 0 ? 'wary' : 'neutral' },
+                    ]);
+                  }}
+                  className="rpg-btn px-2.5 py-1 text-xs text-[#efe5d1] cursor-pointer"
+                >
+                  Ask About Supplies
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const probs = settlementOverview?.problems ?? [];
+                    const localProb = settlementResident.reportedProblem;
+                    const reply =
+                      localProb
+                        ? `Speaking plainly: ${localProb}.${probs.length > 1 ? ` There are ${probs.length} total issues logged in the settlement.` : ''}`
+                        : probs.length > 0
+                          ? `Settlement concern: ${probs[0].summary}${probs.length > 1 ? ` (and ${probs.length - 1} more issue${probs.length > 2 ? 's' : ''})` : ''}.`
+                          : 'Everything in my routine and around the settlement is running smoothly right now.';
+                    sfx.voiceBlip(voicePitch);
+                    setTurns((prev) => [
+                      ...prev,
+                      { speaker: playerName, text: 'Are there any problems troubling the settlement?' },
+                      { speaker: displayNpcName, text: reply, mood: localProb || probs.length > 0 ? 'wary' : 'warm' },
+                    ]);
+                  }}
+                  className="rpg-btn px-2.5 py-1 text-xs text-[#efe5d1] cursor-pointer"
+                >
+                  Ask About Problems
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const n = settlementResident.needs;
+                    const traits = settlementResident.personalityProfile?.traits.join(', ') ?? 'balanced';
+                    const latestMem = settlementResident.memories?.[0]?.summary;
+                    const reply = n
+                      ? `My spirits sit at ${Math.round(settlementResident.morale)}% (Hunger ${Math.round(n.hunger)}%, Thirst ${Math.round(n.thirst)}%, Sleep ${Math.round(n.sleep)}%, Shelter ${Math.round(n.shelter)}%). By nature I am ${traits}.${latestMem ? ` Lately: "${latestMem}"` : ''}`
+                      : `Doing well—getting by day to day.`;
+                    sfx.voiceBlip(voicePitch);
+                    setTurns((prev) => [
+                      ...prev,
+                      { speaker: playerName, text: 'How are you holding up personally?' },
+                      { speaker: displayNpcName, text: reply, mood: 'warm' },
+                    ]);
+                  }}
+                  className="rpg-btn px-2.5 py-1 text-xs text-[#efe5d1] cursor-pointer"
+                >
+                  Personal Matters
+                </button>
+              </div>
+
+              {/* Work Assignment Dialogue */}
+              {onAssignSettlementWork && (
+                <div className="rpg-inset p-2.5 space-y-1.5">
+                  <div className="text-[11px] font-semibold text-[#f0cf7b] inline-flex items-center gap-1">
+                    <Briefcase className="w-3.5 h-3.5" />
+                    <span>Discuss &amp; Assign Work Responsibility</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      ['farmer', 'blacksmith', 'hunter', 'guard', 'merchant', 'carpenter', 'unassigned'] as SettlementProfession[]
+                    ).map((prof) => {
+                      const active = settlementResident.profession === prof && settlementResident.assignmentStatus === 'accepted';
+                      const pref = settlementResident.personalityProfile?.preferredProfessions.includes(prof);
+                      return (
+                        <button
+                          key={prof}
+                          type="button"
+                          onClick={() => {
+                            const res = onAssignSettlementWork(settlementResident.id, prof);
+                            sfx.voiceBlip(voicePitch);
+                            setTurns((prev) => [
+                              ...prev,
+                              {
+                                speaker: playerName,
+                                text:
+                                  prof === 'unassigned'
+                                    ? 'Stand down from your current duty for now.'
+                                    : `Could you take on responsibilities as our ${SETTLEMENT_PROFESSION_LABELS[prof]}?`,
+                              },
+                              {
+                                speaker: displayNpcName,
+                                text: res.reason,
+                                mood: res.accepted ? 'warm' : 'wary',
+                              },
+                            ]);
+                            setTradeFeedback(res.reason);
+                          }}
+                          className={`px-2.5 py-1 text-xs cursor-pointer ${
+                            active
+                              ? 'rpg-btn-gold font-semibold'
+                              : 'rpg-btn text-[#efe5d1]'
+                          }`}
+                        >
+                          {SETTLEMENT_PROFESSION_LABELS[prof]}
+                          {pref ? ' *' : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Housing Assignment Dialogue */}
+              {onAssignSettlementHouse && settlementOverview && (
+                <div className="rpg-inset p-2.5 space-y-1.5">
+                  <div className="text-[11px] font-semibold text-[#f0cf7b] inline-flex items-center gap-1">
+                    <Home className="w-3.5 h-3.5" />
+                    <span>Assign Living Quarters</span>
+                  </div>
+                  {settlementOverview.houses.length === 0 ? (
+                    <p className="text-xs italic text-[#9eb4d6]">
+                      No enclosed houses built yet. Construct a house with a single entrance door and beds first.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {settlementOverview.houses.map((h) => {
+                        const used = h.residentIds.length + (h.isPlayerHousehold ? 1 : 0);
+                        const isMine = settlementResident.homeHouseId === h.id;
+                        return (
+                          <button
+                            key={h.id}
+                            type="button"
+                            onClick={() => {
+                              const res = onAssignSettlementHouse(settlementResident.id, h.id);
+                              sfx.voiceBlip(voicePitch);
+                              setTurns((prev) => [
+                                ...prev,
+                                { speaker: playerName, text: `I'd like you to lodge at ${h.name}.` },
+                                { speaker: displayNpcName, text: res.message, mood: res.ok ? 'warm' : 'wary' },
+                              ]);
+                              setTradeFeedback(res.message);
+                            }}
+                            className={`px-2.5 py-1 text-xs font-mono-tabular cursor-pointer ${
+                              isMine ? 'rpg-btn-emerald font-semibold' : 'rpg-btn text-[#efe5d1]'
+                            }`}
+                          >
+                            {h.name} ({used}/{h.maxOccupancy})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -2663,6 +3055,21 @@ export function DialogueModal({
                 Favor
                 {hasQuestAlert && <span className="font-mono-tabular font-bold text-[#8ce0a3]">!</span>}
               </button>
+
+              {settlementResident && (
+                <button
+                  type="button"
+                  onClick={() => toggleOverlay('settlement')}
+                  className={`px-2.5 py-1 text-xs font-display font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer border ${
+                    overlay === 'settlement'
+                      ? 'bg-[#d6a953] border-[#fff0bd] text-[#140e06]'
+                      : 'bg-[#1e2c44] border-[#8b7346] text-[#f2cf78] hover:border-[#e6c16c]'
+                  }`}
+                >
+                  <Home className="w-3.5 h-3.5" />
+                  Duty
+                </button>
+              )}
 
               {!isPatron && introduced && onSocialAction && (
                 <button

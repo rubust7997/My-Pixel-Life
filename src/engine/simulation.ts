@@ -53,10 +53,15 @@ import {
   SeasonId,
   SettlementCrimeType,
   SettlementEconomy,
+  SettlementHouseRecord,
   SettlementLawRecord,
+  SettlementProfession,
+  SettlementSimulationState,
+  SettlementStorageBuilding,
   ShieldDef,
   SkillEffect,
   SpellDef,
+  StorageBuildingCategory,
   StrongholdMarker,
   SupplyRequest,
   SurvivalBuffId,
@@ -90,7 +95,7 @@ import {
   isBoatInventoryItemId,
   isTileInClaimBounds,
 } from './strongholdFactions';
-import { sfx } from './audio';
+import { MusicMood, sfx } from './audio';
 import { isPlayerKillSource, type EnemyKillSource } from './combatRewards';
 import {
   ActiveBuffTimerMap,
@@ -121,7 +126,6 @@ import {
   getGiftReaction,
   getNpcSocialAmbientLine,
   getOrInitRelationship,
-  getSpouseDailyGiftItem,
   MAX_FAMILY_CHILDREN,
   performChildCareAction,
   PREGNANCY_DAYS,
@@ -179,10 +183,8 @@ import {
 import {
   createDefaultWorldConsequences,
   createWorldEventInstance,
-  ensureMainQuestActive,
   FACTION_DETAILS,
   FIRST_FLAME_ASPECTS,
-  getCampaignChapters,
   getConsequenceProfile,
   getDemonKingPhaseInfo,
   getFactionOathBonuses,
@@ -197,8 +199,8 @@ import {
   isHordeMonsterKind,
   isMonsterRace,
   isUndeadOrDemon,
-  MAIN_QUEST_CHAPTERS,
   pickRandomWorldEventKind,
+  stripUnsolicitedChapterQuests,
   THREEFOLD_ENDINGS,
   WORLD_EVENT_BLUEPRINTS,
 } from './isekaiSaga';
@@ -344,6 +346,7 @@ import {
   grantSurvivalBuff,
   rollRoadsideEncounter,
   selectAmbientNpcRemark,
+  TACTICAL_BUFF_ITEM_EFFECTS,
   TAVERN_BUFF_ITEMS,
   tendColonistWithSupplies,
   tickColonistFieldRecovery,
@@ -351,6 +354,29 @@ import {
 } from './livingWorld';
 import { PERMANENT_NPC_PORTRAIT_REGISTRY, resolveAnimePortraitSpec } from './animePortraitSpecs';
 import { inferNpcGender } from './paperDoll';
+import {
+  addItemToChestList,
+  assignResidentToHouse,
+  buildSettlementOverviewSnapshot,
+  collectSettlementProblems,
+  createEmptySettlementState,
+  depositToStorage,
+  discussAndAssignProfession,
+  evaluateMarriageHousing,
+  hydrateSettlementResident,
+  integrateSpouseIntoHousehold,
+  mapOccupationToProfession,
+  professionToColonistRole,
+  removeItemFromChestList,
+  scanCustomBuildingAtDoor,
+  SETTLEMENT_PROFESSION_LABELS,
+  SettlementWorldContext,
+  simulateSettlementAwaySeconds,
+  stepResidentAutonomousBehavior,
+  tradeBuyFromSettlementStorage,
+  tradeSellToSettlementStorage,
+  withdrawFromStorage,
+} from './settlementSimulation';
 
 export const DAY_CYCLE_SECONDS = 600;
 
@@ -579,6 +605,13 @@ export interface HudSnapshot {
   activeTerritoryName?: string | null;
   respawnTargets?: RespawnTarget[];
   characterRevision?: number;
+  musicTrack?: {
+    id: string;
+    title: string;
+    subtitle: string;
+    index: number;
+    total: number;
+  };
 }
 
 export interface RespawnTarget {
@@ -650,6 +683,7 @@ export class GameSimulation {
   public tileOverrides = new Map<string, TileOverride>();
   public crops = new Map<string, CropPlot>();
   public colonists: Colonist[] = [];
+  private settlementInfraSyncTimer = 0;
   public mounts: WorldMount[] = [];
   public boats: WorldBoat[] = [];
   public activeBoatId: string | null = null;
@@ -870,6 +904,8 @@ export class GameSimulation {
   private hostileTownWarnTimer = 0;
   private hostileGuardStrikeTimer = 0;
   private playerNoiseTimer = 0;
+  private bufferedPrimaryActionTimer = 0;
+  private bufferedPrimaryActionShift = false;
   private playerNoiseRadius = 48;
   private caravanPaths = new Map<string, Array<{ tx: number; ty: number }>>();
   private caravanPathRetryAt = new Map<string, number>();
@@ -1013,40 +1049,14 @@ export class GameSimulation {
       this.character.discoveredRecipes = getDiscoveredStarterRecipes();
     }
 
-    const originKind = getOriginKind(this.character.race);
-    const campaignChapters = getCampaignChapters(originKind);
-    const firstChapter = campaignChapters[0];
-    this.worldSave.quests = ensureMainQuestActive(
-      this.worldSave.quests,
-      this.worldSave.mainQuestChapter ?? 1,
-      this.worldSave.demonKingDefeatedCount ?? 0,
-      originKind
-    );
-    if (firstChapter && originKind !== 'humanoid') {
-      const staleStarter = this.worldSave.quests.find(
-        (q) =>
-          q.id === 'mq_1_awakening' &&
-          !q.claimed &&
-          !q.completed &&
-          q.progress === 0 &&
-          q.title === MAIN_QUEST_CHAPTERS[0]?.title
-      );
-      if (staleStarter) {
-        staleStarter.title = firstChapter.title;
-        staleStarter.actLabel = firstChapter.actLabel;
-        staleStarter.giverName = firstChapter.giverName;
-        staleStarter.description = firstChapter.description;
-        staleStarter.hintText = firstChapter.hintText;
-        staleStarter.rewardGold = firstChapter.rewardGold;
-        staleStarter.rewardRep = { ...firstChapter.rewardRep };
-      }
-    }
+    this.worldSave.quests = stripUnsolicitedChapterQuests(this.worldSave.quests);
 
     if (!this.worldSave.apiaryReadyDay) this.worldSave.apiaryReadyDay = {};
     if (!this.worldSave.snareTrapReadyDay) this.worldSave.snareTrapReadyDay = {};
     if (!this.worldSave.npcRelations) this.worldSave.npcRelations = {};
     if (this.worldSave.spouseNpcId === undefined) this.worldSave.spouseNpcId = null;
     if (!Array.isArray(this.worldSave.children)) this.worldSave.children = [];
+    this.ensureSettlementState();
     if (!this.worldSave.consequences) {
       this.worldSave.consequences = createDefaultWorldConsequences();
     }
@@ -1638,14 +1648,42 @@ export class GameSimulation {
 
     this.colonists = (isInitialLoad ? this.worldSave.colonists : this.colonists).map((c, idx) => {
       const copy = { ...c };
-      if (!isInitialLoad) {
+      const sourceNpc = this.npcs.find((n) => n.id === copy.id) ?? null;
+      hydrateSettlementResident(copy, sourceNpc, this.worldSave.day);
+      if (!isInitialLoad && getColonistStance(copy) === 'follow_hero') {
         const angle = (idx / Math.max(1, this.colonists.length)) * Math.PI * 2;
         copy.x = this.player.x + Math.cos(angle) * 42;
         copy.y = this.player.y + Math.sin(angle) * 42;
+        this.ensureNotStuck(copy, 9, (tx, ty) => this.worldStore.getTile(tx, ty));
+      } else if (!copy.insideZoneId) {
+        this.ensureNotStuck(copy, 9, (tx, ty) => this.worldStore.getTile(tx, ty));
       }
-      this.ensureNotStuck(copy, 9, (tx, ty) => this.worldStore.getTile(tx, ty));
       return copy;
     });
+
+    this.syncSettlementInfrastructure();
+    if (isInitialLoad && this.worldSave.settlementState) {
+      const ss = this.worldSave.settlementState;
+      const lastDays = (ss.lastSimulatedDay ?? this.worldSave.day) + (ss.lastSimulatedTimeOfDay ?? this.worldSave.timeOfDay);
+      const nowDays = this.worldSave.day + this.worldSave.timeOfDay;
+      const deltaDays = Math.max(0, nowDays - lastDays);
+      if (deltaDays > 0.05 && this.colonists.length > 0) {
+        simulateSettlementAwaySeconds(
+          ss,
+          this.colonists,
+          this.crops,
+          Math.min(DAY_CYCLE_SECONDS * 3, deltaDays * DAY_CYCLE_SECONDS),
+          ss.lastSimulatedDay ?? this.worldSave.day,
+          this.worldSave.weather,
+          this.callbacks.onSyncCrop
+        );
+      }
+      ss.lastSimulatedDay = this.worldSave.day;
+      ss.lastSimulatedTimeOfDay = this.worldSave.timeOfDay;
+    }
+    if (isInitialLoad) {
+      this.syncMusicContext();
+    }
   }
 
   public travelToRegion(targetRegionId: RegionId, arrivalGateId?: string): boolean {
@@ -1669,6 +1707,7 @@ export class GameSimulation {
     this.worldSave.discoveredRegions = discovered;
 
     this.applyRegionSnapshotToSimulation(targetRegionId, arrivalGateId, false);
+    this.syncMusicContext();
     const regionDef = getRegionDef(targetRegionId);
     sfx.build();
     this.spawnFloatingText(this.player.x, this.player.y - 26, `${regionDef.name}`, '#f7d66d', 1.35);
@@ -1963,6 +2002,464 @@ export class GameSimulation {
     return { hasHouse, hasBed };
   }
 
+  public ensureSettlementState(): SettlementSimulationState {
+    if (!this.worldSave.settlementState) {
+      this.worldSave.settlementState = createEmptySettlementState(
+        this.worldSave.day,
+        this.worldSave.timeOfDay
+      );
+    }
+    const ss = this.worldSave.settlementState;
+    if (!Array.isArray(ss.houses)) ss.houses = [];
+    if (!Array.isArray(ss.storages)) ss.storages = [];
+    if (!ss.household) {
+      ss.household = createEmptySettlementState(this.worldSave.day, this.worldSave.timeOfDay).household;
+    }
+    if (!Array.isArray(ss.household.memberIds)) ss.household.memberIds = [];
+    if (!Array.isArray(ss.household.pantryItems)) ss.household.pantryItems = [];
+    if (!Array.isArray(ss.household.contributionsLog)) ss.household.contributionsLog = [];
+    if (!Array.isArray(ss.reservations)) ss.reservations = [];
+    if (!Array.isArray(ss.problems)) ss.problems = [];
+    if (!Array.isArray(ss.productionLog)) ss.productionLog = [];
+    if (typeof ss.treasuryGold !== 'number') ss.treasuryGold = 1500;
+    return ss;
+  }
+
+  private inferStorageCategoryFromLocation(tx: number, ty: number): { category: StorageBuildingCategory; name: string } {
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        const lbl = this.signLabels.get(`${tx + dx},${ty + dy}`);
+        if (!lbl) continue;
+        const text = `${lbl.title} ${lbl.profession}`.toLowerCase();
+        if (text.includes('food') || text.includes('pantry') || text.includes('granary')) {
+          return { category: 'food_storage', name: lbl.title || 'Food Storage' };
+        }
+        if (text.includes('agri') || text.includes('seed') || text.includes('farm') || text.includes('barn')) {
+          return { category: 'agricultural_storage', name: lbl.title || 'Agricultural Storage' };
+        }
+        if (text.includes('material') || text.includes('forge') || text.includes('ore') || text.includes('lumber')) {
+          return { category: 'material_storage', name: lbl.title || 'Material Storage' };
+        }
+        if (text.includes('trade') || text.includes('market') || text.includes('merchant')) {
+          return { category: 'trade_warehouse', name: lbl.title || 'Trade Warehouse' };
+        }
+      }
+    }
+    return { category: 'general_warehouse', name: `General Warehouse (${tx}, ${ty})` };
+  }
+
+  private isDoorwayAccessibleForEntity(
+    tx: number,
+    ty: number,
+    allowStorageAnchor = false
+  ): { ok: boolean; reason?: string } {
+    const t = this.worldStore.getTile(tx, ty);
+    if (allowStorageAnchor) {
+      if (t !== 'door' && t !== 'chest' && (isTileSolid(t) || this.isBlockingNodeAt(tx, ty))) {
+        return { ok: false, reason: 'Storage building entrance or container is blocked.' };
+      }
+    } else if (t !== 'door' && t !== 'chest') {
+      return { ok: false, reason: 'Entrance or container missing.' };
+    }
+    const cardinals: Array<[number, number]> = [
+      [tx, ty + 1],
+      [tx, ty - 1],
+      [tx - 1, ty],
+      [tx + 1, ty],
+    ];
+    for (const [nx, ny] of cardinals) {
+      const nt = this.worldStore.getTile(nx, ny);
+      if (!isTileSolid(nt) && nt !== 'trench' && nt !== 'irrigated_trench' && !this.isBlockingNodeAt(nx, ny)) {
+        return { ok: true };
+      }
+    }
+    return { ok: false, reason: 'Entrance is blocked on all sides.' };
+  }
+
+  public syncSettlementInfrastructure(): void {
+    const ss = this.ensureSettlementState();
+    const isDeededToVillagers = (tx: number, ty: number, radius = 8) =>
+      this.buildings.some(
+        (b) =>
+          (b.mode === 'sold' || b.mode === 'rented' || b.mode === 'donated') &&
+          Math.hypot(b.anchorTx - tx, b.anchorTy - ty) <= radius
+      );
+
+    const prevHousesById = new Map(ss.houses.map((h) => [h.id, h]));
+    const scannedByZone = new Map<string, SettlementHouseRecord>();
+
+    for (const ov of this.tileOverrides.values()) {
+      if (ov.tile !== 'door' || isDeededToVillagers(ov.tx, ov.ty, 8)) continue;
+      const scan = scanCustomBuildingAtDoor(
+        ov.tx,
+        ov.ty,
+        (x, y) => this.worldStore.getTile(x, y),
+        isTileSolid,
+        this.interiorMaps,
+        (x, y) => this.isBlockingNodeAt(x, y)
+      );
+      if (!scan.enclosed) continue;
+      if (scannedByZone.has(scan.zoneId)) continue;
+      const prev = prevHousesById.get(scan.zoneId);
+      const validResidentIds = (prev?.residentIds ?? []).filter((rid) =>
+        this.colonists.some((c) => c.id === rid)
+      );
+      scannedByZone.set(scan.zoneId, {
+        id: scan.zoneId,
+        name: prev?.name ?? `Homestead (${scan.doorTx}, ${scan.doorTy})`,
+        zoneId: scan.zoneId,
+        anchorTx: scan.anchorTx,
+        anchorTy: scan.anchorTy,
+        doorTx: scan.doorTx,
+        doorTy: scan.doorTy,
+        usableDoorCount: scan.usableDoorCount,
+        doorAccessible: scan.doorAccessible,
+        doorBlockedReason: scan.doorBlockedReason,
+        bedCount: scan.bedCount,
+        maxOccupancy: scan.maxOccupancy,
+        residentIds: validResidentIds,
+        isPlayerHousehold: prev?.isPlayerHousehold ?? ss.household.houseId === scan.zoneId,
+      });
+    }
+
+    // Preserve explicitly registered custom houses if their door tile still exists
+    for (const prev of ss.houses) {
+      if (!scannedByZone.has(prev.id) && this.worldStore.getTile(prev.doorTx, prev.doorTy) === 'door') {
+        const scan = scanCustomBuildingAtDoor(
+          prev.doorTx,
+          prev.doorTy,
+          (x, y) => this.worldStore.getTile(x, y),
+          isTileSolid,
+          this.interiorMaps,
+          (x, y) => this.isBlockingNodeAt(x, y)
+        );
+        if (scan.enclosed) {
+          scannedByZone.set(prev.id, {
+            ...prev,
+            usableDoorCount: scan.usableDoorCount,
+            doorAccessible: scan.doorAccessible,
+            doorBlockedReason: scan.doorBlockedReason,
+            bedCount: Math.max(prev.bedCount, scan.bedCount),
+            maxOccupancy: Math.max(scan.maxOccupancy, prev.bedCount),
+            residentIds: prev.residentIds.filter((rid) => this.colonists.some((c) => c.id === rid)),
+          });
+        }
+      }
+    }
+
+    const updatedHouses = Array.from(scannedByZone.values());
+    if (updatedHouses.length > 0 && !updatedHouses.some((h) => h.isPlayerHousehold)) {
+      const preferred =
+        updatedHouses.find((h) => h.doorAccessible && h.maxOccupancy > 0) ?? updatedHouses[0];
+      preferred.isPlayerHousehold = true;
+      ss.household.houseId = preferred.id;
+    } else {
+      const ph = updatedHouses.find((h) => h.isPlayerHousehold);
+      ss.household.houseId = ph ? ph.id : null;
+    }
+    ss.houses = updatedHouses;
+
+    // Reconcile resident -> house links
+    const validHouseIds = new Set(ss.houses.map((h) => h.id));
+    for (const col of this.colonists) {
+      hydrateSettlementResident(col, this.npcs.find((n) => n.id === col.id) ?? null, this.worldSave.day);
+      if (col.homeHouseId && !validHouseIds.has(col.homeHouseId)) {
+        col.homeHouseId = null;
+        col.bedSlotIndex = null;
+      } else if (col.homeHouseId) {
+        const h = ss.houses.find((x) => x.id === col.homeHouseId);
+        if (h && !h.residentIds.includes(col.id)) {
+          const reservedPlayer = h.isPlayerHousehold ? 1 : 0;
+          if (h.residentIds.length + reservedPlayer < h.maxOccupancy) {
+            h.residentIds.push(col.id);
+          } else {
+            col.homeHouseId = null;
+            col.bedSlotIndex = null;
+          }
+        }
+      }
+    }
+
+    // Revalidate registered storage buildings & discover player-placed storage chests
+    const knownStorageCoords = new Set<string>();
+    for (const st of ss.storages) {
+      knownStorageCoords.add(`${st.tx},${st.ty}`);
+      const checkTx = st.doorTx ?? st.tx;
+      const checkTy = st.doorTy ?? st.ty;
+      if (st.doorTx !== undefined && st.doorTy !== undefined) {
+        const doorScan = scanCustomBuildingAtDoor(
+          st.doorTx,
+          st.doorTy,
+          (x, y) => this.worldStore.getTile(x, y),
+          isTileSolid,
+          this.interiorMaps,
+          (x, y) => this.isBlockingNodeAt(x, y)
+        );
+        st.accessible = doorScan.doorAccessible;
+        st.blockedReason = doorScan.doorBlockedReason;
+      } else {
+        const access = this.isDoorwayAccessibleForEntity(checkTx, checkTy, true);
+        st.accessible = access.ok;
+        st.blockedReason = access.reason ?? null;
+      }
+    }
+
+    for (const ov of this.tileOverrides.values()) {
+      if (ov.tile !== 'chest' || isDeededToVillagers(ov.tx, ov.ty, 6)) continue;
+      if (knownStorageCoords.has(`${ov.tx},${ov.ty}`)) continue;
+      const inferred = this.inferStorageCategoryFromLocation(ov.tx, ov.ty);
+      const access = this.isDoorwayAccessibleForEntity(ov.tx, ov.ty);
+      const id = `store_${ov.tx}_${ov.ty}`;
+      if (!ss.storages.some((s) => s.id === id)) {
+        ss.storages.push({
+          id,
+          name: inferred.name,
+          category: inferred.category,
+          tx: ov.tx,
+          ty: ov.ty,
+          maxCapacity: 60,
+          items: [],
+          accessible: access.ok,
+          blockedReason: access.reason ?? null,
+        });
+      }
+    }
+
+    collectSettlementProblems(ss, this.colonists, this.worldSave.day);
+  }
+
+  public registerStorageBuilding(input: {
+    id?: string;
+    name: string;
+    category: StorageBuildingCategory;
+    tx: number;
+    ty: number;
+    maxCapacity: number;
+    doorTx?: number;
+    doorTy?: number;
+  }): SettlementStorageBuilding {
+    const ss = this.ensureSettlementState();
+    const id = input.id ?? `store_${input.category}_${input.tx}_${input.ty}`;
+    const existing = ss.storages.find((s) => s.id === id);
+    if (existing) {
+      existing.name = input.name;
+      existing.category = input.category;
+      existing.maxCapacity = Math.max(10, input.maxCapacity);
+      existing.doorTx = input.doorTx;
+      existing.doorTy = input.doorTy;
+      this.syncSettlementInfrastructure();
+      return existing;
+    }
+    const created: SettlementStorageBuilding = {
+      id,
+      name: input.name,
+      category: input.category,
+      tx: input.tx,
+      ty: input.ty,
+      doorTx: input.doorTx,
+      doorTy: input.doorTy,
+      maxCapacity: Math.max(10, input.maxCapacity),
+      items: [],
+      accessible: true,
+      blockedReason: null,
+    };
+    ss.storages.push(created);
+    this.syncSettlementInfrastructure();
+    return created;
+  }
+
+  public designatePlayerHousehold(houseId: string): { ok: boolean; message: string } {
+    const ss = this.ensureSettlementState();
+    this.syncSettlementInfrastructure();
+    const target = ss.houses.find((h) => h.id === houseId);
+    if (!target) return { ok: false, message: 'House not found.' };
+    for (const h of ss.houses) {
+      h.isPlayerHousehold = h.id === houseId;
+    }
+    ss.household.houseId = houseId;
+    this.emitHud();
+    return { ok: true, message: `${target.name} set as your personal household.` };
+  }
+
+  public assignSettlementWork(
+    residentId: string,
+    profession: SettlementProfession
+  ): { ok: boolean; accepted: boolean; reason: string; loyaltyDelta: number } {
+    const ss = this.ensureSettlementState();
+    this.syncSettlementInfrastructure();
+    const col = this.colonists.find((c) => c.id === residentId);
+    if (!col) {
+      return { ok: false, accepted: false, reason: 'Resident is not part of the settlement yet.', loyaltyDelta: 0 };
+    }
+    const rel = this.worldSave.npcRelations?.[residentId];
+    const result = discussAndAssignProfession(ss, col, profession, {
+      day: this.worldSave.day,
+      relationAffinity: rel?.affinity ?? 20,
+    });
+    if (result.accepted) {
+      this.callbacks.onChronicle(col.name, `${SETTLEMENT_PROFESSION_LABELS[profession]} duty accepted.`, 'npc');
+    } else {
+      this.callbacks.onChronicle(col.name, `Refused ${SETTLEMENT_PROFESSION_LABELS[profession]} assignment: ${result.reason}`, 'npc');
+    }
+    this.emitHud();
+    return result;
+  }
+
+  public assignResidentHousing(residentId: string, houseId: string): { ok: boolean; message: string } {
+    const ss = this.ensureSettlementState();
+    this.syncSettlementInfrastructure();
+    const col = this.colonists.find((c) => c.id === residentId);
+    if (!col) return { ok: false, message: 'Resident not found.' };
+    const res = assignResidentToHouse(ss, col, houseId, this.worldSave.day);
+    if (res.ok) {
+      this.callbacks.onChronicle(col.name, res.message, 'npc');
+    }
+    this.emitHud();
+    return res;
+  }
+
+  public inviteResidentToExpedition(residentId: string, invited: boolean): { ok: boolean; message: string } {
+    const col = this.colonists.find((c) => c.id === residentId);
+    if (!col) return { ok: false, message: 'Resident not found.' };
+    col.expeditionInvited = invited;
+    col.stance = invited ? 'follow_hero' : 'patrol_hearth';
+    col.activeTaskLabel = invited ? 'Joining your expedition' : 'Returning to settlement routine';
+    this.emitHud();
+    return {
+      ok: true,
+      message: invited
+        ? `${col.name} agreed to accompany you on your expedition.`
+        : `${col.name} will remain in the settlement and tend to daily life.`,
+    };
+  }
+
+  public depositToSettlementStorage(storageId: string, itemId: string, count: number): { ok: boolean; message: string } {
+    const ss = this.ensureSettlementState();
+    this.syncSettlementInfrastructure();
+    if (this.getItemCount(itemId) < count) {
+      return { ok: false, message: `You do not carry ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId}.` };
+    }
+    const invItem = this.character.inventory.find((i) => i.id === itemId);
+    const dep = depositToStorage(ss, storageId, itemId, count, invItem?.freshness);
+    if (dep.deposited <= 0) {
+      return { ok: false, message: dep.reason ?? 'Storage cannot accept items.' };
+    }
+    this.consumeItem(itemId, dep.deposited);
+    this.emitHud();
+    return { ok: true, message: `Stored ${dep.deposited}x ${ITEM_CATALOG[itemId]?.name ?? itemId}.` };
+  }
+
+  public withdrawFromSettlementStorage(storageId: string, itemId: string, count: number): { ok: boolean; message: string } {
+    const ss = this.ensureSettlementState();
+    this.syncSettlementInfrastructure();
+    if (!canFitItemInPack(this.character, itemId)) {
+      return { ok: false, message: 'Your pack is full.' };
+    }
+    const wd = withdrawFromStorage(ss, storageId, itemId, count);
+    if (!wd.ok) return { ok: false, message: wd.reason ?? 'Could not withdraw item.' };
+    this.addItem(itemId, wd.count);
+    this.emitHud();
+    return { ok: true, message: `Withdrew ${wd.count}x ${ITEM_CATALOG[itemId]?.name ?? itemId}.` };
+  }
+
+  public depositToHouseholdPantry(itemId: string, count: number): { ok: boolean; message: string } {
+    const ss = this.ensureSettlementState();
+    if (count <= 0 || this.getItemCount(itemId) < count) {
+      return { ok: false, message: 'Insufficient items in pack.' };
+    }
+    const used = ss.household.pantryItems.reduce((s, it) => s + it.count, 0);
+    if (used + count > ss.household.maxCapacity) {
+      return { ok: false, message: `Household pantry is full (${used}/${ss.household.maxCapacity}).` };
+    }
+    const invItem = this.character.inventory.find((i) => i.id === itemId);
+    this.consumeItem(itemId, count);
+    addItemToChestList(ss.household.pantryItems, itemId, count, invItem?.freshness);
+    this.emitHud();
+    return { ok: true, message: `Placed ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} in household pantry.` };
+  }
+
+  public withdrawFromHouseholdPantry(itemId: string, count: number): { ok: boolean; message: string } {
+    const ss = this.ensureSettlementState();
+    if (!canFitItemInPack(this.character, itemId)) {
+      return { ok: false, message: 'Your pack is full.' };
+    }
+    if (!removeItemFromChestList(ss.household.pantryItems, itemId, count)) {
+      return { ok: false, message: 'Item not available in household pantry.' };
+    }
+    this.addItem(itemId, count);
+    this.emitHud();
+    return { ok: true, message: `Took ${count}x ${ITEM_CATALOG[itemId]?.name ?? itemId} from household pantry.` };
+  }
+
+  public tradeWithSettlementMerchant(
+    mode: 'buy' | 'sell',
+    itemId: string,
+    count: number,
+    unitPriceCopper: number
+  ): { ok: boolean; message: string } {
+    const ss = this.ensureSettlementState();
+    this.syncSettlementInfrastructure();
+    if (mode === 'buy') {
+      if (!canFitItemInPack(this.character, itemId)) {
+        return { ok: false, message: 'Pack is full.' };
+      }
+      const res = tradeBuyFromSettlementStorage(ss, itemId, count, unitPriceCopper, this.character.gold);
+      if (!res.ok) return { ok: false, message: res.message };
+      this.character.gold -= res.costCopper;
+      this.addItem(itemId, count);
+      this.emitHud();
+      return { ok: true, message: res.message };
+    } else {
+      if (this.getItemCount(itemId) < count) {
+        return { ok: false, message: 'Insufficient items in pack.' };
+      }
+      const res = tradeSellToSettlementStorage(ss, itemId, count, unitPriceCopper);
+      if (!res.ok) return { ok: false, message: res.message };
+      this.consumeItem(itemId, count);
+      this.character.gold += res.payoutCopper;
+      this.emitHud();
+      return { ok: true, message: res.message };
+    }
+  }
+
+  public getResidentForNpc(npcId: string): Colonist | null {
+    return this.colonists.find((c) => c.id === npcId) ?? null;
+  }
+
+  public getSettlementOverview() {
+    const ss = this.ensureSettlementState();
+    this.syncSettlementInfrastructure();
+    return buildSettlementOverviewSnapshot(
+      ss,
+      this.colonists,
+      this.worldSave.npcRelations ?? {},
+      this.worldSave.day
+    );
+  }
+
+  public fastForwardSettlementAway(secondsElapsed: number) {
+    const ss = this.ensureSettlementState();
+    this.syncSettlementInfrastructure();
+    const res = simulateSettlementAwaySeconds(
+      ss,
+      this.colonists,
+      this.crops,
+      secondsElapsed,
+      this.worldSave.day,
+      this.worldSave.weather,
+      this.callbacks.onSyncCrop
+    );
+    const totalDays = (this.worldSave.timeOfDay + secondsElapsed / DAY_CYCLE_SECONDS);
+    const crossedDays = Math.floor(totalDays);
+    this.worldSave.timeOfDay = totalDays - crossedDays;
+    this.worldSave.day += crossedDays;
+    ss.lastSimulatedDay = this.worldSave.day;
+    ss.lastSimulatedTimeOfDay = this.worldSave.timeOfDay;
+    this.syncSettlementInfrastructure();
+    this.emitHud();
+    return res;
+  }
+
   public cancelTimedAction(silent = false): boolean {
     if (!this.timedAction) return false;
     const prev = this.timedAction;
@@ -1994,8 +2491,8 @@ export class GameSimulation {
         }
       }
       this.lastPhase = 'Day';
-      sfx.setMusicMood(this.isNearTavernMusicZone() ? 'tavern' : 'day');
       this.advanceToNextDawn(meta.sleepQuality ?? 1.0, 0.09);
+      this.syncMusicContext();
       sfx.catchFish();
       this.spawnParticles(this.player.x, this.player.y, '#f7d66d', 12, 55);
       this.spawnFloatingText(
@@ -2109,6 +2606,16 @@ export class GameSimulation {
     if (itemId === 'warmth_balm') {
       this.player.wetness = Math.max(0, this.player.wetness - 65);
     }
+    let weaponRepairNote = '';
+    if (itemId === 'blade_whetstone' || itemId === 'ember_blade_oil') {
+      const repairAmt = itemId === 'blade_whetstone' ? 25 : 15;
+      const equippedWep = this.character.weapons.find((w) => w.id === this.character.equippedWeaponId);
+      if (equippedWep && typeof equippedWep.maxDurability === 'number' && equippedWep.maxDurability > 0) {
+        const curDur = equippedWep.durability ?? equippedWep.maxDurability;
+        equippedWep.durability = Math.min(equippedWep.maxDurability, curDur + repairAmt);
+        weaponRepairNote = ` (+${repairAmt} Dur)`;
+      }
+    }
     if (dietEval.bonusBoneScrap) {
       if (canFitItemInPack(this.character, 'bone_shard')) {
         this.addItem('bone_shard', 1);
@@ -2130,10 +2637,16 @@ export class GameSimulation {
       if (TAVERN_BUFF_ITEMS.has(itemId)) {
         grantSurvivalBuff(this.survivalBuffs, 'tavern_revelry');
       }
+      const tacticalBuffs = TACTICAL_BUFF_ITEM_EFFECTS[itemId];
+      if (tacticalBuffs) {
+        for (const buffId of tacticalBuffs) {
+          grantSurvivalBuff(this.survivalBuffs, buffId);
+        }
+      }
       this.spawnFloatingText(
         this.player.x,
         this.player.y - 18,
-        dietEval.flavorNote ?? `Finished ${item.name}${qualNote}${staleNote}`,
+        dietEval.flavorNote ?? `Finished ${item.name}${qualNote}${staleNote}${weaponRepairNote}`,
         '#63e6be'
       );
       sfx.catchFish();
@@ -2241,6 +2754,7 @@ export class GameSimulation {
         (i) =>
           i.count > 0 &&
           i.id !== 'spoiled_food' &&
+          !TACTICAL_BUFF_ITEM_EFFECTS[i.id] &&
           !(i.unlocksRecipeIds && i.unlocksRecipeIds.length > 0) &&
           !(ITEM_CATALOG[i.id]?.unlocksRecipeIds && ITEM_CATALOG[i.id].unlocksRecipeIds!.length > 0)
       )
@@ -2398,7 +2912,8 @@ export class GameSimulation {
       armorSpeed +
       (raceDef.speedBonus ?? 0) +
       (this.animalBuffTimers.howl > 0 ? 18 : 0) +
-      gustBonus;
+      gustBonus +
+      buffBonuses.speedBonus;
     const talentSpeedAdd = talent ? Math.round(138 * talent.moveSpeedPct) : 0;
 
     return {
@@ -2412,6 +2927,7 @@ export class GameSimulation {
         oath.defenseFlat +
         braceBonus +
         endingBonus +
+        buffBonuses.defenseBonus +
         (talent?.defenseFlat ?? 0),
       arcana: isAnimal
         ? 0
@@ -2444,6 +2960,7 @@ export class GameSimulation {
         howlBonus +
         (this.animalBuffTimers.gust > 0 ? 3 : 0) +
         endingBonus +
+        buffBonuses.agilityBonus +
         (talent?.agilityFlat ?? 0),
       warmthBonus:
         armorWarmth +
@@ -3360,13 +3877,26 @@ export class GameSimulation {
       return false;
     }
     npc.recruited = true;
+    this.worldStore.recruitedIds.add(npc.id);
     const colonist = createStarterColonist(npc);
+    hydrateSettlementResident(colonist, npc, this.worldSave.day);
+    // Recruitment does NOT grant immediate obedience — player speaks with them to assign work
+    colonist.profession = 'unassigned';
+    colonist.assignmentStatus = 'unassigned';
+    colonist.expeditionInvited = false;
+    colonist.stance = 'patrol_hearth';
+    colonist.activeTaskLabel = 'Joined settlement — speak to discuss duties';
     this.colonists.push(colonist);
+    this.syncSettlementInfrastructure();
     this.character.factions[npc.factionId] = (this.character.factions[npc.factionId] ?? 0) + 5;
     personalRel.affinity = Math.min(100, personalRel.affinity + 10);
     personalRel.status = computeRelationStatus(personalRel.affinity, personalRel.romance, personalRel.married);
     this.spawnFloatingText(npc.x, npc.y - 20, `${npc.name.split(' ')[0]} joined!`, '#63e6be', 1.15);
-    this.callbacks.onChronicle(npc.name, `Pledged allegiance to your stronghold as a ${colonist.role}.`, 'npc');
+    this.callbacks.onChronicle(
+      npc.name,
+      `Joined your settlement! Speak with ${npc.name.split(' ')[0]} directly to assign housing and duties.`,
+      'npc'
+    );
     return true;
   }
 
@@ -3375,6 +3905,11 @@ export class GameSimulation {
     if (!col) return false;
     col.role = role;
     col.spriteKey = role;
+    const mappedProf = mapOccupationToProfession(undefined, role);
+    if (mappedProf !== 'unassigned') {
+      col.profession = mappedProf;
+      col.assignmentStatus = 'accepted';
+    }
     this.emitHud();
     return true;
   }
@@ -3383,6 +3918,7 @@ export class GameSimulation {
     const col = this.colonists.find((c) => c.id === colonistId);
     if (!col) return false;
     col.stance = stance;
+    col.expeditionInvited = stance === 'follow_hero';
     if (strongholdId !== undefined) {
       col.strongholdId = strongholdId || undefined;
     } else if (stance === 'guard_stronghold' && !col.strongholdId && this.strongholds.length > 0) {
@@ -3398,17 +3934,11 @@ export class GameSimulation {
       col.strongholdId = nearestSh.id;
     }
     if (stance === 'follow_hero') {
-      const followers = this.colonists.filter((c) => getColonistStance(c) === 'follow_hero');
-      const idx = Math.max(0, followers.findIndex((c) => c.id === col.id));
-      const slot = computeCompanionFollowSlot(this.player.x, this.player.y, this.player.facing, idx, followers.length);
-      col.x = slot.x;
-      col.y = slot.y;
-      this.ensureNotStuck(col, 9);
       this.spawnFloatingText(col.x, col.y - 20, `${col.name.split(' ')[0]} Following`, '#63e6be', 0.9);
     } else if (stance === 'guard_stronghold') {
       this.spawnFloatingText(col.x, col.y - 20, `${col.name.split(' ')[0]} Guarding Stronghold`, '#f7d66d', 0.9);
     } else {
-      this.spawnFloatingText(col.x, col.y - 20, `${col.name.split(' ')[0]} Stationed at Hearth`, '#d4c3a3', 0.9);
+      this.spawnFloatingText(col.x, col.y - 20, `${col.name.split(' ')[0]} Stationed at Settlement`, '#d4c3a3', 0.9);
     }
     this.emitHud();
     return true;
@@ -4363,11 +4893,79 @@ export class GameSimulation {
         best = npc;
       }
     }
+    // Also allow direct dialogue interaction (E) with recruited residents & married spouses
+    for (const col of this.colonists) {
+      if (isInterior) {
+        const sameZone = col.insideZoneId === this.currentZone.id && (col.insideFloor ?? 1) === this.currentZone.floor;
+        const followingInZone = getColonistStance(col) === 'follow_hero';
+        if (!sameZone && !followingInZone) continue;
+      } else {
+        if (col.insideZoneId) continue;
+      }
+      const d = Math.hypot(col.x - this.player.x, col.y - this.player.y);
+      if (d < bestDist) {
+        bestDist = d;
+        const baseNpc = this.npcs.find((n) => n.id === col.id);
+        if (baseNpc) {
+          baseNpc.x = col.x;
+          baseNpc.y = col.y;
+          baseNpc.insideZoneId = col.insideZoneId ?? undefined;
+          baseNpc.insideFloor = col.insideFloor;
+          best = baseNpc;
+        } else {
+          const prof = col.profession && col.profession !== 'unassigned' ? col.profession : 'villager';
+          best = {
+            id: col.id,
+            name: col.name,
+            roleTitle:
+              col.isSpouse
+                ? `Spouse · ${SETTLEMENT_PROFESSION_LABELS[col.profession ?? 'unassigned']}`
+                : SETTLEMENT_PROFESSION_LABELS[col.profession ?? 'unassigned'],
+            x: col.x,
+            y: col.y,
+            homeTx: Math.floor(col.x / TILE_SIZE),
+            homeTy: Math.floor(col.y / TILE_SIZE),
+            spriteKey: col.spriteKey,
+            faction: 'refugee',
+            factionId: 'hearthwardens',
+            persona: col.personalityProfile?.traits.join(', ') ?? 'Steadfast settler',
+            occupation:
+              prof === 'farmer' || prof === 'blacksmith' || prof === 'hunter' || prof === 'guard' || prof === 'merchant' || prof === 'carpenter'
+                ? prof
+                : 'villager',
+            race: col.race ?? 'human',
+            gender: col.gender,
+            canTrade: col.profession === 'merchant',
+            canRecruit: false,
+            recruited: true,
+            facing: col.facing,
+            hp: col.hp,
+            maxHp: col.maxHp,
+          };
+        }
+      }
+    }
     return best;
   }
 
   public getActiveHotbarSlot(): HotbarSlot {
     return this.character.hotbar[this.activeHotbarIndex] ?? null;
+  }
+
+  private isRepeatablePrimarySlot(slot: HotbarSlot): boolean {
+    if (this.demolishMode || !slot) return true;
+    if (slot.kind === 'weapon' || slot.kind === 'spell' || slot.kind === 'class_skill' || slot.kind === 'animal_skill') {
+      return true;
+    }
+    if (slot.kind === 'item') {
+      return (
+        slot.itemId === 'axe' ||
+        slot.itemId === 'pickaxe' ||
+        slot.itemId === 'shovel' ||
+        slot.itemId === 'sickle'
+      );
+    }
+    return false;
   }
 
   public triggerPrimaryAction(worldX: number, worldY: number, shiftKey = false) {
@@ -4376,6 +4974,11 @@ export class GameSimulation {
       return;
     }
     const slot = this.getActiveHotbarSlot();
+    if (this.player.attackCooldown > 0 && this.isRepeatablePrimarySlot(slot)) {
+      this.bufferedPrimaryActionTimer = 0.16;
+      this.bufferedPrimaryActionShift = shiftKey;
+      return;
+    }
     const tx = Math.floor(worldX / TILE_SIZE);
     const ty = Math.floor(worldY / TILE_SIZE);
     const distToCursor = Math.hypot(worldX - this.player.x, worldY - this.player.y);
@@ -4955,7 +5558,11 @@ export class GameSimulation {
     if (this.player.attackCooldown > 0) return;
     const oath = getFactionOathBonuses(this.character.allegianceFaction, this.character.factions);
     const talent = this.getClassTalentBonuses();
-    const actualManaCost = Math.max(1, Math.round(spell.manaCost * oath.spellManaCostMult * talent.spellManaCostMult));
+    const buffBonuses = aggregateSurvivalBuffBonuses(this.survivalBuffs);
+    const actualManaCost = Math.max(
+      1,
+      Math.round(spell.manaCost * oath.spellManaCostMult * talent.spellManaCostMult * buffBonuses.spellManaCostMult)
+    );
     if (this.player.mana < actualManaCost) {
       this.spawnFloatingText(this.player.x, this.player.y - 20, 'Low Mana', '#63a6c9', 0.9);
       return;
@@ -4980,7 +5587,7 @@ export class GameSimulation {
     const rainDampen =
       spell.element === 'fire' && this.worldSave.weather === 'rain' && !talent.ignoreFireRainPenalty ? 0.85 : 1;
     const arcanaBonus = 1 + (eff.arcana - 10) * 0.045;
-    const spellCritRoll = talent.spellCritChance + talent.critChance;
+    const spellCritRoll = talent.spellCritChance + talent.critChance + buffBonuses.critChanceBonus;
     const isSpellCrit = spellCritRoll > 0 && Math.random() < spellCritRoll;
     const spellCritMult = isSpellCrit ? 1.75 + talent.critMultBonus : 1;
     const dmg = Math.round(
@@ -5037,6 +5644,7 @@ export class GameSimulation {
   private performWeaponAttack(weapon: CharacterSave['weapons'][number], worldX: number, worldY: number) {
     if (this.player.attackCooldown > 0) return;
     const talent = this.getClassTalentBonuses();
+    const buffBonuses = aggregateSurvivalBuffBonuses(this.survivalBuffs);
     const stamCost = Math.max(2, Math.round(weapon.staminaCost * talent.weaponStaminaCostMult));
     if (this.player.stamina < stamCost) return;
 
@@ -5074,7 +5682,7 @@ export class GameSimulation {
       const agiBonus = 1 + (eff.agility - 10) * 0.04;
       const isStealthCrit = this.player.stealthing;
       const isCrit =
-        isStealthCrit || Math.random() < talent.critChance + talent.rangedCritChance;
+        isStealthCrit || Math.random() < talent.critChance + talent.rangedCritChance + buffBonuses.critChanceBonus;
       const cMult = isCrit
         ? weapon.critMultiplier + talent.critMultBonus + talent.rangedCritMultBonus
         : 1;
@@ -5085,7 +5693,9 @@ export class GameSimulation {
           this.player.stamina + talent.stealthOpeningStamRefund
         );
       }
-      const dmg = Math.round(weapon.damage * agiBonus * talent.rangedDamageMult * openerBonus * cMult);
+      const dmg = Math.round(
+        weapon.damage * agiBonus * buffBonuses.weaponDamageMult * talent.rangedDamageMult * openerBonus * cMult
+      );
       const speedPx = 430 * talent.arrowVelocityMult;
       const doesPierce = talent.arrowPierceChance > 0 && Math.random() < talent.arrowPierceChance;
       this.projectiles.push({
@@ -5123,12 +5733,14 @@ export class GameSimulation {
       const agiBonus = 1 + (eff.agility - 10) * 0.035;
       const isStealthCrit = this.player.stealthing;
       const isCrit =
-        isStealthCrit || Math.random() < talent.critChance + talent.rangedCritChance;
+        isStealthCrit || Math.random() < talent.critChance + talent.rangedCritChance + buffBonuses.critChanceBonus;
       const cMult = isCrit
         ? weapon.critMultiplier + talent.critMultBonus + talent.rangedCritMultBonus
         : 1;
       const openerBonus = isStealthCrit ? 1 + talent.stealthOpeningBonus : 1;
-      const dmg = Math.round(weapon.damage * agiBonus * talent.rangedDamageMult * openerBonus * cMult);
+      const dmg = Math.round(
+        weapon.damage * agiBonus * buffBonuses.weaponDamageMult * talent.rangedDamageMult * openerBonus * cMult
+      );
       const speedPx = 560 * talent.arrowVelocityMult;
       this.projectiles.push({
         id: `blt_${Math.random()}`,
@@ -5155,6 +5767,9 @@ export class GameSimulation {
     // Melee strike across remaining 7 melee/arcane kinds (+ offhand dual-wield bonus!)
     sfx.swing(weapon.kind === 'dagger' || weapon.kind === 'knuckles');
     this.emitPlayerNoise(130, 1.5);
+    if (!this.player.blocking && this.character.activeMount === 'none') {
+      this.tryMoveEntity(this.player, Math.cos(angle) * 6, Math.sin(angle) * 6, 10);
+    }
     const mightBonus = 1 + (eff.might - 10) * 0.045;
     const offhandDmgBonus = isDual && offhand ? offhand.damage * 0.45 : 0;
     const arc =
@@ -5205,7 +5820,10 @@ export class GameSimulation {
             weapon.kind === 'axe' || weapon.kind === 'mace' ? oath.heavyMeleeMult : 1;
           const stealthOathMult = isBackstab ? oath.stealthDamageMult : 1;
           const flankBonus = !isBackstab && isFlankStrike ? 1.2 : 1;
-          const rolledCrit = !isBackstab && talent.critChance > 0 && Math.random() < talent.critChance;
+          const rolledCrit =
+            !isBackstab &&
+            talent.critChance + buffBonuses.critChanceBonus > 0 &&
+            Math.random() < talent.critChance + buffBonuses.critChanceBonus;
           const isCritHit = isBackstab || rolledCrit;
           const critMult = isCritHit
             ? weapon.critMultiplier + (isDual && offhand?.kind === 'dagger' ? 0.25 : 0) + talent.critMultBonus
@@ -5228,6 +5846,7 @@ export class GameSimulation {
           const dmg = Math.round(
             (weapon.damage + naturalLvBonus + offhandDmgBonus) *
               mightBonus *
+              buffBonuses.weaponDamageMult *
               talent.meleeDamageMult *
               armorBreaker *
               armorBossMult *
@@ -6132,7 +6751,7 @@ export class GameSimulation {
           this.spawnFloatingText(en.x, en.y - 44, 'DEMON KING VANQUISHED!', '#ffe082', 1.65);
           this.callbacks.onChronicle(
             'Aurelion, Ember Patron',
-            `The Obsidian Crown shatters! ${this.character.name} has vanquished Demon King Malgorth (Victory #${this.worldSave.demonKingDefeatedCount})! Open Journal → Saga to choose the Fate of the First Flame.`,
+            `The Obsidian Crown shatters! ${this.character.name} has vanquished Demon King Malgorth (Victory #${this.worldSave.demonKingDefeatedCount})! Open Journal → Realm Fate to choose the Fate of the First Flame.`,
             'god'
           );
           this.emitHud();
@@ -6162,8 +6781,8 @@ export class GameSimulation {
       const dist = Math.hypot(dx, dy);
       const canPickup =
         dr.kind !== 'item' || !dr.itemId || canFitItemInPack(this.character, dr.itemId);
-      if (canPickup && dist < 62 && dist > 1) {
-        const pull = (1 - dist / 62) * 260;
+      if (canPickup && dist < 96 && dist > 1) {
+        const pull = (1 - dist / 96) * 320;
         dr.x += (dx / dist) * pull * dt;
         dr.y += (dy / dist) * pull * dt;
       }
@@ -6445,18 +7064,13 @@ export class GameSimulation {
       if (spouse) {
         const sRel = this.getNpcRelationship(spouse);
         sRel.affinity = Math.min(100, sRel.affinity + 1);
-        const giftId = getSpouseDailyGiftItem(spouse.occupation, this.worldSave.day);
-        if (canFitItemInPack(this.character, giftId)) {
-          this.addItem(giftId, 1);
-          const giftName = ITEM_CATALOG[giftId]?.name ?? giftId;
-          this.callbacks.onChronicle(
-            spouse.name,
-            `Packed ${giftName} for your travels today. "Come home safe before nightfall, love."`,
-            'npc'
-          );
-        }
       }
     }
+    const ss = this.ensureSettlementState();
+    ss.household.dailyFoodConsumed = 0;
+    ss.lastSimulatedDay = this.worldSave.day;
+    ss.lastSimulatedTimeOfDay = this.worldSave.timeOfDay;
+    this.syncSettlementInfrastructure();
   }
 
   private updateClockAndWeather(dt: number) {
@@ -6482,14 +7096,7 @@ export class GameSimulation {
       this.lastPhase = phase;
     }
 
-    const desiredMusicMood = this.isNearTavernMusicZone()
-      ? 'tavern'
-      : phase === 'Dusk' || phase === 'Night'
-        ? 'night'
-        : 'day';
-    if (sfx.getMusicMood() !== desiredMusicMood) {
-      sfx.setMusicMood(desiredMusicMood);
-    }
+    this.syncMusicContext();
 
     // Weather transitions (spring and summer never roll frost_gale)
     const currentSeason = getSeasonForDay(this.worldSave.day);
@@ -6583,6 +7190,7 @@ export class GameSimulation {
     p.hitFlash = Math.max(0, p.hitFlash - dt);
     p.parryWindow = Math.max(0, p.parryWindow - dt);
     this.doorCooldown = Math.max(0, this.doorCooldown - dt);
+    this.bufferedPrimaryActionTimer = Math.max(0, this.bufferedPrimaryActionTimer - dt);
 
     // Update aim angle toward mouse
     if (canvas) {
@@ -6861,9 +7469,16 @@ export class GameSimulation {
       }
     }
 
-    // Hold left click for continuous attack/gather
-    if (this.mouse.leftDown && p.attackCooldown <= 0) {
-      this.triggerPrimaryAction(this.mouse.worldX, this.mouse.worldY);
+    // Buffered click or hold left click for continuous repeatable attack/gather
+    if (p.attackCooldown <= 0) {
+      const activeSlot = this.getActiveHotbarSlot();
+      if (this.bufferedPrimaryActionTimer > 0 && this.isRepeatablePrimarySlot(activeSlot)) {
+        const shift = this.bufferedPrimaryActionShift;
+        this.bufferedPrimaryActionTimer = 0;
+        this.triggerPrimaryAction(this.mouse.worldX, this.mouse.worldY, shift);
+      } else if (this.mouse.leftDown && this.isRepeatablePrimarySlot(activeSlot)) {
+        this.triggerPrimaryAction(this.mouse.worldX, this.mouse.worldY);
+      }
     }
 
     // Regen & Survival meters (wetness, ambient temperature, shelter, insulation)
@@ -7537,22 +8152,150 @@ export class GameSimulation {
     });
   }
 
+  private canNpcReachTileStrict(fromTx: number, fromTy: number, toTx: number, toTy: number): boolean {
+    if (fromTx === toTx && fromTy === toTy) return true;
+    const goalTile = this.worldStore.getTile(toTx, toTy);
+    const goalIsInteractable =
+      goalTile === 'door' || goalTile === 'chest' || goalTile === 'forge' || goalTile === 'anvil' || goalTile === 'smelter' || goalTile === 'carpenter_bench' || isTileSolid(goalTile);
+
+    const isGoalReached = (cx: number, cy: number) => {
+      if (cx === toTx && cy === toTy) return true;
+      if (goalIsInteractable && Math.abs(cx - toTx) + Math.abs(cy - toTy) === 1) return true;
+      return false;
+    };
+
+    const visited = new Set<string>([`${fromTx},${fromTy}`]);
+    const queue: Array<[number, number]> = [[fromTx, fromTy]];
+    let steps = 0;
+    const dirs: Array<[number, number]> = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    while (queue.length > 0 && steps < 900) {
+      const [cx, cy] = queue.shift()!;
+      if (isGoalReached(cx, cy)) return true;
+      steps++;
+      for (const [dx, dy] of dirs) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (Math.abs(nx - fromTx) > 28 || Math.abs(ny - fromTy) > 28) continue;
+        const key = `${nx},${ny}`;
+        if (visited.has(key)) continue;
+        if (this.isTileBlockedForNpc(nx, ny)) continue;
+        if (!this.worldStore.canTraverseElevation(cx, cy, nx, ny)) continue;
+        visited.add(key);
+        queue.push([nx, ny]);
+      }
+    }
+    return false;
+  }
+
   private updateColonists(dt: number) {
     const isOverworld = this.currentZone.kind === 'overworld';
     const hearthX = HEARTH_TX * TILE_SIZE + 16;
     const hearthY = HEARTH_TY * TILE_SIZE + 16;
     const covenAllied = this.isPlayerAlliedWithAshenCoven();
     const followers = this.colonists.filter((c) => getColonistStance(c) === 'follow_hero');
-    let farmSoilTiles: Array<{ tx: number; ty: number }> | undefined;
+    const ss = this.ensureSettlementState();
+
+    this.settlementInfraSyncTimer -= dt;
+    if (this.settlementInfraSyncTimer <= 0) {
+      this.settlementInfraSyncTimer = 1.5;
+      this.syncSettlementInfrastructure();
+    }
+
+    const tileLookup = (tx: number, ty: number) => this.getTile(tx, ty);
+    const settlementCtx: SettlementWorldContext = {
+      day: this.worldSave.day,
+      timeOfDay: this.worldSave.timeOfDay,
+      weather: this.worldSave.weather,
+      simTimeSec: this.simTime,
+      crops: this.crops,
+      animals: this.animals,
+      hearthTx: HEARTH_TX,
+      hearthTy: HEARTH_TY,
+      tileSize: TILE_SIZE,
+      getTile: (tx, ty) => this.worldStore.getTile(tx, ty),
+      isTileSolid,
+      canReachTile: (fromTx, fromTy, toTx, toTy) => this.canNpcReachTileStrict(fromTx, fromTy, toTx, toTy),
+      moveTowardPoint: (resident, targetX, targetY, speed, stepDt, reachDist = 26) => {
+        const dist = Math.hypot(targetX - resident.x, targetY - resident.y);
+        if (dist <= reachDist) {
+          this.npcPaths.delete(resident.id);
+          return { arrived: true, blocked: false };
+        }
+        const proxyNpc = {
+          id: resident.id,
+          name: resident.name,
+          roleTitle: resident.role,
+          x: resident.x,
+          y: resident.y,
+          homeTx: HEARTH_TX,
+          homeTy: HEARTH_TY,
+          spriteKey: resident.spriteKey,
+          faction: 'refugee' as const,
+          factionId: 'hearthwardens' as const,
+          persona: '',
+          canTrade: false,
+          canRecruit: false,
+          recruited: true,
+          facing: resident.facing,
+          lookAngle: resident.lookAngle,
+          walkPhase: resident.walkPhase,
+          insideZoneId: resident.insideZoneId ?? undefined,
+          insideFloor: resident.insideFloor,
+        };
+        const arrived = this.moveNpcToward(proxyNpc, targetX, targetY, speed, stepDt, reachDist, tileLookup, 0.72);
+        resident.x = proxyNpc.x;
+        resident.y = proxyNpc.y;
+        resident.facing = proxyNpc.facing;
+        resident.lookAngle = proxyNpc.lookAngle;
+        resident.walkPhase = proxyNpc.walkPhase;
+        const pState = this.npcPaths.get(resident.id);
+        const blocked = Boolean(pState && pState.stuckTimer > 0.48 && !arrived);
+        return { arrived, blocked };
+      },
+      findNearbyTiles: (cx, cy, radius, predicate) => {
+        const out: Array<{ tx: number; ty: number; tile: TileType }> = [];
+        for (let dy = -radius; dy <= radius; dy++) {
+          for (let dx = -radius; dx <= radius; dx++) {
+            const tx = cx + dx;
+            const ty = cy + dy;
+            const tile = this.worldStore.getTile(tx, ty);
+            if (predicate(tile, tx, ty)) {
+              out.push({ tx, ty, tile });
+            }
+          }
+        }
+        return out;
+      },
+      syncCrop: this.callbacks.onSyncCrop,
+      spawnFx: (x, y, text, color) => this.spawnFloatingText(x, y, text, color, 0.85),
+      nearbyEnemyDanger: (resident) =>
+        Boolean(
+          this.findNearestEnemy(
+            resident.x,
+            resident.y,
+            240,
+            (enemy) => !covenAllied || enemy.aggroedByPlayer || enemy.raidTownName === 'Hearth'
+          )
+        ),
+    };
 
     for (const col of this.colonists) {
       const stance = getColonistStance(col);
       if (!isOverworld && stance !== 'follow_hero') {
         col.vx = 0;
         col.vy = 0;
+        // Residents sheltered indoors still advance their needs/sleep smoothly
+        if (this.activeRegionId === 'heartlands') {
+          stepResidentAutonomousBehavior(ss, col, settlementCtx, dt);
+        }
         continue;
       }
-      if (isOverworld && stance === 'patrol_hearth' && this.activeRegionId !== 'heartlands') {
+      if (isOverworld && stance !== 'follow_hero' && this.activeRegionId !== 'heartlands') {
         col.vx = 0;
         col.vy = 0;
         continue;
@@ -7560,43 +8303,30 @@ export class GameSimulation {
 
       const prevColX = col.x;
       const prevColY = col.y;
-      this.ensureNotStuck(col, 9);
+      if (!col.insideZoneId) {
+        this.ensureNotStuck(col, 9);
+      }
       col.attackCooldown = Math.max(0, col.attackCooldown - dt);
       col.hitFlash = Math.max(0, col.hitFlash - dt);
-      col.hunger = Math.max(0, col.hunger - 0.22 * dt);
       const nearHeat = this.isNearHeat(col.x, col.y);
       col.warmth =
-        nearHeat || this.currentZone.kind === 'interior'
+        nearHeat || this.currentZone.kind === 'interior' || Boolean(col.insideZoneId)
           ? Math.min(100, col.warmth + 12 * dt)
           : Math.max(0, col.warmth - (this.worldSave.weather === 'frost_gale' ? 1.4 : 0.35) * dt);
 
-      // Needs override: eat from player/camp rations if hungry
-      if (col.hunger < 30) {
-        col.state = 'eat';
-        if (this.consumeItem('berries', 1) || this.consumeItem('bread', 1)) {
-          col.hunger = Math.min(100, col.hunger + 45);
-          col.morale = Math.min(100, col.morale + 5);
-        }
-      }
+      // Run grounded autonomous settlement survival & work engine
+      stepResidentAutonomousBehavior(ss, col, settlementCtx, dt);
 
-      if (stance === 'follow_hero') {
-        const followerIdx = Math.max(0, followers.indexOf(col));
-        const slot = computeCompanionFollowSlot(this.player.x, this.player.y, this.player.facing, followerIdx, followers.length);
-        const distToHero = Math.hypot(this.player.x - col.x, this.player.y - col.y);
-        if (distToHero > 420) {
-          col.x = slot.x;
-          col.y = slot.y;
-          this.ensureNotStuck(col, 9);
-        }
-      }
-
-      // Find nearest hostile enemy within 260px (or near the hero if following)
-      let nearestEnemy = this.findNearestEnemy(
-        col.x,
-        col.y,
-        260,
-        (enemy) => !covenAllied || enemy.aggroedByPlayer || enemy.raidTownName === 'Hearth'
-      );
+      // Combat engagement for invited expedition followers or active Guards
+      const isGuardOrFollower = stance === 'follow_hero' || col.profession === 'guard';
+      let nearestEnemy = isGuardOrFollower
+        ? this.findNearestEnemy(
+            col.x,
+            col.y,
+            260,
+            (enemy) => !covenAllied || enemy.aggroedByPlayer || enemy.raidTownName === 'Hearth'
+          )
+        : null;
       if (!nearestEnemy && stance === 'follow_hero') {
         nearestEnemy = this.findNearestEnemy(
           this.player.x,
@@ -7608,19 +8338,19 @@ export class GameSimulation {
 
       tickColonistFieldRecovery(col, {
         nearHeat,
-        sheltered: this.currentZone.kind === 'interior',
+        sheltered: this.currentZone.kind === 'interior' || Boolean(col.insideZoneId),
         inCombat: Boolean(nearestEnemy),
         dt,
       });
 
-      if (nearestEnemy) {
+      if (nearestEnemy && !col.insideZoneId) {
         col.state = 'combat';
         const dx = nearestEnemy.x - col.x;
         const dy = nearestEnemy.y - col.y;
         const dist = Math.max(1, Math.hypot(dx, dy));
         col.facing = dx >= 0 ? 1 : -1;
 
-        if (col.role === 'vanguard') {
+        if (col.role === 'vanguard' || col.profession === 'guard') {
           if (dist > 34) {
             this.tryMoveEntity(col, (dx / dist) * 94 * dt, (dy / dist) * 94 * dt, 9);
           } else if (col.attackCooldown <= 0) {
@@ -7670,10 +8400,9 @@ export class GameSimulation {
         const dx = slot.x - col.x;
         const dy = slot.y - col.y;
         const dist = Math.hypot(dx, dy);
-        if (dist > 14) {
-          col.facing = dx >= 0 ? 1 : -1;
-          const speed = dist > 140 ? 148 : 108;
-          this.tryMoveEntity(col, (dx / dist) * speed * dt, (dy / dist) * speed * dt, 9);
+        if (dist > 16) {
+          const speed = dist > 140 ? 132 : 102;
+          settlementCtx.moveTowardPoint(col, slot.x, slot.y, speed, dt, 16);
         } else {
           col.facing = this.player.facing;
         }
@@ -7683,221 +8412,15 @@ export class GameSimulation {
           this.player.hp = Math.min(heroEff.maxHp, this.player.hp + 6);
           this.spawnParticles(this.player.x, this.player.y - 8, '#63e6be', 4, 24);
         }
-      } else if (col.warmth < 35) {
-        col.state = 'warm';
+      } else if (col.warmth < 35 && !col.insideZoneId) {
         const dx = hearthX - col.x;
         const dy = hearthY - col.y;
         const dist = Math.hypot(dx, dy);
         if (dist > 48) {
           this.tryMoveEntity(col, (dx / dist) * 72 * dt, (dy / dist) * 72 * dt, 9);
         }
-      } else if (col.role === 'artisan' && stance === 'patrol_hearth') {
-        col.state = 'gather';
-        const dx = hearthX + Math.cos(this.simTime * 0.4 + col.x * 0.01) * 90 - col.x;
-        const dy = hearthY + Math.sin(this.simTime * 0.4 + col.y * 0.01) * 90 - col.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > 14) {
-          this.tryMoveEntity(col, (dx / dist) * 58 * dt, (dy / dist) * 58 * dt, 9);
-        }
-        if (col.attackCooldown <= 0) {
-          col.attackCooldown = 9;
-          this.addItem(Math.random() < 0.6 ? 'wood' : 'stone', 1);
-          for (const [k, hpObj] of this.tileHp.entries()) {
-            if (hpObj.hp < hpObj.maxHp && hpObj.maxHp < 9000) {
-              const [rx, ry] = k.split(',').map(Number);
-              if (Math.hypot(rx * TILE_SIZE + 16 - col.x, ry * TILE_SIZE + 16 - col.y) > 480) continue;
-              const tile = this.getTile(rx, ry);
-              const cost = getStructureRepairCost(tile);
-              if (this.consumeItem(cost.itemId, cost.count)) {
-                const nextHp = Math.min(hpObj.maxHp, hpObj.hp + Math.round(cost.repairAmount * 0.7));
-                this.syncTileHpState(rx, ry, tile, nextHp, hpObj.maxHp);
-                this.spawnParticles(rx * TILE_SIZE + 16, ry * TILE_SIZE + 16, '#f7d66d', 4, 30);
-                break;
-              }
-            }
-          }
-        }
-      } else if (col.role === 'farmer' && stance === 'patrol_hearth') {
-        col.state = 'farm';
-        let targetTx: number | null = null;
-        let targetTy: number | null = null;
-        let taskKind: 'harvest' | 'water' | 'plant' | null = null;
-        let bestTaskScore = 9999;
-
-        const hasSeedItem = this.character.inventory.find(
-          (i) => i.count > 0 && i.category === 'seed' && Boolean(i.cropToPlant)
-        );
-
-        if (!farmSoilTiles) {
-          farmSoilTiles = [];
-          for (let dy = -16; dy <= 16; dy++) {
-            for (let dx = -16; dx <= 16; dx++) {
-              const tx = HEARTH_TX + dx;
-              const ty = HEARTH_TY + dy;
-              if (this.getTile(tx, ty) === 'tilled_soil') farmSoilTiles.push({ tx, ty });
-            }
-          }
-        }
-
-        for (const { tx: ftx, ty: fty } of farmSoilTiles) {
-          const crop = this.crops.get(`${ftx},${fty}`);
-          const tileDist = Math.hypot(ftx * TILE_SIZE + 16 - col.x, fty * TILE_SIZE + 16 - col.y);
-
-          if (crop && crop.stage >= 3) {
-            const score = tileDist * 0.5;
-            if (score < bestTaskScore) {
-              bestTaskScore = score;
-              targetTx = ftx;
-              targetTy = fty;
-              taskKind = 'harvest';
-            }
-          } else if (crop && !crop.watered) {
-            const score = 200 + tileDist * 0.7;
-            if (score < bestTaskScore) {
-              bestTaskScore = score;
-              targetTx = ftx;
-              targetTy = fty;
-              taskKind = 'water';
-            }
-          } else if (!crop && hasSeedItem) {
-            const score = 400 + tileDist;
-            if (score < bestTaskScore) {
-              bestTaskScore = score;
-              targetTx = ftx;
-              targetTy = fty;
-              taskKind = 'plant';
-            }
-          }
-        }
-
-        if (targetTx !== null && targetTy !== null && taskKind) {
-          const txPx = targetTx * TILE_SIZE + 16;
-          const tyPx = targetTy * TILE_SIZE + 16;
-          const dx = txPx - col.x;
-          const dy = tyPx - col.y;
-          const dist = Math.max(1, Math.hypot(dx, dy));
-          col.facing = dx >= 0 ? 1 : -1;
-          if (dist > 26) {
-            this.tryMoveEntity(col, (dx / dist) * 66 * dt, (dy / dist) * 66 * dt, 9);
-          } else if (col.attackCooldown <= 0) {
-            const key = `${targetTx},${targetTy}`;
-            const crop = this.crops.get(key);
-            if (taskKind === 'harvest' && crop && crop.stage >= 3) {
-              this.crops.delete(key);
-              this.callbacks.onSyncCrop?.(crop, true);
-              if (crop.type === 'wheat') {
-                this.addItem('wheat_grain', 2);
-                this.addItem('wheat_seed', 2);
-              } else if (crop.type === 'sunroot') {
-                this.addItem('berries', 2);
-                this.addItem('sunroot_seed', 1);
-              } else if (crop.type === 'nightshade') {
-                this.addItem('shadow_herb', 2);
-                this.addItem('nightshade_seed', 1);
-              } else if (crop.type === 'flax') {
-                this.addItem('flax_fiber', 2);
-                this.addItem('flax_seed', 2);
-              } else if (crop.type === 'cabbage') {
-                this.addItem('winter_cabbage', 2);
-                this.addItem('cabbage_seed', 2);
-              } else if (crop.type === 'garlic') {
-                this.addItem('garlic_bulb', 2);
-                this.addItem('garlic_seed', 2);
-              } else if (crop.type === 'poppy') {
-                this.addItem('crimson_poppy', 2);
-                this.addItem('poppy_seed', 2);
-              } else if (crop.type === 'mandrake') {
-                this.addItem('mandrake_root', 1);
-                this.addItem('mandrake_seed', 1);
-              } else {
-                this.addItem('wood', 4);
-              }
-              const seedId =
-                crop.type === 'wheat'
-                  ? 'wheat_seed'
-                  : crop.type === 'sunroot'
-                    ? 'sunroot_seed'
-                    : crop.type === 'flax'
-                      ? 'flax_seed'
-                      : crop.type === 'nightshade'
-                        ? 'nightshade_seed'
-                        : crop.type === 'cabbage'
-                          ? 'cabbage_seed'
-                          : crop.type === 'garlic'
-                            ? 'garlic_seed'
-                            : crop.type === 'poppy'
-                              ? 'poppy_seed'
-                              : crop.type === 'mandrake'
-                                ? 'mandrake_seed'
-                                : null;
-              if (seedId && this.consumeItem(seedId, 1)) {
-                const replanted: CropPlot = {
-                  tx: targetTx,
-                  ty: targetTy,
-                  type: crop.type,
-                  stage: 0,
-                  growthProgress: 0,
-                  watered: this.worldSave.weather === 'rain' || this.isTileIrrigated(targetTx, targetTy),
-                };
-                this.crops.set(key, replanted);
-                this.callbacks.onSyncCrop?.(replanted, false);
-              }
-              this.spawnParticles(txPx, tyPx, '#f7d66d', 6, 36);
-              this.spawnFloatingText(txPx, tyPx - 14, `${col.name.split(' ')[0]} Harvested!`, '#f7d66d', 0.8);
-              col.attackCooldown = 2.0;
-            } else if (taskKind === 'water' && crop && !crop.watered) {
-              crop.watered = true;
-              this.callbacks.onSyncCrop?.(crop, false);
-              this.spawnParticles(txPx, tyPx, '#63a6c9', 5, 32);
-              col.attackCooldown = 1.6;
-            } else if (taskKind === 'plant' && !crop && hasSeedItem && hasSeedItem.cropToPlant) {
-              if (this.consumeItem(hasSeedItem.id, 1)) {
-                const planted: CropPlot = {
-                  tx: targetTx,
-                  ty: targetTy,
-                  type: hasSeedItem.cropToPlant,
-                  stage: 0,
-                  growthProgress: 0,
-                  watered: this.worldSave.weather === 'rain' || this.isTileIrrigated(targetTx, targetTy),
-                };
-                this.crops.set(key, planted);
-                this.callbacks.onSyncCrop?.(planted, false);
-                this.spawnParticles(txPx, tyPx, '#99b84f', 5, 28);
-                col.attackCooldown = 1.8;
-              }
-            }
-          }
-        } else {
-          const angle = (this.colonists.indexOf(col) * 1.9) + this.simTime * 0.25;
-          const targetX = hearthX + Math.cos(angle) * 76;
-          const targetY = hearthY + Math.sin(angle) * 76;
-          const dx = targetX - col.x;
-          const dy = targetY - col.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > 14) {
-            col.facing = dx >= 0 ? 1 : -1;
-            this.tryMoveEntity(col, (dx / dist) * 52 * dt, (dy / dist) * 52 * dt, 9);
-          }
-        }
-      } else {
-        col.state = 'idle';
-        const anchorSh =
-          stance === 'guard_stronghold'
-            ? this.strongholds.find((s) => s.id === col.strongholdId) ?? this.strongholds[0]
-            : undefined;
-        const anchorX = anchorSh ? anchorSh.tx * TILE_SIZE + 16 : hearthX;
-        const anchorY = anchorSh ? anchorSh.ty * TILE_SIZE + 16 : hearthY;
-        const angle = (this.colonists.indexOf(col) * 2.1) + this.simTime * 0.15;
-        const targetX = anchorX + Math.cos(angle) * 85;
-        const targetY = anchorY + Math.sin(angle) * 85;
-        const dx = targetX - col.x;
-        const dy = targetY - col.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > 16) {
-          col.facing = dx >= 0 ? 1 : -1;
-          this.tryMoveEntity(col, (dx / dist) * 56 * dt, (dy / dist) * 56 * dt, 9);
-        }
       }
+
       const invDt = 1 / Math.max(dt, 0.0001);
       col.vx = (col.x - prevColX) * invDt;
       col.vy = (col.y - prevColY) * invDt;
@@ -12197,31 +12720,6 @@ export class GameSimulation {
     }
     this.addXp(xpGain);
     sfx.levelUp();
-
-    if (q.category === 'main') {
-      const originKind = getOriginKind(this.character.race);
-      if ((q.chapterNum ?? 1) === 4 || (q.chapterNum ?? 1) === 6 || (q.chapterNum ?? 1) === 8) {
-        const flameAspect = originKind === 'monster' ? 'instinct' : originKind === 'animal' ? 'balance' : 'order';
-        this.addFirstFlameProgress(flameAspect, 1);
-      }
-      const nextChap = Math.max(this.worldSave.mainQuestChapter ?? 1, (q.chapterNum ?? 1) + 1);
-      this.worldSave.mainQuestChapter = nextChap;
-      this.worldSave.quests = ensureMainQuestActive(
-        this.worldSave.quests,
-        nextChap,
-        this.worldSave.demonKingDefeatedCount ?? 0,
-        originKind
-      );
-      const chapters = getCampaignChapters(originKind);
-      const nextDef = chapters.find((c) => c.chapter === nextChap);
-      if (nextDef) {
-        this.callbacks.onChronicle(
-          'Main Saga Advances',
-          `${nextDef.actLabel}: "${nextDef.title}" — ${nextDef.prophecyLine}`,
-          'god'
-        );
-      }
-    }
     this.emitHud();
     return {
       ok: true,
@@ -12255,12 +12753,11 @@ export class GameSimulation {
       }
     }
 
-    // Proximity awakening of Demon King Malgorth at Ashcoven Altar (38, 104) in Ashen Marches on Chapter 8
+    // Proximity awakening of Demon King Malgorth at Ashcoven Altar (38, 104) in Ashen Marches
     const ptx = Math.floor(this.player.x / TILE_SIZE);
     const pty = Math.floor(this.player.y / TILE_SIZE);
     if (
       this.activeRegionId === 'ashen_marches' &&
-      (this.worldSave.mainQuestChapter ?? 1) >= 8 &&
       Math.hypot(ptx - 38, pty - 104) <= 13 &&
       !this.enemies.some((e) => e.kind === 'demon_king') &&
       (this.worldSave.demonKingDefeatedCount ?? 0) === 0
@@ -12340,8 +12837,9 @@ export class GameSimulation {
       : undefined;
     const armor = eff.defense;
     let dmg = Math.max(2, rawDmg - Math.floor(armor * 0.45));
+    const buffBonuses = aggregateSurvivalBuffBonuses(this.survivalBuffs);
     const lowHpMult = p.hp / Math.max(1, eff.maxHp) < 0.5 ? talent.lowHpDamageTakenMult : 1;
-    dmg = Math.max(1, Math.round(dmg * talent.damageTakenMult * lowHpMult));
+    dmg = Math.max(1, Math.round(dmg * talent.damageTakenMult * lowHpMult * buffBonuses.damageTakenMult));
 
     if (p.blocking) {
       this.character.combatStyle.shieldBlocks += 1;
@@ -12353,15 +12851,17 @@ export class GameSimulation {
         attacker.staggerTimer = 1.6;
         const counterDmg = Math.round((12 + eff.might * 0.8 + eff.defense * 0.35) * talent.parryCounterMult);
         this.damageEnemy(attacker, counterDmg, talent.parryCounterMult > 1);
+        const stamRefund = 18 + talent.parryRestoreHpStam;
+        p.stamina = Math.min(this.character.stats.maxStamina, p.stamina + stamRefund);
+        p.attackCooldown = Math.min(p.attackCooldown, 0.06);
         if (talent.parryRestoreHpStam > 0) {
           p.hp = Math.min(eff.maxHp, p.hp + talent.parryRestoreHpStam);
-          p.stamina = Math.min(this.character.stats.maxStamina, p.stamina + talent.parryRestoreHpStam);
         }
-        this.spawnParticles(p.x, p.y, '#f7d66d', 14, 140);
+        this.spawnParticles(p.x, p.y, '#ffe680', 18, 160);
         this.spawnFloatingText(
           p.x,
           p.y - 24,
-          talent.parryCounterMult > 1 ? `RIPOSTE! (${counterDmg})` : 'PARRY!',
+          talent.parryCounterMult > 1 ? `RIPOSTE! (${counterDmg})` : 'PARRY! +18 Stamina',
           '#f7d66d',
           1.3
         );
@@ -12701,6 +13201,7 @@ export class GameSimulation {
 
     this.currentInteriorBuildingKind = null;
     this.inTavernMusicZone = false;
+    this.syncMusicContext();
     this.currentZone = {
       kind: 'overworld',
       id: 'overworld',
@@ -12766,6 +13267,23 @@ export class GameSimulation {
     this.worldSave.depletedNodes = depletedRecord;
     this.worldSave.crops = Array.from(this.crops.values());
     this.worldSave.colonists = this.colonists.map((c) => ({ ...c }));
+    const ss = this.ensureSettlementState();
+    ss.lastSimulatedDay = this.worldSave.day;
+    ss.lastSimulatedTimeOfDay = this.worldSave.timeOfDay;
+    this.worldSave.settlementState = {
+      ...ss,
+      houses: ss.houses.map((h) => ({ ...h, residentIds: [...h.residentIds] })),
+      storages: ss.storages.map((s) => ({ ...s, items: s.items.map((i) => ({ ...i })) })),
+      household: {
+        ...ss.household,
+        memberIds: [...ss.household.memberIds],
+        pantryItems: ss.household.pantryItems.map((i) => ({ ...i })),
+        contributionsLog: [...ss.household.contributionsLog],
+      },
+      reservations: [...ss.reservations],
+      problems: [...ss.problems],
+      productionLog: [...ss.productionLog],
+    };
     this.worldSave.mounts = this.mounts.map((m) => ({ ...m }));
     this.worldSave.boats = this.boats.map((b) => ({ ...b }));
     this.worldSave.animals = this.animals.filter((a) => !a.dead).map((a) => ({ ...a }));
@@ -13075,27 +13593,27 @@ export class GameSimulation {
   private isNearTavernMusicZone(): boolean {
     if (this.currentZone.kind === 'interior') {
       this.inTavernMusicZone =
-        this.currentInteriorBuildingKind === 'tavern' || this.currentInteriorBuildingKind === 'brewery';
+        this.currentInteriorBuildingKind === 'tavern' ||
+        this.currentZone.id.startsWith('tavern_');
       return this.inTavernMusicZone;
     }
-    if (this.currentZone.kind !== 'overworld') {
-      this.inTavernMusicZone = false;
-      return false;
-    }
-    const radiusPx = (this.inTavernMusicZone ? 8.5 : 6.8) * TILE_SIZE;
-    let found = false;
-    for (const [doorKey, kind] of this.worldStore.buildingKinds.entries()) {
-      if (kind !== 'tavern' && kind !== 'brewery') continue;
-      const [dtxStr, dtyStr] = doorKey.split(',');
-      const doorX = Number(dtxStr) * TILE_SIZE + 16;
-      const doorY = Number(dtyStr) * TILE_SIZE + 16;
-      if (Math.hypot(this.player.x - doorX, this.player.y - doorY) <= radiusPx) {
-        found = true;
-        break;
-      }
-    }
-    this.inTavernMusicZone = found;
-    return found;
+    this.inTavernMusicZone = false;
+    return false;
+  }
+
+  public getDesiredMusicContext(): { mood: MusicMood; regionId: RegionId } {
+    const phase = this.getPhase();
+    const mood: MusicMood = this.isNearTavernMusicZone()
+      ? 'tavern'
+      : phase === 'Dusk' || phase === 'Night'
+        ? 'night'
+        : 'day';
+    return { mood, regionId: this.activeRegionId };
+  }
+
+  private syncMusicContext() {
+    const { mood, regionId } = this.getDesiredMusicContext();
+    sfx.setMusicContext(mood, regionId);
   }
 
   public exitToOverworld() {
@@ -13135,13 +13653,7 @@ export class GameSimulation {
     this.projectiles = [];
     this.skillEffects = [];
     sfx.build();
-    const phase = this.getPhase();
-    const exitMood = this.isNearTavernMusicZone()
-      ? 'tavern'
-      : phase === 'Dusk' || phase === 'Night'
-        ? 'night'
-        : 'day';
-    sfx.setMusicMood(exitMood);
+    this.syncMusicContext();
     this.relocateFollowerColonistsNearPlayer();
     this.emitHud();
   }
@@ -13196,9 +13708,7 @@ export class GameSimulation {
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
     sfx.build();
-    if (kind === 'tavern' || kind === 'brewery') {
-      sfx.setMusicMood('tavern');
-    }
+    this.syncMusicContext();
     this.spawnFloatingText(this.player.x, this.player.y - 22, `${name} · 1F`, '#f7d66d', 1.05);
     this.relocateFollowerColonistsNearPlayer();
     this.emitHud();
@@ -15162,7 +15672,6 @@ export class GameSimulation {
     const eventDistanceTiles = evInRegion ? Math.round(Math.hypot(activeEv.centerTx - tx, activeEv.centerTy - ty)) : null;
     const eventDirection = evInRegion ? formatCompassDirection(activeEv.centerTx - tx, activeEv.centerTy - ty) : null;
 
-    const mainQ = this.worldSave.quests.find((q) => q.category === 'main' && !q.claimed) ?? null;
     const sideCandidates = this.worldSave.quests.filter((q) => q.category !== 'main' && !q.claimed);
     const trackedQ =
       sideCandidates.find((q) => q.completed) ??
@@ -15245,16 +15754,7 @@ export class GameSimulation {
       activeWorldEvent: activeEv ? { ...activeEv } : null,
       eventDistanceTiles,
       eventDirection,
-      activeMainQuest: mainQ
-        ? {
-            id: mainQ.id,
-            title: mainQ.title,
-            actLabel: mainQ.actLabel,
-            progress: mainQ.progress,
-            targetCount: mainQ.targetCount,
-            completed: mainQ.completed,
-          }
-        : null,
+      activeMainQuest: null,
       activeTrackedQuest: trackedQ
         ? {
             id: trackedQ.id,
@@ -15277,7 +15777,7 @@ export class GameSimulation {
       isAnimal: this.isAnimalPlayer(),
       heroTitle: getIsekaiHeroTitle(
         this.character.race,
-        this.worldSave.mainQuestChapter ?? 1,
+        1,
         this.worldSave.demonKingDefeatedCount ?? 0,
         this.character.stats.level
       ),
@@ -15333,6 +15833,16 @@ export class GameSimulation {
         : null,
       respawnTargets: this.isDead ? this.getRespawnTargets() : undefined,
       characterRevision: this.characterRevision,
+      musicTrack: (() => {
+        const info = sfx.getCurrentTrackInfo();
+        return {
+          id: info.id,
+          title: info.title,
+          subtitle: info.subtitle,
+          index: info.index,
+          total: info.total,
+        };
+      })(),
     });
   }
 
@@ -15457,8 +15967,12 @@ export class GameSimulation {
       drops: this.drops,
       npcs: visibleNpcs,
       colonists: isOverworld
-        ? this.colonists
-        : this.colonists.filter((c) => getColonistStance(c) === 'follow_hero'),
+        ? this.colonists.filter((c) => !c.insideZoneId)
+        : this.colonists.filter(
+            (c) =>
+              getColonistStance(c) === 'follow_hero' ||
+              (this.currentZone.kind === 'interior' && c.insideZoneId === this.currentZone.id)
+          ),
       animals: isOverworld ? this.animals : [],
       enemies: this.enemies,
       projectiles: this.projectiles,
@@ -17595,10 +18109,27 @@ export class GameSimulation {
       ).shopPriceMult *
       lawPricing.multiplier *
       langTrade.priceMult;
-    const totalCost = Math.max(1, Math.round(quote.buyPrice * priceMult)) * count;
+    const unitPrice = Math.max(1, Math.round(quote.buyPrice * priceMult));
+    const totalCost = unitPrice * count;
     if (this.character.gold < totalCost) return { ok: false, message: `Requires ${formatCurrency(totalCost)}.` };
     if (!canFitItemInPack(this.character, itemId)) {
       return { ok: false, message: 'Pack Full! Drop items or buy a larger pack.' };
+    }
+    const settlementResident = this.colonists.find((c) => c.id === npc.id);
+    if (settlementResident && settlementResident.profession === 'merchant') {
+      const sRes = tradeBuyFromSettlementStorage(
+        this.ensureSettlementState(),
+        itemId,
+        count,
+        unitPrice,
+        this.character.gold
+      );
+      if (!sRes.ok) return { ok: false, message: sRes.message };
+      this.character.gold -= sRes.costCopper;
+      this.addItem(itemId, count);
+      sfx.catchFish();
+      this.emitHud();
+      return { ok: true, message: sRes.message };
     }
     this.character.gold -= totalCost;
     settlement.treasuryGold += totalCost;
@@ -17690,6 +18221,17 @@ export class GameSimulation {
       };
     }
     const totalPayout = sale.totalPayout;
+    const settlementResident = this.colonists.find((c) => c.id === npc.id);
+    if (settlementResident && settlementResident.profession === 'merchant') {
+      const unitSell = Math.max(1, Math.round(totalPayout / count));
+      const sRes = tradeSellToSettlementStorage(this.ensureSettlementState(), itemId, count, unitSell);
+      if (!sRes.ok) return { ok: false, message: sRes.message };
+      this.consumeItem(itemId, count);
+      this.character.gold += sRes.payoutCopper;
+      sfx.catchFish();
+      this.emitHud();
+      return { ok: true, message: sRes.message };
+    }
     this.consumeItem(itemId, count);
     this.character.gold += totalPayout;
     settlement.treasuryGold -= totalPayout;
@@ -19520,6 +20062,9 @@ export class GameSimulation {
       }
     }
     const homeStatus = this.getPlayerHomeStatus();
+    const ss = this.ensureSettlementState();
+    this.syncSettlementInfrastructure();
+    const marriageHousing = evaluateMarriageHousing(ss);
     const res = executeSocialInteraction({
       npc,
       relation,
@@ -19532,6 +20077,8 @@ export class GameSimulation {
       childrenCount: this.getChildren().length,
       hasEnclosedHouse: homeStatus.hasHouse,
       hasOwnedBed: homeStatus.hasBed,
+      availableLivingSpace: marriageHousing.eligible,
+      insufficientSpaceReason: marriageHousing.reason,
       hasActivePregnancy: Boolean(this.worldSave.pregnancy),
       hasPendingAdoption: Boolean(this.worldSave.pendingAdoption),
     });
@@ -19548,14 +20095,30 @@ export class GameSimulation {
 
     if (res.triggerMarriage) {
       this.worldSave.spouseNpcId = npc.id;
-      const homeAnchor = this.strongholds[0] ?? { tx: HEARTH_TX, ty: HEARTH_TY + 2 };
-      npc.homeTx = homeAnchor.tx;
-      npc.homeTy = homeAnchor.ty;
-      if (npc.insideZoneId) {
-        npc.insideZoneId = undefined;
-        npc.insideFloor = undefined;
-        npc.x = (homeAnchor.tx + 1) * TILE_SIZE + 16;
-        npc.y = (homeAnchor.ty + 1) * TILE_SIZE + 16;
+      const targetHouse = marriageHousing.playerHouse;
+      if (targetHouse) {
+        npc.homeTx = targetHouse.doorTx;
+        npc.homeTy = targetHouse.doorTy;
+      }
+      npc.recruited = true;
+      this.worldStore.recruitedIds.add(npc.id);
+      let spouseCol = this.colonists.find((c) => c.id === npc.id);
+      if (!spouseCol) {
+        spouseCol = createStarterColonist(npc);
+        hydrateSettlementResident(spouseCol, npc, this.worldSave.day);
+        const existingProf = mapOccupationToProfession(npc.occupation);
+        spouseCol.profession = existingProf;
+        spouseCol.role = professionToColonistRole(existingProf, spouseCol.role);
+        spouseCol.assignmentStatus = existingProf === 'unassigned' ? 'unassigned' : 'accepted';
+        spouseCol.expeditionInvited = false;
+        spouseCol.stance = 'patrol_hearth';
+        this.colonists.push(spouseCol);
+      }
+      if (targetHouse) {
+        integrateSpouseIntoHousehold(ss, spouseCol, targetHouse, this.worldSave.day);
+      } else {
+        spouseCol.isSpouse = true;
+        spouseCol.expeditionInvited = false;
       }
       this.addXp(45);
       sfx.levelUp();
@@ -21604,8 +22167,8 @@ export class GameSimulation {
   }
 
   public resolveThreefoldEnding(endingId: ThreefoldEndingId): { ok: boolean; message: string } {
-    if ((this.worldSave.demonKingDefeatedCount ?? 0) < 1 && (this.worldSave.mainQuestChapter ?? 1) < 8) {
-      return { ok: false, message: 'Complete Chapter VIII and overcome Demon King Malgorth first.' };
+    if ((this.worldSave.demonKingDefeatedCount ?? 0) < 1) {
+      return { ok: false, message: 'Overcome Demon King Malgorth in the Ashen Marches (or via the Sovereign’s Warhorn) first.' };
     }
     const meta = THREEFOLD_ENDINGS[endingId];
     if (!meta) return { ok: false, message: 'Unknown ending.' };

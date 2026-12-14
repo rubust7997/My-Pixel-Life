@@ -3,7 +3,7 @@ import { createDefaultCharacter, getAnimalSkillsForRace } from './catalog';
 import { getDefaultWeaponSprite } from './customDefaults';
 import { isValidDollViewGrid, isValidSpriteGrid, SPRITE_KNUCKLES } from './pixelArt';
 import { generateOfflineQuests } from './questGen';
-import { ensureMainQuestActive, isAnimalRace } from './isekaiSaga';
+import { isAnimalRace, stripUnsolicitedChapterQuests } from './isekaiSaga';
 import { normalizeLanguageMap } from './languages';
 import {
   CLASS_SKILL_BY_ID,
@@ -333,17 +333,60 @@ export function loadWorlds(): WorldSave[] {
             harvestedNodeIds: Array.isArray(w.harvestedNodeIds) ? w.harvestedNodeIds : [],
             depletedNodes: w.depletedNodes && typeof w.depletedNodes === 'object' ? w.depletedNodes : {},
             buildings,
-            quests: ensureMainQuestActive(
-              quests,
-              w.mainQuestChapter ?? 1,
-              w.demonKingDefeatedCount ?? 0
-            ),
+            quests: stripUnsolicitedChapterQuests(quests),
             signLabels: w.signLabels && typeof w.signLabels === 'object' ? w.signLabels : {},
             interiorMaps: w.interiorMaps ?? {},
             dungeonMaps: w.dungeonMaps ?? {},
             economyState,
             settlementLawState:
               w.settlementLawState && typeof w.settlementLawState === 'object' ? w.settlementLawState : {},
+            settlementState:
+              w.settlementState && typeof w.settlementState === 'object'
+                ? {
+                    houses: Array.isArray(w.settlementState.houses) ? w.settlementState.houses : [],
+                    storages: Array.isArray(w.settlementState.storages) ? w.settlementState.storages : [],
+                    household: w.settlementState.household ?? {
+                      houseId: null,
+                      memberIds: [],
+                      pantryItems: [],
+                      maxCapacity: 60,
+                      silverCopper: 0,
+                      dailyFoodConsumed: 0,
+                      contributionsLog: [],
+                    },
+                    reservations: Array.isArray(w.settlementState.reservations)
+                      ? w.settlementState.reservations
+                      : [],
+                    problems: Array.isArray(w.settlementState.problems) ? w.settlementState.problems : [],
+                    productionLog: Array.isArray(w.settlementState.productionLog)
+                      ? w.settlementState.productionLog
+                      : [],
+                    treasuryGold:
+                      typeof w.settlementState.treasuryGold === 'number'
+                        ? w.settlementState.treasuryGold
+                        : 1500,
+                    lastSimulatedDay: w.settlementState.lastSimulatedDay ?? (w.day || 1),
+                    lastSimulatedTimeOfDay: w.settlementState.lastSimulatedTimeOfDay ?? (w.timeOfDay || 0.16),
+                  }
+                : {
+                    houses: [],
+                    storages: [],
+                    household: {
+                      houseId: null,
+                      memberIds: [],
+                      pantryItems: [],
+                      maxCapacity: 60,
+                      silverCopper: 0,
+                      dailyFoodConsumed: 0,
+                      contributionsLog: [],
+                    },
+                    reservations: [],
+                    problems: [],
+                    productionLog: [],
+                    treasuryGold: 1500,
+                    lastSimulatedDay: w.day || 1,
+                    lastSimulatedTimeOfDay: w.timeOfDay || 0.16,
+                  },
             guildContracts,
             apiaryReadyDay: w.apiaryReadyDay && typeof w.apiaryReadyDay === 'object' ? w.apiaryReadyDay : {},
             snareTrapReadyDay: w.snareTrapReadyDay && typeof w.snareTrapReadyDay === 'object' ? w.snareTrapReadyDay : {},
@@ -431,52 +474,32 @@ export function createNewWorldSave(name: string, seed?: number): WorldSave {
     mounts: [],
     animals: [],
     signLabels: {},
-    quests: ensureMainQuestActive(
-      [
-        {
-          id: 'q_starter_hearth',
-          title: 'Fortify the Last Ember',
-          giverName: 'Aurelion, Ember Patron',
-          description: 'Build 6 Wooden Palisades around the Hearth before nightfall.',
-          category: 'side',
-          factionId: 'hearthwardens',
-          objectiveType: 'build',
-          targetKey: 'wood_palisade',
-          targetCount: 6,
-          progress: 0,
-          rewardGold: 1800,
-          rewardXp: 85,
-          rewardRep: { faction: 'hearthwardens', amount: 20 },
-          completed: false,
-          claimed: false,
-        },
-        {
-          id: 'q_starter_purge',
-          title: 'Push Back the Mist',
-          giverName: 'Aurelion, Ember Patron',
-          description: 'Slay 5 undead creatures encroaching during the night.',
-          category: 'bounty',
-          factionId: 'guild',
-          objectiveType: 'kill',
-          targetKey: 'any_undead',
-          targetCount: 5,
-          progress: 0,
-          rewardGold: 2400,
-          rewardXp: 120,
-          rewardRep: { faction: 'guild', amount: 25 },
-          completed: false,
-          claimed: false,
-        },
-      ],
-      1,
-      0
-    ),
+    quests: [],
     guildContracts: generateOfflineQuests(1, 1, 4),
     buildings: [],
     interiorMaps: {},
     dungeonMaps: {},
     economyState: {},
     settlementLawState: {},
+    settlementState: {
+      houses: [],
+      storages: [],
+      household: {
+        houseId: null,
+        memberIds: [],
+        pantryItems: [],
+        maxCapacity: 60,
+        silverCopper: 0,
+        dailyFoodConsumed: 0,
+        contributionsLog: [],
+      },
+      reservations: [],
+      problems: [],
+      productionLog: [],
+      treasuryGold: 1500,
+      lastSimulatedDay: 1,
+      lastSimulatedTimeOfDay: 0.16,
+    },
     apiaryReadyDay: {},
     snareTrapReadyDay: {},
     npcRelations: {},

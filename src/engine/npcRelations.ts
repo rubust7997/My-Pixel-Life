@@ -380,6 +380,8 @@ export interface SocialExecutionParams {
   childrenCount?: number;
   hasEnclosedHouse?: boolean;
   hasOwnedBed?: boolean;
+  availableLivingSpace?: boolean;
+  insufficientSpaceReason?: string;
   hasActivePregnancy?: boolean;
   hasPendingAdoption?: boolean;
   rng?: () => number;
@@ -424,6 +426,8 @@ export function executeSocialInteraction(
     childrenCount = 0,
     hasEnclosedHouse = true,
     hasOwnedBed = true,
+    availableLivingSpace = true,
+    insufficientSpaceReason,
     hasActivePregnancy = false,
     hasPendingAdoption = false,
     rng = Math.random,
@@ -796,6 +800,22 @@ export function executeSocialInteraction(
         newStatus: prevStatus,
         mood: 'Practical',
         reply: `Where would we hang our coats after the vows, ${playerName}? Build an enclosed home with a wooden bed (or buy a village house) first!`,
+      };
+    }
+    if (!availableLivingSpace) {
+      return {
+        ok: false,
+        reason:
+          insufficientSpaceReason ??
+          'Your house lacks sufficient living space for your spouse. Expand it or add another bed first.',
+        affinityDelta: 0,
+        romanceDelta: 0,
+        prevStatus,
+        newStatus: prevStatus,
+        mood: 'Practical',
+        reply:
+          insufficientSpaceReason ??
+          `Your house has no free living space for both of us yet, ${playerName}! Expand your house with another bed or build a larger residence first.`,
       };
     }
     relation.married = true;

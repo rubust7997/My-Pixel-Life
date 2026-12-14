@@ -102,6 +102,7 @@ import { WorldAtlasModal } from './components/WorldAtlasModal';
 import { OriginIntroSlideshow } from './components/OriginIntroSlideshow';
 import { ChildCareModal } from './components/ChildCareModal';
 import { SettlementLawsModal } from './components/SettlementLawsModal';
+import { SettlementOverviewModal } from './components/SettlementOverviewModal';
 import { formatSalvageSummary } from './engine/demolition';
 
 type ActiveModal =
@@ -109,6 +110,7 @@ type ActiveModal =
   | 'modular_forge'
   | 'craft'
   | 'garrison'
+  | 'settlement'
   | 'quests'
   | 'pause'
   | 'character'
@@ -374,7 +376,7 @@ export default function App() {
     }
     const rank = getGuildRankLabel(hud.guildPoints ?? 0);
     const regions = hud.discoveredRegions?.length ?? 1;
-    const mainReadyId = hud.activeMainQuest?.completed ? hud.activeMainQuest.id : null;
+    const mainReadyId: string | null = null;
     const trackedReadyId = hud.activeTrackedQuest?.completed ? hud.activeTrackedQuest.id : null;
     const prev = milestoneTrackRef.current;
 
@@ -421,12 +423,9 @@ export default function App() {
         subtitle: 'Fiercer beasts prowl the frontier until dawn',
         tone: 'crimson',
       });
-    } else if (
-      (mainReadyId && mainReadyId !== prev.mainReadyId) ||
-      (trackedReadyId && trackedReadyId !== prev.trackedReadyId)
-    ) {
+    } else if (trackedReadyId && trackedReadyId !== prev.trackedReadyId) {
       sfx.waxStamp();
-      const qTitle = mainReadyId ? hud.activeMainQuest?.title : hud.activeTrackedQuest?.title;
+      const qTitle = hud.activeTrackedQuest?.title;
       triggerMilestoneBanner({
         kicker: 'Commission Fulfilled',
         title: qTitle ?? 'Contract Complete',
@@ -450,7 +449,6 @@ export default function App() {
     hud.guildPoints,
     hud.discoveredRegions,
     hud.weather,
-    hud.activeMainQuest,
     hud.activeTrackedQuest,
     hud.detectedClass,
     hud.heroTitle,
@@ -525,7 +523,7 @@ export default function App() {
       mpRef.current?.disconnect();
       setCoopRoomCode(roomToJoin || null);
       setCoopConnectionError(null);
-      sfx.startMusic('day');
+      sfx.startMusic('day', world.activeRegionId ?? 'heartlands');
 
       const mp = new MultiplayerClient({
         onStatusChange: (connected, code) => {
@@ -915,6 +913,7 @@ export default function App() {
         return;
       }
       if (k === 'g') { setActiveModal('garrison'); return; }
+      if (k === 'o') { setActiveModal('settlement'); return; }
       if (k === 'm') { setActiveModal('quests'); return; }
       if (k === 'i') {
         setCharacterInitialTab('sheet');
@@ -989,9 +988,17 @@ export default function App() {
       simRef.current?.clearInputs();
     };
 
+    const onGlobalMouseUp = (e: MouseEvent) => {
+      const s = simRef.current;
+      if (!s) return;
+      if (e.button === 0) s.mouse.leftDown = false;
+      else if (e.button === 2) s.mouse.rightDown = false;
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
+    window.addEventListener('mouseup', onGlobalMouseUp);
 
     let raf = 0;
     let last = performance.now();
@@ -1014,6 +1021,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('mouseup', onGlobalMouseUp);
     };
   }, [
     screen,
@@ -1036,9 +1044,24 @@ export default function App() {
 
   const handleToggleMusic = () => {
     const activeMood = screen === 'TITLE_MENU' ? 'menu' : sfx.getMusicMood();
-    sfx.startMusic(activeMood === 'menu' && screen !== 'TITLE_MENU' ? 'day' : activeMood);
+    sfx.startMusic(
+      activeMood === 'menu' && screen !== 'TITLE_MENU' ? 'day' : activeMood,
+      simRef.current?.activeRegionId ?? 'heartlands'
+    );
     const enabled = sfx.toggleMusic();
     setMusicEnabled(enabled);
+  };
+
+  const handleNextMusicTrack = () => {
+    const next = sfx.nextMusicTrack();
+    if (simRef.current) {
+      simRef.current.emitHud();
+    }
+    addChronicle(
+      'Bardic Playlist',
+      `Now playing "${next.title}" (${next.index + 1}/${next.total} · ${next.subtitle}).`,
+      'system'
+    );
   };
 
   if (screen === 'TITLE_MENU') {
@@ -1610,6 +1633,7 @@ export default function App() {
             setMuted(sfx.muted);
           }}
           onToggleMusic={handleToggleMusic}
+          onNextMusicTrack={handleNextMusicTrack}
           onToggleMount={() => {
             sim.toggleMount();
             persistCurrentProgress();
@@ -1630,6 +1654,7 @@ export default function App() {
             }
           }}
           onSelectHotbar={(idx) => {
+            sim.mouse.leftDown = false;
             const alreadyActive = sim.activeHotbarIndex === idx;
             sim.activeHotbarIndex = idx;
             const slot = sim.character.hotbar[idx];
@@ -2668,7 +2693,7 @@ export default function App() {
               sim.setDemolishMode(!sim.demolishMode);
             }
           }}
-          onCraft={(id) => craftRecipeById(id)}
+          onCraft={(id, count) => craftRecipeById(id, undefined, count ?? 1)}
           onClose={() => setActiveModal(null)}
         />
       )}
@@ -2725,6 +2750,70 @@ export default function App() {
               persistCurrentProgress();
               setUiRevision((v) => v + 1);
             }
+          }}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* Living Settlement Overview Modal */}
+      {sim && characterView && activeModal === 'settlement' && (
+        <SettlementOverviewModal
+          overview={sim.getSettlementOverview()}
+          playerInventory={characterView.inventory}
+          playerGold={characterView.gold}
+          onAssignWork={(residentId, profession) => {
+            const res = sim.assignSettlementWork(residentId, profession);
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+            return res;
+          }}
+          onAssignHousing={(residentId, houseId) => {
+            const res = sim.assignResidentHousing(residentId, houseId);
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+            return res;
+          }}
+          onSetPlayerHousehold={(houseId) => {
+            const res = sim.designatePlayerHousehold(houseId);
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+            return res;
+          }}
+          onInviteExpedition={(residentId, invited) => {
+            const res = sim.inviteResidentToExpedition(residentId, invited);
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+            return res;
+          }}
+          onDepositStorage={(storageId, itemId, count) => {
+            const res = sim.depositToSettlementStorage(storageId, itemId, count);
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+            return res;
+          }}
+          onWithdrawStorage={(storageId, itemId, count) => {
+            const res = sim.withdrawFromSettlementStorage(storageId, itemId, count);
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+            return res;
+          }}
+          onDepositPantry={(itemId, count) => {
+            const res = sim.depositToHouseholdPantry(itemId, count);
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+            return res;
+          }}
+          onWithdrawPantry={(itemId, count) => {
+            const res = sim.withdrawFromHouseholdPantry(itemId, count);
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+            return res;
+          }}
+          onTradeMerchant={(mode, itemId, count, unitPriceCopper) => {
+            const res = sim.tradeWithSettlementMerchant(mode, itemId, count, unitPriceCopper);
+            persistCurrentProgress();
+            setUiRevision((v) => v + 1);
+            return res;
           }}
           onClose={() => setActiveModal(null)}
         />
@@ -2812,6 +2901,8 @@ export default function App() {
           onToggleMute={handleToggleMute}
           musicEnabled={musicEnabled}
           onToggleMusic={handleToggleMusic}
+          musicTrack={hud.musicTrack}
+          onNextMusicTrack={handleNextMusicTrack}
           onClaimQuest={(qid, choiceId) => {
             const targetQ =
               sim.worldSave.quests.find((x) => x.id === qid) ??
@@ -3069,6 +3160,7 @@ export default function App() {
               if (sim.recruitNpc(npcId)) {
                 sim.emitHud();
                 persistCurrentProgress();
+                setUiRevision((v) => v + 1);
               }
             }}
             onOpenMessenger={() => {
@@ -3142,6 +3234,26 @@ export default function App() {
                 sim.emitHud();
                 setUiRevision((v) => v + 1);
               }
+              return res;
+            }}
+            settlementResident={sim.getResidentForNpc(activeNpc.id)}
+            settlementOverview={sim.getSettlementOverview()}
+            onAssignSettlementWork={(residentId, profession) => {
+              const res = sim.assignSettlementWork(residentId, profession);
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+              return res;
+            }}
+            onAssignSettlementHouse={(residentId, houseId) => {
+              const res = sim.assignResidentHousing(residentId, houseId);
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
+              return res;
+            }}
+            onInviteExpedition={(residentId, invited) => {
+              const res = sim.inviteResidentToExpedition(residentId, invited);
+              persistCurrentProgress();
+              setUiRevision((v) => v + 1);
               return res;
             }}
             onClose={() => setActiveNpc(null)}

@@ -8,12 +8,16 @@ import {
   RotateCcw,
   SkipForward,
   Sparkles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   PixelCornerRivets,
   PixelFiligreeRule,
   PixelWaxSeal,
 } from './MedievalChrome';
+import { sfx } from '../engine/audio';
+import { voiceActing, VoicePlaybackState } from '../engine/voiceActing';
 import introFrameCrossingImg from '../assets/images/intro_scene_crossing_1796718962103.jpg';
 import introFramePatronImg from '../assets/images/intro_scene_patron_1796718962646.jpg';
 import introFrameRebirthImg from '../assets/images/intro_scene_pact_1796718964069.jpg';
@@ -98,6 +102,15 @@ export function OriginIntroSlideshow({
   const [hasFinished, setHasFinished] = useState(false);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [voiceState, setVoiceState] = useState<VoicePlaybackState>(() => voiceActing.getState());
+
+  useEffect(() => {
+    const unsub = voiceActing.subscribe(setVoiceState);
+    return () => {
+      unsub();
+      voiceActing.stop();
+    };
+  }, []);
 
   const fxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const imgLayerRefs = useRef<Array<HTMLDivElement | null>>([null, null, null, null]);
@@ -235,6 +248,25 @@ export function OriginIntroSlideshow({
       img.src = s.imageSrc;
     }
   }, [scenes]);
+
+  // Voice-act chronicle narration on each intro slide when playing
+  useEffect(() => {
+    if (!isPlaying || hasFinished || voiceState.mode === 'off' || sfx.muted) {
+      if (!isPlaying || hasFinished) {
+        voiceActing.stop();
+      }
+      return;
+    }
+    const activeScene = scenes[sceneIdx];
+    if (!activeScene) return;
+    void voiceActing.speakLine({
+      text: `${activeScene.captionLine} ${activeScene.paragraphs.join(' ')}`,
+      speakerName: 'Chronicle Narrator',
+      isNarrator: true,
+      mood: activeScene.accentTone === 'ember' ? 'warm' : 'somber',
+      muted: sfx.muted,
+    });
+  }, [sceneIdx, isPlaying, hasFinished, voiceState.mode, scenes]);
 
   const jumpToScene = useCallback((targetIdx: number, resumePlayback?: boolean) => {
     const clamped = Math.max(0, Math.min(SCENE_DURATIONS.length - 1, targetIdx));
@@ -823,6 +855,22 @@ export function OriginIntroSlideshow({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (voiceState.mode === 'off') {
+                  voiceActing.setMode('auto');
+                } else {
+                  voiceActing.setMode('off');
+                }
+              }}
+              aria-label={voiceState.mode === 'off' ? 'Enable narrator voice' : 'Mute narrator voice'}
+              className="rpg-btn px-2.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {voiceState.mode === 'off' ? <VolumeX size={13} /> : <Volume2 size={13} />}
+              {voiceState.mode === 'off' ? 'Voice Off' : 'Voice'}
+            </button>
+
             <button
               type="button"
               onClick={handleTogglePlay}

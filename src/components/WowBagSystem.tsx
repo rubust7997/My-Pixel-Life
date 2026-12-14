@@ -46,6 +46,7 @@ import {
   isWeaponEquipped,
 } from '../engine/catalog';
 import { ARMOR_CLASS_META, inferArmorPieceClass } from '../engine/modularForge';
+import { SURVIVAL_BUFF_DEFS, TACTICAL_BUFF_ITEM_EFFECTS, TAVERN_BUFF_ITEMS } from '../engine/livingWorld';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
 import { CoinAmount } from './CoinAmount';
@@ -876,6 +877,31 @@ export const WowBagWindows = memo(function WowBagWindows({
             )}
             {tooltipEntry.item && (
               <>
+                {(() => {
+                  const it = tooltipEntry.item!;
+                  const statParts: string[] = [];
+                  if (it.healHp) statParts.push(`${it.healHp > 0 ? '+' : ''}${it.healHp} HP`);
+                  if (it.restoreFood) statParts.push(`+${it.restoreFood} Food`);
+                  if (it.restoreMana) statParts.push(`+${it.restoreMana} Mana`);
+                  if (it.restoreStamina) statParts.push(`+${it.restoreStamina} Stam`);
+                  if (it.restoreWarmth) statParts.push(`+${it.restoreWarmth} Warmth`);
+                  const buffs = TACTICAL_BUFF_ITEM_EFFECTS[it.id];
+                  const buffSummary = buffs?.length
+                    ? buffs.map((id) => `${SURVIVAL_BUFF_DEFS[id].label}: ${SURVIVAL_BUFF_DEFS[id].summary}`).join(' · ')
+                    : TAVERN_BUFF_ITEMS.has(it.id)
+                      ? `${SURVIVAL_BUFF_DEFS.tavern_revelry.label}: ${SURVIVAL_BUFF_DEFS.tavern_revelry.summary}`
+                      : null;
+                  return (
+                    <>
+                      {statParts.length > 0 && (
+                        <div className="text-[10px] text-[#96e3ab]">{statParts.join(' · ')}</div>
+                      )}
+                      {buffSummary && (
+                        <div className="text-[10px] text-[#f2cf78] leading-snug">Buff: {buffSummary}</div>
+                      )}
+                    </>
+                  );
+                })()}
                 {tooltipEntry.item.quality && (
                   <div className="flex justify-between">
                     <span className="text-[#a89275]">Quality</span>

@@ -12,10 +12,11 @@ import {
   Sparkles,
   Trash2,
   X,
+  SkipForward,
 } from 'lucide-react';
 import { CharacterSave, ChronicleEntry, HotbarSlot } from '../types/game';
 import { HudSnapshot } from '../engine/simulation';
-import { getGuildRankLabel, MOUNTS, ANIMAL_SKILLS } from '../engine/catalog';
+import { getGuildRankLabel, ITEM_CATALOG, MOUNTS, ANIMAL_SKILLS } from '../engine/catalog';
 import {
   CLASS_SKILL_BY_ID,
   getSkillCooldownForRank,
@@ -23,6 +24,7 @@ import {
   getTalentRank,
 } from '../engine/classSkillTrees';
 import { FACTION_DETAILS, getAnimalFactionStanding } from '../engine/isekaiSaga';
+import { SURVIVAL_BUFF_DEFS, TACTICAL_BUFF_ITEM_EFFECTS, TAVERN_BUFF_ITEMS } from '../engine/livingWorld';
 import { formatCurrency } from '../engine/currency';
 import { HeraldicCrestPreview } from './HeraldicCrestPreview';
 import { LayeredHeroIcon, PixelCanvasIcon } from './PixelCanvasIcon';
@@ -54,6 +56,7 @@ interface GameHUDProps {
   getMinimapSnapshot: () => MinimapSnapshot | null;
   onToggleMute: () => void;
   onToggleMusic: () => void;
+  onNextMusicTrack?: () => void;
   onToggleMount: () => void;
   onQuickProvision: () => void;
   onForage?: () => void;
@@ -66,6 +69,7 @@ interface GameHUDProps {
     modal:
       | 'craft'
       | 'garrison'
+      | 'settlement'
       | 'quests'
       | 'pause'
       | 'character'
@@ -103,6 +107,7 @@ export function GameHUD({
   getMinimapSnapshot,
   onToggleMute,
   onToggleMusic,
+  onNextMusicTrack,
   onToggleMount,
   onQuickProvision,
   onForage,
@@ -121,6 +126,101 @@ export function GameHUD({
 }: GameHUDProps) {
   const [chatText, setChatText] = useState('');
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null);
+  const [hoveredHotbarIdx, setHoveredHotbarIdx] = useState<number | null>(null);
+
+  const describeHotbarSlot = (
+    slot: HotbarSlot,
+    slotIndex: number
+  ): { title: string; meta: string; detail?: string; hint: string } | null => {
+    if (!slot) return null;
+    const keyNum = slotIndex + 1;
+    if (slot.kind === 'weapon') {
+      const w = character.weapons.find((x) => x.id === slot.refId);
+      if (!w) return null;
+      const dur =
+        typeof w.durability === 'number' && typeof w.maxDurability === 'number'
+          ? ` · Dur ${w.durability}/${w.maxDurability}`
+          : '';
+      return {
+        title: w.name,
+        meta: `[${keyNum}] ${w.damage} DMG · ${w.speed.toFixed(1)} Spd · ${w.kind}${dur}`,
+        hint: w.kind === 'bow' || w.kind === 'crossbow' ? 'Left-Click to shoot' : 'Left-Click to strike · Hold for combo',
+      };
+    }
+    if (slot.kind === 'spell') {
+      const sp = character.spells.find((x) => x.id === slot.refId);
+      if (!sp) return null;
+      return {
+        title: sp.name,
+        meta: `[${keyNum}] ${sp.damage} DMG · ${sp.manaCost} Mana · ${sp.element} ${sp.delivery}`,
+        hint: 'Left-Click to weave spell',
+      };
+    }
+    if (slot.kind === 'shield') {
+      const sh = character.shields.find((x) => x.id === slot.refId);
+      if (!sh) return null;
+      return {
+        title: sh.name,
+        meta: `[${keyNum}] ${Math.round(sh.blockMitigation * 100)}% Block · +${sh.armorBonus} Def · ${Math.round(sh.parryWindow * 1000)}ms Parry`,
+        hint: 'Hold Right-Click or [F] to Guard / Perfect Parry',
+      };
+    }
+    if (slot.kind === 'class_skill') {
+      const def = CLASS_SKILL_BY_ID[slot.skillId];
+      if (!def) return null;
+      const rank = Math.max(1, getTalentRank(character, slot.skillId));
+      const cost = getSkillResourceCost(def);
+      const maxCd = getSkillCooldownForRank(def, rank);
+      const cd = hud.classSkillCooldowns?.[slot.skillId] ?? 0;
+      return {
+        title: def.name,
+        meta: `[${keyNum}] Rank ${rank}/${def.maxRank}${cost > 0 ? ` · ${cost} ${def.resource === 'mana' ? 'Mana' : 'Stam'}` : ''}${maxCd > 0 ? ` · ${maxCd}s CD` : ''}${cd > 0 ? ` (${cd.toFixed(1)}s left)` : ''}`,
+        detail: def.describeRank(rank),
+        hint: 'Press key twice or Left-Click to cast',
+      };
+    }
+    if (slot.kind === 'animal_skill') {
+      const sk = ANIMAL_SKILLS[slot.skillId];
+      if (!sk) return null;
+      const cd = hud.animalSkillCooldowns?.[slot.skillId] ?? 0;
+      return {
+        title: sk.name,
+        meta: `[${keyNum}] ${sk.staminaCost} Stamina · ${sk.cooldownSec}s CD${cd > 0 ? ` (${cd.toFixed(1)}s left)` : ''}`,
+        detail: sk.summary,
+        hint: 'Left-Click to unleash instinct',
+      };
+    }
+    const invItem = character.inventory.find((i) => i.id === slot.itemId);
+    const catalogItem = ITEM_CATALOG[slot.itemId];
+    const item = invItem ?? (catalogItem ? { ...catalogItem, count: 0 } : undefined);
+    if (!item) return null;
+    const stats: string[] = [];
+    if (item.healHp) stats.push(`${item.healHp > 0 ? '+' : ''}${item.healHp} HP`);
+    if (item.restoreFood) stats.push(`+${item.restoreFood} Food`);
+    if (item.restoreMana) stats.push(`+${item.restoreMana} Mana`);
+    if (item.restoreStamina) stats.push(`+${item.restoreStamina} Stam`);
+    if (item.restoreWarmth) stats.push(`+${item.restoreWarmth} Warmth`);
+    if (invItem?.perishDays) stats.push(`Fresh ${Math.round(invItem.freshness ?? 100)}%`);
+    const buffs = TACTICAL_BUFF_ITEM_EFFECTS[item.id];
+    const buffNote = buffs?.length
+      ? buffs.map((id) => `${SURVIVAL_BUFF_DEFS[id].label}: ${SURVIVAL_BUFF_DEFS[id].summary}`).join(' · ')
+      : TAVERN_BUFF_ITEMS.has(item.id)
+        ? `${SURVIVAL_BUFF_DEFS.tavern_revelry.label}: ${SURVIVAL_BUFF_DEFS.tavern_revelry.summary}`
+        : undefined;
+    return {
+      title: `${item.name}${invItem ? ` ×${invItem.count}` : ' (Empty)'}`,
+      meta: `[${keyNum}] ${stats.length > 0 ? stats.join(' · ') : item.category}`,
+      detail: buffNote ?? item.description,
+      hint:
+        item.category === 'consumable'
+          ? 'Left-Click while selected to consume / apply'
+          : item.tileToPlace
+            ? 'Left-Click ground tile to place'
+            : item.cropToPlant
+              ? 'Left-Click tilled soil to plant'
+              : 'Left-Click target to use tool',
+    };
+  };
 
   const renderSlotContent = (slot: HotbarSlot) => {
     if (!slot) return <span className="text-[10px] text-[#4f4234]/70 font-mono-tabular">·</span>;
@@ -145,10 +245,7 @@ export function GameHUD({
       const cd = hud.animalSkillCooldowns?.[slot.skillId] ?? 0;
       const shortName = sk.name.split(' ')[1] ?? sk.name;
       return (
-        <div
-          className="relative flex flex-col items-center justify-center w-full h-full px-0.5 text-center"
-          title={`${sk.name} (${sk.staminaCost} Stm · ${sk.cooldownSec}s CD): ${sk.summary}`}
-        >
+        <div className="relative flex flex-col items-center justify-center w-full h-full px-0.5 text-center">
           <span className="text-[9px] font-display font-bold leading-tight text-[#86e09c] truncate max-w-[44px]">
             {shortName}
           </span>
@@ -173,10 +270,7 @@ export function GameHUD({
       const costTag =
         cost > 0 ? `${cost}${def.resource === 'mana' ? 'm' : 's'}` : '';
       return (
-        <div
-          className="relative flex items-center justify-center w-full h-full"
-          title={`${def.name} (Rank ${rank}/${def.maxRank}${cost > 0 ? ` · ${cost} ${def.resource === 'mana' ? 'Mana' : 'Stamina'}` : ''}${maxCd > 0 ? ` · ${maxCd}s CD` : ''}): ${def.describeRank(Math.max(1, rank))} — Press key twice or Left-Click to cast.`}
-        >
+        <div className="relative flex items-center justify-center w-full h-full">
           <PixelCanvasIcon grid={def.sprite} size={28} />
           {def.isCapstone && (
             <span
@@ -449,39 +543,39 @@ export function GameHUD({
             {/* Compact Etched Food & Warmth Bars */}
             <div className="grid grid-cols-2 gap-2 text-[10px] font-mono-tabular">
               <div className="flex items-center gap-1.5">
-                <span className={hud.hunger < 25 ? 'text-[#f07167] font-semibold' : 'text-[#cbb692]'}>Food</span>
+                <span className={hud.hunger < 20 ? 'text-[#f07167] font-semibold' : 'text-[#cbb692]'}>Food</span>
                 <div className="flex-1 h-2 bg-[#0c0907] border border-[#4a3925] overflow-hidden">
                   <div
                     className="h-full"
                     style={{
                       width: `${foodPct}%`,
                       background:
-                        hud.hunger < 25
+                        hud.hunger < 20
                           ? 'linear-gradient(180deg, #e05347 0%, #8f1d18 100%)'
                           : 'linear-gradient(180deg, #d69d46 0%, #8a591e 100%)',
                     }}
                   />
                 </div>
-                <span className={hud.hunger < 25 ? 'text-[#f07167] font-semibold' : 'text-[#e5d9c3]'}>
-                  {hud.hunger}%
+                <span className={hud.hunger < 20 ? 'text-[#f07167] font-semibold' : 'text-[#e5d9c3]'}>
+                  {hud.hunger}%{hud.hunger < 20 ? ' Low' : ''}
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className={hud.warmth < 25 ? 'text-[#89cff0] font-semibold' : 'text-[#cbb692]'}>Warm</span>
+                <span className={hud.warmth < 20 ? 'text-[#89cff0] font-semibold' : 'text-[#cbb692]'}>Warm</span>
                 <div className="flex-1 h-2 bg-[#0c0907] border border-[#4a3925] overflow-hidden">
                   <div
                     className="h-full"
                     style={{
                       width: `${warmthPct}%`,
                       background:
-                        hud.warmth < 25
+                        hud.warmth < 20
                           ? 'linear-gradient(180deg, #6bbce6 0%, #26648c 100%)'
                           : 'linear-gradient(180deg, #d96b38 0%, #8a3416 100%)',
                     }}
                   />
                 </div>
-                <span className={hud.warmth < 25 ? 'text-[#89cff0] font-semibold' : 'text-[#e5d9c3]'}>
-                  {hud.warmth}%
+                <span className={hud.warmth < 20 ? 'text-[#89cff0] font-semibold' : 'text-[#e5d9c3]'}>
+                  {hud.warmth}%{hud.warmth < 20 ? ' Cold' : ''}
                 </span>
               </div>
             </div>
@@ -640,11 +734,13 @@ export function GameHUD({
                     key={buff.id}
                     title={`${buff.label}: ${buff.summary}`}
                     className={`rpg-inset px-1.5 py-0.5 text-[10px] font-mono-tabular leading-none ${
-                      buff.id === 'well_rested'
+                      buff.id === 'well_rested' || buff.id === 'arcane_surge'
                         ? 'text-[#9bd4f5] border-[#3d6480]'
-                        : buff.id === 'tavern_revelry'
+                        : buff.id === 'tavern_revelry' || buff.id === 'honed_edge'
                           ? 'text-[#f2cf78] border-[#785c2d]'
-                          : 'text-[#f09b63] border-[#7a4526]'
+                          : buff.id === 'ironbark_ward' || buff.id === 'hunters_focus'
+                            ? 'text-[#92e6a8] border-[#3d7a4f]'
+                            : 'text-[#f09b63] border-[#7a4526]'
                     }`}
                   >
                     {buff.label} {formatCountdown(buff.remainingSec)}
@@ -665,28 +761,7 @@ export function GameHUD({
           </div>
         </div>
 
-        {/* Subtle Clickable Main Saga & Tracked Commission Strip */}
-        {hud.activeMainQuest && (
-          <button
-            type="button"
-            onClick={() => onOpenModal('quests')}
-            title="Open Chronicle & Saga Tome (M)"
-            className="pointer-events-auto rpg-hud-plate px-2.5 py-1 flex items-center gap-2 text-[11px] max-w-full cursor-pointer hover:border-[#cfa15a] transition-colors"
-          >
-            <PixelHudIcon name="scroll" size={13} className="shrink-0" />
-            <span className="font-display font-semibold text-[#f3e3be] truncate">
-              {hud.activeMainQuest.title}
-            </span>
-            <span className="text-[#6e5a42] shrink-0" aria-hidden="true">·</span>
-            {hud.activeMainQuest.completed ? (
-              <span className="font-mono-tabular font-bold text-[#f5d472] shrink-0">Ready!</span>
-            ) : (
-              <span className="font-mono-tabular text-[#cbb692] shrink-0">
-                {hud.activeMainQuest.progress}/{hud.activeMainQuest.targetCount}
-              </span>
-            )}
-          </button>
-        )}
+        {/* Subtle Tracked Commission Strip (NPC quests & guild commissions only) */}
         {hud.activeTrackedQuest && (
           <button
             type="button"
@@ -834,7 +909,19 @@ export function GameHUD({
               <button
                 type="button"
                 onClick={onToggleMusic}
-                title={musicEnabled ? 'Mute Music' : 'Enable Music'}
+                onContextMenu={(e) => {
+                  if (onNextMusicTrack && musicEnabled) {
+                    e.preventDefault();
+                    onNextMusicTrack();
+                  }
+                }}
+                title={
+                  hud.musicTrack
+                    ? `${hud.musicTrack.title} (${hud.musicTrack.index + 1}/${hud.musicTrack.total} · ${hud.musicTrack.subtitle}) — ${musicEnabled ? 'Click to Mute · Right-Click for Next Track' : 'Click to Enable Music'}`
+                    : musicEnabled
+                      ? 'Mute Music'
+                      : 'Enable Music'
+                }
                 aria-label={musicEnabled ? 'Mute Music' : 'Enable Music'}
                 className={`rpg-btn w-9 h-9 flex items-center justify-center cursor-pointer ${
                   musicEnabled ? 'opacity-100' : 'opacity-45'
@@ -842,6 +929,17 @@ export function GameHUD({
               >
                 <PixelHudIcon name="music" size={18} />
               </button>
+              {onNextMusicTrack && musicEnabled && hud.musicTrack && hud.musicTrack.total > 1 && (
+                <button
+                  type="button"
+                  onClick={onNextMusicTrack}
+                  title={`Next Song (${hud.musicTrack.title} · ${hud.musicTrack.index + 1}/${hud.musicTrack.total})`}
+                  aria-label="Next Music Track"
+                  className="rpg-btn w-7 h-9 flex items-center justify-center cursor-pointer text-[#e6c989] hover:text-[#fff1c7]"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onToggleMute}
@@ -942,7 +1040,7 @@ export function GameHUD({
         </div>
 
         {/* Bottom-Center: Interaction Placard + Diablo Life Orb / Reliquary Bar / Mana Orb */}
-        <div className="pointer-events-auto mx-auto flex flex-col items-center gap-1.5 max-w-full">
+        <div className="relative pointer-events-auto mx-auto flex flex-col items-center gap-1.5 max-w-full">
           {hud.timedAction && (() => {
             const ta = hud.timedAction;
             const pct = ta.duration > 0 ? Math.min(100, Math.max(0, (ta.elapsed / ta.duration) * 100)) : 100;
@@ -1038,6 +1136,43 @@ export function GameHUD({
             </div>
           )}
 
+          {!hud.isDead &&
+            (hud.hp < hud.maxHp * 0.3 || hud.hunger < 20 || hud.warmth < 20) && (
+              <button
+                type="button"
+                onClick={onQuickProvision}
+                className="rpg-hud-plate border-[#9e3c34] bg-[#24100e]/95 px-3.5 py-1 text-[11px] font-mono-tabular text-[#ffd9d2] hover:border-[#f07167] flex items-center gap-2 cursor-pointer"
+              >
+                <span className="font-semibold text-[#ff9f94]">
+                  {hud.hp < hud.maxHp * 0.3
+                    ? `Low Life (${Math.round(hud.hp)}/${hud.maxHp})`
+                    : hud.hunger < 20
+                      ? `Hungry (${hud.hunger}%)`
+                      : `Freezing (${hud.warmth}%)`}
+                </span>
+                <span className="text-[#8d7657]" aria-hidden="true">·</span>
+                <span className="text-[#96e3ab] font-semibold">Press [Q] Remedy</span>
+              </button>
+            )}
+          {hoveredHotbarIdx !== null && (() => {
+            const info = describeHotbarSlot(character.hotbar[hoveredHotbarIdx] ?? null, hoveredHotbarIdx);
+            if (!info) return null;
+            return (
+              <div className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-40 w-[min(360px,calc(100vw-32px))]">
+                <div className="rpg-hud-plate border-[#8f6c37] px-3 py-1.5 w-full text-left space-y-0.5 shadow-[0_8px_22px_rgba(0,0,0,0.85)]">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-display text-xs font-bold text-[#f5e7c6] truncate">{info.title}</span>
+                    <span className="text-[10px] font-mono-tabular text-[#f0cf7b] shrink-0">{info.meta}</span>
+                  </div>
+                  {info.detail && (
+                    <p className="text-[10px] text-[#cbb692] leading-snug line-clamp-2">{info.detail}</p>
+                  )}
+                  <div className="text-[10px] font-mono-tabular text-[#86e09c]">{info.hint}</div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Flanking Pixel Glass Orbs + Center Forged-Iron Reliquary */}
           <div className="flex items-end justify-center gap-0">
             {/* Crimson Life Globe (Left) */}
@@ -1097,7 +1232,10 @@ export function GameHUD({
               </div>
 
               {/* 9 Forged-Iron Hotbar Sockets (accepts drops from WoW bags) */}
-              <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto max-w-[calc(100vw-150px)] sm:max-w-none">
+              <div
+                onMouseLeave={() => setHoveredHotbarIdx(null)}
+                className="flex items-center gap-1 sm:gap-1.5 p-1 -m-1 overflow-x-auto sm:overflow-visible max-w-[calc(100vw-150px)] sm:max-w-none"
+              >
                 {character.hotbar.map((slot, idx) => {
                   const active = hud.activeHotbarIndex === idx;
                   const dragTarget = dragOverSlot === idx;
@@ -1105,7 +1243,11 @@ export function GameHUD({
                     <button
                       key={idx}
                       type="button"
+                      tabIndex={-1}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => onSelectHotbar(idx)}
+                      onMouseEnter={() => setHoveredHotbarIdx(idx)}
+                      onMouseLeave={() => setHoveredHotbarIdx((prev) => (prev === idx ? null : prev))}
                       onDragOver={(e) => {
                         if (onDropHotbar && e.dataTransfer.types.includes(HOTBAR_DRAG_MIME)) {
                           e.preventDefault();
@@ -1129,7 +1271,7 @@ export function GameHUD({
                           // ignore malformed drag payload
                         }
                       }}
-                      className={`relative w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center shrink-0 cursor-pointer ${
+                      className={`relative w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center shrink-0 cursor-pointer select-none focus:outline-none ${
                         dragTarget
                           ? 'rpg-slot-active ring-1 ring-[#86e09c]'
                           : active
@@ -1246,6 +1388,15 @@ export function GameHUD({
                 >
                   <PixelHudIcon name="garrison" size={14} />
                   <span>Garrison (G)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenModal('settlement')}
+                  title="Open Living Settlement Overview, Housing, Storage & Economy (O)"
+                  className="rpg-btn inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-[#f2cf78] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Home className="w-3.5 h-3.5 shrink-0" />
+                  <span>Settlement (O)</span>
                 </button>
                 <button
                   type="button"

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Flame, Hammer, Palette, CircleDot, Lock, Wrench, FlaskConical, Utensils, Minus, Plus, Recycle, Trash2 } from 'lucide-react';
+import { X, Flame, Hammer, Palette, CircleDot, Lock, Wrench, FlaskConical, Utensils, Minus, Plus, Recycle, Trash2, Search } from 'lucide-react';
 import { CharacterSave, WorkstationKind } from '../types/game';
 import {
   CRAFTING_RECIPES,
@@ -16,6 +16,7 @@ import {
 } from '../engine/catalog';
 import { getRecipeCraftDurationMs, getStationProcessLabel } from '../engine/craftingTiming';
 import { BLUEPRINT_DEFS, computeGearSalvageYield } from '../engine/economy';
+import { SURVIVAL_BUFF_DEFS, TACTICAL_BUFF_ITEM_EFFECTS, TAVERN_BUFF_ITEMS } from '../engine/livingWorld';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
 import { StudioEditTarget } from './PixelStudioModal';
@@ -196,6 +197,7 @@ export function WorkstationModal({
   const [selectedSalvageKey, setSelectedSalvageKey] = useState<string | null>(null);
   const [batchQty, setBatchQty] = useState<number>(1);
   const [subFilter, setSubFilter] = useState<string>('all');
+  const [search, setSearch] = useState('');
   const [activeTask, setActiveTask] = useState<{
     recipeId: string;
     qty: number;
@@ -265,8 +267,28 @@ export function WorkstationModal({
     [recipeStation]
   );
 
+  const readyCount = useMemo(
+    () =>
+      allStationRecipes.filter((rec) => {
+        const hasBp = !rec.requiredBlueprint || (character.knownBlueprints ?? []).includes(rec.requiredBlueprint);
+        const discovered = isRecipeDiscovered(character, rec.id);
+        return hasBp && discovered && rec.ingredients.every((ing) => countOf(ing.id) >= ing.count);
+      }).length,
+    [allStationRecipes, character]
+  );
+
   const filteredRecipes = useMemo(() => {
+    const q = search.trim().toLowerCase();
     const base = allStationRecipes.filter((rec) => {
+      if (q) {
+        const out = ITEM_CATALOG[rec.outputId];
+        const name = (rec.outputArmor?.name ?? out?.name ?? rec.outputId).toLowerCase();
+        const desc = (out?.description ?? '').toLowerCase();
+        const ingMatch = rec.ingredients.some((ing) =>
+          (ITEM_CATALOG[ing.id]?.name ?? ing.id).toLowerCase().includes(q)
+        );
+        if (!name.includes(q) && !desc.includes(q) && !ingMatch) return false;
+      }
       if (subFilter === 'all') return true;
       if (subFilter === 'ready') {
         const hasBp = !rec.requiredBlueprint || (character.knownBlueprints ?? []).includes(rec.requiredBlueprint);
@@ -291,7 +313,7 @@ export function WorkstationModal({
       if (aDisc !== bDisc) return aDisc ? -1 : 1;
       return 0;
     });
-  }, [allStationRecipes, character, stationKey, subFilter]);
+  }, [allStationRecipes, character, stationKey, subFilter, search]);
 
   const activeRecipe = useMemo(() => {
     if (selectedRecipeId && filteredRecipes.some((r) => r.id === selectedRecipeId)) {
@@ -474,14 +496,14 @@ export function WorkstationModal({
     stationKey === 'carpenter_bench'
       ? [
           { id: 'all', label: 'All' },
-          { id: 'ready', label: 'Ready' },
+          { id: 'ready', label: `Ready (${readyCount})` },
           { id: 'timber', label: 'Timber & Doors' },
           { id: 'furniture', label: 'Furnishings' },
         ]
       : stationKey === 'campfire' || stationKey === 'hearth'
         ? [
             { id: 'all', label: 'All' },
-            { id: 'ready', label: 'Ready' },
+            { id: 'ready', label: `Ready (${readyCount})` },
             { id: 'roast', label: 'Roast & Sear' },
             { id: 'stew', label: 'Stews & Broths' },
             { id: 'remedy', label: 'Balms' },
@@ -489,14 +511,48 @@ export function WorkstationModal({
         : stationKey === 'bakery_oven'
           ? [
               { id: 'all', label: 'All Baked Goods' },
-              { id: 'ready', label: 'Ready in Pack' },
+              { id: 'ready', label: `Ready (${readyCount})` },
               { id: 'loaves', label: 'Loaves & Flatbread' },
               { id: 'pastries', label: 'Tarts & Meat Pies' },
             ]
           : [
               { id: 'all', label: 'All Options' },
-              { id: 'ready', label: 'Ready in Pack' },
+              { id: 'ready', label: `Ready (${readyCount})` },
             ];
+
+  const startActiveRecipeCraft = () => {
+    if (!activeRecipe || !canCraftBatch || activeTask) return;
+    const out = ITEM_CATALOG[activeRecipe.outputId];
+    const displayName = activeRecipe.outputArmor?.name ?? out?.name ?? activeRecipe.outputId;
+    const totalOut = activeRecipe.outputCount * effectiveQty;
+    const durationMs = getRecipeCraftDurationMs(activeRecipe, effectiveQty);
+    const now = Date.now();
+    setMsg(null);
+    setActiveTask({
+      recipeId: activeRecipe.id,
+      qty: effectiveQty,
+      displayName,
+      totalOut,
+      processLabel: getStationProcessLabel(activeRecipe.station, displayName, effectiveQty),
+      durationMs,
+      startedAt: now,
+      now,
+    });
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (!salvageMode && stationKey !== 'anvil' && canCraftBatch && !activeTask) {
+        e.preventDefault();
+        startActiveRecipeCraft();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
@@ -651,26 +707,38 @@ export function WorkstationModal({
           </div>
         )}
 
-        {/* Filter Bar (for recipe stations) */}
+        {/* Filter Bar + Search (for recipe stations) */}
         {!salvageMode && stationKey !== 'anvil' && allStationRecipes.length > 0 && (
-          <div className="px-5 py-2 rpg-tex-stone border-b border-[#4a3925] flex flex-wrap items-center gap-1.5 shrink-0">
-            {filterTabs.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  setSubFilter(t.id);
-                  setBatchQty(1);
-                }}
-                className={`px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  subFilter === t.id
-                    ? 'bg-[#362617] text-[#f5d88f] border border-[#b89152]'
-                    : 'bg-[#17120e] text-[#a89275] border border-[#3a2d1e] hover:text-[#f2e6cf] hover:border-[#6e5433]'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
+          <div className="px-5 py-2 rpg-tex-stone border-b border-[#4a3925] flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {filterTabs.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    setSubFilter(t.id);
+                    setBatchQty(1);
+                  }}
+                  className={`px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    subFilter === t.id
+                      ? 'bg-[#362617] text-[#f5d88f] border border-[#b89152]'
+                      : 'bg-[#17120e] text-[#a89275] border border-[#3a2d1e] hover:text-[#f2e6cf] hover:border-[#6e5433]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <div className="relative w-full sm:w-52">
+              <Search className="w-3.5 h-3.5 text-[#8c785c] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter recipes..."
+                className="w-full bg-[#0e0a07] border border-[#3a2d1e] focus:border-[#b89152] outline-none pl-7 pr-2.5 py-1 text-xs text-[#f5ead4] placeholder:text-[#78664e]"
+              />
+            </div>
           </div>
         )}
 
@@ -1048,6 +1116,29 @@ export function WorkstationModal({
                           <p className="text-xs text-[#d6c8b0] leading-relaxed">{out.description}</p>
                         )}
 
+                        {(() => {
+                          const statBits: string[] = [];
+                          if (out?.healHp) statBits.push(`${out.healHp > 0 ? '+' : ''}${out.healHp} HP`);
+                          if (out?.restoreFood) statBits.push(`+${out.restoreFood} Food`);
+                          if (out?.restoreMana) statBits.push(`+${out.restoreMana} Mana`);
+                          if (out?.restoreStamina) statBits.push(`+${out.restoreStamina} Stam`);
+                          if (out?.restoreWarmth) statBits.push(`+${out.restoreWarmth} Warmth`);
+                          if (out?.perishDays) statBits.push(`Keeps ${out.perishDays}d`);
+                          const buffs = TACTICAL_BUFF_ITEM_EFFECTS[activeRecipe.outputId];
+                          const buffLine = buffs?.length
+                            ? buffs.map((id) => `${SURVIVAL_BUFF_DEFS[id].label} (${SURVIVAL_BUFF_DEFS[id].summary})`).join(' · ')
+                            : TAVERN_BUFF_ITEMS.has(activeRecipe.outputId)
+                              ? `${SURVIVAL_BUFF_DEFS.tavern_revelry.label} (${SURVIVAL_BUFF_DEFS.tavern_revelry.summary})`
+                              : null;
+                          if (statBits.length === 0 && !buffLine) return null;
+                          return (
+                            <div className="space-y-1 text-[11px] font-mono-tabular">
+                              {statBits.length > 0 && <div className="text-[#96e3ab]">{statBits.join(' · ')}</div>}
+                              {buffLine && <div className="text-[#f0cf7b]">Grants {buffLine}</div>}
+                            </div>
+                          );
+                        })()}
+
                         {!activeIsDiscovered && (
                           <div className="flex items-center gap-2 text-xs text-[#f0cf7b] bg-[#291e11] border border-[#7a5a2c] px-3 py-2">
                             <Lock className="w-3.5 h-3.5 shrink-0" />
@@ -1190,21 +1281,7 @@ export function WorkstationModal({
                         <button
                           type="button"
                           disabled={!canCraftBatch || Boolean(activeTask)}
-                          onClick={() => {
-                            const durationMs = getRecipeCraftDurationMs(activeRecipe, effectiveQty);
-                            const now = Date.now();
-                            setMsg(null);
-                            setActiveTask({
-                              recipeId: activeRecipe.id,
-                              qty: effectiveQty,
-                              displayName,
-                              totalOut,
-                              processLabel: getStationProcessLabel(activeRecipe.station, displayName, effectiveQty),
-                              durationMs,
-                              startedAt: now,
-                              now,
-                            });
-                          }}
+                          onClick={startActiveRecipeCraft}
                           className="rpg-btn-gold w-full py-2.5 px-4 text-xs font-display tracking-wide whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
                         >
                           {activeTask

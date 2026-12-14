@@ -23,6 +23,13 @@ export interface SurvivalBuffDef {
   maxHpBonus: number;
   mightBonus: number;
   arcanaBonus: number;
+  agilityBonus: number;
+  defenseBonus: number;
+  speedBonus: number;
+  weaponDamageMultBonus: number;
+  critChanceBonus: number;
+  damageTakenMult: number;
+  spellManaCostMult: number;
   hpRegenPerSec: number;
 }
 
@@ -40,6 +47,13 @@ export const SURVIVAL_BUFF_DEFS: Record<SurvivalBuffId, SurvivalBuffDef> = {
     maxHpBonus: 15,
     mightBonus: 0,
     arcanaBonus: 0,
+    agilityBonus: 0,
+    defenseBonus: 0,
+    speedBonus: 0,
+    weaponDamageMultBonus: 0,
+    critChanceBonus: 0,
+    damageTakenMult: 1,
+    spellManaCostMult: 1,
     hpRegenPerSec: 0,
   },
   hearth_warmth: {
@@ -55,6 +69,13 @@ export const SURVIVAL_BUFF_DEFS: Record<SurvivalBuffId, SurvivalBuffDef> = {
     maxHpBonus: 0,
     mightBonus: 0,
     arcanaBonus: 0,
+    agilityBonus: 0,
+    defenseBonus: 0,
+    speedBonus: 0,
+    weaponDamageMultBonus: 0,
+    critChanceBonus: 0,
+    damageTakenMult: 1,
+    spellManaCostMult: 1,
     hpRegenPerSec: 0.75,
   },
   tavern_revelry: {
@@ -70,6 +91,101 @@ export const SURVIVAL_BUFF_DEFS: Record<SurvivalBuffId, SurvivalBuffDef> = {
     maxHpBonus: 0,
     mightBonus: 3,
     arcanaBonus: 2,
+    agilityBonus: 0,
+    defenseBonus: 0,
+    speedBonus: 0,
+    weaponDamageMultBonus: 0,
+    critChanceBonus: 0,
+    damageTakenMult: 1,
+    spellManaCostMult: 1,
+    hpRegenPerSec: 0,
+  },
+  honed_edge: {
+    id: 'honed_edge',
+    label: 'Honed Edge',
+    shortLabel: 'Honed',
+    summary: '+18% Weapon Damage, +6% Crit Chance from tempered edge or blade oil',
+    defaultDurationSec: 180,
+    xpMultBonus: 0,
+    regenMultBonus: 0,
+    hungerDrainMult: 1,
+    coldResistBonus: 0,
+    maxHpBonus: 0,
+    mightBonus: 2,
+    arcanaBonus: 0,
+    agilityBonus: 0,
+    defenseBonus: 0,
+    speedBonus: 0,
+    weaponDamageMultBonus: 0.18,
+    critChanceBonus: 0.06,
+    damageTakenMult: 1,
+    spellManaCostMult: 1,
+    hpRegenPerSec: 0,
+  },
+  ironbark_ward: {
+    id: 'ironbark_ward',
+    label: 'Ironbark Ward',
+    shortLabel: 'Ward',
+    summary: '+10 Defense, +15 Max HP, -12% Incoming Damage',
+    defaultDurationSec: 180,
+    xpMultBonus: 0,
+    regenMultBonus: 0,
+    hungerDrainMult: 1,
+    coldResistBonus: 6,
+    maxHpBonus: 15,
+    mightBonus: 0,
+    arcanaBonus: 0,
+    agilityBonus: 0,
+    defenseBonus: 10,
+    speedBonus: 0,
+    weaponDamageMultBonus: 0,
+    critChanceBonus: 0,
+    damageTakenMult: 0.88,
+    spellManaCostMult: 1,
+    hpRegenPerSec: 0,
+  },
+  arcane_surge: {
+    id: 'arcane_surge',
+    label: 'Arcane Clarity',
+    shortLabel: 'Clarity',
+    summary: '+6 Arcana, +25% Mana & Stamina Regen, -15% Spell Mana Cost',
+    defaultDurationSec: 180,
+    xpMultBonus: 0.05,
+    regenMultBonus: 0.25,
+    hungerDrainMult: 1,
+    coldResistBonus: 0,
+    maxHpBonus: 0,
+    mightBonus: 0,
+    arcanaBonus: 6,
+    agilityBonus: 0,
+    defenseBonus: 0,
+    speedBonus: 0,
+    weaponDamageMultBonus: 0,
+    critChanceBonus: 0.04,
+    damageTakenMult: 1,
+    spellManaCostMult: 0.85,
+    hpRegenPerSec: 0,
+  },
+  hunters_focus: {
+    id: 'hunters_focus',
+    label: "Ranger's Stride",
+    shortLabel: 'Stride',
+    summary: '+3 Agility, +14 Move Speed, +18% Stamina Regen, +6 Cold Resist',
+    defaultDurationSec: 180,
+    xpMultBonus: 0,
+    regenMultBonus: 0.18,
+    hungerDrainMult: 0.94,
+    coldResistBonus: 6,
+    maxHpBonus: 0,
+    mightBonus: 0,
+    arcanaBonus: 0,
+    agilityBonus: 3,
+    defenseBonus: 0,
+    speedBonus: 14,
+    weaponDamageMultBonus: 0.05,
+    critChanceBonus: 0.03,
+    damageTakenMult: 1,
+    spellManaCostMult: 1,
     hpRegenPerSec: 0,
   },
 };
@@ -82,6 +198,13 @@ export interface AggregatedSurvivalBuffBonuses {
   maxHpBonus: number;
   mightBonus: number;
   arcanaBonus: number;
+  agilityBonus: number;
+  defenseBonus: number;
+  speedBonus: number;
+  weaponDamageMult: number;
+  critChanceBonus: number;
+  damageTakenMult: number;
+  spellManaCostMult: number;
   hpRegenPerSec: number;
 }
 
@@ -95,7 +218,19 @@ export const TAVERN_BUFF_ITEMS = new Set([
   'smoked_pork_ham',
   'honey_cake',
   'grain_pottage',
+  'spiced_berry_wine',
+  'suncrest_roast',
+  'fae_nectar_mead',
+  'ember_spiced_ale',
 ]);
+
+export const TACTICAL_BUFF_ITEM_EFFECTS: Record<string, SurvivalBuffId[]> = {
+  blade_whetstone: ['honed_edge'],
+  ember_blade_oil: ['honed_edge', 'hearth_warmth'],
+  ironbark_draught: ['ironbark_ward'],
+  starlight_philter: ['arcane_surge'],
+  hunters_cordial: ['hunters_focus'],
+};
 
 export function grantSurvivalBuff(
   buffs: Partial<Record<SurvivalBuffId, SurvivalBuffState>>,
@@ -137,7 +272,15 @@ export function tickSurvivalBuffs(
 export function getActiveSurvivalBuffList(
   buffs: Partial<Record<SurvivalBuffId, SurvivalBuffState>>
 ): SurvivalBuffState[] {
-  const order: SurvivalBuffId[] = ['well_rested', 'tavern_revelry', 'hearth_warmth'];
+  const order: SurvivalBuffId[] = [
+    'well_rested',
+    'tavern_revelry',
+    'hearth_warmth',
+    'honed_edge',
+    'ironbark_ward',
+    'arcane_surge',
+    'hunters_focus',
+  ];
   const list: SurvivalBuffState[] = [];
   for (const id of order) {
     const entry = buffs[id];
@@ -158,6 +301,13 @@ export function aggregateSurvivalBuffBonuses(
   let maxHpBonus = 0;
   let mightBonus = 0;
   let arcanaBonus = 0;
+  let agilityBonus = 0;
+  let defenseBonus = 0;
+  let speedBonus = 0;
+  let weaponDamageMult = 1;
+  let critChanceBonus = 0;
+  let damageTakenMult = 1;
+  let spellManaCostMult = 1;
   let hpRegenPerSec = 0;
 
   for (const id of Object.keys(buffs) as SurvivalBuffId[]) {
@@ -171,6 +321,13 @@ export function aggregateSurvivalBuffBonuses(
     maxHpBonus += def.maxHpBonus;
     mightBonus += def.mightBonus;
     arcanaBonus += def.arcanaBonus;
+    agilityBonus += def.agilityBonus;
+    defenseBonus += def.defenseBonus;
+    speedBonus += def.speedBonus;
+    weaponDamageMult += def.weaponDamageMultBonus;
+    critChanceBonus += def.critChanceBonus;
+    damageTakenMult *= def.damageTakenMult;
+    spellManaCostMult *= def.spellManaCostMult;
     hpRegenPerSec += def.hpRegenPerSec;
   }
 
@@ -182,6 +339,13 @@ export function aggregateSurvivalBuffBonuses(
     maxHpBonus,
     mightBonus,
     arcanaBonus,
+    agilityBonus,
+    defenseBonus,
+    speedBonus,
+    weaponDamageMult: Number(weaponDamageMult.toFixed(2)),
+    critChanceBonus: Number(critChanceBonus.toFixed(3)),
+    damageTakenMult: Number(damageTakenMult.toFixed(3)),
+    spellManaCostMult: Number(spellManaCostMult.toFixed(3)),
     hpRegenPerSec,
   };
 }

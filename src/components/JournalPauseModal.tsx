@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Flame, Lock, Skull, Sparkles, X } from 'lucide-react';
 import {
   ActiveWorldEvent,
@@ -21,7 +21,6 @@ import { getChildStageLabel, RELATION_STATUS_META } from '../engine/npcRelations
 import {
   FACTION_DETAILS,
   FIRST_FLAME_ASPECTS,
-  getCampaignChapters,
   getConsequenceProfile,
   getPostEndingWorldState,
   THREEFOLD_ENDINGS,
@@ -39,6 +38,7 @@ import { ITEM_SPRITES } from '../engine/pixelArt';
 import { formatBalanceShiftTags, getWorldBalanceSummary } from '../engine/questConsequences';
 import { CoinAmount } from './CoinAmount';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
+import { voiceActing, VoiceMode, VoicePlaybackState } from '../engine/voiceActing';
 import {
   PixelCornerRivets,
   PixelFiligreeRule,
@@ -90,6 +90,14 @@ interface JournalPauseModalProps {
   onToggleMute?: () => void;
   musicEnabled?: boolean;
   onToggleMusic?: () => void;
+  musicTrack?: {
+    id: string;
+    title: string;
+    subtitle: string;
+    index: number;
+    total: number;
+  };
+  onNextMusicTrack?: () => void;
   onClaimQuest: (questId: string, choiceId?: string) => void;
   onGenerateOfflineQuest: () => void;
   onSaveGame: () => void;
@@ -144,6 +152,8 @@ export function JournalPauseModal({
   onToggleMute,
   musicEnabled = true,
   onToggleMusic,
+  musicTrack,
+  onNextMusicTrack,
   onClaimQuest,
   onGenerateOfflineQuest,
   onSaveGame,
@@ -156,8 +166,10 @@ export function JournalPauseModal({
   const [endingNotice, setEndingNotice] = useState<string | null>(null);
   const [selectedLang, setSelectedLang] = useState<LanguageId>('ashen');
   const [studyFeedback, setStudyFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [voiceState, setVoiceState] = useState<VoicePlaybackState>(() => voiceActing.getState());
 
-  const campaignChapters = useMemo(() => getCampaignChapters(originKind), [originKind]);
+  useEffect(() => voiceActing.subscribe(setVoiceState), []);
+
   const conseqProfile = useMemo(
     () => getConsequenceProfile(consequences, factions, threefoldEnding),
     [consequences, factions, threefoldEnding]
@@ -174,30 +186,18 @@ export function JournalPauseModal({
   const activeQuests = useMemo(
     () =>
       quests
-        .filter((q) => !q.claimed)
-        .sort((a, b) => {
-          const readyDiff = Number(b.completed) - Number(a.completed);
-          if (readyDiff !== 0) return readyDiff;
-          return Number(b.category === 'main') - Number(a.category === 'main');
-        }),
+        .filter((q) => !q.claimed && q.category !== 'main')
+        .sort((a, b) => Number(b.completed) - Number(a.completed)),
     [quests]
   );
-  const claimedQuests = useMemo(() => quests.filter((q) => q.claimed), [quests]);
+  const claimedQuests = useMemo(
+    () => quests.filter((q) => q.claimed && q.category !== 'main'),
+    [quests]
+  );
   const readyCount = useMemo(
     () => activeQuests.filter((q) => q.completed && !q.claimed).length,
     [activeQuests]
   );
-
-  const completedSagaCount = Math.min(
-    campaignChapters.length,
-    campaignChapters.filter((ch) => {
-      const q = quests.find((item) => item.id === ch.id);
-      return q ? q.claimed : ch.chapter < mainQuestChapter;
-    }).length
-  );
-  const activeChapterDef =
-    campaignChapters.find((c) => c.chapter === mainQuestChapter) ??
-    campaignChapters[campaignChapters.length - 1];
 
   const formatTimer = (sec: number) => {
     const clamped = Math.max(0, Math.ceil(sec));
@@ -341,7 +341,7 @@ export function JournalPauseModal({
             <div className="flex flex-wrap items-center gap-1 border-b border-[#8c6b3f]/55 pb-2 shrink-0">
               {(
                 [
-                  { id: 'saga', label: `Saga (${completedSagaCount}/${campaignChapters.length})` },
+                  { id: 'saga', label: 'Realm Fate' },
                   { id: 'tongues', label: 'Tongues' },
                   { id: 'active', label: `Active (${activeQuests.length})` },
                   { id: 'claimed', label: `Claimed (${claimedQuests.length})` },
@@ -616,37 +616,23 @@ export function JournalPauseModal({
                 );
               })() : tab === 'saga' ? (
                 <div className="py-2 space-y-3 text-[#2d1e12]">
-                  <div className="space-y-1.5">
+                  <div className="space-y-1">
                     <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[#4a321c] font-semibold">
                       <span>
                         {originKind === 'monster'
-                          ? 'Threefold War · Path B (Wildborn)'
+                          ? 'Threefold War · Path of the Wildborn'
                           : originKind === 'animal'
-                            ? 'Threefold War · Path C (The Wilds)'
-                            : 'Threefold War · Path A (Civilization)'}
+                            ? 'Threefold War · Path of the Wilds'
+                            : 'Threefold War · Path of Civilization'}
                       </span>
                       <span>
-                        {completedSagaCount} / {campaignChapters.length} Chapters
+                        Malgorth Defeated:{' '}
+                        <strong className="text-[#6e1a17]">{demonKingDefeatedCount}</strong>
                       </span>
                     </div>
-                    <div className="h-2.5 bg-[#c2a779] border border-[#5c4022] p-[1px]">
-                      <div
-                        className="h-full"
-                        style={{
-                          width: `${Math.round((completedSagaCount / Math.max(1, campaignChapters.length)) * 100)}%`,
-                          background: 'linear-gradient(90deg, #7d1917 0%, #c9882c 100%)',
-                        }}
-                      />
-                    </div>
-                    {activeChapterDef && (
-                      <p className="text-[11px] italic text-[#5c3b1e] leading-snug pt-0.5">
-                        &ldquo;{activeChapterDef.prophecyLine}&rdquo;
-                      </p>
-                    )}
-                    <div className="text-[10px] font-mono-tabular text-[#61472c]">
-                      4 Acts · Demon King Malgorth Defeated:{' '}
-                      <span className="font-bold text-[#6e1a17]">{demonKingDefeatedCount}</span>
-                    </div>
+                    <p className="text-[11px] italic text-[#5c3b1e] leading-snug">
+                      Your deeds, allegiances, and conversations with people across the five provinces shape the First Flame and the realm&apos;s eventual age.
+                    </p>
                   </div>
 
                   {/* The First Flame Resonance */}
@@ -667,67 +653,6 @@ export function JournalPauseModal({
                         );
                       })}
                     </div>
-                  </div>
-
-                  <div className="divide-y divide-[#8c6b3f]/35 border-t border-b border-[#8c6b3f]/45">
-                    {campaignChapters.map((ch) => {
-                      const matchingQuest = quests.find((q) => q.id === ch.id);
-                      const isClaimed = matchingQuest ? matchingQuest.claimed : ch.chapter < mainQuestChapter;
-                      const isReady = Boolean(matchingQuest && matchingQuest.completed && !matchingQuest.claimed);
-                      const isActive =
-                        !isClaimed &&
-                        (Boolean(matchingQuest) || ch.chapter === mainQuestChapter);
-                      const isLocked = !isClaimed && !isActive;
-
-                      return (
-                        <button
-                          key={ch.id}
-                          type="button"
-                          disabled={!matchingQuest}
-                          onClick={() => {
-                            if (matchingQuest) setSelectedQuestId(matchingQuest.id);
-                          }}
-                          className={`w-full text-left py-2 px-1.5 flex items-center justify-between gap-2 transition-colors ${
-                            matchingQuest
-                              ? selectedQuest?.id === matchingQuest.id
-                                ? 'bg-[#c4a673]/55 cursor-pointer'
-                                : 'hover:bg-[#cfb485]/40 cursor-pointer'
-                              : 'opacity-55 cursor-default'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="text-[10px] font-mono-tabular text-[#6e1a17] font-semibold truncate">
-                              {ch.actLabel}
-                            </div>
-                            <div className="font-display text-xs font-bold text-[#24150a] truncate">
-                              {ch.title}
-                            </div>
-                            <div className="text-[10px] font-mono-tabular text-[#573d24]">
-                              {isClaimed
-                                ? 'Sealed & Completed'
-                                : isReady
-                                  ? 'Ready to Claim!'
-                                  : isActive && matchingQuest
-                                    ? `${matchingQuest.progress}/${matchingQuest.targetCount} · Active`
-                                    : isLocked
-                                      ? 'Locked — finish prior chapter'
-                                      : 'Awaiting awakening'}
-                            </div>
-                          </div>
-                          {isClaimed ? (
-                            <PixelWaxSeal variant="emerald" size={18} title="Completed" />
-                          ) : isReady ? (
-                            <PixelWaxSeal variant="gold" size={18} title="Ready to claim" />
-                          ) : isActive ? (
-                            <PixelWaxSeal variant="crimson" size={18} title="Active chapter" />
-                          ) : (
-                            <span className="text-[10px] font-mono-tabular text-[#7a6042] px-1">
-                              Ch.{ch.chapter}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
                   </div>
 
                   {/* Threefold War Endings */}
@@ -1078,30 +1003,87 @@ export function JournalPauseModal({
                     </div>
                   )}
                   {onToggleMusic && (
-                    <div className="flex items-start justify-between gap-3 py-2">
+                    <div className="flex items-start justify-between gap-3 py-2 border-b border-[#8c6b3f]/35">
                       <div className="min-w-0">
                         <div className="font-display text-xs font-bold text-[#3b2214]">
                           Realm Music
                         </div>
                         <p className="text-[11px] leading-snug text-[#5c4329] mt-0.5">
-                          Toggle medieval tavern, village, and wilderness music.
+                          {musicTrack
+                            ? `Now Playing: ${musicTrack.title} (${musicTrack.index + 1}/${musicTrack.total} · ${musicTrack.subtitle})`
+                            : 'Toggle regional overworld, night, and tavern hearth playlists.'}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={musicEnabled}
-                        onClick={onToggleMusic}
-                        className={`px-3 py-1.5 text-[11px] font-display font-bold tracking-wider uppercase border shrink-0 cursor-pointer transition-colors ${
-                          musicEnabled
-                            ? 'bg-[#2c5c34] text-[#f5eed4] border-[#1b3a20]'
-                            : 'bg-[#5c4935] text-[#e6d5b5] border-[#3a2d20]'
-                        }`}
-                      >
-                        {musicEnabled ? 'On' : 'Off'}
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {onNextMusicTrack && musicEnabled && musicTrack && musicTrack.total > 1 && (
+                          <button
+                            type="button"
+                            onClick={onNextMusicTrack}
+                            className="px-2.5 py-1.5 text-[11px] font-display font-bold tracking-wider uppercase border bg-[#e2cea9] hover:bg-[#d8bf93] text-[#3b2214] border-[#7a5b35] cursor-pointer transition-colors"
+                          >
+                            Next Song
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={musicEnabled}
+                          onClick={onToggleMusic}
+                          className={`px-3 py-1.5 text-[11px] font-display font-bold tracking-wider uppercase border shrink-0 cursor-pointer transition-colors ${
+                            musicEnabled
+                              ? 'bg-[#2c5c34] text-[#f5eed4] border-[#1b3a20]'
+                              : 'bg-[#5c4935] text-[#e6d5b5] border-[#3a2d20]'
+                          }`}
+                        >
+                          {musicEnabled ? 'On' : 'Off'}
+                        </button>
+                      </div>
                     </div>
                   )}
+                  <div className="flex items-start justify-between gap-3 py-2">
+                    <div className="min-w-0">
+                      <div className="font-display text-xs font-bold text-[#3b2214]">
+                        NPC &amp; Narrator Voice Acting
+                      </div>
+                      <p className="text-[11px] leading-snug text-[#5c4329] mt-0.5">
+                        {voiceState.mode === 'auto'
+                          ? 'Auto: Casts distinct Studio AI voices per NPC with instant Browser voice fallback.'
+                          : voiceState.mode === 'gemini'
+                            ? 'Studio AI: Dedicated Gemini expressive voice acting for NPCs, merchants, and intro.'
+                            : voiceState.mode === 'browser'
+                              ? 'Browser: Instant device speech tuned per character gender, race, and mood.'
+                              : 'Off: Classic retro dialogue blips only.'}
+                      </p>
+                      {voiceState.error && voiceState.mode !== 'off' && (
+                        <p className="text-[10px] text-[#7a3c16] mt-0.5">{voiceState.error}</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {(
+                        [
+                          { id: 'auto', label: 'Auto' },
+                          { id: 'gemini', label: 'AI' },
+                          { id: 'browser', label: 'Web' },
+                          { id: 'off', label: 'Off' },
+                        ] as { id: VoiceMode; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => voiceActing.setMode(opt.id)}
+                          className={`px-2 py-1.5 text-[10px] font-display font-bold tracking-wider uppercase border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                            voiceState.mode === opt.id
+                              ? opt.id === 'off'
+                                ? 'bg-[#6e1a17] text-[#fcf1d4] border-[#3d0e0c]'
+                                : 'bg-[#2c5c34] text-[#f5eed4] border-[#1b3a20]'
+                              : 'bg-[#e2cea9] hover:bg-[#d8bf93] text-[#3b2214] border-[#7a5b35]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               ) : tab === 'relations' ? (
                 <div className="py-2 space-y-3 text-[#2d1e12]">
@@ -1256,7 +1238,7 @@ export function JournalPauseModal({
                   <p className="text-xs italic text-[#5c4329]">
                     {tab === 'claimed'
                       ? 'No bounties have been sealed and claimed yet.'
-                      : 'All active contracts are settled. Ink a fresh notice bounty.'}
+                      : 'No active contracts yet. Speak with NPCs (Favor) or draw a Guild Notice Bounty below.'}
                   </p>
                   {tab === 'active' && (
                     <button
@@ -1264,7 +1246,7 @@ export function JournalPauseModal({
                       onClick={onGenerateOfflineQuest}
                       className="px-3 py-1.5 bg-[#3b2214] hover:bg-[#522f1c] border border-[#8c6534] text-[#f5e3ba] text-xs font-semibold cursor-pointer"
                     >
-                      Generate Offline Quest
+                      Take Guild Notice Bounty
                     </button>
                   )}
                 </div>

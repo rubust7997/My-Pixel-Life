@@ -5521,6 +5521,34 @@ export function renderGameWorld(
           ctx.fillRect(Math.round(col.x) - 3, Math.round(markY) - 3, 6, 6);
           ctx.fillStyle = '#f2cf78';
           ctx.fillRect(Math.round(col.x) - 2, Math.round(markY) - 2, 4, 4);
+        } else if (col.isSpouse || state.spouseNpcId === col.id) {
+          ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
+          ctx.fillStyle = '#ff7b9c';
+          ctx.textAlign = 'center';
+          ctx.fillText('♥', col.x, isColDwarf ? col.y - 19 : col.y - 37);
+        }
+        if (state.nearestNpcId === col.id) {
+          ctx.strokeStyle = '#f7d66d';
+          ctx.lineWidth = 1.5;
+          if (isColDwarf) {
+            ctx.strokeRect(col.x - 16, col.y - 12, 32, 26);
+          } else {
+            ctx.strokeRect(col.x - 16, col.y - 28, 32, 42);
+          }
+          const profLabel =
+            col.profession && col.profession !== 'unassigned'
+              ? `${col.profession.charAt(0).toUpperCase()}${col.profession.slice(1)} `
+              : '';
+          const spousePrefix = col.isSpouse || state.spouseNpcId === col.id ? '♥ ' : '';
+          const tagLabel = `[E] ${spousePrefix}${profLabel}${col.name.split(' ')[0]}`;
+          ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
+          const tagW = Math.max(82, ctx.measureText(tagLabel).width + 12);
+          const tagY = isColDwarf ? col.y - 25 : col.y - 44;
+          ctx.fillStyle = '#0d0f14';
+          ctx.fillRect(Math.round(col.x - tagW / 2), tagY, Math.round(tagW), 13);
+          ctx.fillStyle = '#f7d66d';
+          ctx.textAlign = 'center';
+          ctx.fillText(tagLabel, col.x, tagY + 10);
         }
       },
     });
@@ -5552,7 +5580,7 @@ export function renderGameWorld(
         ctx.fillRect(en.x - shadowW / 2, en.y + (isDemonKing ? 13 : 10), shadowW, isDemonKing ? 7 : 5);
 
         if (en.windupTimer > 0) {
-          ctx.strokeStyle =
+          const telegraphColor =
             isDemonKing || isDemonGen
               ? '#ff4d2e'
               : en.kind === 'necromancer'
@@ -5564,10 +5592,30 @@ export function renderGameWorld(
                     : en.kind === 'ember_phoenix' || en.kind === 'sun_griffin'
                       ? '#ffae3b'
                       : '#e05545';
+          const baseRadius = isDemonKing ? 34 : isWideMob ? 19 : 16;
+          const cy = en.y - (isDemonKing ? 8 : 0);
+          const aimAng = en.lookAngle ?? (en.facing >= 0 ? 0 : Math.PI);
+          ctx.save();
+          ctx.fillStyle = telegraphColor;
+          ctx.globalAlpha = 0.22;
+          ctx.beginPath();
+          ctx.moveTo(en.x, cy);
+          ctx.arc(en.x, cy, baseRadius + 14, aimAng - 0.72, aimAng + 0.72);
+          ctx.closePath();
+          ctx.fill();
+          ctx.globalAlpha = 0.92;
+          ctx.strokeStyle = telegraphColor;
           ctx.lineWidth = isDemonKing ? 3 : 2;
           ctx.beginPath();
-          ctx.arc(en.x, en.y - (isDemonKing ? 8 : 0), (isDemonKing ? 34 : isWideMob ? 19 : 16) + Math.sin(state.time * 28) * 2, 0, Math.PI * 2);
+          ctx.arc(en.x, cy, baseRadius + Math.sin(state.time * 28) * 2, 0, Math.PI * 2);
           ctx.stroke();
+          ctx.lineWidth = 1.5;
+          ctx.globalAlpha = 0.65;
+          const shrinkR = Math.max(6, baseRadius * (0.45 + Math.min(1, en.windupTimer / 0.6) * 0.65));
+          ctx.beginPath();
+          ctx.arc(en.x, cy, shrinkR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
         } else if (en.kind === 'crypt_knight' && en.staggerTimer <= 0 && en.aiState === 'hunt') {
           const guardAng = en.lookAngle ?? (en.facing >= 0 ? 0 : Math.PI);
           ctx.strokeStyle = 'rgba(180, 198, 224, 0.55)';

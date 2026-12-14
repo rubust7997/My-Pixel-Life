@@ -35,6 +35,7 @@ import {
   MAIN_QUEST_CHAPTERS,
   MONSTER_RACE_IDS,
   pickRandomWorldEventKind,
+  stripUnsolicitedChapterQuests,
   THREEFOLD_CAMPAIGNS,
   THREEFOLD_ENDINGS,
   WORLD_EVENT_BLUEPRINTS,
@@ -45,6 +46,7 @@ import {
   getQuestTemplateCount,
 } from './questGen';
 import { REGION_ORDER } from './regions';
+import { createNewWorldSave } from './storage';
 import { InfiniteWorldStore } from './worldGen';
 
 test('defines all 9 factions across FACTION_DETAILS, FACTION_META, ranks, and oath bonuses', () => {
@@ -199,32 +201,23 @@ test('enforces kinship & truce rules while keeping Demon King, generals, and mim
   );
 });
 
-test('8-chapter Main Quest line, rematch quest, titles, and Demon King phases stay consistent', () => {
-  assert.equal(MAIN_QUEST_CHAPTERS.length, 8);
-  for (let i = 0; i < MAIN_QUEST_CHAPTERS.length; i++) {
-    const ch = MAIN_QUEST_CHAPTERS[i];
-    assert.equal(ch.chapter, i + 1);
-    if (ch.rewardItem) {
-      assert.ok(ITEM_CATALOG[ch.rewardItem.id], `invalid rewardItem ${ch.rewardItem.id} in ${ch.id}`);
-    }
-    const q = createMainQuestForChapter(ch.chapter);
-    assert.ok(q);
-    assert.equal(q.category, 'main');
-    assert.equal(q.chapterNum, ch.chapter);
-  }
+test('unsolicited quest chapters are stripped so only NPC/guild-accepted quests enter the ledger', () => {
+  const freshWorld = createNewWorldSave('No Forced Chapters', 555666);
+  assert.equal(freshWorld.quests.length, 0, 'New worlds must not start with ungiven quest chapters');
 
-  let list = ensureMainQuestActive([], 1, 0);
-  assert.equal(list.length, 1);
-  assert.equal(list[0].id, MAIN_QUEST_CHAPTERS[0].id);
-
-  // Claim all 8 chapters -> after defeating Malgorth once, repeatable rematch spawns
-  const allClaimed = MAIN_QUEST_CHAPTERS.map((ch) => ({
-    ...createMainQuestForChapter(ch.chapter)!,
-    completed: true,
-    claimed: true,
-  }));
-  list = ensureMainQuestActive(allClaimed, 9, 1);
-  assert.ok(list.some((q) => q.id.startsWith('mq_rematch_malgorth_') && !q.claimed));
+  const legacyChapter = createMainQuestForChapter(1)!;
+  const npcGivenQuest = {
+    ...legacyChapter,
+    id: 'q_npc_real_1',
+    category: 'side' as const,
+    giverNpcId: 'npc_elder_1',
+    giverName: 'Elder Rowena',
+    title: 'Clear the Road',
+  };
+  const cleaned = ensureMainQuestActive([legacyChapter, npcGivenQuest], 1, 0);
+  assert.equal(cleaned.length, 1);
+  assert.equal(cleaned[0].id, 'q_npc_real_1');
+  assert.equal(stripUnsolicitedChapterQuests([legacyChapter]).length, 0);
 
   assert.equal(getDemonKingPhaseInfo(1000, 1000).phase, 1);
   assert.equal(getDemonKingPhaseInfo(600, 1000).phase, 2);

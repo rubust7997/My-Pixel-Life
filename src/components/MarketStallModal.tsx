@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Lock, Minus, Plus, Scale, ShoppingBag, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { Lock, Loader2, Minus, Plus, Scale, ShoppingBag, Square, TrendingDown, TrendingUp, Volume2, VolumeX, X } from 'lucide-react';
 import {
   CharacterSave,
   FactionId,
@@ -47,6 +47,8 @@ import {
   getVoicePitchForSpeaker,
   resolveMerchantPersona,
 } from '../engine/merchantDialogue';
+import { getNpcCharacterProfile } from '../engine/npcProfiles';
+import { voiceActing, VoicePlaybackState } from '../engine/voiceActing';
 import { ITEM_SPRITES } from '../engine/pixelArt';
 import { CoinAmount } from './CoinAmount';
 import { PixelCanvasIcon } from './PixelCanvasIcon';
@@ -184,15 +186,58 @@ export function MarketStallModal({
     const firstStock = Object.entries(settlement.stock).find(([, qty]) => qty > 0);
     return firstStock ? firstStock[0] : 'bread';
   });
+  const merchantVoiceArchetype = useMemo(
+    () =>
+      getNpcCharacterProfile({
+        npcId: merchantNpc?.id,
+        npcName: merchantPersona.name,
+        occupation: merchantPersona.occupation,
+        race: merchantPersona.race,
+        gender: merchantPersona.gender,
+        townName: town.name,
+        faction: merchantNpc?.faction,
+      }).archetype,
+    [merchantNpc?.id, merchantNpc?.faction, merchantPersona, town.name]
+  );
+  const [voiceState, setVoiceState] = useState<VoicePlaybackState>(() => voiceActing.getState());
+  useEffect(() => {
+    const unsub = voiceActing.subscribe(setVoiceState);
+    return () => {
+      unsub();
+      voiceActing.stop();
+    };
+  }, []);
   const [qty, setQty] = useState<number>(1);
   const [counterSpeaking, setCounterSpeaking] = useState(false);
 
   useEffect(() => {
-    sfx.voiceBlip(voicePitch);
+    if (!voiceActing.isVoiceEnabled()) {
+      sfx.voiceBlip(voicePitch);
+    } else if (!sfx.muted) {
+      void voiceActing.speakLine({
+        text: counterLine,
+        speakerName: merchantPersona.name,
+        gender: merchantPersona.gender,
+        race: merchantPersona.race,
+        occupation: merchantPersona.occupation,
+        voiceArchetype: merchantVoiceArchetype,
+        mood: unfriendly ? 'angry' : 'warm',
+        muted: sfx.muted,
+      });
+    }
     setCounterSpeaking(true);
     const id = window.setTimeout(() => setCounterSpeaking(false), 1150);
     return () => window.clearTimeout(id);
-  }, [voicePitch, counterLine]);
+  }, [
+    voicePitch,
+    counterLine,
+    merchantPersona.name,
+    merchantPersona.gender,
+    merchantPersona.race,
+    merchantPersona.occupation,
+    merchantVoiceArchetype,
+    unfriendly,
+  ]);
 
   const sellableItems = useMemo(() => {
     return character.inventory.filter((it) => {
@@ -282,7 +327,6 @@ export function MarketStallModal({
           fluency: stallFluency,
         })
       );
-      sfx.voiceBlip(voicePitch);
     }
   };
 
@@ -301,7 +345,6 @@ export function MarketStallModal({
           isStudyBook: entry.isStudy,
         })
       );
-      sfx.voiceBlip(voicePitch);
     }
   };
 
@@ -399,7 +442,7 @@ export function MarketStallModal({
           season={seasonLabel}
           locationName={isRemoteStall ? `Outpost Counter · ${town.name}` : `${town.name} · Market Stall`}
           moodText={stallMood}
-          speaking={counterSpeaking}
+          speaking={counterSpeaking || voiceState.speaking}
           poseHint={unfriendly ? 'wary' : 'wares'}
           npcState={{ fluencyPct: stallFluency, introduced: true }}
           sceneOverride="market"
@@ -432,8 +475,43 @@ export function MarketStallModal({
               </span>
               <button
                 type="button"
+                onClick={() => {
+                  if (voiceState.speaking || voiceState.loading) {
+                    voiceActing.stop();
+                    return;
+                  }
+                  if (voiceState.mode === 'off') {
+                    voiceActing.setMode('auto');
+                  }
+                  void voiceActing.speakLine({
+                    text: counterLine,
+                    speakerName: merchantPersona.name,
+                    gender: merchantPersona.gender,
+                    race: merchantPersona.race,
+                    occupation: merchantPersona.occupation,
+                    voiceArchetype: merchantVoiceArchetype,
+                    mood: unfriendly ? 'angry' : 'warm',
+                    muted: sfx.muted,
+                  });
+                }}
+                title={voiceState.speaking || voiceState.loading ? 'Stop merchant voice' : 'Speak merchant line'}
+                className="ml-0.5 pl-1.5 border-l border-[#47638e] text-[#dce8fa] hover:text-[#f0cf7b] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {voiceState.loading ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : voiceState.speaking ? (
+                  <Square className="w-2.5 h-2.5 fill-current" />
+                ) : voiceState.mode === 'off' ? (
+                  <VolumeX className="w-3 h-3" />
+                ) : (
+                  <Volume2 className="w-3 h-3" />
+                )}
+                <span>{voiceState.speaking ? 'Stop' : 'Speak'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={onClose}
-                className="ml-1 pl-1.5 border-l border-[#47638e] text-[#f4f8ff] hover:text-[#f0cf7b] inline-flex items-center gap-0.5 cursor-pointer"
+                className="ml-0.5 pl-1.5 border-l border-[#47638e] text-[#f4f8ff] hover:text-[#f0cf7b] inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap shrink-0"
                 aria-label="Close market stall"
               >
                 <X className="w-3.5 h-3.5" />
@@ -450,6 +528,11 @@ export function MarketStallModal({
               ▼
             </span>
           </div>
+          {voiceState.error && voiceState.mode !== 'off' && (
+            <div className="mt-1 text-[10px] font-mono-tabular text-[#e9c881]/85 truncate">
+              {voiceState.error}
+            </div>
+          )}
         </div>
 
         {/* Town Needs & Surpluses Market Ticker */}

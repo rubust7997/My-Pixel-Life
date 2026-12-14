@@ -4,12 +4,38 @@ import { fileURLToPath } from 'url';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
+import { GoogleGenAI } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
+
+const ALLOWED_TTS_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
+const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+const ttsCache = new Map<string, { audioBase64: string; mimeType: string }>();
+const MAX_TTS_CACHE = 160;
+let cachedTtsAi: GoogleGenAI | null = null;
+let cachedTtsKey = '';
+
+function getTtsAiClient(): GoogleGenAI | null {
+  const key = (process.env.GEMINI_API_KEY ?? '').trim();
+  if (!key) return null;
+  if (!cachedTtsAi || cachedTtsKey !== key) {
+    cachedTtsKey = key;
+    cachedTtsAi = new GoogleGenAI({
+      apiKey: key,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedTtsAi;
+}
 
 type ValidRace = 'human' | 'elf' | 'dwarf' | 'ashborn';
 type ValidGender = 'male' | 'female';
@@ -91,6 +117,102 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, rooms: rooms.size });
+  });
+
+  app.get('/api/tts/status', (_req, res) => {
+    res.json({
+      configured: Boolean((process.env.GEMINI_API_KEY ?? '').trim()),
+      model: TTS_MODEL,
+    });
+  });
+
+  app.post('/api/tts', async (req, res) => {
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!rawText) {
+      res.status(400).json({ error: 'Text is required for voice synthesis.' });
+      return;
+    }
+    const text = rawText.slice(0, 600);
+    const requestedVoice = typeof req.body?.voiceName === 'string' ? req.body.voiceName.trim() : 'Kore';
+    const voiceName = ALLOWED_TTS_VOICES.has(requestedVoice) ? requestedVoice : 'Kore';
+    const style = typeof req.body?.style === 'string' ? req.body.style.trim().slice(0, 220) : '';
+
+    const ttsAi = getTtsAiClient();
+    if (!ttsAi) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to enable Studio AI voice acting.',
+        code: 'MISSING_API_KEY',
+      });
+      return;
+    }
+
+    const cacheKey = `${voiceName}::${style}::${text}`;
+    const hit = ttsCache.get(cacheKey);
+    if (hit) {
+      res.json({
+        audioBase64: hit.audioBase64,
+        mimeType: hit.mimeType,
+        voiceName,
+        cached: true,
+      });
+      return;
+    }
+
+    try {
+      const part: { text: string; speechMetadata?: { style: string } } = { text };
+      if (style) {
+        part.speechMetadata = { style };
+      }
+
+      const response = await ttsAi.models.generateContent({
+        model: TTS_MODEL,
+        contents: [
+          {
+            role: 'user',
+            parts: [part],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
+          },
+        },
+      });
+
+      const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+      if (!inlineData?.data) {
+        res.status(502).json({ error: 'Voice synthesis returned no audio payload.' });
+        return;
+      }
+
+      const mimeType = inlineData.mimeType || 'audio/wav';
+      if (ttsCache.size >= MAX_TTS_CACHE) {
+        const oldestKey = ttsCache.keys().next().value;
+        if (oldestKey) ttsCache.delete(oldestKey);
+      }
+      ttsCache.set(cacheKey, { audioBase64: inlineData.data, mimeType });
+
+      res.json({
+        audioBase64: inlineData.data,
+        mimeType,
+        voiceName,
+        cached: false,
+      });
+    } catch (err: unknown) {
+      const anyErr = err as { status?: number; code?: number; message?: string };
+      const status =
+        typeof anyErr?.status === 'number' && anyErr.status >= 400 && anyErr.status < 600
+          ? anyErr.status
+          : 500;
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Failed to synthesize NPC voice audio.';
+      res.status(status).json({ error: message });
+    }
   });
 
   const server = http.createServer(app);

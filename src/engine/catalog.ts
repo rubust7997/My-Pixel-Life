@@ -638,6 +638,8 @@ const COOKED_MEAT_IDS = new Set([
   'shepherds_stew',
   'wyvern_broth',
   'garlic_broth',
+  'suncrest_roast',
+  'smoked_venison_sausage',
 ]);
 
 const HERB_PLANT_IDS = new Set([
@@ -670,6 +672,7 @@ const PLANT_COOKED_IDS = new Set([
   'honey_cake',
   'berry_jam',
   'trail_mix',
+  'travellers_hard_ration',
 ]);
 
 const DAIRY_HONEY_IDS = new Set([
@@ -692,6 +695,8 @@ const BREW_IDS = new Set([
   'ember_spiced_ale',
   'juniper_cordial',
   'chamomile_tea',
+  'spiced_berry_wine',
+  'hunters_cordial',
 ]);
 
 const REMEDY_ITEM_IDS = new Set([
@@ -702,6 +707,8 @@ const REMEDY_ITEM_IDS = new Set([
   'chirurgeon_poultice',
   'willow_draught',
   'frostbloom_tonic',
+  'salve_bandage',
+  'ironbark_draught',
 ]);
 
 const ARCANE_REMEDY_IDS = new Set([
@@ -711,6 +718,12 @@ const ARCANE_REMEDY_IDS = new Set([
   'lotus_elixir',
   'phoenix_elixir',
   'basilisk_antivenom',
+  'starlight_philter',
+]);
+
+const GEAR_CONSUMABLE_IDS = new Set([
+  'blade_whetstone',
+  'ember_blade_oil',
 ]);
 
 const UNDEAD_SUSTENANCE_IDS = new Set([
@@ -751,6 +764,37 @@ export function evaluateFoodForRace(race: RaceId = 'human', itemId: string): Eva
       manaDelta: 0,
       warmthDelta: 0,
       staminaDelta: 0,
+    };
+  }
+
+  // Whetstones & blade oils apply to weapons rather than digestion
+  if (GEAR_CONSUMABLE_IDS.has(itemId)) {
+    if (isAnimalRace(race) || race === 'slime') {
+      return {
+        allowed: false,
+        isDietaryItem: false,
+        label,
+        foodDelta: 0,
+        hpDelta: 0,
+        manaDelta: 0,
+        warmthDelta: 0,
+        staminaDelta: 0,
+        refuseReason: 'Wild beasts and slimes cannot hone or coat forged weapons.',
+      };
+    }
+    return {
+      allowed: true,
+      isDietaryItem: false,
+      label,
+      foodDelta: 0,
+      hpDelta: 0,
+      manaDelta: 0,
+      warmthDelta: item?.restoreWarmth ?? 0,
+      staminaDelta: 0,
+      flavorNote:
+        itemId === 'blade_whetstone'
+          ? 'Sparks kiss the edge — +18% Weapon DMG & +6% Crit (3m), +25 Weapon Durability.'
+          : 'Crimson ember resin seals along the steel — Honed Edge + Hearth Warmth (3m).',
     };
   }
 
@@ -3773,6 +3817,103 @@ export const ITEM_CATALOG: Record<string, Omit<InventoryItem, 'count'>> = {
     restoreFood: 30,
     perishDays: 10,
   },
+  blade_whetstone: {
+    id: 'blade_whetstone',
+    name: 'Tempered Blade Whetstone',
+    category: 'consumable',
+    weight: 0.35,
+    description: 'Fine-grit oiled honing stone. Restores +25 Weapon Durability and grants Honed Edge (+18% Weapon DMG, +6% Crit, +2 Might) for 3m.',
+  },
+  ember_blade_oil: {
+    id: 'ember_blade_oil',
+    name: 'Ashen Ember Blade Oil',
+    category: 'consumable',
+    weight: 0.3,
+    description: 'Resinous fire-oil rubbed onto steel. Restores 24 Warmth, +15 Weapon Durability, and grants Honed Edge + Hearth Warmth for 3m.',
+    restoreWarmth: 24,
+  },
+  ironbark_draught: {
+    id: 'ironbark_draught',
+    name: 'Ironbark Ward Tonic',
+    category: 'consumable',
+    weight: 0.35,
+    description: 'Bitter bark decoction that hardens flesh and guard. Restores 35 HP and grants Ironbark Ward (+10 Defense, +15 Max HP, -12% Incoming DMG) for 3m.',
+    healHp: 35,
+  },
+  starlight_philter: {
+    id: 'starlight_philter',
+    name: 'Glowcap Clarity Philter',
+    category: 'consumable',
+    weight: 0.3,
+    description: 'Silver-blue distillation of cave spores and lotus nectar. Restores 22 HP, 65 Mana, and grants Arcane Clarity (+6 Arcana, +25% Regen, -15% Spell Cost) for 3m.',
+    healHp: 22,
+    restoreMana: 65,
+  },
+  hunters_cordial: {
+    id: 'hunters_cordial',
+    name: "Staghorn Hunter's Cordial",
+    category: 'consumable',
+    weight: 0.35,
+    description: 'Brisk spiced juniper-and-sunleaf tonic. Restores 60 Stamina, 24 Food, 20 Warmth, and grants Ranger’s Stride (+3 Agility, +14 Speed, +18% Regen) for 3m.',
+    restoreFood: 24,
+    restoreWarmth: 20,
+    restoreStamina: 60,
+  },
+  travellers_hard_ration: {
+    id: 'travellers_hard_ration',
+    name: 'Wax-Sealed Waybread Pack',
+    category: 'consumable',
+    weight: 0.4,
+    description: 'Beeswax-wrapped hardtack and cured jerky made for frontier campaigns. Keeps 35 days; restores 42 HP, 74 Food, 35 Stamina & 18 Warmth.',
+    healHp: 42,
+    restoreFood: 74,
+    restoreWarmth: 18,
+    restoreStamina: 35,
+    perishDays: 35,
+  },
+  spiced_berry_wine: {
+    id: 'spiced_berry_wine',
+    name: 'Suncrest Mulled Wine',
+    category: 'consumable',
+    weight: 0.5,
+    description: 'Warm saffron-steeped tavern vintage. Restores 44 HP, 28 Mana, 48 Warmth, and grants Tavern Revelry (+3 Might, +2 Arcana, +15% XP).',
+    healHp: 44,
+    restoreMana: 28,
+    restoreWarmth: 48,
+  },
+  suncrest_roast: {
+    id: 'suncrest_roast',
+    name: 'Saffron-Glazed Feast Roast',
+    category: 'consumable',
+    weight: 0.65,
+    description: 'Golden honey-basted roast spiced with rare saffron. Restores 64 HP, 78 Food, 38 Warmth, 25 Stamina, and grants Tavern Revelry.',
+    healHp: 64,
+    restoreFood: 78,
+    restoreWarmth: 38,
+    restoreStamina: 25,
+    perishDays: 5,
+  },
+  smoked_venison_sausage: {
+    id: 'smoked_venison_sausage',
+    name: 'Garlic Venison Links',
+    category: 'consumable',
+    weight: 0.45,
+    description: 'Savory hardwood-smoked stag links studded with garlic. Keeps 18 days; restores 46 HP, 66 Food, 20 Warmth & 18 Stamina.',
+    healHp: 46,
+    restoreFood: 66,
+    restoreWarmth: 20,
+    restoreStamina: 18,
+    perishDays: 18,
+  },
+  salve_bandage: {
+    id: 'salve_bandage',
+    name: 'Honeyed Field Dressing',
+    category: 'consumable',
+    weight: 0.25,
+    description: 'Quick-wrapping linen bandage steeped in sunleaf and raw honey. Fast field use: restores 72 HP & 22 Stamina.',
+    healHp: 72,
+    restoreStamina: 22,
+  },
   boat_rowboat: {
     id: 'boat_rowboat',
     name: 'Oak Timber Rowboat',
@@ -4571,6 +4712,85 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     category: 'survival',
     station: 'smoke_rack',
     ingredients: [{ id: 'cheese', count: 1 }, { id: 'wood', count: 1 }],
+  },
+  {
+    id: 'r_blade_whetstone',
+    outputId: 'blade_whetstone',
+    outputCount: 1,
+    category: 'tools',
+    station: 'forge',
+    ingredients: [{ id: 'stone', count: 2 }, { id: 'iron_ingot', count: 1 }, { id: 'animal_fat', count: 1 }],
+  },
+  {
+    id: 'r_ember_blade_oil',
+    outputId: 'ember_blade_oil',
+    outputCount: 1,
+    category: 'alchemy',
+    station: 'apothecary_bench',
+    ingredients: [{ id: 'ember_frond', count: 1 }, { id: 'pine_resin', count: 2 }, { id: 'animal_fat', count: 1 }],
+  },
+  {
+    id: 'r_ironbark_draught',
+    outputId: 'ironbark_draught',
+    outputCount: 1,
+    category: 'alchemy',
+    station: 'apothecary_bench',
+    ingredients: [{ id: 'ironwood_log', count: 1 }, { id: 'yarrow_herb', count: 2 }, { id: 'mandrake_root', count: 1 }],
+  },
+  {
+    id: 'r_starlight_philter',
+    outputId: 'starlight_philter',
+    outputCount: 1,
+    category: 'alchemy',
+    station: 'apothecary_bench',
+    ingredients: [{ id: 'glowcap_mushroom', count: 2 }, { id: 'arcane_powder', count: 1 }, { id: 'lotus_petal', count: 1 }],
+  },
+  {
+    id: 'r_hunters_cordial',
+    outputId: 'hunters_cordial',
+    outputCount: 1,
+    category: 'survival',
+    station: 'brewing_vat',
+    ingredients: [{ id: 'juniper_berry', count: 2 }, { id: 'sunleaf_herb', count: 2 }, { id: 'honey_jar', count: 1 }],
+  },
+  {
+    id: 'r_travellers_hard_ration',
+    outputId: 'travellers_hard_ration',
+    outputCount: 1,
+    category: 'survival',
+    station: 'bakery_oven',
+    ingredients: [{ id: 'hardtack', count: 2 }, { id: 'cured_jerky', count: 1 }, { id: 'beeswax', count: 1 }],
+  },
+  {
+    id: 'r_spiced_berry_wine',
+    outputId: 'spiced_berry_wine',
+    outputCount: 1,
+    category: 'survival',
+    station: 'brewing_vat',
+    ingredients: [{ id: 'berry_cider', count: 1 }, { id: 'saffron_threads', count: 1 }, { id: 'honey_jar', count: 1 }],
+  },
+  {
+    id: 'r_suncrest_roast',
+    outputId: 'suncrest_roast',
+    outputCount: 1,
+    category: 'survival',
+    station: 'campfire',
+    ingredients: [{ id: 'raw_meat', count: 2 }, { id: 'saffron_threads', count: 1 }, { id: 'honey_jar', count: 1 }],
+  },
+  {
+    id: 'r_smoked_venison_sausage',
+    outputId: 'smoked_venison_sausage',
+    outputCount: 1,
+    category: 'survival',
+    station: 'smoke_rack',
+    ingredients: [{ id: 'raw_venison', count: 1 }, { id: 'garlic_bulb', count: 1 }, { id: 'animal_fat', count: 1 }],
+  },
+  {
+    id: 'r_salve_bandage',
+    outputId: 'salve_bandage',
+    outputCount: 1,
+    category: 'survival',
+    ingredients: [{ id: 'linen_bandage', count: 1 }, { id: 'sunleaf_herb', count: 1 }, { id: 'honey_jar', count: 1 }],
   },
   // ---- CRAFTABLE LANGUAGE STUDY MATERIALS (Pocket Phrasebooks & Field Flashcards) ----
   {

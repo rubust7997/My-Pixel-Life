@@ -6,6 +6,7 @@ import {
   computeFoodCraftQuality,
   CRAFTING_RECIPES,
   createDefaultCharacter,
+  evaluateFoodForRace,
   FAUNA_BESTIARY_DEFS,
   FISH_BESTIARY_DEFS,
   FISH_SPECIES,
@@ -1062,6 +1063,83 @@ test('Aurelion uses his intro-matched living-flame sprite and dwarves render at 
   });
   assert.equal(elfNpc.spriteScaleX, undefined);
   assert.equal(elfNpc.spriteScaleY, undefined);
+});
+
+test('tactical gear consumables, hearty rations, brews, and field salve have complete sprites, economy, recipes, and race rules', () => {
+  const newItemIds = [
+    'blade_whetstone',
+    'ember_blade_oil',
+    'ironbark_draught',
+    'starlight_philter',
+    'hunters_cordial',
+    'travellers_hard_ration',
+    'spiced_berry_wine',
+    'suncrest_roast',
+    'smoked_venison_sausage',
+    'salve_bandage',
+  ] as const;
+
+  const seenHashes = new Set<string>();
+  for (const [existingId, grid] of Object.entries(ITEM_SPRITES)) {
+    if (!(newItemIds as readonly string[]).includes(existingId) && Array.isArray(grid)) {
+      seenHashes.add(grid.join('|'));
+    }
+  }
+
+  for (const id of newItemIds) {
+    const def = ITEM_CATALOG[id];
+    assert.ok(def, `expected ITEM_CATALOG.${id}`);
+    assert.equal(def.category, 'consumable');
+
+    const sprite = ITEM_SPRITES[id];
+    assert.equal(isValidSpriteGrid(sprite), true, `expected valid 16x16 sprite for ${id}`);
+    const hash = sprite.join('|');
+    assert.equal(seenHashes.has(hash), false, `expected distinct sprite for ${id}`);
+    seenHashes.add(hash);
+
+    assert.ok(MARKET_ITEM_META[id] && MARKET_ITEM_META[id].baseValue > 0, `expected market entry for ${id}`);
+  }
+
+  const recipeById = new Map(CRAFTING_RECIPES.map((r) => [r.id, r]));
+  const expectedRecipes: Record<string, string | undefined> = {
+    r_blade_whetstone: 'forge',
+    r_ember_blade_oil: 'apothecary_bench',
+    r_ironbark_draught: 'apothecary_bench',
+    r_starlight_philter: 'apothecary_bench',
+    r_hunters_cordial: 'brewing_vat',
+    r_travellers_hard_ration: 'bakery_oven',
+    r_spiced_berry_wine: 'brewing_vat',
+    r_suncrest_roast: 'campfire',
+    r_smoked_venison_sausage: 'smoke_rack',
+    r_salve_bandage: undefined,
+  };
+  for (const [recipeId, station] of Object.entries(expectedRecipes)) {
+    const rec = recipeById.get(recipeId);
+    assert.ok(rec, `expected recipe ${recipeId}`);
+    assert.equal(rec.station, station, `expected ${recipeId} station=${String(station)}`);
+    assert.ok(ITEM_CATALOG[rec.outputId], `expected valid output ${rec.outputId}`);
+    for (const ing of rec.ingredients) {
+      assert.ok(ITEM_CATALOG[ing.id], `expected valid ingredient ${ing.id} in ${recipeId}`);
+    }
+  }
+
+  // Race & dietary evaluations
+  const humanWhetstone = evaluateFoodForRace('human', 'blade_whetstone');
+  assert.equal(humanWhetstone.allowed, true);
+  assert.equal(humanWhetstone.foodDelta, 0);
+
+  const wolfWhetstone = evaluateFoodForRace('wolf', 'blade_whetstone');
+  assert.equal(wolfWhetstone.allowed, false);
+  assert.ok(wolfWhetstone.refuseReason);
+
+  const humanCordial = evaluateFoodForRace('human', 'hunters_cordial');
+  assert.equal(humanCordial.allowed, true);
+  assert.ok(humanCordial.staminaDelta > 0);
+  assert.ok(humanCordial.warmthDelta > 0);
+
+  const humanSalve = evaluateFoodForRace('human', 'salve_bandage');
+  assert.equal(humanSalve.allowed, true);
+  assert.ok(humanSalve.hpDelta >= 28);
 });
 
 

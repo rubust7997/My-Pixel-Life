@@ -678,7 +678,196 @@ export type ColonistState = 'idle' | 'gather' | 'repair' | 'eat' | 'warm' | 'res
 
 export type ColonistStance = 'patrol_hearth' | 'follow_hero' | 'guard_stronghold';
 
-export type SurvivalBuffId = 'well_rested' | 'hearth_warmth' | 'tavern_revelry';
+export type SettlementProfession =
+  | 'unassigned'
+  | 'farmer'
+  | 'blacksmith'
+  | 'hunter'
+  | 'guard'
+  | 'merchant'
+  | 'carpenter';
+
+export type NpcPersonalityTrait =
+  | 'diligent'
+  | 'proud'
+  | 'cautious'
+  | 'greedy'
+  | 'gentle'
+  | 'brave'
+  | 'lazy'
+  | 'scholarly';
+
+export interface NpcPersonalityProfile {
+  traits: NpcPersonalityTrait[];
+  preferredProfessions: SettlementProfession[];
+  dislikedProfessions: SettlementProfession[];
+  preferredFoods: string[];
+  ambition: 'wealth' | 'craft' | 'duty' | 'hearth' | 'knowledge';
+  sociability: number;
+}
+
+export interface NpcNeedsState {
+  hunger: number;
+  thirst: number;
+  energy: number;
+  sleep: number;
+  shelter: number;
+  safety: number;
+  social: number;
+}
+
+export interface NpcSkillsState {
+  farming: number;
+  smithing: number;
+  hunting: number;
+  combat: number;
+  trading: number;
+  carpentry: number;
+}
+
+export interface NpcMemoryEntry {
+  day: number;
+  kind:
+    | 'recruit'
+    | 'assignment'
+    | 'refusal'
+    | 'housing'
+    | 'marriage'
+    | 'shortage'
+    | 'work'
+    | 'social'
+    | 'threat';
+  summary: string;
+  sentiment: number;
+}
+
+export type SettlementSchedulePhase =
+  | 'wake_eat'
+  | 'travel_work'
+  | 'work'
+  | 'haul_deposit'
+  | 'return_home'
+  | 'socialize'
+  | 'sleep'
+  | 'seek_food'
+  | 'seek_water'
+  | 'seek_shelter'
+  | 'flee_threat'
+  | 'blocked';
+
+export type StorageBuildingCategory =
+  | 'general_warehouse'
+  | 'food_storage'
+  | 'agricultural_storage'
+  | 'material_storage'
+  | 'trade_warehouse';
+
+export interface SettlementHouseRecord {
+  id: string;
+  name: string;
+  zoneId: string;
+  anchorTx: number;
+  anchorTy: number;
+  doorTx: number;
+  doorTy: number;
+  usableDoorCount: number;
+  doorAccessible: boolean;
+  doorBlockedReason?: string | null;
+  bedCount: number;
+  maxOccupancy: number;
+  residentIds: string[];
+  isPlayerHousehold: boolean;
+}
+
+export interface SettlementStorageBuilding {
+  id: string;
+  name: string;
+  category: StorageBuildingCategory;
+  tx: number;
+  ty: number;
+  doorTx?: number;
+  doorTy?: number;
+  zoneId?: string;
+  maxCapacity: number;
+  items: ChestItemEntry[];
+  accessible: boolean;
+  blockedReason?: string | null;
+}
+
+export interface ResourceReservation {
+  id: string;
+  targetKind: 'storage_item' | 'storage_space' | 'crop_tile' | 'workstation' | 'bed' | 'food' | 'water';
+  resourceKey: string;
+  itemId?: string;
+  count: number;
+  holderId: string;
+  expiresAtSec: number;
+}
+
+export interface HouseholdState {
+  houseId: string | null;
+  memberIds: string[];
+  pantryItems: ChestItemEntry[];
+  maxCapacity: number;
+  silverCopper: number;
+  dailyFoodConsumed: number;
+  contributionsLog: Array<{ day: number; memberName: string; summary: string }>;
+}
+
+export interface SettlementProblemReport {
+  id: string;
+  kind:
+    | 'homeless'
+    | 'blocked_door'
+    | 'multi_door'
+    | 'unreachable'
+    | 'food_shortage'
+    | 'water_shortage'
+    | 'missing_seeds'
+    | 'missing_tools'
+    | 'missing_materials'
+    | 'storage_full'
+    | 'assignment_refused'
+    | 'no_forge'
+    | 'no_equipment'
+    | 'unprotected';
+  severity: 'warning' | 'critical';
+  residentId?: string;
+  residentName?: string;
+  summary: string;
+  day: number;
+}
+
+export interface SettlementProductionRecord {
+  day: number;
+  residentId: string;
+  residentName: string;
+  profession: SettlementProfession;
+  itemId: string;
+  count: number;
+  action: 'produced' | 'harvested' | 'hunted' | 'crafted' | 'stored' | 'consumed' | 'traded';
+}
+
+export interface SettlementSimulationState {
+  houses: SettlementHouseRecord[];
+  storages: SettlementStorageBuilding[];
+  household: HouseholdState;
+  reservations: ResourceReservation[];
+  problems: SettlementProblemReport[];
+  productionLog: SettlementProductionRecord[];
+  treasuryGold: number;
+  lastSimulatedDay: number;
+  lastSimulatedTimeOfDay: number;
+}
+
+export type SurvivalBuffId =
+  | 'well_rested'
+  | 'hearth_warmth'
+  | 'tavern_revelry'
+  | 'honed_edge'
+  | 'ironbark_ward'
+  | 'arcane_surge'
+  | 'hunters_focus';
 
 export interface SurvivalBuffState {
   id: SurvivalBuffId;
@@ -700,6 +889,8 @@ export interface Colonist {
   vx: number;
   vy: number;
   facing: number;
+  lookAngle?: number;
+  walkPhase?: number;
   hp: number;
   maxHp: number;
   hunger: number;
@@ -713,6 +904,32 @@ export interface Colonist {
   gender?: CharacterGender;
   personality: string;
   targetId?: string;
+  profession?: SettlementProfession;
+  assignmentStatus?: 'unassigned' | 'accepted' | 'refused' | 'blocked';
+  refusalReason?: string | null;
+  loyalty?: number;
+  skills?: NpcSkillsState;
+  needs?: NpcNeedsState;
+  personalityProfile?: NpcPersonalityProfile;
+  memories?: NpcMemoryEntry[];
+  personalInventory?: ChestItemEntry[];
+  carryItem?: { itemId: string; count: number; targetStorageId?: string; freshness?: number } | null;
+  homeHouseId?: string | null;
+  bedSlotIndex?: number | null;
+  schedulePhase?: SettlementSchedulePhase;
+  activeTaskLabel?: string;
+  reportedProblem?: string | null;
+  blockedTarget?: string | null;
+  expeditionInvited?: boolean;
+  isSpouse?: boolean;
+  workCooldown?: number;
+  dailyProducedCount?: number;
+  insideZoneId?: string | null;
+  insideFloor?: number;
+  lastActionDay?: number;
+  equippedToolId?: string | null;
+  equippedWeaponName?: string | null;
+  equippedArmorDef?: number;
 }
 
 export type EnemyKind =
@@ -1784,6 +2001,7 @@ export interface WorldSave {
   survivalBuffs?: Partial<Record<SurvivalBuffId, SurvivalBuffState>>;
   /** Per-settlement bounty, banishment, and crime history ledger. */
   settlementLawState?: Record<string, SettlementLawRecord>;
+  settlementState?: SettlementSimulationState;
   boats?: WorldBoat[];
   playerFaction?: PlayerFactionProfile | null;
   savedPlayerPos?: SavedPlayerPosition | null;

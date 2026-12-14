@@ -115,14 +115,28 @@ export function getConsumableTimingMeta(
   }
 
   const lower = `${itemId} ${itemName}`.toLowerCase();
+
+  if (lower.includes('whetstone') || lower.includes('blade_oil') || lower.includes('blade oil')) {
+    return {
+      kind: 'remedy',
+      durationSec: 1.35,
+      label: lower.includes('whetstone') ? `Honing edge with ${itemName}...` : `Coating steel with ${itemName}...`,
+      accentColor: lower.includes('ember') ? '#ff9d47' : '#f0cf7b',
+    };
+  }
+
   const isDrink =
     lower.includes('mead') ||
     lower.includes('ale') ||
     lower.includes('cider') ||
+    lower.includes('wine') ||
     lower.includes('milk') ||
     lower.includes('vial') ||
     lower.includes('tonic') ||
     lower.includes('elixir') ||
+    lower.includes('philter') ||
+    lower.includes('draught') ||
+    lower.includes('cordial') ||
     lower.includes('broth');
   const isRemedy =
     lower.includes('salve') ||
@@ -142,7 +156,7 @@ export function getConsumableTimingMeta(
   if (isRemedy) {
     return {
       kind: 'remedy',
-      durationSec: 2.0,
+      durationSec: itemId === 'salve_bandage' ? 1.4 : 2.0,
       label: `Applying ${itemName}...`,
       accentColor: '#7be09c',
     };
